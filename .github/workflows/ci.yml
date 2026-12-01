@@ -2,7 +2,7 @@ name: CI & Test APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -67,6 +67,9 @@ jobs:
             SIGNED_MODE="stable-ci-keystore"
           fi
           bash tooling/build-apk.sh --release --abi arm64
+          if [ -x app/android/gradlew ]; then
+            (cd app/android && ./gradlew testDebugUnitTest --no-daemon)
+          fi
           cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64.apk
           SHA="$(sha256sum agy-go-arm64.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64.apk | awk '{print $1}')"
