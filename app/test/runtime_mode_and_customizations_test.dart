@@ -4,20 +4,43 @@ import 'dart:io';
 import 'package:agy_go/app.dart';
 import 'package:agy_go/state/agy_config_state.dart';
 import 'package:agy_go/state/commands_state.dart';
+import 'package:agy_go/state/runtime_state.dart';
 import 'package:agy_go/state/settings_state.dart';
 import 'package:agy_go/ui/engine/engine_screen.dart';
 import 'package:agy_go/ui/features/agy_customizations_pages.dart';
 import 'package:agy_go/ui/settings/settings_screen.dart';
+import 'package:agy_go/ui/shell/home_shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  const eventChannels = [
+    MethodChannel('agy/runtime/events'),
+    MethodChannel('agy/phone/events'),
+    MethodChannel('agy/voice/events'),
+  ];
+
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final ch in eventChannels) {
+      messenger.setMockMethodCallHandler(ch, (_) async => null);
+    }
+  });
+
+  tearDown(() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final ch in eventChannels) {
+      messenger.setMockMethodCallHandler(ch, null);
+    }
   });
 
   group('Runtime mode selection (Native Bionic vs PRoot Ubuntu)', () {
@@ -104,8 +127,38 @@ void main() {
 
         await tester.pumpWidget(const ProviderScope(child: AgyGoApp()));
         await tester.pump();
+        await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(HomeShell)),
+        );
+        expect(
+          container.read(settingsProvider).loaded,
+          isTrue,
+          reason: 'settingsProvider should finish loading',
+        );
+        expect(
+          container.read(settingsProvider).runtimeModeChosen,
+          isFalse,
+          reason: 'first launch should have runtimeModeChosen=false',
+        );
+        expect(
+          container.read(localRuntimeProvider).hydrated,
+          isTrue,
+          reason: 'localRuntimeProvider should finish hydrating',
+        );
+        expect(
+          container.read(localRuntimeProvider).status.nativeSupported,
+          isTrue,
+          reason: 'mock Android status reports nativeSupported=true',
+        );
+        expect(
+          container.read(localRuntimeProvider).status.prootSupported,
+          isTrue,
+          reason: 'mock Android status reports prootSupported=true',
+        );
 
         // Startup picker sheet appears automatically on Android first launch.
         expect(find.text('选择本机运行方式'), findsOneWidget);
@@ -122,6 +175,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump();
 
         expect(preferProot, isTrue);
         expect(installedModes, isEmpty);

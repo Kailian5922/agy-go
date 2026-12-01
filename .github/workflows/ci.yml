@@ -55,13 +55,18 @@ jobs:
           hits = [i for i, l in enumerate(lines) if '[E]' in l]
           for idx in hits[:5]:
               window = [
-                  l.strip() for l in lines[max(0, idx - 30):idx + 2]
-                  if l.strip() and not l.strip().startswith('#') and 'package:flutter_test/' not in l and 'package:test_api/' not in l
+                  l.strip() for l in lines[max(0, idx - 40):idx + 1]
+                  if l.strip()
+                  and not l.strip().startswith('#')
+                  and '<asynchronous suspension>' not in l
+                  and 'package:flutter_test/' not in l
+                  and 'package:test_api/' not in l
+                  and '(elided' not in l
               ]
-              snippet = ' | '.join(window[-12:])
-              print(f"::error::{snippet[:800]}")
+              snippet = ' | '.join(window[-14:])
+              print(f"::error::{snippet[:900]}")
           if not hits:
-              print("::error::" + ' | '.join(l.strip() for l in lines[-15:] if l.strip())[:800])
+              print("::error::" + ' | '.join(l.strip() for l in lines[-15:] if l.strip())[:900])
           PY
             exit 1
           fi
