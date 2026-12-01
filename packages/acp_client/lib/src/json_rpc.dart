@@ -75,18 +75,40 @@ class AcpJsonRpcPeer {
       if (params != null) 'params': params,
     };
 
+    final sw = timeout == null ? null : (Stopwatch()..start());
     try {
-      await transport.send(envelope);
+      final sendFuture = transport.send(envelope);
+      if (timeout != null) {
+        await sendFuture.timeout(
+          timeout,
+          onTimeout: () {
+            throw AcpTransportException(
+              'Request "$method" timed out while sending (${timeout.inMilliseconds}ms)',
+            );
+          },
+        );
+      } else {
+        await sendFuture;
+      }
     } catch (e) {
       _pending.remove(id);
+      unawaited(completer.future.catchError((_) => const <String, Object?>{}));
       rethrow;
     }
 
     if (timeout == null) {
       return completer.future;
     }
+    final remaining = timeout - sw!.elapsed;
+    if (remaining <= Duration.zero) {
+      _pending.remove(id);
+      unawaited(completer.future.catchError((_) => const <String, Object?>{}));
+      throw AcpTransportException(
+        'Request "$method" timed out after ${timeout.inMilliseconds}ms',
+      );
+    }
     return completer.future.timeout(
-      timeout,
+      remaining,
       onTimeout: () {
         _pending.remove(id);
         throw AcpTransportException(
@@ -142,25 +164,52 @@ class AcpJsonRpcPeer {
     if (hasId) {
       final pending = _pending.remove(msg['id']!);
       if (pending == null) return;
-      if (msg['error'] is Map) {
-        final err = Map<String, Object?>.from(msg['error']! as Map);
-        final code = (err['code'] as num?)?.toInt() ?? -32603;
-        final message = err['message']?.toString() ?? 'Unknown JSON-RPC error';
-        pending.completer.completeError(
-          AcpRpcException(
-            code: code,
-            message: message,
-            data: err['data'],
-            method: pending.method,
-          ),
-        );
-      } else {
-        final result = msg['result'];
-        pending.completer.complete(
-          result is Map
-              ? Map<String, Object?>.from(result)
-              : const <String, Object?>{},
-        );
+      try {
+        if (msg['error'] is Map) {
+          final err = Map<String, Object?>.from(msg['error']! as Map);
+          final rawCode = err['code'];
+          final code = rawCode is num
+              ? rawCode.toInt()
+              : (rawCode is String ? int.tryParse(rawCode) ?? -32603 : -32603);
+          final message = err['message']?.toString() ?? 'Unknown JSON-RPC error';
+          if (!pending.completer.isCompleted) {
+            pending.completer.completeError(
+              AcpRpcException(
+                code: code,
+                message: message,
+                data: err['data'],
+                method: pending.method,
+              ),
+            );
+          }
+        } else if (msg.containsKey('result')) {
+          final result = msg['result'];
+          if (!pending.completer.isCompleted) {
+            pending.completer.complete(
+              result is Map
+                  ? Map<String, Object?>.from(result)
+                  : const <String, Object?>{},
+            );
+          }
+        } else {
+          if (!pending.completer.isCompleted) {
+            pending.completer.completeError(
+              AcpProtocolException(
+                'Malformed JSON-RPC response missing result and error (method: ${pending.method})',
+              ),
+            );
+          }
+        }
+      } catch (e, st) {
+        if (!pending.completer.isCompleted) {
+          pending.completer.completeError(
+            AcpProtocolException(
+              'Failed to parse JSON-RPC response (method: ${pending.method})',
+              cause: e,
+            ),
+            st,
+          );
+        }
       }
     }
   }

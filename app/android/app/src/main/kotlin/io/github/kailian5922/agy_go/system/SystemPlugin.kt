@@ -5,9 +5,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -28,8 +31,11 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -52,6 +58,7 @@ class SystemPlugin(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(messenger, METHOD_CHANNEL)
+    private val apkDownloadInFlight = AtomicBoolean(false)
     private var pendingPickerResult: MethodChannel.Result? = null
     private var pendingPickerKind: Int = 0
     private var pendingCameraFile: File? = null
@@ -146,6 +153,11 @@ class SystemPlugin(
                 )
             }
             "requestIgnoreBatteryOptimization" -> {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm?.isIgnoringBatteryOptimizations(context.packageName) == true) {
+                    result.success(true)
+                    return
+                }
                 try {
                     val intent = Intent(
                         Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -171,47 +183,79 @@ class SystemPlugin(
                     result.error("INVALID_ARGS", "bytes required", null)
                     return
                 }
-                try {
-                    val outDir = File(context.cacheDir, "shares").apply { mkdirs() }
-                    val file = File(outDir, filename.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-                    file.writeBytes(bytes)
-                    val uri = FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        file,
-                    )
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = mimeType
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                thread(name = "agy-share-write", isDaemon = true) {
+                    try {
+                        val outDir = File(context.cacheDir, "shares").apply { mkdirs() }
+                        pruneCacheDir(outDir, maxFiles = 20, maxAgeMs = 7L * 24 * 3600 * 1000)
+                        val cleaned = filename
+                            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                            .trimStart('.')
+                            .take(96)
+                            .ifBlank { "agy-share_${System.currentTimeMillis()}.bin" }
+                        val file = File(outDir, cleaned)
+                        val canonDir = outDir.canonicalPath + File.separator
+                        if (!file.canonicalPath.startsWith(canonDir)) {
+                            throw SecurityException("Invalid share filename")
+                        }
+                        file.writeBytes(bytes)
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file,
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = mimeType
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri("", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = Intent.createChooser(shareIntent, title).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        mainHandler.post {
+                            try {
+                                context.startActivity(chooser)
+                                result.success(file.absolutePath)
+                            } catch (e: Throwable) {
+                                result.error("SHARE_FAILED", e.message, null)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        mainHandler.post {
+                            result.error("SHARE_FAILED", e.message, null)
+                        }
                     }
-                    val chooser = Intent.createChooser(shareIntent, title).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(chooser)
-                    result.success(file.absolutePath)
-                } catch (e: Throwable) {
-                    result.error("SHARE_FAILED", e.message, null)
                 }
             }
             "downloadAndInstallApk" -> {
                 val url = call.argument<String>("url") ?: ""
-                val expectedSha256 = call.argument<String>("sha256")?.lowercase()?.trim()
+                val expectedSha256 = call.argument<String>("sha256")?.lowercase(Locale.ROOT)?.trim()
                 if (url.isBlank()) {
                     result.error("INVALID_URL", "Download URL is empty", null)
+                    return
+                }
+                if (!apkDownloadInFlight.compareAndSet(false, true)) {
+                    result.error("UPDATE_IN_PROGRESS", "An APK update download is already in progress", null)
                     return
                 }
                 thread(name = "agy-apk-update", isDaemon = true) {
                     try {
                         val apkFile = downloadApk(url, expectedSha256)
+                        verifyDownloadedApk(apkFile)
                         mainHandler.post {
-                            installApkFile(apkFile)
-                            result.success(apkFile.absolutePath)
+                            try {
+                                installApkFile(apkFile)
+                                result.success(apkFile.absolutePath)
+                            } catch (e: Throwable) {
+                                result.error("INSTALL_FAILED", e.message, null)
+                            }
                         }
                     } catch (e: Throwable) {
                         mainHandler.post {
                             result.error("UPDATE_FAILED", e.message, null)
                         }
+                    } finally {
+                        apkDownloadInFlight.set(false)
                     }
                 }
             }
@@ -425,25 +469,58 @@ class SystemPlugin(
     }
 
     private fun downloadApk(urlString: String, expectedSha256: String?): File {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "agy-go-update.apk")
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 60_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "agy-go/0.2.0")
+        if (!expectedSha256.isNullOrBlank() && !SHA256_HEX_REGEX.matches(expectedSha256)) {
+            throw SecurityException("Invalid expected SHA-256 format")
         }
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val part = File(dir, "agy-go-update.apk.part")
+        val target = File(dir, "agy-go-update.apk")
+        var currentUrl = validateUpdateUrl(urlString)
+        var redirects = 0
+        var conn: HttpURLConnection? = null
         try {
-            if (conn.responseCode !in 200..299) {
-                throw IllegalStateException("APK download failed with HTTP ${conn.responseCode}")
+            while (true) {
+                val c = (currentUrl.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 60_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "agy-go/0.2.0")
+                }
+                val code = c.responseCode
+                if (code in 301..308 && code != 304) {
+                    val location = c.getHeaderField("Location")
+                    c.disconnect()
+                    if (location.isNullOrBlank() || redirects >= MAX_UPDATE_REDIRECTS) {
+                        throw SecurityException("APK redirect blocked or exceeded limit ($code)")
+                    }
+                    val resolved = currentUrl.toURI().resolve(location).toString()
+                    currentUrl = validateUpdateUrl(resolved)
+                    redirects++
+                    continue
+                }
+                conn = c
+                if (code !in 200..299) {
+                    throw IllegalStateException("APK download failed with HTTP $code")
+                }
+                break
+            }
+            val activeConn = conn!!
+            val contentLength = activeConn.contentLengthLong
+            if (contentLength > MAX_APK_BYTES) {
+                throw SecurityException("APK size exceeds limit ($contentLength bytes)")
             }
             val digest = MessageDigest.getInstance("SHA-256")
-            BufferedInputStream(conn.inputStream).use { input ->
-                FileOutputStream(target).use { out ->
+            var totalBytes = 0L
+            BufferedInputStream(activeConn.inputStream).use { input ->
+                FileOutputStream(part).use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
+                        totalBytes += n
+                        if (totalBytes > MAX_APK_BYTES) {
+                            throw SecurityException("APK download exceeded maximum allowed size")
+                        }
                         out.write(buf, 0, n)
                         digest.update(buf, 0, n)
                     }
@@ -451,18 +528,98 @@ class SystemPlugin(
             }
             if (!expectedSha256.isNullOrBlank()) {
                 val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (actual != expectedSha256) {
-                    target.delete()
+                if (!MessageDigest.isEqual(actual.toByteArray(Charsets.UTF_8), expectedSha256.toByteArray(Charsets.UTF_8))) {
+                    part.delete()
                     throw SecurityException("APK SHA-256 mismatch: expected $expectedSha256, got $actual")
                 }
             }
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
             return target
+        } catch (t: Throwable) {
+            part.delete()
+            throw t
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 
+    private fun validateUpdateUrl(raw: String): URL {
+        val uri = URI(raw.trim())
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "https") {
+            throw SecurityException("APK update requires HTTPS URL")
+        }
+        val host = uri.host?.lowercase(Locale.ROOT)
+            ?: throw SecurityException("APK update URL missing host")
+        val allowed = host == "github.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com" ||
+            host == "github-releases.githubusercontent.com" ||
+            host.endsWith(".githubusercontent.com")
+        if (!allowed) {
+            throw SecurityException("Untrusted APK update host: $host")
+        }
+        return uri.toURL()
+    }
+
+    private fun verifyDownloadedApk(apkFile: File) {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: run {
+                apkFile.delete()
+                throw SecurityException("Downloaded file is not a valid Android APK")
+            }
+        if (archiveInfo.packageName != context.packageName) {
+            apkFile.delete()
+            throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
+        }
+        val installedInfo = pm.getPackageInfo(context.packageName, flags)
+        val installedDigests = signingCertDigests(installedInfo)
+        val archiveDigests = signingCertDigests(archiveInfo)
+        if (installedDigests.isEmpty() || archiveDigests.isEmpty() ||
+            installedDigests.intersect(archiveDigests).isEmpty()
+        ) {
+            apkFile.delete()
+            throw SecurityException("APK signing certificate does not match installed app")
+        }
+    }
+
+    private fun signingCertDigests(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo ?: return emptySet()
+            if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures ?: return emptySet()
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
     private fun installApkFile(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(permIntent)
+            throw IllegalStateException("请先在系统设置中允许 AGY Go 安装未知来源应用，然后重试安装")
+        }
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -475,8 +632,20 @@ class SystemPlugin(
         context.startActivity(intent)
     }
 
+    private fun pruneCacheDir(dir: File, maxFiles: Int, maxAgeMs: Long) {
+        try {
+            val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            for ((idx, f) in files.withIndex()) {
+                if (idx >= maxFiles || f.lastModified() < cutoff) {
+                    f.delete()
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
     private fun openVendorAutostartSettings(): Boolean {
-        val m = Build.MANUFACTURER.lowercase()
+        val m = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase(Locale.ROOT)
         val candidates = mutableListOf<ComponentName>()
         when {
             m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") -> {
@@ -543,7 +712,10 @@ class SystemPlugin(
 
     fun dispose() {
         channel.setMethodCallHandler(null)
+        pendingPickerResult?.success(null)
         pendingPickerResult = null
+        pendingCameraFile = null
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     companion object {
@@ -553,6 +725,9 @@ class SystemPlugin(
         private const val REQ_CAPTURE_PHOTO = 0x603
         private const val MAX_INLINE_BYTES = 6L * 1024 * 1024
         private const val MAX_STAGED_BYTES = 40L * 1024 * 1024
+        private const val MAX_APK_BYTES = 250L * 1024 * 1024
+        private const val MAX_UPDATE_REDIRECTS = 5
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
         private const val CHANNEL_URGENT = "agy_turn_alerts_urgent"
         private const val CHANNEL_DONE = "agy_turn_alerts_done"
     }

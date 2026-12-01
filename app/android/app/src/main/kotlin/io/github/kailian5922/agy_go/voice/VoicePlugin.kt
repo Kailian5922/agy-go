@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -17,6 +18,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
 
@@ -25,23 +27,35 @@ import java.util.UUID
  */
 class VoicePlugin(
     private val context: Context,
-    private val activityProvider: () -> Activity?,
+    activityProvider: () -> Activity?,
     messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
+    private var activityRef: WeakReference<Activity>? = activityProvider()?.let(::WeakReference)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
 
     @Volatile private var eventSink: EventChannel.EventSink? = null
+    @Volatile private var disposed = false
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
+    @Volatile private var ttsInitializing = false
     @Volatile private var isListening = false
+    private var pendingSpeak: Pair<String, String?>? = null
+    private var lastRmsEmitAtMs: Long = 0L
 
     init {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
+    }
+
+    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
+        if (requestCode != REQ_RECORD_AUDIO) return false
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        emit(mapOf("type" to "permission", "granted" to granted))
+        return true
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -52,10 +66,20 @@ class VoicePlugin(
             }
             "startListening" -> {
                 val localeTag = call.argument<String>("locale") ?: Locale.getDefault().toLanguageTag()
-                mainHandler.post { startListeningInternal(localeTag, result) }
+                mainHandler.post {
+                    if (disposed) {
+                        result.error("DISPOSED", "VoicePlugin disposed", null)
+                        return@post
+                    }
+                    startListeningInternal(localeTag, result)
+                }
             }
             "stopListening" -> {
                 mainHandler.post {
+                    if (disposed) {
+                        result.success(null)
+                        return@post
+                    }
                     try {
                         recognizer?.stopListening()
                     } catch (_: Throwable) {}
@@ -67,11 +91,15 @@ class VoicePlugin(
             "speak" -> {
                 val text = call.argument<String>("text") ?: ""
                 val localeTag = call.argument<String>("locale")
-                mainHandler.post { speakInternal(text, localeTag) }
+                mainHandler.post {
+                    if (!disposed) speakInternal(text, localeTag)
+                }
                 result.success(null)
             }
             "stopSpeaking" -> {
                 mainHandler.post {
+                    if (disposed) return@post
+                    pendingSpeak = null
                     try {
                         tts?.stop()
                     } catch (_: Throwable) {}
@@ -83,9 +111,24 @@ class VoicePlugin(
         }
     }
 
+    private fun destroyRecognizer() {
+        val sr = recognizer ?: return
+        recognizer = null
+        try {
+            sr.cancel()
+        } catch (_: Throwable) {}
+        try {
+            sr.destroy()
+        } catch (_: Throwable) {}
+    }
+
     private fun startListeningInternal(localeTag: String, result: MethodChannel.Result) {
+        if (disposed) {
+            result.error("DISPOSED", "VoicePlugin disposed", null)
+            return
+        }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            val activity = activityProvider()
+            val activity = activityRef?.get()
             if (activity != null) {
                 activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
                 result.error("PERMISSION_REQUIRED", "已请求麦克风权限，允许后请再次点击语音按钮。", null)
@@ -101,7 +144,7 @@ class VoicePlugin(
         }
 
         try {
-            recognizer?.destroy()
+            destroyRecognizer()
             val sr = SpeechRecognizer.createSpeechRecognizer(context)
             recognizer = sr
             sr.setRecognitionListener(
@@ -113,6 +156,9 @@ class VoicePlugin(
 
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastRmsEmitAtMs < RMS_THROTTLE_MS) return
+                        lastRmsEmitAtMs = now
                         emit(mapOf("type" to "rms", "value" to rmsdB.toDouble()))
                     }
 
@@ -124,6 +170,7 @@ class VoicePlugin(
 
                     override fun onError(error: Int) {
                         isListening = false
+                        if (recognizer === sr) destroyRecognizer()
                         emit(mapOf("type" to "listening", "active" to false))
                         emit(mapOf("type" to "error", "code" to error, "message" to errorMessage(error)))
                     }
@@ -134,6 +181,7 @@ class VoicePlugin(
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
                             .orEmpty()
+                        if (recognizer === sr) destroyRecognizer()
                         emit(mapOf("type" to "listening", "active" to false))
                         if (text.isNotEmpty()) {
                             emit(mapOf("type" to "final", "text" to text))
@@ -163,53 +211,95 @@ class VoicePlugin(
             sr.startListening(intent)
             result.success(true)
         } catch (e: Throwable) {
+            destroyRecognizer()
             result.error("STT_FAILED", e.message, null)
         }
     }
 
     private fun speakInternal(text: String, localeTag: String?) {
-        if (text.isBlank()) return
+        if (disposed || text.isBlank()) return
         val clean = text
-            .replace(Regex("```[\\s\\S]*?```"), "（代码块略）")
-            .replace(Regex("[`*_#>]"), "")
+            .replace(CODE_BLOCK_REGEX, "（代码块略）")
+            .replace(MARKDOWN_SYNTAX_REGEX, "")
             .take(3500)
 
-        fun doSpeak(engine: TextToSpeech) {
-            if (!localeTag.isNullOrBlank()) {
-                engine.language = Locale.forLanguageTag(localeTag)
+        fun doSpeak(engine: TextToSpeech, spokenText: String, lang: String?) {
+            if (disposed) return
+            if (!lang.isNullOrBlank()) {
+                val res = engine.setLanguage(Locale.forLanguageTag(lang))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.getDefault())
+                }
             }
             val uid = UUID.randomUUID().toString()
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uid)
+            engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, uid)
         }
 
         val existing = tts
         if (existing != null && ttsReady) {
-            doSpeak(existing)
+            doSpeak(existing, clean, localeTag)
             return
         }
 
-        tts = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-                tts?.setOnUtteranceProgressListener(
-                    object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            emit(mapOf("type" to "ttsStart"))
-                        }
+        pendingSpeak = clean to localeTag
+        if (ttsInitializing) {
+            return
+        }
+        ttsInitializing = true
 
-                        override fun onDone(utteranceId: String?) {
-                            emit(mapOf("type" to "ttsDone"))
-                        }
+        lateinit var createdTts: TextToSpeech
+        createdTts = TextToSpeech(context) { status ->
+            mainHandler.post {
+                ttsInitializing = false
+                if (disposed || tts !== createdTts) {
+                    try {
+                        createdTts.shutdown()
+                    } catch (_: Throwable) {}
+                    return@post
+                }
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    createdTts.setOnUtteranceProgressListener(
+                        object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                emit(mapOf("type" to "ttsStart"))
+                            }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            emit(mapOf("type" to "ttsDone"))
-                        }
-                    },
-                )
-                tts?.let { doSpeak(it) }
+                            override fun onDone(utteranceId: String?) {
+                                emit(mapOf("type" to "ttsDone"))
+                            }
+
+                            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                                emit(mapOf("type" to "ttsDone"))
+                            }
+
+                            override fun onError(utteranceId: String?, errorCode: Int) {
+                                emit(mapOf("type" to "ttsDone"))
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                emit(mapOf("type" to "ttsDone"))
+                            }
+                        },
+                    )
+                    val next = pendingSpeak
+                    pendingSpeak = null
+                    if (next != null) {
+                        doSpeak(createdTts, next.first, next.second)
+                    }
+                } else {
+                    ttsReady = false
+                    tts = null
+                    pendingSpeak = null
+                    try {
+                        createdTts.shutdown()
+                    } catch (_: Throwable) {}
+                    emit(mapOf("type" to "ttsDone"))
+                }
             }
         }
+        tts = createdTts
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -221,11 +311,18 @@ class VoicePlugin(
     }
 
     private fun emit(event: Map<String, Any?>) {
-        val sink = eventSink ?: return
-        mainHandler.post {
+        if (disposed) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             try {
-                sink.success(event)
+                eventSink?.success(event)
             } catch (_: Throwable) {}
+        } else {
+            mainHandler.post {
+                if (disposed) return@post
+                try {
+                    eventSink?.success(event)
+                } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -239,24 +336,39 @@ class VoicePlugin(
     }
 
     fun dispose() {
-        mainHandler.post {
-            try {
-                recognizer?.destroy()
-            } catch (_: Throwable) {}
-            try {
-                tts?.shutdown()
-            } catch (_: Throwable) {}
-            recognizer = null
-            tts = null
-        }
+        disposed = true
+        activityRef = null
+        pendingSpeak = null
+        ttsReady = false
+        ttsInitializing = false
+        isListening = false
+        mainHandler.removeCallbacksAndMessages(null)
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null
+
+        val cleanup = {
+            destroyRecognizer()
+            val engine = tts
+            tts = null
+            try {
+                engine?.stop()
+                engine?.shutdown()
+            } catch (_: Throwable) {}
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            mainHandler.post(cleanup)
+        }
     }
 
     companion object {
         const val METHOD_CHANNEL = "agy/voice"
         const val EVENT_CHANNEL = "agy/voice/events"
         private const val REQ_RECORD_AUDIO = 4201
+        private const val RMS_THROTTLE_MS = 80L
+        private val CODE_BLOCK_REGEX = Regex("```[\\s\\S]*?```")
+        private val MARKDOWN_SYNTAX_REGEX = Regex("[`*_#>]")
     }
 }

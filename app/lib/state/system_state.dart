@@ -68,6 +68,7 @@ class AppReleaseInfo {
     required this.tagName,
     required this.releaseNotes,
     this.apkUrl,
+    this.apkSha256,
     this.htmlUrl,
     required this.isNewer,
   });
@@ -75,6 +76,7 @@ class AppReleaseInfo {
   final String tagName;
   final String releaseNotes;
   final String? apkUrl;
+  final String? apkSha256;
   final String? htmlUrl;
   final bool isNewer;
 }
@@ -229,15 +231,27 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       final notes = (json['body'] as String? ?? '').trim();
       final htmlUrl = json['html_url'] as String?;
       String? apkUrl;
+      String? apkSha256;
       final assets = json['assets'];
       if (assets is List) {
         for (final a in assets.whereType<Map>()) {
           final name = (a['name'] as String? ?? '').toLowerCase();
           if (name.endsWith('.apk') && (name.contains('arm64') || apkUrl == null)) {
             apkUrl = a['browser_download_url'] as String?;
+            final rawDigest = (a['digest'] as String? ?? '').trim().toLowerCase();
+            if (rawDigest.startsWith('sha256:')) {
+              final hex = rawDigest.substring('sha256:'.length).trim();
+              if (RegExp(r'^[0-9a-f]{64}$').hasMatch(hex)) {
+                apkSha256 = hex;
+              }
+            }
           }
         }
       }
+      apkSha256 ??= RegExp(r'sha-?256[:\s`]+([0-9a-fA-F]{64})', caseSensitive: false)
+          .firstMatch(notes)
+          ?.group(1)
+          ?.toLowerCase();
       final newer = isVersionNewer(tag, state.device.versionName);
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -246,6 +260,7 @@ class SystemToolsController extends Notifier<SystemToolsState> {
           tagName: tag,
           releaseNotes: notes,
           apkUrl: apkUrl,
+          apkSha256: apkSha256,
           htmlUrl: htmlUrl,
           isNewer: newer,
         ),
@@ -259,12 +274,14 @@ class SystemToolsController extends Notifier<SystemToolsState> {
   }
 
   Future<void> downloadAndInstallUpdate() async {
-    final apkUrl = state.latestRelease?.apkUrl;
+    final release = state.latestRelease;
+    final apkUrl = release?.apkUrl;
     if (apkUrl == null || apkUrl.isEmpty) return;
     state = state.copyWith(installingUpdate: true, clearError: true);
     try {
       await _channel.invokeMethod<String>('downloadAndInstallApk', {
         'url': apkUrl,
+        if (release?.apkSha256 != null) 'sha256': release!.apkSha256,
       });
       if (!ref.mounted) return;
       state = state.copyWith(installingUpdate: false);

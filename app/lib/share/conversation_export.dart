@@ -8,22 +8,44 @@ class ConversationExport {
 
   static const schemaVersion = 'agy-go-replay/v1';
 
-  /// Redacts API keys, OAuth tokens, PEM private keys, and bearer credentials before export.
+  static final _pemKeyRe = RegExp(
+    r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----',
+  );
+  static final _geminiKeyRe = RegExp(r'AIza[0-9A-Za-z_-]{20,}');
+  static final _oauthAccessRe = RegExp(r'ya29\.[0-9A-Za-z._-]{20,}');
+  static final _oauthRefreshRe = RegExp(r'1//[0-9A-Za-z._-]{20,}');
+  static final _providerKeyRe = RegExp(
+    r'\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|hf_|gsk_|xai-|npm_|pypi-)[0-9A-Za-z._-]{16,}',
+  );
+  static final _awsKeyRe = RegExp(r'\b(?:AKIA|ASIA)[0-9A-Z]{16}\b');
+  static final _jwtRe = RegExp(
+    r'\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b',
+  );
+  static final _authHeaderRe = RegExp(
+    r'(Bearer|Basic)\s+[0-9A-Za-z._~+/=-]{12,}',
+    caseSensitive: false,
+  );
+  static final _urlCredRe = RegExp(r'([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+):([^/\s@]+)@');
+  static final _kvSecretRe = RegExp(
+    r'((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret[_-]?key|password|passwd|x-api-key|x-goog-api-key)\s*[:=]\s*["\x27]?)([^\s"\x27,;]{8,})',
+    caseSensitive: false,
+  );
+
+  /// Redacts API keys, OAuth tokens, PEM private keys, JWTs, URL credentials,
+  /// and bearer/basic headers before export or diagnostic log display.
   static String redactSecrets(String input) {
+    if (input.isEmpty) return input;
     return input
-        .replaceAll(
-          RegExp(
-            r'-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----',
-          ),
-          '[REDACTED_PRIVATE_KEY]',
-        )
-        .replaceAll(RegExp(r'AIza[0-9A-Za-z_-]{20,}'), '[REDACTED_GEMINI_KEY]')
-        .replaceAll(RegExp(r'ya29\.[0-9A-Za-z._-]{20,}'), '[REDACTED_OAUTH_TOKEN]')
-        .replaceAll(RegExp(r'sk-[0-9A-Za-z_-]{20,}'), '[REDACTED_API_KEY]')
-        .replaceAll(
-          RegExp(r'Bearer\s+[0-9A-Za-z._-]{16,}', caseSensitive: false),
-          'Bearer [REDACTED]',
-        );
+        .replaceAll(_pemKeyRe, '[REDACTED_PRIVATE_KEY]')
+        .replaceAll(_geminiKeyRe, '[REDACTED_GEMINI_KEY]')
+        .replaceAll(_oauthAccessRe, '[REDACTED_OAUTH_TOKEN]')
+        .replaceAll(_oauthRefreshRe, '[REDACTED_REFRESH_TOKEN]')
+        .replaceAll(_providerKeyRe, '[REDACTED_API_KEY]')
+        .replaceAll(_awsKeyRe, '[REDACTED_AWS_KEY]')
+        .replaceAll(_jwtRe, '[REDACTED_JWT]')
+        .replaceAllMapped(_authHeaderRe, (m) => '${m.group(1)} [REDACTED]')
+        .replaceAllMapped(_urlCredRe, (m) => '${m.group(1)}:[REDACTED]@')
+        .replaceAllMapped(_kvSecretRe, (m) => '${m.group(1)}[REDACTED]');
   }
 
   /// Exports a transcript as human-readable Markdown with automatic secret redaction.
@@ -33,9 +55,9 @@ class ConversationExport {
     String? hostLabel,
   }) {
     final buf = StringBuffer();
-    buf.writeln('# ${title ?? transcript.title ?? 'AGY Go 对话记录'}');
+    buf.writeln('# ${redactSecrets(title ?? transcript.title ?? 'AGY Go 对话记录')}');
     if (hostLabel != null) {
-      buf.writeln('\n> 主机：$hostLabel');
+      buf.writeln('\n> 主机：${redactSecrets(hostLabel)}');
     }
     buf.writeln();
 
@@ -79,8 +101,8 @@ class ConversationExport {
     final payload = <String, Object?>{
       'schema': schemaVersion,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
-      'title': title ?? transcript.title ?? 'AGY Go Replay',
-      'host': hostLabel ?? 'AGY Go',
+      'title': redactSecrets(title ?? transcript.title ?? 'AGY Go Replay'),
+      'host': redactSecrets(hostLabel ?? 'AGY Go'),
       'items': [
         for (final item in transcript.items)
           switch (item) {

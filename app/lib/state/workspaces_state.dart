@@ -187,6 +187,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   static int _idSeq = 0;
   String _storageKey = '';
   int _gen = 0;
+  Future<void> _loadFuture = Future<void>.value();
   final Map<String, WorkspacesState> _cache = {};
 
   static String keyFor(HostRef host) =>
@@ -218,17 +219,16 @@ class WorkspacesController extends Notifier<WorkspacesState> {
 
     _storageKey = keyFor(host);
     final gen = ++_gen;
-    unawaited(
-      _load(
-        _storageKey,
-        gen: gen,
-        host: host,
-        defaultPath: defaultPath,
-        includeStoragePreset:
-            host.isLocal && phoneStorage && runtimePaths.storageGranted,
-        storageRoot: storageRoot,
-      ),
+    _loadFuture = _load(
+      _storageKey,
+      gen: gen,
+      host: host,
+      defaultPath: defaultPath,
+      includeStoragePreset:
+          host.isLocal && phoneStorage && runtimePaths.storageGranted,
+      storageRoot: storageRoot,
     );
+    unawaited(_loadFuture);
     final cached = _cache[_storageKey];
     if (cached != null) {
       return cached;
@@ -400,6 +400,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   }
 
   Future<WorkspaceItem> add(String rawPath, {String? title}) async {
+    await _loadFuture;
     final clean = normalizeWorkspacePath(rawPath);
     final nextRemoved = state.removedPaths.where((p) => p != clean).toList();
     for (final existing in state.workspaces) {
@@ -441,10 +442,12 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   }
 
   Future<void> select(String? workspaceId) async {
+    await _loadFuture;
     await _save(state.copyWith(selectedId: () => workspaceId));
   }
 
   Future<void> rename(String workspaceId, String title) async {
+    await _loadFuture;
     final clean = title.trim();
     if (clean.isEmpty) return;
     final next = [
@@ -455,6 +458,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   }
 
   Future<void> setPinned(String workspaceId, bool pinned) async {
+    await _loadFuture;
     final next = [
       if (pinned) workspaceId,
       for (final id in state.pinnedIds)
@@ -464,6 +468,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   }
 
   Future<void> setGroup(String workspaceId, String? group) async {
+    await _loadFuture;
     final clean = group?.trim() ?? '';
     final next = Map<String, String>.from(state.groups)..remove(workspaceId);
     if (clean.isNotEmpty) next[workspaceId] = clean;
@@ -471,6 +476,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   }
 
   Future<void> remove(String workspaceId) async {
+    await _loadFuture;
     final target = state.byId(workspaceId);
     final isRemovingDefault =
         workspaceId == 'default' || target?.isDefault == true;
@@ -500,6 +506,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
 
   /// Hides an unregistered historical workspace path permanently (until re-added).
   Future<void> hidePath(String rawPath) async {
+    await _loadFuture;
     final norm = normalizeWorkspacePath(rawPath);
     if (norm.isEmpty || state.removedPaths.contains(norm)) return;
     await _save(state.copyWith(removedPaths: [...state.removedPaths, norm]));

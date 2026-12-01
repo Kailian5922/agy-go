@@ -106,23 +106,31 @@ class HostsController extends Notifier<HostsState> {
 
     if (secrets != null) {
       final storage = ref.read(secureStorageProvider);
-      if (secrets.password != null) {
-        await storage.write(
-          key: _secretKey(config.id, 'password'),
-          value: secrets.password,
-        );
-      }
-      if (secrets.privateKeyPem != null) {
-        await storage.write(
-          key: _secretKey(config.id, 'key'),
-          value: secrets.privateKeyPem,
-        );
-      }
-      if (secrets.passphrase != null) {
-        await storage.write(
-          key: _secretKey(config.id, 'passphrase'),
-          value: secrets.passphrase,
-        );
+      if (config.authMethod == SshAuthMethod.password) {
+        if (secrets.password != null) {
+          await storage.write(
+            key: _secretKey(config.id, 'password'),
+            value: secrets.password,
+          );
+        }
+        // Clear unused private-key credentials when switching to password auth.
+        await storage.delete(key: _secretKey(config.id, 'key'));
+        await storage.delete(key: _secretKey(config.id, 'passphrase'));
+      } else {
+        if (secrets.privateKeyPem != null) {
+          await storage.write(
+            key: _secretKey(config.id, 'key'),
+            value: secrets.privateKeyPem,
+          );
+        }
+        if (secrets.passphrase != null) {
+          await storage.write(
+            key: _secretKey(config.id, 'passphrase'),
+            value: secrets.passphrase,
+          );
+        }
+        // Clear unused password when switching to private-key auth.
+        await storage.delete(key: _secretKey(config.id, 'password'));
       }
     }
   }

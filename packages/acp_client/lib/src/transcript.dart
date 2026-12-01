@@ -165,29 +165,95 @@ class ChatTranscript {
     usage: usage ?? this.usage,
   );
 
+  static int _idSeq = 0;
+
   /// Records a locally submitted user prompt and opens a fresh streaming assistant turn.
   /// Closes any previously streaming assistant item so stale cursors never linger.
   ChatTranscript appendUserPrompt(String text, {DateTime? now}) {
     final ts = now ?? DateTime.now();
-    final baseId = ts.microsecondsSinceEpoch;
-    final settled = [
+    final seq = ++_idSeq;
+    final baseId = '${ts.microsecondsSinceEpoch}_$seq';
+    final nextItems = <TranscriptItem>[
       for (final item in items)
         if (item is AssistantTranscriptItem && item.isStreaming)
           item.copyWith(isStreaming: false)
         else
           item,
+      UserTranscriptItem(id: 'u_$baseId', timestamp: ts, text: text),
+      AssistantTranscriptItem(
+        id: 'a_$baseId',
+        timestamp: ts,
+        isStreaming: true,
+      ),
     ];
-    return copyWith(
-      items: [
-        ...settled,
-        UserTranscriptItem(id: 'u_$baseId', timestamp: ts, text: text),
-        AssistantTranscriptItem(
-          id: 'a_$baseId',
-          timestamp: ts,
-          isStreaming: true,
-        ),
-      ],
-    );
+    return copyWith(items: nextItems);
+  }
+
+  /// Applies a batch of ACP `session/update` notifications, coalescing adjacent
+  /// text/thought/user chunks with a [StringBuffer] to avoid O(K^2) string and
+  /// list copying during high-frequency token streaming.
+  ChatTranscript applyUpdates(
+    Iterable<AcpSessionUpdate> updates, {
+    DateTime? now,
+    bool markStreaming = true,
+  }) {
+    var current = this;
+    final pendingAgent = StringBuffer();
+    final pendingThought = StringBuffer();
+    final pendingUser = StringBuffer();
+
+    void flushChunks() {
+      if (pendingUser.isNotEmpty) {
+        current = current.applyUpdate(
+          UserMessageChunkUpdate(AcpTextBlock(pendingUser.toString())),
+          now: now,
+          markStreaming: markStreaming,
+        );
+        pendingUser.clear();
+      }
+      if (pendingThought.isNotEmpty) {
+        current = current.applyUpdate(
+          AgentThoughtChunkUpdate(AcpTextBlock(pendingThought.toString())),
+          now: now,
+          markStreaming: markStreaming,
+        );
+        pendingThought.clear();
+      }
+      if (pendingAgent.isNotEmpty) {
+        current = current.applyUpdate(
+          AgentMessageChunkUpdate(AcpTextBlock(pendingAgent.toString())),
+          now: now,
+          markStreaming: markStreaming,
+        );
+        pendingAgent.clear();
+      }
+    }
+
+    for (final update in updates) {
+      switch (update) {
+        case AgentMessageChunkUpdate(:final content):
+          if (pendingUser.isNotEmpty || pendingThought.isNotEmpty) flushChunks();
+          final t = _blockText(content);
+          if (t.isNotEmpty) pendingAgent.write(t);
+        case AgentThoughtChunkUpdate(:final content):
+          if (pendingUser.isNotEmpty || pendingAgent.isNotEmpty) flushChunks();
+          final t = _blockText(content);
+          if (t.isNotEmpty) pendingThought.write(t);
+        case UserMessageChunkUpdate(:final content):
+          if (pendingAgent.isNotEmpty || pendingThought.isNotEmpty) flushChunks();
+          final t = _blockText(content);
+          if (t.isNotEmpty) pendingUser.write(t);
+        default:
+          flushChunks();
+          current = current.applyUpdate(
+            update,
+            now: now,
+            markStreaming: markStreaming,
+          );
+      }
+    }
+    flushChunks();
+    return current;
   }
 
   /// Marks all streaming assistant items finished when `session/prompt` resolves,
@@ -423,6 +489,7 @@ class ChatTranscript {
         );
 
       case ToolCallCreatedUpdate(:final toolCall):
+        if (toolCall.toolCallId.isEmpty) return this;
         final extractedPlan = toolCall.extractedPlanEntries;
         // If this toolCallId already belongs to an existing assistant turn,
         // merge in place without wiping accumulated diffs/content or moving turns.
@@ -470,6 +537,7 @@ class ChatTranscript {
             : updated;
 
       case ToolCallPatchedUpdate(:final toolCallId, :final patch):
+        if (toolCallId.isEmpty) return this;
         // Route patches to the exact assistant turn owning [toolCallId] (even if
         // a background command finishes after a newer turn began) without flipping
         // `isStreaming` or corrupting `items.last`.
@@ -528,6 +596,7 @@ class ChatTranscript {
         return copyWith(availableCommands: commands);
 
       case CurrentModeUpdate(:final currentModeId):
+        if (currentModeId.isEmpty) return this;
         final current = modes;
         return copyWith(
           modes: AcpSessionModeState(

@@ -67,7 +67,12 @@ object PhoneStorage {
         }
         for (raw in extraPaths) {
             val clean = raw.trim()
-            if (clean.startsWith("/") && File(clean).exists()) {
+            if (clean.startsWith("/") &&
+                !clean.contains(':') &&
+                !clean.contains('\u0000') &&
+                !clean.split('/').any { it == ".." } &&
+                File(clean).exists()
+            ) {
                 binds += clean
             }
         }
@@ -92,12 +97,22 @@ object PhoneStorage {
     private fun syncOneSymlink(link: File, expectedTarget: String, enabled: Boolean) {
         try {
             val info = Os.lstat(link.path)
-            if (!enabled && OsConstants.S_ISLNK(info.st_mode) &&
-                (Os.readlink(link.path) == expectedTarget || Os.readlink(link.path) == GUEST_PATH)
-            ) {
+            if (OsConstants.S_ISLNK(info.st_mode)) {
+                val currentTarget = runCatching { Os.readlink(link.path) }.getOrNull()
+                if (!enabled) {
+                    if (currentTarget == expectedTarget || currentTarget == GUEST_PATH) {
+                        link.delete()
+                    }
+                    return
+                }
+                if (currentTarget == expectedTarget) {
+                    return
+                }
+                // Stale symlink target; delete and recreate below.
                 link.delete()
+            } else {
+                return
             }
-            return
         } catch (_: Exception) {
             // Absent; proceed to create if enabled.
         }

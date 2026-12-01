@@ -37,22 +37,46 @@ object AgyAuthHelper {
     fun settingsFile(homeDir: File): File =
         File(homeDir, ".gemini/antigravity-cli/settings.json")
 
+    private val GEMINI_KEY_REGEX = Regex("AIza[0-9A-Za-z_-]{20,}")
+    private val OAUTH_TOKEN_REGEX = Regex("ya29\\.[0-9A-Za-z._-]{20,}")
+    private val OAUTH_REFRESH_REGEX = Regex("1//[0-9A-Za-z._-]{20,}")
+    private val BEARER_TOKEN_REGEX = Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/=-]{12,}")
+    private val AUTH_CODE_QUERY_REGEX = Regex("(?i)([?&]code=)[^&\\s\"']+")
+
     private fun readJson(file: File): JSONObject {
         if (!file.exists()) return JSONObject()
         return try {
             JSONObject(file.readText())
         } catch (_: Exception) {
+            runCatching {
+                val backup = File(file.parentFile, "${file.name}.bak")
+                if (!backup.exists()) file.copyTo(backup, overwrite = false)
+            }
             JSONObject()
         }
     }
 
     private fun writeJsonAtomic(file: File, json: JSONObject) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, "settings.json.tmp")
-        tmp.writeText(json.toString(2))
-        if (!tmp.renameTo(file)) {
-            tmp.copyTo(file, overwrite = true)
+        val parent = file.parentFile ?: return
+        parent.mkdirs()
+        val tmp = File.createTempFile(".settings.", ".tmp", parent)
+        try {
+            tmp.writeText(json.toString(2))
+            tmp.setReadable(false, false)
+            tmp.setReadable(true, true)
+            tmp.setWritable(false, false)
+            tmp.setWritable(true, true)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                file.setReadable(false, false)
+                file.setReadable(true, true)
+                file.setWritable(false, false)
+                file.setWritable(true, true)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
             tmp.delete()
+            throw t
         }
     }
 
@@ -106,11 +130,15 @@ object AgyAuthHelper {
     /** Redacts API keys or bearer tokens before logging to UI / storage. */
     fun redactLine(line: String, apiKey: String): String {
         var out = line
-        if (apiKey.length >= 8) {
-            out = out.replace(apiKey, "[REDACTED_API_KEY]")
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.length >= 8) {
+            out = out.replace(trimmedKey, "[REDACTED_API_KEY]")
         }
         return out
-            .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "[REDACTED_GEMINI_KEY]")
-            .replace(Regex("ya29\\.[0-9A-Za-z._-]{20,}"), "[REDACTED_OAUTH_TOKEN]")
+            .replace(GEMINI_KEY_REGEX, "[REDACTED_GEMINI_KEY]")
+            .replace(OAUTH_TOKEN_REGEX, "[REDACTED_OAUTH_TOKEN]")
+            .replace(OAUTH_REFRESH_REGEX, "[REDACTED_REFRESH_TOKEN]")
+            .replace(BEARER_TOKEN_REGEX, "Bearer [REDACTED_TOKEN]")
+            .replace(AUTH_CODE_QUERY_REGEX, "$1[REDACTED_CODE]")
     }
 }

@@ -19,6 +19,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
       - name: Test acp_client
         run: |
           cd packages/acp_client
@@ -43,12 +44,17 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
       - name: Analyze & test Flutter app
         run: |
           cd app
           flutter pub get
           flutter analyze
           flutter test
+      - name: Run Android Kotlin unit tests
+        run: |
+          cd app/android
+          ./gradlew testDebugUnitTest --no-daemon
       - name: Optional PRoot Ubuntu 24.04 arm64 rootfs
         if: ${{ inputs.include_proot == true }}
         run: bash runtime/build-rootfs.sh arm64-v8a

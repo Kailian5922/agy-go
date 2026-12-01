@@ -29,13 +29,10 @@ class PhonePlugin(
     @Volatile private var eventSink: EventChannel.EventSink? = null
 
     private val listener: (Map<String, Any?>) -> Unit = { event ->
-        val sink = eventSink
-        if (sink != null) {
-            mainHandler.post {
-                try {
-                    sink.success(event)
-                } catch (_: Throwable) {}
-            }
+        mainHandler.post {
+            try {
+                eventSink?.success(event)
+            } catch (_: Throwable) {}
         }
     }
 
@@ -54,7 +51,9 @@ class PhonePlugin(
             "getStatus" -> result.success(controller.statusSnapshot())
             "setEnabled" -> {
                 val want = call.argument<Boolean>("enabled") ?: false
-                result.success(controller.setEnabled(want))
+                controller.setEnabledAsync(want) { snap ->
+                    result.success(snap)
+                }
             }
             "setSafetyMode" -> {
                 result.success(controller.setSafetyMode(call.argument<String>("mode")))
@@ -65,15 +64,20 @@ class PhonePlugin(
                 result.success(controller.resolveApproval(id, approved))
             }
             "emergencyStop" -> {
-                controller.emergencyStop()
-                result.success(null)
+                controller.emergencyStopAsync {
+                    result.success(null)
+                }
             }
             "openAccessibilitySettings" -> {
                 val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(intent)
-                result.success(null)
+                try {
+                    context.startActivity(intent)
+                    result.success(true)
+                } catch (e: Throwable) {
+                    result.error("OPEN_SETTINGS_FAILED", e.message, null)
+                }
             }
             "openAppDetails" -> {
                 val intent = Intent(
@@ -82,8 +86,12 @@ class PhonePlugin(
                 ).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(intent)
-                result.success(null)
+                try {
+                    context.startActivity(intent)
+                    result.success(true)
+                } catch (e: Throwable) {
+                    result.error("OPEN_DETAILS_FAILED", e.message, null)
+                }
             }
             "runSelfCheck" -> {
                 controller.runSelfCheck { report ->
@@ -112,6 +120,7 @@ class PhonePlugin(
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     companion object {

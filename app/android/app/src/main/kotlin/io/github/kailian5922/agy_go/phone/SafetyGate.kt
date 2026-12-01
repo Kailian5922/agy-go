@@ -1,15 +1,20 @@
 package io.github.kailian5922.agy_go.phone
 
+import java.text.Normalizer
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Three-tier safety gate for MCP phone control actions.
  *
  * Security invariants:
- * - Protected financial/security packages and sensitive keywords ALWAYS require explicit confirmation.
+ * - Protected financial/security packages and sensitive keywords ALWAYS require explicit confirmation,
+ *   including screen reads/screenshots inside protected apps or sensitive screens.
  * - Any timeout, disconnect, or emergency stop fails closed (denies the action).
  */
 class SafetyGate(
@@ -53,12 +58,24 @@ class SafetyGate(
         val prompt: ApprovalPrompt,
     ) {
         val latch = CountDownLatch(1)
+        private val resolved = AtomicBoolean(false)
         @Volatile var approved: Boolean = false
+            private set
         @Volatile var reason: String = "Timed out waiting for user confirmation"
+            private set
+
+        fun complete(allow: Boolean, detail: String): Boolean {
+            if (!resolved.compareAndSet(false, true)) return false
+            approved = allow
+            reason = detail
+            latch.countDown()
+            return true
+        }
     }
 
     @Volatile var mode: Mode = Mode.CONFIRM_ALL
     private val pending = ConcurrentHashMap<String, PendingApproval>()
+    private val stopEpoch = AtomicLong(0L)
 
     fun evaluateAndAwait(
         tool: String,
@@ -67,8 +84,11 @@ class SafetyGate(
         foregroundPackage: String?,
         screenSnippet: String = "",
         timeoutSeconds: Long = 90,
+        targetPackage: String? = null,
     ): Decision {
-        val protectedPkg = isProtectedPackage(foregroundPackage)
+        val protectedFg = isProtectedPackage(foregroundPackage)
+        val protectedTarget = isProtectedPackage(targetPackage)
+        val protectedPkg = protectedFg || protectedTarget
         val sensitiveHit = findSensitiveKeyword("$summary $screenSnippet")
 
         val riskLevel = when {
@@ -78,12 +98,13 @@ class SafetyGate(
         }
 
         val needsPrompt = when {
-            protectedPkg && isMutating -> true
-            sensitiveHit != null && isMutating -> true
-            !isMutating && !protectedPkg -> false
-            mode == Mode.CONFIRM_ALL -> true
+            // Protected apps and sensitive screens/keywords ALWAYS require explicit confirmation
+            // across all safety modes (including read-only screenshots/screen dumps).
+            protectedPkg -> true
+            sensitiveHit != null -> true
+            mode == Mode.CONFIRM_ALL -> isMutating || tool == "phone_screenshot" || tool == "phone_get_screen"
             mode == Mode.CONFIRM_SENSITIVE -> isMutating
-            mode == Mode.AUTO_NON_FINANCIAL -> protectedPkg || sensitiveHit != null
+            mode == Mode.AUTO_NON_FINANCIAL -> false
             else -> true
         }
 
@@ -91,8 +112,9 @@ class SafetyGate(
             return Decision(true, "Auto-allowed by safety mode (${mode.wire})")
         }
 
+        val effectivePkg = if (protectedTarget && !protectedFg) targetPackage else foregroundPackage
         val promptReason = when {
-            protectedPkg -> "当前位于受保护的金融/安全应用 ($foregroundPackage)"
+            protectedPkg -> "当前涉及受保护的金融/安全应用 ($effectivePkg)"
             sensitiveHit != null -> "检测到敏感操作关键词「$sensitiveHit」"
             else -> "安全模式要求人工确认"
         }
@@ -103,49 +125,57 @@ class SafetyGate(
             tool = tool,
             summary = summary,
             riskLevel = riskLevel,
-            foregroundPackage = foregroundPackage,
+            foregroundPackage = effectivePkg,
             reason = promptReason,
         )
         val holder = PendingApproval(prompt)
+        val epochBefore = stopEpoch.get()
         pending[id] = holder
+        if (stopEpoch.get() != epochBefore) {
+            pending.remove(id, holder)
+            return Decision(false, "Cancelled by emergency stop")
+        }
         try {
             onApprovalRequested(prompt)
             val completed = holder.latch.await(timeoutSeconds, TimeUnit.SECONDS)
             if (!completed) {
-                return Decision(false, "Confirmation timed out (${timeoutSeconds}s); denied fail-closed.")
+                holder.complete(false, "Confirmation timed out (${timeoutSeconds}s); denied fail-closed.")
+                return Decision(false, holder.reason)
             }
             return Decision(holder.approved, holder.reason)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return Decision(false, "Interrupted while awaiting user confirmation.")
+            holder.complete(false, "Interrupted while awaiting user confirmation.")
+            return Decision(false, holder.reason)
         } finally {
-            pending.remove(id)
+            pending.remove(id, holder)
         }
     }
 
     fun resolve(id: String, approved: Boolean, reason: String? = null): Boolean {
-        val holder = pending[id] ?: return false
-        holder.approved = approved
-        holder.reason = reason ?: if (approved) "Approved by user" else "Rejected by user"
-        holder.latch.countDown()
-        return true
+        val holder = pending.remove(id) ?: return false
+        val detail = reason ?: if (approved) "Approved by user" else "Rejected by user"
+        return holder.complete(approved, detail)
     }
 
     fun emergencyStop() {
-        for ((_, holder) in pending) {
-            holder.approved = false
-            holder.reason = "Cancelled by emergency stop"
-            holder.latch.countDown()
+        stopEpoch.incrementAndGet()
+        val snapshot = pending.keys.toList()
+        for (key in snapshot) {
+            val holder = pending.remove(key) ?: continue
+            holder.complete(false, "Cancelled by emergency stop")
         }
-        pending.clear()
     }
 
     fun pendingPrompts(): List<Map<String, Any?>> =
         pending.values.map { it.prompt.toMap() }
 
     companion object {
+        private val ZERO_WIDTH_REGEX = Regex("[\\u200B-\\u200F\\uFEFF\\u00AD]")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
         private val PROTECTED_PACKAGES = setOf(
-            "com.eg.android.AlipayGphone",
+            "com.eg.android.alipaygphone",
             "com.tencent.mm",
             "com.unionpay",
             "com.icbc",
@@ -157,8 +187,18 @@ class SafetyGate(
             "com.agilebits.onepassword",
             "com.x8bit.bitwarden",
             "keepass2android.keepass2android",
+            "com.kunzisoft.keepass.free",
+            "proton.android.pass",
+            "com.lastpass.lpandroid",
+            "com.dashlane",
+            "com.authy.authy",
+            "com.duosecurity.duomobile",
+            "com.coinbase.android",
+            "com.binance.dev",
             "com.android.packageinstaller",
             "com.google.android.packageinstaller",
+            "com.android.settings",
+            "com.android.vending",
         )
 
         private val SENSITIVE_KEYWORDS = listOf(
@@ -169,8 +209,8 @@ class SafetyGate(
 
         fun isProtectedPackage(pkg: String?): Boolean {
             if (pkg.isNullOrBlank()) return false
-            val lower = pkg.lowercase()
-            return pkg in PROTECTED_PACKAGES ||
+            val lower = pkg.trim().lowercase(Locale.ROOT)
+            return lower in PROTECTED_PACKAGES ||
                 lower.contains("bank") ||
                 lower.contains("wallet") ||
                 lower.contains("pay") ||
@@ -180,8 +220,13 @@ class SafetyGate(
 
         fun findSensitiveKeyword(text: String): String? {
             if (text.isBlank()) return null
-            val lower = text.lowercase()
-            return SENSITIVE_KEYWORDS.firstOrNull { lower.contains(it) }
+            val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
+                .replace(ZERO_WIDTH_REGEX, "")
+                .lowercase(Locale.ROOT)
+            val compact = normalized.replace(WHITESPACE_REGEX, "")
+            return SENSITIVE_KEYWORDS.firstOrNull { kw ->
+                normalized.contains(kw) || compact.contains(kw.replace(" ", ""))
+            }
         }
     }
 }

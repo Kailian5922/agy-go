@@ -35,7 +35,7 @@ val hasReleaseSigning: Boolean =
 
 android {
     namespace = "io.github.kailian5922.agy_go"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(flutter.compileSdkVersion, 36)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

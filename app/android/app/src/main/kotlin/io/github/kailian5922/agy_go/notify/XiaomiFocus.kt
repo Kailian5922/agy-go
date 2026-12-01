@@ -41,9 +41,14 @@ object XiaomiFocus {
         return m.contains("xiaomi") || m.contains("redmi") || m.contains("poco")
     }
 
+    /** Clears the 60s cached SystemUI permission check (e.g. on Activity resume). */
+    fun invalidateCache() {
+        checked = null
+    }
+
     /** Builds the `miui.focus.param` JSON template capped within [PARAM_MAX_BYTES]. */
     fun param(c: LiveContent): String {
-        val word = (c.chip ?: c.title).take(ISLAND_CHARS)
+        val word = safeTake(c.chip ?: c.title, ISLAND_CHARS)
         var title = c.title
         var text = c.text
         while (true) {
@@ -52,11 +57,21 @@ object XiaomiFocus {
                 return json
             }
             if (text.isNotEmpty()) {
-                text = text.take(text.length / 2)
+                text = safeTake(text, text.length / 2)
             } else {
-                title = title.take(title.length / 2)
+                title = safeTake(title, title.length / 2)
             }
         }
+    }
+
+    private fun safeTake(value: String, maxChars: Int): String {
+        if (maxChars <= 0 || value.isEmpty()) return ""
+        if (value.length <= maxChars) return value
+        var end = maxChars
+        if (end > 0 && Character.isHighSurrogate(value[end - 1])) {
+            end -= 1
+        }
+        return value.substring(0, end)
     }
 
     private fun templateJson(c: LiveContent, word: String, title: String, text: String): JSONObject {

@@ -9,8 +9,14 @@ import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.Executors
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -27,8 +33,11 @@ class PhoneMcpServer(
     private val onAudit: (tool: String, summary: String, outcome: String) -> Unit,
     private val onClientActivity: ((clientName: String?) -> Unit)? = null,
 ) {
-    val authToken: String = generateToken()
-    val sessionId: String = generateToken().take(24)
+    @Volatile var authToken: String = generateToken()
+        private set
+
+    @Volatile var sessionId: String = generateToken().take(24)
+        private set
 
     @Volatile var port: Int = -1
         private set
@@ -44,12 +53,30 @@ class PhoneMcpServer(
 
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var running = false
-    private val pool = Executors.newCachedThreadPool()
+    private val lifecycleLock = Any()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+    @Volatile private var pool: ThreadPoolExecutor = createPool()
+
+    private fun createPool(): ThreadPoolExecutor = ThreadPoolExecutor(
+        2,
+        8,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(32),
+        { r -> Thread(r, "agy-phone-mcp-worker").apply { isDaemon = true } },
+    ).apply {
+        allowCoreThreadTimeOut(true)
+    }
 
     fun url(): String = "http://127.0.0.1:$port/mcp"
 
-    fun start(): Int {
-        if (running && port > 0) return port
+    fun start(): Int = synchronized(lifecycleLock) {
+        if (running && port > 0) return@synchronized port
+        authToken = generateToken()
+        sessionId = generateToken().take(24)
+        if (pool.isShutdown) {
+            pool = createPool()
+        }
         val srv = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         serverSocket = srv
         port = srv.localPort
@@ -62,13 +89,22 @@ class PhoneMcpServer(
                 } catch (_: Exception) {
                     break
                 }
-                pool.execute { handleHttp(client) }
+                try {
+                    pool.execute { handleHttp(client) }
+                } catch (_: RejectedExecutionException) {
+                    try {
+                        writeHttp(client.getOutputStream(), 503, "Service Unavailable", """{"error":"server_busy"}""")
+                    } catch (_: Throwable) {}
+                    try {
+                        client.close()
+                    } catch (_: Throwable) {}
+                }
             }
         }
-        return port
+        port
     }
 
-    fun stop() {
+    fun stop() = synchronized(lifecycleLock) {
         running = false
         clientInitialized = false
         lastClientName = null
@@ -78,6 +114,13 @@ class PhoneMcpServer(
         } catch (_: Exception) {}
         serverSocket = null
         port = -1
+        for (sock in activeSockets) {
+            try {
+                sock.close()
+            } catch (_: Throwable) {}
+        }
+        activeSockets.clear()
+        pool.shutdownNow()
     }
 
     /** Runs a real loopback Streamable HTTP initialize + tools/list probe against this server. */
@@ -130,129 +173,194 @@ class PhoneMcpServer(
     }
 
     private fun handleHttp(socket: Socket) {
-        socket.use { sock ->
-            sock.soTimeout = 120_000
-            val input = BufferedInputStream(sock.getInputStream())
-            val output = sock.getOutputStream()
+        activeSockets.add(socket)
+        try {
+            socket.use { sock ->
+                sock.soTimeout = 15_000
+                val input = BufferedInputStream(sock.getInputStream())
+                val output = sock.getOutputStream()
 
-            val headerBytes = readUntilCrlfCrlf(input) ?: return
-            val headerText = String(headerBytes, Charsets.ISO_8859_1)
-            val lines = headerText.split("\r\n")
-            if (lines.isEmpty()) return
+                val headerBytes = readUntilCrlfCrlf(input) ?: return
+                val headerText = String(headerBytes, Charsets.ISO_8859_1)
+                val lines = headerText.split("\r\n")
+                if (lines.isEmpty()) return
 
-            val reqParts = lines[0].split(" ")
-            val method = reqParts.getOrNull(0) ?: ""
-            val path = reqParts.getOrNull(1) ?: ""
+                val reqParts = lines[0].split(" ")
+                val method = reqParts.getOrNull(0) ?: ""
+                val path = reqParts.getOrNull(1) ?: ""
+                val cleanPath = path.substringBefore('?')
 
-            val headers = mutableMapOf<String, String>()
-            for (i in 1 until lines.size) {
-                val idx = lines[i].indexOf(':')
-                if (idx > 0) {
-                    headers[lines[i].substring(0, idx).trim().lowercase()] =
-                        lines[i].substring(idx + 1).trim()
+                val headers = mutableMapOf<String, String>()
+                var contentLengthValues = 0
+                var conflictingContentLength = false
+                for (i in 1 until lines.size) {
+                    val idx = lines[i].indexOf(':')
+                    if (idx > 0) {
+                        val name = lines[i].substring(0, idx).trim().lowercase(Locale.ROOT)
+                        val value = lines[i].substring(idx + 1).trim()
+                        if (name == "content-length") {
+                            if (contentLengthValues > 0 && headers[name] != value) {
+                                conflictingContentLength = true
+                            }
+                            contentLengthValues++
+                        }
+                        headers[name] = value
+                    }
                 }
-            }
 
-            if (headers["authorization"] != "Bearer $authToken") {
-                writeHttp(output, 401, "Unauthorized", """{"error":"unauthorized"}""")
-                return
-            }
-
-            if (method == "GET" && path == "/health") {
-                writeHttp(output, 200, "OK", """{"ok":true,"enabled":${isEnabled()}}""")
-                return
-            }
-
-            if (!path.startsWith("/mcp")) {
-                writeHttp(output, 404, "Not Found", """{"error":"not_found"}""")
-                return
-            }
-
-            when (method) {
-                "OPTIONS" -> {
-                    writeHttp(output, 204, "No Content", "", extraHeaders = "Allow: POST, DELETE, OPTIONS\r\n")
+                if (!isAllowedHostHeader(headers["host"]) || !isAllowedOriginHeader(headers["origin"])) {
+                    writeHttp(output, 403, "Forbidden", """{"error":"forbidden_host_or_origin"}""")
                     return
                 }
-                "GET" -> {
-                    // MCP Streamable HTTP spec: return 405 if server does not open an unsolicited SSE stream.
-                    writeHttp(
-                        output,
-                        405,
-                        "Method Not Allowed",
-                        """{"error":"sse_not_supported"}""",
-                        extraHeaders = "Allow: POST, DELETE, OPTIONS\r\n",
-                    )
-                    return
-                }
-                "DELETE" -> {
-                    writeHttp(output, 200, "OK", """{"ok":true}""")
-                    return
-                }
-                "POST" -> Unit
-                else -> {
-                    writeHttp(
-                        output,
-                        405,
-                        "Method Not Allowed",
-                        """{"error":"method_not_allowed"}""",
-                        extraHeaders = "Allow: POST, DELETE, OPTIONS\r\n",
-                    )
-                    return
-                }
-            }
 
-            val isChunked = headers["transfer-encoding"]?.lowercase()?.contains("chunked") == true
-            val bodyBytes = if (isChunked) {
-                readChunkedBody(input, MAX_BODY_BYTES) ?: run {
-                    writeHttp(output, 400, "Bad Request", """{"error":"invalid_chunked_body"}""")
+                if (!constantTimeEquals(headers["authorization"], "Bearer $authToken")) {
+                    writeHttp(output, 401, "Unauthorized", """{"error":"unauthorized"}""")
                     return
                 }
-            } else {
-                val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
-                if (contentLength <= 0 || contentLength > MAX_BODY_BYTES) {
-                    writeHttp(output, 400, "Bad Request", """{"error":"invalid_content_length"}""")
-                    return
-                }
-                val buf = ByteArray(contentLength)
-                var offset = 0
-                while (offset < contentLength) {
-                    val n = input.read(buf, offset, contentLength - offset)
-                    if (n < 0) break
-                    offset += n
-                }
-                if (offset == contentLength) buf else buf.copyOf(offset)
-            }
 
-            val body = String(bodyBytes, Charsets.UTF_8).trim()
-            val extraHeaders = "Mcp-Session-Id: $sessionId\r\n"
-            if (body.startsWith("[")) {
-                val batch = try {
-                    JSONArray(body)
-                } catch (e: Exception) {
-                    writeHttp(output, 200, "OK", rpcError(JSONObject.NULL, -32700, "Parse error: ${e.message}").toString(), extraHeaders)
+                if (method == "GET" && cleanPath == "/health") {
+                    writeHttp(output, 200, "OK", """{"ok":true,"enabled":${isEnabled()}}""")
                     return
                 }
-                val replies = JSONArray()
-                for (i in 0 until batch.length()) {
-                    val item = batch.optJSONObject(i) ?: continue
-                    val rep = handleJsonRpcObject(item)
-                    if (rep != null) replies.put(rep)
+
+                if (cleanPath != "/mcp") {
+                    writeHttp(output, 404, "Not Found", """{"error":"not_found"}""")
+                    return
                 }
-                if (replies.length() == 0) {
+
+                when (method) {
+                    "OPTIONS" -> {
+                        writeHttp(output, 204, "No Content", "", extraHeaders = "Allow: POST, DELETE, OPTIONS\r\n")
+                        return
+                    }
+                    "GET" -> {
+                        // MCP Streamable HTTP spec: return 405 if server does not open an unsolicited SSE stream.
+                        writeHttp(
+                            output,
+                            405,
+                            "Method Not Allowed",
+                            """{"error":"sse_not_supported"}""",
+                            extraHeaders = "Allow: POST, DELETE, OPTIONS\r\n",
+                        )
+                        return
+                    }
+                    "DELETE" -> {
+                        writeHttp(output, 200, "OK", """{"ok":true}""")
+                        return
+                    }
+                    "POST" -> Unit
+                    else -> {
+                        writeHttp(
+                            output,
+                            405,
+                            "Method Not Allowed",
+                            """{"error":"method_not_allowed"}""",
+                            extraHeaders = "Allow: POST, DELETE, OPTIONS\r\n",
+                        )
+                        return
+                    }
+                }
+
+                val hasTransferEncoding = headers.containsKey("transfer-encoding")
+                val hasContentLength = headers.containsKey("content-length")
+                if (conflictingContentLength || (hasTransferEncoding && hasContentLength)) {
+                    writeHttp(output, 400, "Bad Request", """{"error":"ambiguous_framing"}""")
+                    return
+                }
+
+                val isChunked = headers["transfer-encoding"]?.lowercase(Locale.ROOT)?.contains("chunked") == true
+                val bodyBytes = if (isChunked) {
+                    readChunkedBody(input, MAX_BODY_BYTES) ?: run {
+                        writeHttp(output, 400, "Bad Request", """{"error":"invalid_chunked_body"}""")
+                        return
+                    }
+                } else {
+                    val contentLength = headers["content-length"]?.toIntOrNull() ?: -1
+                    if (contentLength <= 0 || contentLength > MAX_BODY_BYTES) {
+                        writeHttp(output, 400, "Bad Request", """{"error":"invalid_content_length"}""")
+                        return
+                    }
+                    readFixedBody(input, contentLength) ?: run {
+                        writeHttp(output, 400, "Bad Request", """{"error":"truncated_body"}""")
+                        return
+                    }
+                }
+
+                // Extend timeout while awaiting user SafetyGate confirmation.
+                sock.soTimeout = 120_000
+
+                val body = String(bodyBytes, Charsets.UTF_8).trim()
+                val extraHeaders = "Mcp-Session-Id: $sessionId\r\n"
+                if (body.startsWith("[")) {
+                    val batch = try {
+                        JSONArray(body)
+                    } catch (e: Exception) {
+                        writeHttp(output, 200, "OK", rpcError(JSONObject.NULL, -32700, "Parse error: ${e.message}").toString(), extraHeaders)
+                        return
+                    }
+                    if (batch.length() == 0) {
+                        writeHttp(output, 200, "OK", rpcError(JSONObject.NULL, -32600, "Invalid Request: empty batch").toString(), extraHeaders)
+                        return
+                    }
+                    if (batch.length() > MAX_BATCH_SIZE) {
+                        writeHttp(output, 200, "OK", rpcError(JSONObject.NULL, -32600, "Invalid Request: batch too large").toString(), extraHeaders)
+                        return
+                    }
+                    val replies = JSONArray()
+                    for (i in 0 until batch.length()) {
+                        val item = batch.optJSONObject(i)
+                        if (item == null) {
+                            replies.put(rpcError(JSONObject.NULL, -32600, "Invalid Request"))
+                            continue
+                        }
+                        val rep = handleJsonRpcObject(item)
+                        if (rep != null) replies.put(rep)
+                    }
+                    if (replies.length() == 0) {
+                        writeHttp(output, 202, "Accepted", "", extraHeaders)
+                    } else {
+                        writeHttp(output, 200, "OK", replies.toString(), extraHeaders)
+                    }
+                    return
+                }
+
+                val reply = handleJsonRpc(body)
+                if (reply == null) {
                     writeHttp(output, 202, "Accepted", "", extraHeaders)
                 } else {
-                    writeHttp(output, 200, "OK", replies.toString(), extraHeaders)
+                    writeHttp(output, 200, "OK", reply.toString(), extraHeaders)
                 }
-                return
             }
-
-            val reply = handleJsonRpc(body)
-            if (reply == null) {
-                writeHttp(output, 202, "Accepted", "", extraHeaders)
-            } else {
-                writeHttp(output, 200, "OK", reply.toString(), extraHeaders)
-            }
+        } catch (_: Throwable) {
+            // Swallow socket timeouts / broken pipes on worker threads.
+        } finally {
+            activeSockets.remove(socket)
         }
+    }
+
+    private fun isAllowedHostHeader(host: String?): Boolean {
+        val h = host?.trim()?.lowercase(Locale.ROOT) ?: return false
+        val p = port
+        return h == "127.0.0.1" ||
+            h == "localhost" ||
+            h == "[::1]" ||
+            (p > 0 && (h == "127.0.0.1:$p" || h == "localhost:$p" || h == "[::1]:$p"))
+    }
+
+    private fun isAllowedOriginHeader(origin: String?): Boolean {
+        if (origin.isNullOrBlank()) return true
+        val o = origin.trim().lowercase(Locale.ROOT)
+        return o.startsWith("http://127.0.0.1") ||
+            o.startsWith("http://localhost") ||
+            o.startsWith("http://[::1]")
+    }
+
+    private fun constantTimeEquals(actual: String?, expected: String): Boolean {
+        if (actual == null) return false
+        return MessageDigest.isEqual(
+            actual.toByteArray(Charsets.UTF_8),
+            expected.toByteArray(Charsets.UTF_8),
+        )
     }
 
     private fun handleJsonRpc(raw: String): JSONObject? {
@@ -322,7 +430,7 @@ class PhoneMcpServer(
     }
 
     private fun executeToolCall(params: JSONObject): JSONObject {
-        val toolName = params.optString("name", "")
+        val toolName = params.optStringSafe("name", "")
         val args = params.optJSONObject("arguments") ?: JSONObject()
 
         if (!isEnabled()) {
@@ -330,8 +438,8 @@ class PhoneMcpServer(
             return toolText("Phone control is currently disabled by the user in AGY Go.", isError = true)
         }
 
-        val svc = AgyAccessibilityService.instance
-        if (svc == null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
+        val initialSvc = AgyAccessibilityService.instance
+        if (initialSvc == null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
             onAudit(toolName, "无障碍服务未开启", "error")
             return toolText(
                 "AGY Go Accessibility Service is not enabled. Ask the user to enable it in Phone Control settings.",
@@ -339,19 +447,70 @@ class PhoneMcpServer(
             )
         }
 
-        val fgPkg = svc?.foregroundPackage()
+        val fgPkg = initialSvc?.foregroundPackage()
+        val targetPkg = if (toolName == "phone_launch_app") {
+            args.optStringSafe("packageName", "").trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         val isMutating = toolName !in setOf("phone_get_screen", "phone_screenshot", "phone_list_apps")
-        val summary = describeToolCall(toolName, args)
+        val focusedPassword = toolName == "phone_input_text" && initialSvc?.isFocusedNodePassword() == true
+        val rawInputText = if (toolName == "phone_input_text") args.optStringSafe("text", "") else ""
+        val summary = describeToolCall(toolName, args, redactInput = focusedPassword)
+
+        val tapX = when (toolName) {
+            "phone_tap" -> args.optDouble("x", Double.NaN).takeIf { it.isFinite() }?.toFloat()
+            "phone_swipe" -> args.optDouble("x1", Double.NaN).takeIf { it.isFinite() }?.toFloat()
+            else -> null
+        }
+        val tapY = when (toolName) {
+            "phone_tap" -> args.optDouble("y", Double.NaN).takeIf { it.isFinite() }?.toFloat()
+            "phone_swipe" -> args.optDouble("y1", Double.NaN).takeIf { it.isFinite() }?.toFloat()
+            else -> null
+        }
+        val screenSnippet = buildString {
+            if (initialSvc != null && toolName != "phone_list_apps") {
+                append(initialSvc.readSafetySnippet(tapX, tapY))
+            }
+            if (rawInputText.isNotEmpty()) {
+                if (isNotEmpty()) append(' ')
+                append(rawInputText)
+            }
+            if (focusedPassword) {
+                if (isNotEmpty()) append(' ')
+                append("password")
+            }
+        }
 
         val decision = safetyGate.evaluateAndAwait(
             tool = toolName,
             isMutating = isMutating,
             summary = summary,
             foregroundPackage = fgPkg,
+            screenSnippet = screenSnippet,
+            targetPackage = targetPkg,
         )
         if (!decision.allowed) {
             onAudit(toolName, "$summary (${decision.reason})", "denied")
             return toolText("Action denied by SafetyGate: ${decision.reason}", isError = true)
+        }
+
+        val svc = AgyAccessibilityService.instance
+        if (svc == null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
+            onAudit(toolName, "无障碍服务在确认期间已断开", "error")
+            return toolText("AGY Go Accessibility Service disconnected before execution.", isError = true)
+        }
+        if (svc != null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
+            val postFgPkg = svc.foregroundPackage()
+            if (fgPkg != null && postFgPkg != null && postFgPkg != fgPkg &&
+                (isMutating || SafetyGate.isProtectedPackage(postFgPkg))
+            ) {
+                onAudit(toolName, "$summary (前台应用已切换至 $postFgPkg，已拒绝)", "denied")
+                return toolText(
+                    "Action aborted fail-closed: foreground app changed from $fgPkg to $postFgPkg during confirmation.",
+                    isError = true,
+                )
+            }
         }
 
         return try {
@@ -360,7 +519,7 @@ class PhoneMcpServer(
                 "phone_screenshot" -> {
                     val b64 = svc!!.captureScreenshotJpegBase64()
                     if (b64 == null) {
-                        toolText("Screenshot requires Android 11+ (API 30) and Accessibility permission.", isError = true)
+                        toolText("Screenshot failed (requires Android 11+ / API 30, Accessibility permission, and non-secure window).", isError = true)
                     } else {
                         JSONObject().apply {
                             put(
@@ -379,32 +538,42 @@ class PhoneMcpServer(
                 "phone_tap" -> {
                     val x = args.getDouble("x").toFloat()
                     val y = args.getDouble("y").toFloat()
-                    val dur = args.optLong("durationMs", 60L)
-                    val ok = svc!!.tap(x, y, dur)
-                    toolText(if (ok) "Tapped ($x, $y)." else "Tap gesture failed.", isError = !ok)
+                    if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) {
+                        toolText("Invalid tap coordinates: ($x, $y).", isError = true)
+                    } else {
+                        val dur = args.optLong("durationMs", 60L)
+                        val ok = svc!!.tap(x, y, dur)
+                        toolText(if (ok) "Tapped ($x, $y)." else "Tap gesture failed.", isError = !ok)
+                    }
                 }
                 "phone_swipe" -> {
                     val x1 = args.getDouble("x1").toFloat()
                     val y1 = args.getDouble("y1").toFloat()
                     val x2 = args.getDouble("x2").toFloat()
                     val y2 = args.getDouble("y2").toFloat()
-                    val dur = args.optLong("durationMs", 320L)
-                    val ok = svc!!.swipe(x1, y1, x2, y2, dur)
-                    toolText(if (ok) "Swiped ($x1,$y1)->($x2,$y2)." else "Swipe failed.", isError = !ok)
+                    if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite() ||
+                        x1 < 0f || y1 < 0f || x2 < 0f || y2 < 0f
+                    ) {
+                        toolText("Invalid swipe coordinates.", isError = true)
+                    } else {
+                        val dur = args.optLong("durationMs", 320L)
+                        val ok = svc!!.swipe(x1, y1, x2, y2, dur)
+                        toolText(if (ok) "Swiped ($x1,$y1)->($x2,$y2)." else "Swipe failed.", isError = !ok)
+                    }
                 }
                 "phone_input_text" -> {
-                    val text = args.optString("text", "")
+                    val text = args.optStringSafe("text", "")
                     val ok = svc!!.inputText(text)
                     toolText(if (ok) "Entered text (${text.length} chars)." else "No focused editable input field found.", isError = !ok)
                 }
                 "phone_press_key" -> {
-                    val key = args.optString("key", "back")
+                    val key = args.optStringSafe("key", "back")
                     val ok = svc!!.pressGlobal(key)
                     toolText(if (ok) "Pressed global key '$key'." else "Unsupported or failed key '$key'.", isError = !ok)
                 }
                 "phone_launch_app" -> {
-                    val pkg = args.optString("packageName", "").trim()
-                    val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                    val pkg = args.optStringSafe("packageName", "").trim()
+                    val intent = if (pkg.isEmpty()) null else context.packageManager.getLaunchIntentForPackage(pkg)
                     if (intent == null) {
                         toolText("App package '$pkg' not found or not launchable.", isError = true)
                     } else {
@@ -437,17 +606,24 @@ class PhoneMcpServer(
         }
     }
 
-    private fun describeToolCall(name: String, args: JSONObject): String = when (name) {
+    private fun describeToolCall(name: String, args: JSONObject, redactInput: Boolean = false): String = when (name) {
         "phone_get_screen" -> "读取当前屏幕元素树"
         "phone_screenshot" -> "截取当前屏幕图像"
         "phone_tap" -> "点击屏幕 (${args.optInt("x")}, ${args.optInt("y")})"
         "phone_swipe" -> "滑动 (${args.optInt("x1")},${args.optInt("y1")}) -> (${args.optInt("x2")},${args.optInt("y2")})"
-        "phone_input_text" -> "在输入框键入「${args.optString("text").take(24)}」"
-        "phone_press_key" -> "按下系统键 ${args.optString("key")}"
-        "phone_launch_app" -> "打开应用 ${args.optString("packageName")}"
+        "phone_input_text" -> {
+            val raw = args.optStringSafe("text", "")
+            val sensitive = redactInput || SafetyGate.findSensitiveKeyword(raw) != null
+            if (sensitive) "在输入框键入 [已脱敏 ${raw.length} 字符]" else "在输入框键入「${raw.take(24)}」"
+        }
+        "phone_press_key" -> "按下系统键 ${args.optStringSafe("key", "")}"
+        "phone_launch_app" -> "打开应用 ${args.optStringSafe("packageName", "")}"
         "phone_list_apps" -> "列出已安装应用"
         else -> name
     }
+
+    private fun JSONObject.optStringSafe(key: String, fallback: String): String =
+        if (isNull(key)) fallback else optString(key, fallback)
 
     private fun toolCatalog(): JSONArray = JSONArray().apply {
         put(toolDef("phone_get_screen", "Read the active Android app package and interactive UI element tree with coordinates.", JSONObject()))
@@ -549,39 +725,62 @@ class PhoneMcpServer(
             baos.write(b)
             state = when (state) {
                 0 -> if (b == '\r'.code) 1 else 0
-                1 -> if (b == '\n'.code) 2 else 0
+                1 -> when (b) {
+                    '\n'.code -> 2
+                    '\r'.code -> 1
+                    else -> 0
+                }
                 2 -> if (b == '\r'.code) 3 else 0
-                3 -> if (b == '\n'.code) return baos.toByteArray() else 0
+                3 -> when (b) {
+                    '\n'.code -> return baos.toByteArray()
+                    '\r'.code -> 1
+                    else -> 0
+                }
                 else -> 0
             }
         }
         return null
     }
 
+    private fun readFixedBody(input: BufferedInputStream, contentLength: Int): ByteArray? {
+        val out = ByteArrayOutputStream(minOf(contentLength, 8192))
+        val scratch = ByteArray(8192)
+        var remaining = contentLength
+        while (remaining > 0) {
+            val n = input.read(scratch, 0, minOf(scratch.size, remaining))
+            if (n < 0) return null
+            out.write(scratch, 0, n)
+            remaining -= n
+        }
+        return out.toByteArray()
+    }
+
     private fun readChunkedBody(input: BufferedInputStream, maxBytes: Int): ByteArray? {
         val out = ByteArrayOutputStream()
+        val scratch = ByteArray(8192)
         while (true) {
             val sizeLine = readCrlfLine(input) ?: return null
             val hex = sizeLine.substringBefore(';').trim()
             val chunkSize = hex.toIntOrNull(16) ?: return null
             if (chunkSize < 0) return null
             if (chunkSize == 0) {
-                // Consume trailing headers until blank line.
-                while (true) {
-                    val trailer = readCrlfLine(input) ?: break
-                    if (trailer.isEmpty()) break
+                // Consume bounded trailing headers until blank line.
+                var trailers = 0
+                while (trailers < MAX_TRAILER_LINES) {
+                    val trailer = readCrlfLine(input) ?: return null
+                    if (trailer.isEmpty()) return out.toByteArray()
+                    trailers++
                 }
-                return out.toByteArray()
+                return null
             }
-            if (out.size() + chunkSize > maxBytes) return null
-            val buf = ByteArray(chunkSize)
-            var offset = 0
-            while (offset < chunkSize) {
-                val n = input.read(buf, offset, chunkSize - offset)
+            if (chunkSize > maxBytes - out.size()) return null
+            var remaining = chunkSize
+            while (remaining > 0) {
+                val n = input.read(scratch, 0, minOf(scratch.size, remaining))
                 if (n < 0) return null
-                offset += n
+                out.write(scratch, 0, n)
+                remaining -= n
             }
-            out.write(buf, 0, chunkSize)
             // Consume CRLF terminating this chunk.
             val cr = input.read()
             val lf = input.read()
@@ -631,6 +830,8 @@ class PhoneMcpServer(
 
     companion object {
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
+        private const val MAX_BATCH_SIZE = 16
+        private const val MAX_TRAILER_LINES = 32
 
         val TOOL_NAMES = listOf(
             "phone_get_screen",

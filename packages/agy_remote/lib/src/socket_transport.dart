@@ -13,15 +13,31 @@ import 'package:acp_client/acp_client.dart';
 class LoopbackAcpTransport {
   LoopbackAcpTransport._();
 
+  static const int _maxAuthHeaderBytes = 4096;
+
+  static bool _isLoopbackHost(String host) {
+    final normalized = host.trim().toLowerCase();
+    if (normalized == 'localhost') return true;
+    final parsed = InternetAddress.tryParse(normalized);
+    return parsed != null && parsed.isLoopback;
+  }
+
   static Future<AcpTransport> connect({
     String host = '127.0.0.1',
     required int port,
     required String token,
     Duration timeout = const Duration(seconds: 10),
   }) async {
+    if (!_isLoopbackHost(host)) {
+      throw AcpTransportException(
+        'LoopbackAcpTransport refuses non-loopback host: $host',
+      );
+    }
+
     final Socket socket;
     try {
       socket = await Socket.connect(host, port, timeout: timeout);
+      socket.setOption(SocketOption.tcpNoDelay, true);
     } catch (e) {
       throw AcpTransportException(
         'Unable to reach local AGY runtime bridge at $host:$port',
@@ -29,14 +45,13 @@ class LoopbackAcpTransport {
       );
     }
 
-    final byteStream = socket.asBroadcastStream();
     final authCompleter = Completer<void>();
     final pendingAfterAuth = StreamController<List<int>>();
     var authed = false;
     final headerBuf = <int>[];
 
     late final StreamSubscription<List<int>> sub;
-    sub = byteStream.listen(
+    sub = socket.listen(
       (chunk) {
         if (authed) {
           if (!pendingAfterAuth.isClosed) pendingAfterAuth.add(chunk);
@@ -44,7 +59,27 @@ class LoopbackAcpTransport {
         }
         final nl = chunk.indexOf(0x0A);
         if (nl < 0) {
+          if (headerBuf.length + chunk.length > _maxAuthHeaderBytes) {
+            if (!authCompleter.isCompleted) {
+              authCompleter.completeError(
+                const AcpTransportException(
+                  'Bridge auth response exceeded maximum header size',
+                ),
+              );
+            }
+            return;
+          }
           headerBuf.addAll(chunk);
+          return;
+        }
+        if (headerBuf.length + nl > _maxAuthHeaderBytes) {
+          if (!authCompleter.isCompleted) {
+            authCompleter.completeError(
+              const AcpTransportException(
+                'Bridge auth response exceeded maximum header size',
+              ),
+            );
+          }
           return;
         }
         headerBuf.addAll(chunk.sublist(0, nl));
@@ -94,15 +129,15 @@ class LoopbackAcpTransport {
       },
     );
 
-    socket.add(utf8.encode('${jsonEncode({'auth': token})}\n'));
-    await socket.flush();
-
     try {
+      socket.add(utf8.encode('${jsonEncode({'auth': token})}\n'));
+      await socket.flush().timeout(timeout);
       await authCompleter.future.timeout(timeout);
     } catch (e) {
+      unawaited(authCompleter.future.catchError((_) {}));
       await sub.cancel();
       socket.destroy();
-      unawaited(pendingAfterAuth.close());
+      if (!pendingAfterAuth.isClosed) unawaited(pendingAfterAuth.close());
       if (e is AcpException) rethrow;
       throw AcpTransportException('Bridge auth handshake failed', cause: e);
     }
@@ -112,10 +147,19 @@ class LoopbackAcpTransport {
       inputBytes: pendingAfterAuth.stream,
       writeBytes: (bytes) async {
         socket.add(bytes);
-        await socket.flush();
+        await socket.flush().timeout(
+          const Duration(seconds: 15),
+          onTimeout: () {
+            socket.destroy();
+            throw const AcpTransportException('Bridge socket write timed out');
+          },
+        );
       },
       onClose: () async {
         await sub.cancel();
+        try {
+          await socket.close().timeout(const Duration(milliseconds: 500));
+        } catch (_) {}
         socket.destroy();
         if (!pendingAfterAuth.isClosed) await pendingAfterAuth.close();
       },

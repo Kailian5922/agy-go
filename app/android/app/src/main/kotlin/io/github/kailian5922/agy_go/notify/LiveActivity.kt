@@ -54,6 +54,7 @@ object LiveActivity {
 
     @Volatile private var app: Context? = null
     @Volatile private var current: LiveContent? = null
+    @Volatile private var enabledCache: Boolean? = null
 
     // Accessed on live handler thread only.
     private var shown: LiveContent? = null
@@ -70,20 +71,35 @@ object LiveActivity {
     /** Updates the active capsule state from Flutter (null clears the capsule). */
     fun update(context: Context, enabled: Boolean, content: LiveContent?) {
         val ctx = attach(context)
-        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(K_ENABLED, true) != enabled) {
-            prefs.edit().putBoolean(K_ENABLED, enabled).apply()
-        }
+        val prevEnabled = enabledCache
+        enabledCache = enabled
         current = content
+        if (prevEnabled != enabled) {
+            handler.post {
+                val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (prefs.getBoolean(K_ENABLED, true) != enabled) {
+                    prefs.edit().putBoolean(K_ENABLED, enabled).apply()
+                }
+            }
+        }
         refresh(ctx)
     }
 
     /** Re-evaluates and posts/cancels on the background thread within [MIN_GAP_MS]. */
-    fun refresh(context: Context) {
+    fun refresh(context: Context, invalidateFocusCache: Boolean = false) {
         attach(context)
-        handler.removeCallbacks(applyNow)
-        val wait = (postedAt + MIN_GAP_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        handler.postDelayed(applyNow, wait)
+        if (invalidateFocusCache) {
+            XiaomiFocus.invalidateCache()
+        }
+        handler.post {
+            handler.removeCallbacks(applyNow)
+            val wait = (postedAt + MIN_GAP_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            if (wait == 0L) {
+                apply()
+            } else {
+                handler.postDelayed(applyNow, wait)
+            }
+        }
     }
 
     /**
@@ -92,6 +108,7 @@ object LiveActivity {
      */
     fun postPreview(context: Context, accentColor: Int?): Boolean {
         val ctx = attach(context)
+        XiaomiFocus.invalidateCache()
         if (!canPromote(ctx) && !XiaomiFocus.allowed(ctx)) {
             return false
         }
@@ -105,12 +122,24 @@ object LiveActivity {
             accentColor = accentColor,
             timeoutMs = 10_000L,
         )
-        return runCatching {
-            post(ctx, preview)
-            posted = true
-            postedAt = SystemClock.elapsedRealtime()
-            true
-        }.getOrDefault(false)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicBoolean(false)
+        handler.post {
+            try {
+                handler.removeCallbacks(repost)
+                post(ctx, preview)
+                posted = true
+                shown = preview
+                postedAt = SystemClock.elapsedRealtime()
+                result.set(true)
+            } catch (_: Throwable) {
+                result.set(false)
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        return result.get()
     }
 
     /**
@@ -119,6 +148,7 @@ object LiveActivity {
      */
     fun status(context: Context): Map<String, Any?> {
         val ctx = attach(context)
+        XiaomiFocus.invalidateCache()
         val nm = nm(ctx)
         val canPost = canPromote(ctx)
         val page = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
@@ -160,7 +190,9 @@ object LiveActivity {
     private fun attach(context: Context): Context = context.applicationContext.also { app = it }
 
     private fun enabled(ctx: Context): Boolean =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(K_ENABLED, true)
+        enabledCache ?: ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(K_ENABLED, true)
+            .also { enabledCache = it }
 
     private fun canPromote(ctx: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&

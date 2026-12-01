@@ -843,7 +843,7 @@ class IdentityBar extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final hosts = ref.watch(hostsProvider);
-    final runtime = ref.watch(localRuntimeProvider).status;
+    final runtime = ref.watch(localRuntimeProvider.select((s) => s.status));
     final conn = ref.watch(activeConnectionProvider);
     final isLocal = hosts.active.isLocal;
     final name = isLocal
@@ -1077,7 +1077,7 @@ Future<void> showHostSwitcherSheet(
     builder: (sheet) => Consumer(
       builder: (context, ref, _) {
         final hosts = ref.watch(hostsProvider);
-        final runtime = ref.watch(localRuntimeProvider).status;
+        final runtime = ref.watch(localRuntimeProvider.select((s) => s.status));
         const margin = EdgeInsets.fromLTRB(
           SheetTitleBar.inset,
           0,

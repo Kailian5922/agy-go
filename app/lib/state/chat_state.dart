@@ -6,6 +6,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' show AppLifecycleState, WidgetsBinding;
 
+import '../share/conversation_export.dart';
 import '../ui/chat/tool_format.dart';
 import 'agy_config_state.dart';
 import 'connection_state.dart';
@@ -521,8 +522,9 @@ class ChatController extends Notifier<ChatState> {
 
   void _updateSessionState(
     String sid,
-    ChatState Function(ChatState current) transform,
-  ) {
+    ChatState Function(ChatState current) transform, {
+    bool syncBackground = true,
+  }) {
     if (!ref.mounted) return;
     if (state.sessionId == sid) {
       state = transform(state);
@@ -530,10 +532,19 @@ class ChatController extends Notifier<ChatState> {
     }
     final parked = _parkedSessions[sid];
     if (parked == null) return;
-    final next = transform(parked.snapshot);
+    final prev = parked.snapshot;
+    final next = transform(prev);
     parked.snapshot = next;
     parked.lastTouched = DateTime.now();
-    _syncBackgroundRunningIds();
+    if (syncBackground ||
+        prev.isBusy != next.isBusy ||
+        prev.livePhase != next.livePhase ||
+        prev.liveStatusLabel != next.liveStatusLabel ||
+        prev.error != next.error ||
+        prev.activeRetry != next.activeRetry ||
+        prev.pendingPermissions.length != next.pendingPermissions.length) {
+      _syncBackgroundRunningIds();
+    }
   }
 
   void _parkActiveSession() {
@@ -684,6 +695,14 @@ class ChatController extends Notifier<ChatState> {
 
     ref.onDispose(() {
       _stopSpeedDecayTimer();
+      for (final p in state.pendingPermissions) {
+        p.cancel();
+      }
+      for (final parked in _parkedSessions.values) {
+        for (final p in parked.snapshot.pendingPermissions) {
+          p.cancel();
+        }
+      }
       unawaited(_updateSub?.cancel());
       unawaited(_permSub?.cancel());
       unawaited(_otherNotifSub?.cancel());
@@ -2431,6 +2450,12 @@ class ChatController extends Notifier<ChatState> {
     }
 
     final addedChars = addedAnswerChars + addedThoughtChars;
+    final isPureTextDelta =
+        (update is AgentMessageChunkUpdate ||
+            update is AgentThoughtChunkUpdate) &&
+        !recoveredFromRetry &&
+        current.livePhase == nextPhase &&
+        current.liveStatusLabel == nextStatusLabel;
     _updateSessionState(
       notifSid,
       (cur) => cur.copyWith(
@@ -2448,6 +2473,7 @@ class ChatController extends Notifier<ChatState> {
         activeRetry: recoveredFromRetry ? () => null : null,
         turnEvents: nextEvents,
       ),
+      syncBackground: !isPureTextDelta,
     );
 
     if (state.sessionId == notifSid && current.isSending) {
@@ -2534,7 +2560,9 @@ class ChatController extends Notifier<ChatState> {
 
   void _onProcessLogLine(String rawLine) {
     if (!ref.mounted || !state.hasAnyRunningSession) return;
-    final cleaned = cleanEngineLogLine(rawLine);
+    final cleaned = ConversationExport.redactSecrets(
+      cleanEngineLogLine(rawLine),
+    );
     if (cleaned.isEmpty) return;
 
     // If a known running session ID appears inside the engine log line, target it directly.
@@ -2634,12 +2662,15 @@ class ChatController extends Notifier<ChatState> {
       final target = _sessionStateOf(sessionId);
       if (target == null || !target.isSending) return;
       _updateSessionState(sessionId, (cur) {
+        final safeRaw = retry.rawMessage == null
+            ? null
+            : ConversationExport.redactSecrets(retry.rawMessage!);
         final nextEvents = _appendTurnEvent(
           cur.turnEvents,
           TurnActivityLogEntry(
             timestamp: retry.timestamp,
             label: retry.summary,
-            detail: retry.rawMessage,
+            detail: safeRaw,
             isWarning: true,
           ),
         );
@@ -2656,12 +2687,15 @@ class ChatController extends Notifier<ChatState> {
     }
 
     if (!state.isSending) return;
+    final safeRaw = retry.rawMessage == null
+        ? null
+        : ConversationExport.redactSecrets(retry.rawMessage!);
     final nextEvents = _appendTurnEvent(
       state.turnEvents,
       TurnActivityLogEntry(
         timestamp: retry.timestamp,
         label: retry.summary,
-        detail: retry.rawMessage,
+        detail: safeRaw,
         isWarning: true,
       ),
     );
@@ -2716,10 +2750,18 @@ class ChatController extends Notifier<ChatState> {
         perm != AgyToolPermission.strict &&
         (mode == AgyAgentMode.acceptEdits || mode == AgyAgentMode.auto)) {
       final kind = pending.request.toolCall.kind;
-      if (kind == AcpToolKind.edit ||
-          kind == AcpToolKind.read ||
-          kind == AcpToolKind.search) {
+      if (kind == AcpToolKind.read || kind == AcpToolKind.search) {
         shouldAutoAllow = true;
+      } else if (kind == AcpToolKind.edit) {
+        if (settings.allowNonWorkspaceAccess) {
+          shouldAutoAllow = true;
+        } else {
+          shouldAutoAllow = _isToolWithinWorkspace(
+            pending.request.toolCall,
+            target.sessionCwd,
+            target.additionalDirectories,
+          );
+        }
       }
     }
 
@@ -2776,8 +2818,51 @@ class ChatController extends Notifier<ChatState> {
       );
     }
   }
+  static bool _isToolWithinWorkspace(
+    AcpToolCall tc,
+    String? workspaceCwd,
+    List<String> additionalDirs,
+  ) {
+    final roots = <String>[
+      if (workspaceCwd != null && workspaceCwd.trim().isNotEmpty)
+        normalizeWorkspacePath(workspaceCwd),
+      for (final d in additionalDirs)
+        if (d.trim().isNotEmpty) normalizeWorkspacePath(d),
+    ];
+    if (roots.isEmpty) return false;
+    final paths = <String>[
+      for (final loc in tc.locations)
+        if (loc.path.trim().isNotEmpty) loc.path.trim(),
+      for (final diff in tc.effectiveDiffs)
+        if (diff.path.trim().isNotEmpty) diff.path.trim(),
+    ];
+    if (paths.isEmpty) return true;
+    for (final raw in paths) {
+      if (!raw.startsWith('/')) continue;
+      final norm = normalizeWorkspacePath(raw);
+      if (norm.split('/').any((seg) => seg == '..')) return false;
+      final inside = roots.any((r) => norm == r || norm.startsWith('$r/'));
+      if (!inside) return false;
+    }
+    return true;
+  }
 }
 
 final chatProvider = NotifierProvider<ChatController, ChatState>(
   ChatController.new,
 );
+
+/// Stable provider emitting the set of currently running session IDs ONLY when
+/// membership actually changes — preventing hidden drawer rebuilds on every token.
+final runningSessionIdsProvider = Provider<Set<String>>((ref) {
+  final fgBusyId = ref.watch(
+    chatProvider.select((c) => c.isBusy ? c.sessionId : null),
+  );
+  final bgIds = ref.watch(
+    chatProvider.select((c) => c.backgroundRunningIds),
+  );
+  return {
+    if (fgBusyId != null) fgBusyId,
+    ...bgIds,
+  };
+});

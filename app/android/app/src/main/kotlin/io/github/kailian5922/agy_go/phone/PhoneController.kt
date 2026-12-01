@@ -69,11 +69,14 @@ class PhoneController private constructor(private val appContext: Context) {
         AgyAccessibilityService.addStateListener {
             emitStatus()
         }
-        // Restore live server + config immediately if user left Phone Control enabled previously.
-        if (enabled) {
-            ensureStartedAndSynced()
-        } else {
-            writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+        // Restore live server + config on background worker to avoid main-thread disk/socket I/O.
+        worker.execute {
+            if (enabled) {
+                ensureStartedAndSynced()
+            } else {
+                writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+            }
+            emitStatus()
         }
     }
 
@@ -113,20 +116,30 @@ class PhoneController private constructor(private val appContext: Context) {
         }
     }
 
-    @Synchronized
     fun setEnabled(want: Boolean): Map<String, Any?> {
-        enabled = want
-        prefs.edit().putBoolean(KEY_ENABLED, want).apply()
-        if (want) {
-            ensureStartedAndSynced()
-        } else {
-            safetyGate.emergencyStop()
-            mcpServer.stop()
-            writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+        val snap = synchronized(this) {
+            enabled = want
+            prefs.edit().putBoolean(KEY_ENABLED, want).apply()
+            if (want) {
+                ensureStartedAndSynced()
+            } else {
+                safetyGate.emergencyStop()
+                mcpServer.stop()
+                writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+            }
+            statusSnapshot()
         }
+        // Notify RuntimeController OUTSIDE PhoneController's lock to avoid AB-BA deadlock.
         RuntimeController.get(appContext).setPhoneControlEnabled(want)
         emitStatus()
-        return statusSnapshot()
+        return snap
+    }
+
+    fun setEnabledAsync(want: Boolean, callback: (Map<String, Any?>) -> Unit) {
+        worker.execute {
+            val snap = setEnabled(want)
+            mainHandler.post { callback(snap) }
+        }
     }
 
     @Synchronized
@@ -144,15 +157,24 @@ class PhoneController private constructor(private val appContext: Context) {
         return ok
     }
 
-    @Synchronized
     fun emergencyStop() {
-        safetyGate.emergencyStop()
-        enabled = false
-        prefs.edit().putBoolean(KEY_ENABLED, false).apply()
-        mcpServer.stop()
-        writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+        synchronized(this) {
+            safetyGate.emergencyStop()
+            enabled = false
+            prefs.edit().putBoolean(KEY_ENABLED, false).apply()
+            mcpServer.stop()
+            writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+        }
+        // Notify RuntimeController OUTSIDE PhoneController's lock to avoid AB-BA deadlock.
         RuntimeController.get(appContext).setPhoneControlEnabled(false)
         emitStatus()
+    }
+
+    fun emergencyStopAsync(callback: () -> Unit) {
+        worker.execute {
+            emergencyStop()
+            mainHandler.post { callback() }
+        }
     }
 
     fun getAuditLog(): List<Map<String, Any?>> = synchronized(auditLog) { auditLog.toList() }
@@ -168,7 +190,6 @@ class PhoneController private constructor(private val appContext: Context) {
             val a11yRunning = AgyAccessibilityService.isRunning()
             val a11yEnabledInSettings = AgyAccessibilityService.isEnabledInSettings(appContext)
             val restricted = AgyAccessibilityService.readRestrictedSettings(appContext)
-            val mcpUrl = if (mcpServer.port > 0) mcpServer.url() else null
             val (probeOk, probeDetail) = if (enabled) {
                 if (mcpServer.port <= 0) {
                     ensureStartedAndSynced()
@@ -177,6 +198,7 @@ class PhoneController private constructor(private val appContext: Context) {
             } else {
                 false to "请先开启「启用 MCP 手机操控」总开关"
             }
+            val mcpUrl = if (mcpServer.port > 0) mcpServer.url() else null
             val cfgFile = mcpConfigFile(installer.homeDir)
             val configOk = if (enabled && mcpUrl != null && cfgFile.isFile) {
                 try {
@@ -337,12 +359,26 @@ class PhoneController private constructor(private val appContext: Context) {
         }
 
         private fun atomicWriteJson(target: File, json: JSONObject) {
-            target.parentFile?.mkdirs()
-            val tmp = File(target.parentFile, ".${target.name}.tmp")
-            tmp.writeText(json.toString(2))
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
+            val parent = target.parentFile ?: return
+            parent.mkdirs()
+            val tmp = File.createTempFile(".${target.name}.", ".tmp", parent)
+            try {
+                tmp.writeText(json.toString(2))
+                tmp.setReadable(false, false)
+                tmp.setReadable(true, true)
+                tmp.setWritable(false, false)
+                tmp.setWritable(true, true)
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    target.setReadable(false, false)
+                    target.setReadable(true, true)
+                    target.setWritable(false, false)
+                    target.setWritable(true, true)
+                    tmp.delete()
+                }
+            } catch (t: Throwable) {
                 tmp.delete()
+                throw t
             }
         }
     }

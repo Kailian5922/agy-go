@@ -51,9 +51,7 @@ class DrawerConversationList extends ConsumerWidget {
     final filter = ref.watch(drawerFilterProvider);
     final sessionsState = ref.watch(sessionsProvider);
     final current = sessionsState.currentSessionId;
-    final runningIds = ref.watch(
-      chatProvider.select((c) => c.runningSessionIds),
-    );
+    final runningIds = ref.watch(runningSessionIdsProvider);
     final pending = ref.watch(pendingSessionIdsProvider);
     final unread = ref.watch(unreadSessionIdsProvider);
     final pinned = sessionsState.pinnedIds.toSet();
