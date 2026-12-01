@@ -1456,13 +1456,8 @@ class AcpUsageInfo {
   /// non-null metrics.
   AcpUsageInfo merge(AcpUsageInfo? other) {
     if (other == null) return this;
-    final nextUsed = other.usedTokens ??
-        (other.totalTokens != null &&
-                (usedTokens == null || other.totalTokens! > usedTokens!)
-            ? other.totalTokens
-            : usedTokens);
     return AcpUsageInfo(
-      usedTokens: nextUsed,
+      usedTokens: other.usedTokens ?? usedTokens,
       sizeTokens: other.sizeTokens ?? sizeTokens,
       inputTokens: other.inputTokens ?? inputTokens,
       outputTokens: other.outputTokens ?? outputTokens,
