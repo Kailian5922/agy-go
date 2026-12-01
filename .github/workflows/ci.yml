@@ -45,10 +45,19 @@ jobs:
           channel: stable
       - name: Analyze & test Flutter app
         run: |
+          set -o pipefail
           cd app
           flutter pub get
           flutter analyze
-          flutter test
+          if ! flutter test --reporter expanded 2>&1 | tee ../flutter-test.log; then
+            {
+              echo "### Failed Flutter Tests"
+              echo '```text'
+              grep -n -C 8 '\[E\]' ../flutter-test.log | tail -n 120 || tail -n 120 ../flutter-test.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - name: Optional PRoot Ubuntu 24.04 arm64 rootfs
         if: ${{ inputs.include_proot == true }}
         run: bash runtime/build-rootfs.sh arm64-v8a

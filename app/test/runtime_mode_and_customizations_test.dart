@@ -113,11 +113,14 @@ void main() {
         expect(find.text('PRoot Linux（Ubuntu 24.04）'), findsOneWidget);
 
         // Select PRoot Linux and save without immediate install.
+        await tester.ensureVisible(find.text('PRoot Linux（Ubuntu 24.04）'));
         await tester.tap(find.text('PRoot Linux（Ubuntu 24.04）'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
+        await tester.ensureVisible(find.text('仅保存此模式，稍后再安装'));
         await tester.tap(find.text('仅保存此模式，稍后再安装'));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
 
         expect(preferProot, isTrue);
@@ -150,7 +153,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        await tester.scrollUntilVisible(
+          find.text('运行模式'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('运行模式'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('运行环境对比与切换'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('运行环境对比与切换'), findsOneWidget);
       },
     );
@@ -279,13 +292,12 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(agyConfigProvider);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      final ctrl = container.read(agyConfigProvider.notifier);
-      await ctrl.refresh();
+      container.listen(agyConfigProvider, (_, _) {});
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await container.read(agyConfigProvider.notifier).refresh();
 
       // 1. Custom Agent CRUD
-      await ctrl.saveCustomAgent(
+      await container.read(agyConfigProvider.notifier).saveCustomAgent(
         name: 'qa-bot',
         description: 'Runs regression checklists',
         body: '# QA Bot\n\nVerify everything.',
@@ -298,14 +310,14 @@ void main() {
       final qa = cfg.customAgents.firstWhere((a) => a.name == 'qa-bot');
       expect(File(qa.filePath).existsSync(), isTrue);
 
-      await ctrl.deleteCustomAgent(qa);
+      await container.read(agyConfigProvider.notifier).deleteCustomAgent(qa);
       expect(
         container.read(agyConfigProvider).customAgents.any((a) => a.name == 'qa-bot'),
         isFalse,
       );
 
       // 2. Hooks CRUD & toggle
-      await ctrl.upsertHookEntry(
+      await container.read(agyConfigProvider.notifier).upsertHookEntry(
         name: 'audit-shell',
         event: 'PreToolUse',
         matcher: 'run_command',
@@ -317,7 +329,7 @@ void main() {
       final hook = cfg.hooks.firstWhere((h) => h.name == 'audit-shell');
       expect(hook.enabled, isTrue);
 
-      await ctrl.setHookEnabled(hook, false);
+      await container.read(agyConfigProvider.notifier).setHookEnabled(hook, false);
       expect(
         container
             .read(agyConfigProvider)
@@ -327,14 +339,14 @@ void main() {
         isFalse,
       );
 
-      await ctrl.deleteHookEntry(hook);
+      await container.read(agyConfigProvider.notifier).deleteHookEntry(hook);
       expect(
         container.read(agyConfigProvider).hooks.any((h) => h.name == 'audit-shell'),
         isFalse,
       );
 
       // 3. Plugins scaffold, config.json toggle & delete
-      await ctrl.createPluginScaffold(
+      await container.read(agyConfigProvider.notifier).createPluginScaffold(
         name: 'team-kit',
         description: 'Shared team kit',
         author: 'AGY',
@@ -354,7 +366,7 @@ void main() {
       expect(plugin.hasHooks, isTrue);
       expect(plugin.hasMcp, isTrue);
 
-      await ctrl.setPluginEnabled(plugin, false);
+      await container.read(agyConfigProvider.notifier).setPluginEnabled(plugin, false);
       final configJson = jsonDecode(
         await File('${fakeHome.path}/.gemini/config/config.json').readAsString(),
       ) as Map<String, dynamic>;
@@ -368,7 +380,7 @@ void main() {
         isFalse,
       );
 
-      await ctrl.deletePlugin(plugin);
+      await container.read(agyConfigProvider.notifier).deletePlugin(plugin);
       expect(
         container.read(agyConfigProvider).plugins.any((p) => p.id == 'team-kit'),
         isFalse,
