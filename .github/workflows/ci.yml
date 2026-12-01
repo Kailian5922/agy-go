@@ -51,10 +51,6 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
-      - name: Run Android Kotlin unit tests
-        run: |
-          cd app/android
-          ./gradlew testDebugUnitTest --no-daemon
       - name: Optional PRoot Ubuntu 24.04 arm64 rootfs
         if: ${{ inputs.include_proot == true }}
         run: bash runtime/build-rootfs.sh arm64-v8a
@@ -85,6 +81,11 @@ jobs:
             echo "- SHA-256: \`$SHA\`"
             echo "- PRoot Ubuntu bundled: \`${{ inputs.include_proot == true }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Android Kotlin unit tests
+        run: |
+          cd app/android
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon
       - name: Upload test APK artifact
         uses: actions/upload-artifact@v4
         with:
