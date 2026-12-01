@@ -14,6 +14,7 @@ final runtimeChannelProvider = Provider<RuntimeChannel>(
 
 class LocalRuntimeState {
   const LocalRuntimeState({
+    this.hydrated = false,
     this.status = const RuntimeStatus.initial(),
     this.storage = const PhoneStorageStatus(),
     this.progress,
@@ -25,6 +26,7 @@ class LocalRuntimeState {
     this.checkingUpdate = false,
   });
 
+  final bool hydrated;
   final RuntimeStatus status;
   final PhoneStorageStatus storage;
   final RuntimeProgress? progress;
@@ -36,6 +38,7 @@ class LocalRuntimeState {
   final bool checkingUpdate;
 
   LocalRuntimeState copyWith({
+    bool? hydrated,
     RuntimeStatus? status,
     PhoneStorageStatus? storage,
     RuntimeProgress? progress,
@@ -48,6 +51,7 @@ class LocalRuntimeState {
     RuntimeUpdateCheck? updateCheck,
     bool? checkingUpdate,
   }) => LocalRuntimeState(
+    hydrated: hydrated ?? this.hydrated,
     status: status ?? this.status,
     storage: storage ?? this.storage,
     progress: clearProgress ? null : (progress ?? this.progress),
@@ -106,6 +110,15 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
       if (prev == null || prev.phoneStorage != next.phoneStorage) {
         unawaited(channel.setPhoneStorage(next.phoneStorage));
       }
+      if (prev == null ||
+          prev.loaded != next.loaded ||
+          prev.localRuntimeMode != next.localRuntimeMode) {
+        unawaited(
+          channel.setPreferProot(
+            next.localRuntimeMode == LocalRuntimeMode.proot,
+          ),
+        );
+      }
     });
 
     _sub = channel.events().listen(_onEvent, onError: (_) {});
@@ -140,11 +153,20 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         queuedMessages: settings.queuedBehavior.wireValue,
       );
       await channel.setPhoneStorage(settings.phoneStorage);
+      await channel.setPreferProot(
+        settings.localRuntimeMode == LocalRuntimeMode.proot,
+      );
     }
+
+    final syncedStatus = await channel.getStatus();
+    if (!ref.mounted) return;
+    state = state.copyWith(hydrated: true, status: syncedStatus);
 
     if (!_autoStartTried &&
         settings.autoStartLocalEngine &&
-        status.phase == RuntimePhase.installed) {
+        (settings.runtimeModeChosen ||
+            (!syncedStatus.nativeSupported && !syncedStatus.prootSupported)) &&
+        syncedStatus.phase == RuntimePhase.installed) {
       _autoStartTried = true;
       await start();
     }
@@ -217,8 +239,36 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     }
   }
 
-  Future<void> installOrUpdate() async {
-    await ref.read(runtimeChannelProvider).install();
+  Future<void> installOrUpdate({LocalRuntimeMode? mode}) async {
+    final target = mode ?? ref.read(settingsProvider).localRuntimeMode;
+    await ref
+        .read(settingsProvider.notifier)
+        .setLocalRuntimeMode(target, markChosen: true);
+    await ref.read(runtimeChannelProvider).install(mode: target.wireValue);
+  }
+
+  /// Switches between Native Android Bionic and PRoot Ubuntu Linux modes,
+  /// persisting the preference, refreshing engine status, and optionally
+  /// installing or restarting the engine immediately.
+  Future<void> switchRuntimeMode(
+    LocalRuntimeMode mode, {
+    bool autoInstall = false,
+    bool autoStartIfInstalled = true,
+  }) async {
+    await ref
+        .read(settingsProvider.notifier)
+        .setLocalRuntimeMode(mode, markChosen: true);
+    final channel = ref.read(runtimeChannelProvider);
+    await channel.setPreferProot(mode == LocalRuntimeMode.proot);
+    final nextStatus = await channel.getStatus();
+    if (!ref.mounted) return;
+    state = state.copyWith(status: nextStatus);
+    if (autoInstall && nextStatus.phase == RuntimePhase.notInstalled) {
+      await channel.install(mode: mode.wireValue);
+    } else if (autoStartIfInstalled &&
+        nextStatus.phase == RuntimePhase.installed) {
+      await start();
+    }
   }
 
   Future<void> start({List<String>? extraBinds, String? workingDir}) async {
@@ -277,7 +327,11 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
   }
 
   Future<void> setPreferProot(bool enabled) async {
-    await ref.read(runtimeChannelProvider).setPreferProot(enabled);
+    await switchRuntimeMode(
+      enabled ? LocalRuntimeMode.proot : LocalRuntimeMode.nativeBionic,
+      autoInstall: false,
+      autoStartIfInstalled: true,
+    );
   }
 
   Future<void> startOAuthLogin() async {

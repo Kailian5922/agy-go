@@ -34,8 +34,15 @@ class RuntimeChannel {
     }
   }
 
-  Future<void> install() async {
-    await _methods.invokeMethod<void>('install');
+  Future<void> install({String? mode}) async {
+    try {
+      await _methods.invokeMethod<void>(
+        'install',
+        mode != null ? {'mode': mode} : null,
+      );
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
   }
 
   Future<RuntimeUpdateCheck> checkUpdate() async {

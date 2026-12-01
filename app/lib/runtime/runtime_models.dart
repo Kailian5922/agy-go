@@ -90,13 +90,24 @@ class RuntimeStatus {
     required this.phase,
     this.abi = 'unknown',
     this.nativeSupported = true,
+    this.nativeInstalled = false,
+    this.nativeVersion,
+    this.prootSupported = false,
+    this.prootBundled = false,
+    this.prootInstalled = false,
     this.prootAvailable = false,
+    this.prootVersion,
     this.preferProot = false,
     this.executionMode = 'native_bionic',
     this.installedVersion,
     this.workspacePath,
     this.homePath,
     this.binPath,
+    this.prootBinPath,
+    this.prootLoaderPath,
+    this.prootLoader32Path,
+    this.prootLibPath,
+    this.prootRootfsPath,
     this.phoneStorageEnabled = false,
     this.phoneStorageGranted = false,
     this.phoneStorageMounted = false,
@@ -109,37 +120,65 @@ class RuntimeStatus {
 
   const RuntimeStatus.initial() : this(phase: RuntimePhase.notInstalled);
 
-  factory RuntimeStatus.fromMap(Map<Object?, Object?> raw) => RuntimeStatus(
-    phase: RuntimePhase.parse(raw['phase']),
-    abi: raw['abi'] as String? ?? 'unknown',
-    nativeSupported: raw['nativeSupported'] == true,
-    prootAvailable: raw['prootAvailable'] == true,
-    preferProot: raw['preferProot'] == true,
-    executionMode: raw['executionMode'] as String? ?? 'native_bionic',
-    installedVersion: raw['installedVersion'] as String?,
-    workspacePath: raw['workspacePath'] as String?,
-    homePath: raw['homePath'] as String?,
-    binPath: raw['binPath'] as String?,
-    phoneStorageEnabled: raw['phoneStorageEnabled'] == true,
-    phoneStorageGranted: raw['phoneStorageGranted'] == true,
-    phoneStorageMounted: raw['phoneStorageMounted'] == true,
-    phoneStoragePath: raw['phoneStoragePath'] as String? ?? '/storage/emulated/0',
-    port: (raw['port'] as num?)?.toInt(),
-    token: raw['token'] as String?,
-    error: raw['error'] as String?,
-    authMode: raw['authMode'] as String? ?? 'oauth',
-  );
+  factory RuntimeStatus.fromMap(Map<Object?, Object?> raw) {
+    final prootInst =
+        raw['prootInstalled'] == true || raw['prootAvailable'] == true;
+    final nativeInst = raw['nativeInstalled'] == true;
+    return RuntimeStatus(
+      phase: RuntimePhase.parse(raw['phase']),
+      abi: raw['abi'] as String? ?? 'unknown',
+      nativeSupported: raw['nativeSupported'] == true,
+      nativeInstalled: nativeInst,
+      nativeVersion: raw['nativeVersion'] as String?,
+      prootSupported: raw['prootSupported'] == true,
+      prootBundled: raw['prootBundled'] == true,
+      prootInstalled: prootInst,
+      prootAvailable: prootInst,
+      prootVersion: raw['prootVersion'] as String?,
+      preferProot: raw['preferProot'] == true,
+      executionMode: raw['executionMode'] as String? ?? 'native_bionic',
+      installedVersion: raw['installedVersion'] as String?,
+      workspacePath: raw['workspacePath'] as String?,
+      homePath: raw['homePath'] as String?,
+      binPath: raw['binPath'] as String?,
+      prootBinPath: raw['prootBinPath'] as String?,
+      prootLoaderPath: raw['prootLoaderPath'] as String?,
+      prootLoader32Path: raw['prootLoader32Path'] as String?,
+      prootLibPath: raw['prootLibPath'] as String?,
+      prootRootfsPath: raw['prootRootfsPath'] as String?,
+      phoneStorageEnabled: raw['phoneStorageEnabled'] == true,
+      phoneStorageGranted: raw['phoneStorageGranted'] == true,
+      phoneStorageMounted: raw['phoneStorageMounted'] == true,
+      phoneStoragePath:
+          raw['phoneStoragePath'] as String? ?? '/storage/emulated/0',
+      port: (raw['port'] as num?)?.toInt(),
+      token: raw['token'] as String?,
+      error: raw['error'] as String?,
+      authMode: raw['authMode'] as String? ?? 'oauth',
+    );
+  }
 
   final RuntimePhase phase;
   final String abi;
   final bool nativeSupported;
+  final bool nativeInstalled;
+  final String? nativeVersion;
+  final bool prootSupported;
+  final bool prootBundled;
+  final bool prootInstalled;
   final bool prootAvailable;
+  final String? prootVersion;
   final bool preferProot;
   final String executionMode;
   final String? installedVersion;
   final String? workspacePath;
   final String? homePath;
   final String? binPath;
+  final String? prootBinPath;
+  final String? prootLoaderPath;
+  final String? prootLoader32Path;
+  final String? prootLibPath;
+  final String? prootRootfsPath;
   final bool phoneStorageEnabled;
   final bool phoneStorageGranted;
   final bool phoneStorageMounted;

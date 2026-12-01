@@ -28,6 +28,7 @@ import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
 import '../workspace/workspace_screen.dart';
 import '../workspace/workspaces_ui.dart';
+import 'agy_customizations_pages.dart';
 import 'agy_extensions_pages.dart';
 
 /// All Features hub mirroring DSH Go's AllFeaturesPage (2-column FeatureCard TileGrid).
@@ -144,6 +145,27 @@ class AllFeaturesPage extends ConsumerWidget {
               title: 'Skills 与规则',
               subtitle: '管理 SKILL.md 与 GEMINI.md',
               onTap: () => _push(context, const SkillsAndRulesPage()),
+            ),
+            FeatureCard(
+              icon: AppIcons.subagents,
+              tint: 4,
+              title: '自定义 Agents',
+              subtitle: '管理专职 Main / Subagent 角色',
+              onTap: () => _push(context, const CustomAgentsPage()),
+            ),
+            FeatureCard(
+              icon: AppIcons.workflow,
+              tint: 3,
+              title: '生命周期 Hooks',
+              subtitle: '配置 Pre/PostToolUse 与 Stop',
+              onTap: () => _push(context, const HooksPage()),
+            ),
+            FeatureCard(
+              icon: AppIcons.artifacts,
+              tint: 6,
+              title: 'Plugins 插件',
+              subtitle: '发现、创建与启停插件包',
+              onTap: () => _push(context, const PluginsPage()),
             ),
             FeatureCard(
               icon: AppIcons.configure,

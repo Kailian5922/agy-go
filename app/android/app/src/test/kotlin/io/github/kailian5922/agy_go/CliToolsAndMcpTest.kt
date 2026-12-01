@@ -414,4 +414,85 @@ class CliToolsAndMcpTest {
         )
         assertEquals(1060, lifted)
     }
+
+    @Test
+    fun prootInstallerParsersSanitizerAndGuestPathsWorkCorrectly() {
+        val samplePackages = """
+            Package: libtalloc
+            Architecture: aarch64
+            Version: 2.5.0
+            Filename: pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb
+            SHA256: 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+
+            Package: proot
+            Architecture: aarch64
+            Version: 5.1.107.102
+            Filename: pool/main/p/proot/proot_5.1.107.102_aarch64.deb
+            SHA256: 10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030
+        """.trimIndent()
+        val prootPkg = AgyInstaller.parseTermuxPackageEntry(samplePackages, "proot")
+        assertTrue(prootPkg != null)
+        assertEquals("5.1.107.102", prootPkg!!.version)
+        assertEquals("pool/main/p/proot/proot_5.1.107.102_aarch64.deb", prootPkg.filename)
+        assertEquals("10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030", prootPkg.sha256)
+
+        val sampleSums = """
+            7b2dced6dd56ad5e4a813fa25c8de307b655fdabc6ea9213175a92c48dabb048 *ubuntu-base-24.04.3-base-arm64.tar.gz
+            a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 *ubuntu-base-24.04.5-base-arm64.tar.gz
+            e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86 *ubuntu-base-24.04.5-base-amd64.tar.gz
+        """.trimIndent()
+        val latestArm64 = AgyInstaller.parseLatestUbuntuBaseEntry(sampleSums, "arm64")
+        assertTrue(latestArm64 != null)
+        assertEquals("ubuntu-base-24.04.5-base-arm64.tar.gz", latestArm64!!.filename)
+        assertEquals(5, latestArm64.pointVersion)
+        assertEquals("a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2", latestArm64.sha256)
+
+        assertEquals("usr/bin/bash", AgyInstaller.sanitizeArchiveEntryPath("./usr/bin/bash"))
+        assertEquals("etc/resolv.conf", AgyInstaller.sanitizeArchiveEntryPath("/etc/resolv.conf"))
+        assertEquals(null, AgyInstaller.sanitizeArchiveEntryPath("../escape"))
+        assertEquals(null, AgyInstaller.sanitizeArchiveEntryPath("usr/../../escape"))
+
+        val fakeHome = File("/data/user/0/io.github.kailian5922.agy_go/files/home")
+        assertEquals(
+            "/data/user/0/io.github.kailian5922.agy_go/files/home/workspace",
+            AgyProcess.resolveProotGuestWorkdir(
+                "/data/user/0/io.github.kailian5922.agy_go/files/home/workspace",
+                fakeHome,
+                phoneStorageMounted = false,
+            ),
+        )
+        assertEquals(
+            "/storage/emulated/0/Download",
+            AgyProcess.resolveProotGuestWorkdir(
+                "/storage/emulated/0/Download",
+                fakeHome,
+                phoneStorageMounted = true,
+            ),
+        )
+        assertEquals(
+            "/root/workspace",
+            AgyProcess.resolveProotGuestWorkdir(
+                "/storage/emulated/0/Download",
+                fakeHome,
+                phoneStorageMounted = false,
+            ),
+        )
+
+        val tmpHome = Files.createTempDirectory("agy-proot-doc-test").toFile()
+        val tmpWs = File(tmpHome, "workspace").apply { mkdirs() }
+        try {
+            GuestWorkspaceSetup.writeInstructions(
+                homeDir = tmpHome,
+                workspaceDir = tmpWs,
+                useProot = true,
+                phoneStorageMounted = false,
+                phoneControlEnabled = false,
+            )
+            val md = File(tmpHome, ".gemini/GEMINI.md").readText()
+            assertTrue(md.contains("Ubuntu 24.04"))
+            assertTrue(md.contains("apt"))
+        } finally {
+            tmpHome.deleteRecursively()
+        }
+    }
 }

@@ -53,7 +53,13 @@ class RuntimePlugin(
             "getStatus" -> result.success(controller.statusSnapshot())
             "getLogs" -> result.success(controller.recentLogs())
             "install" -> {
-                controller.installOrUpdate()
+                val mode = call.argument<String>("mode")
+                val forProot = when (mode) {
+                    "proot" -> true
+                    "native_bionic", "native" -> false
+                    else -> null
+                }
+                controller.installOrUpdate(forProot = forProot)
                 result.success(null)
             }
             "checkUpdate" -> {

@@ -3,24 +3,38 @@ package io.github.kailian5922.agy_go.runtime
 import android.content.Context
 import android.os.Build
 import android.system.Os
+import org.apache.commons.compress.archivers.ar.ArArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.cert.X509Certificate
+import java.util.Base64
 
 /**
- * Downloads, SHA-512 verifies, and atomically installs the official Google Antigravity CLI (`agy`)
- * native Android Bionic arm64 binary into app-private storage (`filesDir/runtime/bin/agy`).
+ * Downloads, cryptographically verifies, and atomically installs Google Antigravity CLI (`agy`)
+ * into app-private storage (`filesDir/runtime/`) for BOTH execution modes:
  *
- * Google's official auto-updater manifest (`install.sh` source of truth):
- *   https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/android_arm64.json
+ * 1. **Native Android Bionic (`android_arm64`)**:
+ *    Single official `agy` binary at `filesDir/runtime/bin/agy` + POSIX `bash` shim.
+ * 2. **PRoot Ubuntu 24.04 Linux (`linux_arm64` / `linux_amd64`)**:
+ *    Uses bundled APK assets when present (`runtime/build-rootfs.sh`), or downloads on demand:
+ *    - Termux `proot` + `loader` + `libtalloc.so.2` + `libandroid-shmem.so` (SHA-256 verified)
+ *    - Official Ubuntu 24.04 Base rootfs (SHA-256 verified) + Android system CA bundle + DNS
+ *    - Official Google Linux `agy` binary (SHA-512 verified) at `rootfs/usr/local/bin/agy`
  */
 class AgyInstaller(private val context: Context) {
 
@@ -37,6 +51,19 @@ class AgyInstaller(private val context: Context) {
         val binaryPath: String,
     )
 
+    data class TermuxPackageRef(
+        val name: String,
+        val version: String,
+        val filename: String,
+        val sha256: String,
+    )
+
+    data class UbuntuRootfsRef(
+        val filename: String,
+        val sha256: String,
+        val pointVersion: Int,
+    )
+
     interface ProgressListener {
         fun onProgress(stage: String, fraction: Double, detail: String)
         fun onLog(line: String)
@@ -49,7 +76,19 @@ class AgyInstaller(private val context: Context) {
     val versionFile: File get() = File(runtimeRoot, "version.json")
     val homeDir: File get() = File(context.filesDir, "home")
     val workspaceDir: File get() = File(homeDir, "workspace")
+
+    // PRoot Ubuntu Linux runtime layout (all inside runtimeRoot so reset(keepHome=true) stays clean).
+    val prootDir: File get() = File(runtimeRoot, "proot")
+    val prootBinDir: File get() = File(prootDir, "bin")
+    val prootLibexecDir: File get() = File(prootDir, "libexec")
+    val prootLibDir: File get() = File(prootDir, "lib")
+    val prootBinary: File get() = File(prootBinDir, "proot")
+    val prootLoader: File get() = File(prootLibexecDir, "loader")
+    val prootLoader32: File get() = File(prootLibexecDir, "loader32")
     val prootRootfsDir: File get() = File(runtimeRoot, "rootfs")
+    val prootAgyBinary: File get() = File(prootRootfsDir, "usr/local/bin/agy")
+    val legacyProotAgyBinary: File get() = File(homeDir, ".local/bin/agy")
+    val prootVersionFile: File get() = File(prootDir, "version.json")
 
     fun primaryAbi(): String = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
 
@@ -58,70 +97,146 @@ class AgyInstaller(private val context: Context) {
         return if (abis.any { it == "arm64-v8a" }) "android_arm64" else null
     }
 
-    fun isProotAvailable(): Boolean {
-        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-        val proot = File(nativeDir, "libproot.so")
-        return proot.exists() && prootRootfsDir.exists() && File(prootRootfsDir, "bin/sh").exists()
+    fun prootPlatformForDevice(): String? {
+        val abis = Build.SUPPORTED_ABIS
+        return when {
+            abis.any { it == "arm64-v8a" } -> "linux_arm64"
+            abis.any { it == "x86_64" } -> "linux_amd64"
+            else -> null
+        }
     }
 
-    fun installedInfo(): InstalledInfo? {
+    fun termuxArchForDevice(): String? {
+        val abis = Build.SUPPORTED_ABIS
+        return when {
+            abis.any { it == "arm64-v8a" } -> "aarch64"
+            abis.any { it == "x86_64" } -> "x86_64"
+            else -> null
+        }
+    }
+
+    fun ubuntuArchForDevice(): String? {
+        val abis = Build.SUPPORTED_ABIS
+        return when {
+            abis.any { it == "arm64-v8a" } -> "arm64"
+            abis.any { it == "x86_64" } -> "amd64"
+            else -> null
+        }
+    }
+
+    fun isProotSupportedOnDevice(): Boolean = prootPlatformForDevice() != null
+
+    fun isProotBundledInApk(): Boolean {
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        if (!File(nativeDir, "libproot.so").exists()) return false
+        return try {
+            context.assets.open("runtime/rootfs.tar.xz").use { true }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun resolveProotExecutable(): File? {
+        if (prootBinary.isFile && prootBinary.canExecute()) return prootBinary
+        val bundled = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+        return if (bundled.isFile && bundled.canExecute()) bundled else null
+    }
+
+    fun resolveProotLoader(): File? {
+        if (prootLoader.isFile && prootLoader.canExecute()) return prootLoader
+        val bundled = File(context.applicationInfo.nativeLibraryDir, "libproot-loader.so")
+        return if (bundled.isFile) bundled else null
+    }
+
+    fun resolveProotLoader32(): File? =
+        if (prootLoader32.isFile && prootLoader32.canExecute()) prootLoader32 else null
+
+    fun resolveProotAgyGuestPath(): String =
+        if (prootAgyBinary.isFile) "/usr/local/bin/agy" else "/root/.local/bin/agy"
+
+    fun isProotRootfsReady(): Boolean =
+        File(prootRootfsDir, "bin/sh").exists() || File(prootRootfsDir, "usr/bin/sh").exists()
+
+    fun isProotInstalled(): Boolean {
+        val prootOk = resolveProotExecutable() != null
+        val tallocOk = File(prootLibDir, "libtalloc.so.2").exists() ||
+            File(context.applicationInfo.nativeLibraryDir, "libtalloc.so").exists()
+        val agyOk = (prootAgyBinary.isFile && prootAgyBinary.canExecute()) ||
+            (legacyProotAgyBinary.isFile && legacyProotAgyBinary.canExecute())
+        return prootOk && tallocOk && isProotRootfsReady() && agyOk
+    }
+
+    fun isProotAvailable(): Boolean = isProotInstalled()
+
+    fun installedInfo(): InstalledInfo? = installedInfo(forProot = false)
+
+    fun installedInfo(forProot: Boolean): InstalledInfo? {
+        if (forProot) {
+            if (!isProotInstalled()) return null
+            val binPath = if (prootAgyBinary.isFile) {
+                prootAgyBinary.absolutePath
+            } else {
+                legacyProotAgyBinary.absolutePath
+            }
+            val fallbackPlatform = prootPlatformForDevice() ?: "linux_arm64"
+            return readInstalledMeta(prootVersionFile, fallbackPlatform, binPath)
+        }
         if (!agyBinary.exists() || !agyBinary.canExecute()) return null
-        if (!versionFile.exists()) {
-            return InstalledInfo(
-                version = "unknown",
-                platform = nativePlatformForDevice() ?: "android_arm64",
-                binaryPath = agyBinary.absolutePath,
-            )
+        val fallbackPlatform = nativePlatformForDevice() ?: "android_arm64"
+        return readInstalledMeta(versionFile, fallbackPlatform, agyBinary.absolutePath)
+    }
+
+    private fun readInstalledMeta(
+        metaFile: File,
+        fallbackPlatform: String,
+        binaryPath: String,
+    ): InstalledInfo {
+        if (!metaFile.exists()) {
+            return InstalledInfo("unknown", fallbackPlatform, binaryPath)
         }
         return try {
-            val json = JSONObject(versionFile.readText())
+            val json = JSONObject(metaFile.readText())
             InstalledInfo(
                 version = json.optString("version", "unknown"),
-                platform = json.optString("platform", "android_arm64"),
-                binaryPath = agyBinary.absolutePath,
+                platform = json.optString("platform", fallbackPlatform),
+                binaryPath = binaryPath,
             )
         } catch (_: Exception) {
-            InstalledInfo("unknown", "android_arm64", agyBinary.absolutePath)
+            InstalledInfo("unknown", fallbackPlatform, binaryPath)
         }
     }
 
     fun fetchManifest(platform: String = "android_arm64"): ReleaseManifest {
         val manifestUrl = "$MANIFEST_BASE_URL/manifests/$platform.json"
-        val conn = (URL(manifestUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 20_000
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", "agy-go/0.1.0")
+        val body = httpGetText(manifestUrl)
+        val json = JSONObject(body)
+        val version = json.getString("version")
+        val url = json.getString("url")
+        val sha512 = json.getString("sha512").lowercase().trim()
+        if (version.isBlank() || url.isBlank() || sha512.length != 128) {
+            throw IOException("Malformed release manifest for $platform")
         }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IOException("Manifest request failed with HTTP $code ($manifestUrl)")
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val version = json.getString("version")
-            val url = json.getString("url")
-            val sha512 = json.getString("sha512").lowercase().trim()
-            if (version.isBlank() || url.isBlank() || sha512.length != 128) {
-                throw IOException("Malformed release manifest for $platform")
-            }
-            return ReleaseManifest(platform, version, url, sha512)
-        } finally {
-            conn.disconnect()
+        return ReleaseManifest(platform, version, url, sha512)
+    }
+
+    fun installOrUpdate(listener: ProgressListener, forProot: Boolean = false): InstalledInfo {
+        return if (forProot) {
+            installProotEnvironment(listener)
+        } else {
+            installNativeBinary(listener)
         }
     }
 
-    fun installOrUpdate(listener: ProgressListener): InstalledInfo {
+    fun installNativeBinary(listener: ProgressListener): InstalledInfo {
         val platform = nativePlatformForDevice()
             ?: throw UnsupportedOperationException(
-                "Native Android binary requires arm64-v8a (current ABI: ${primaryAbi()}). " +
-                    "On x86_64 emulators, use SSH remote mode or install the optional PRoot Ubuntu rootfs.",
+                "原生 Android 模式需要 arm64-v8a 设备（当前 ABI: ${primaryAbi()}）。" +
+                    "在 x86_64 模拟器上请切换至 PRoot Ubuntu 模式或 SSH 远程主机。",
             )
 
         ensureDirectories()
 
-        listener.onProgress("manifest", 0.05, "Querying official Antigravity CLI manifest ($platform)...")
+        listener.onProgress("manifest", 0.05, "正在获取官方 Antigravity CLI 清单 ($platform)…")
         listener.onLog("[installer] fetching manifest for $platform")
         val manifest = fetchManifest(platform)
         listener.onLog("[installer] latest version: ${manifest.version}")
@@ -134,50 +249,469 @@ class AgyInstaller(private val context: Context) {
         val extractedFile = File(stagingDir, "antigravity")
 
         try {
-            listener.onProgress("download", 0.1, "Downloading agy ${manifest.version}...")
-            downloadAndHash(manifest.url, archiveFile, manifest.sha512, listener)
+            listener.onProgress("download", 0.1, "正在下载 agy ${manifest.version}…")
+            downloadAndHash(
+                urlString = manifest.url,
+                dest = archiveFile,
+                expectedHash = manifest.sha512,
+                algorithm = "SHA-512",
+                progressStart = 0.10,
+                progressEnd = 0.82,
+                label = "agy ${manifest.version}",
+                listener = listener,
+            )
 
-            listener.onProgress("extract", 0.85, "Extracting agy ${manifest.version}...")
+            listener.onProgress("extract", 0.86, "正在解压 agy ${manifest.version}…")
             extractBinaryFromTarGz(archiveFile, extractedFile)
             listener.onLog("[installer] extracted ${extractedFile.length()} bytes")
 
-            listener.onProgress("finalize", 0.95, "Activating runtime...")
-            binDir.mkdirs()
-            val stagedTarget = File(binDir, "agy.new")
-            extractedFile.copyTo(stagedTarget, overwrite = true)
-            stagedTarget.setExecutable(true, false)
-            try {
-                Os.chmod(stagedTarget.absolutePath, 0b111_101_101) // 0755
-            } catch (_: Throwable) {}
-            if (!stagedTarget.renameTo(agyBinary)) {
-                stagedTarget.copyTo(agyBinary, overwrite = true)
-                stagedTarget.delete()
-            }
-            agyBinary.setExecutable(true, false)
-            try {
-                Os.chmod(agyBinary.absolutePath, 0b111_101_101) // 0755
-            } catch (_: Throwable) {}
-
-            val meta = JSONObject().apply {
-                put("version", manifest.version)
-                put("platform", manifest.platform)
-                put("sha512", manifest.sha512)
-                put("installedAtMs", System.currentTimeMillis())
-            }
-            val metaTmp = File(runtimeRoot, "version.json.tmp")
-            metaTmp.writeText(meta.toString(2))
-            if (!metaTmp.renameTo(versionFile)) {
-                metaTmp.copyTo(versionFile, overwrite = true)
-                metaTmp.delete()
-            }
-
+            listener.onProgress("finalize", 0.95, "正在激活原生运行环境…")
+            activateExecutable(extractedFile, agyBinary)
+            writeVersionMeta(versionFile, manifest)
             ensureShellShims()
 
-            listener.onProgress("done", 1.0, "Installed agy ${manifest.version}")
-            listener.onLog("[installer] ready at ${agyBinary.absolutePath}")
+            listener.onProgress("done", 1.0, "已安装原生 agy ${manifest.version}")
+            listener.onLog("[installer] native ready at ${agyBinary.absolutePath}")
             return InstalledInfo(manifest.version, manifest.platform, agyBinary.absolutePath)
         } finally {
             stagingDir.deleteRecursively()
+        }
+    }
+
+    fun installProotEnvironment(listener: ProgressListener): InstalledInfo {
+        val linuxPlatform = prootPlatformForDevice()
+            ?: throw UnsupportedOperationException("PRoot Ubuntu 仅支持 arm64-v8a / x86_64（当前 ABI: ${primaryAbi()}）")
+        val termuxArch = termuxArchForDevice()
+            ?: throw UnsupportedOperationException("不支持的 Termux 架构: ${primaryAbi()}")
+        val ubuntuArch = ubuntuArchForDevice()
+            ?: throw UnsupportedOperationException("不支持的 Ubuntu 架构: ${primaryAbi()}")
+
+        ensureDirectories()
+        prootBinDir.mkdirs()
+        prootLibexecDir.mkdirs()
+        prootLibDir.mkdirs()
+
+        val stagingDir = File(context.cacheDir, "agy-proot-staging").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+
+        try {
+            // Stage 1: PRoot binary + loader + libtalloc.so.2 + libandroid-shmem.so
+            ensureProotBinaries(termuxArch, stagingDir, listener)
+
+            // Stage 2: Ubuntu 24.04 Base rootfs (from bundled asset or on-demand download)
+            val ubuntuArchive = ensureUbuntuRootfs(ubuntuArch, stagingDir, listener)
+
+            // Stage 3: Google official Linux `agy` binary inside rootfs/usr/local/bin/agy
+            listener.onProgress("manifest", 0.70, "正在获取官方 Linux 版 agy 清单 ($linuxPlatform)…")
+            listener.onLog("[proot-installer] fetching manifest for $linuxPlatform")
+            val manifest = fetchManifest(linuxPlatform)
+            listener.onLog("[proot-installer] latest Linux agy: ${manifest.version}")
+
+            val agyArchive = File(stagingDir, "agy-linux.tar.gz")
+            val extractedAgy = File(stagingDir, "antigravity-linux")
+            downloadAndHash(
+                urlString = manifest.url,
+                dest = agyArchive,
+                expectedHash = manifest.sha512,
+                algorithm = "SHA-512",
+                progressStart = 0.72,
+                progressEnd = 0.92,
+                label = "Linux agy ${manifest.version}",
+                listener = listener,
+            )
+
+            listener.onProgress("extract", 0.94, "正在安装 Linux 版 agy ${manifest.version}…")
+            extractBinaryFromTarGz(agyArchive, extractedAgy)
+            activateExecutable(extractedAgy, prootAgyBinary)
+
+            // Ensure rootfs runtime config (DNS, hosts, apt sandbox, CA certs) is always fresh.
+            configureRootfsDefaults(prootRootfsDir, listener)
+            writeVersionMeta(prootVersionFile, manifest, extra = mapOf("ubuntuArchive" to ubuntuArchive))
+
+            listener.onProgress("done", 1.0, "PRoot Ubuntu + agy ${manifest.version} 已就绪")
+            listener.onLog("[proot-installer] ready at ${prootAgyBinary.absolutePath}")
+            return InstalledInfo(manifest.version, manifest.platform, prootAgyBinary.absolutePath)
+        } finally {
+            stagingDir.deleteRecursively()
+        }
+    }
+
+    private fun ensureProotBinaries(
+        termuxArch: String,
+        stagingDir: File,
+        listener: ProgressListener,
+    ) {
+        val talloc2 = File(prootLibDir, "libtalloc.so.2")
+        val shmem = File(prootLibDir, "libandroid-shmem.so")
+        if (prootBinary.isFile && prootBinary.canExecute() &&
+            prootLoader.isFile && prootLoader.canExecute() &&
+            talloc2.isFile && shmem.isFile
+        ) {
+            listener.onLog("[proot-installer] proot binaries already present, skipping download")
+            return
+        }
+
+        // Fast path: copy bundled jniLibs if APK was built with runtime/build-rootfs.sh.
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val bundledProot = File(nativeDir, "libproot.so")
+        val bundledTalloc = File(nativeDir, "libtalloc.so")
+        val bundledShmem = File(nativeDir, "libandroid-shmem.so")
+        val bundledLoader = File(nativeDir, "libproot-loader.so")
+        if (bundledProot.isFile && bundledTalloc.isFile && bundledShmem.isFile) {
+            listener.onProgress("proot", 0.08, "正在准备内置 PRoot 组件…")
+            activateExecutable(bundledProot, prootBinary)
+            if (bundledLoader.isFile) activateExecutable(bundledLoader, prootLoader)
+            activateExecutable(bundledTalloc, talloc2)
+            activateExecutable(bundledTalloc, File(prootLibDir, "libtalloc.so"))
+            activateExecutable(bundledShmem, shmem)
+            listener.onLog("[proot-installer] staged bundled proot binaries from jniLibs")
+            return
+        }
+
+        // On-demand path: fetch Termux Packages index + proot/libtalloc/libandroid-shmem .debs (~144 KB total).
+        listener.onProgress("proot", 0.05, "正在获取 PRoot 运行时索引 ($termuxArch)…")
+        val indexUrl = "$TERMUX_REPO/dists/stable/main/binary-$termuxArch/Packages"
+        listener.onLog("[proot-installer] fetching $indexUrl")
+        val indexText = httpGetText(indexUrl)
+
+        val pkgNames = listOf("proot", "libtalloc", "libandroid-shmem")
+        val refs = pkgNames.map { pkg ->
+            parseTermuxPackageEntry(indexText, pkg)
+                ?: throw IOException("Termux 仓库索引中未找到包: $pkg ($termuxArch)")
+        }
+
+        refs.forEachIndexed { idx, ref ->
+            val pStart = 0.08 + idx * 0.04
+            val pEnd = pStart + 0.035
+            val debFile = File(stagingDir, "${ref.name}.deb")
+            downloadAndHash(
+                urlString = "$TERMUX_REPO/${ref.filename}",
+                dest = debFile,
+                expectedHash = ref.sha256,
+                algorithm = "SHA-256",
+                progressStart = pStart,
+                progressEnd = pEnd,
+                label = "${ref.name} ${ref.version}",
+                listener = listener,
+            )
+            extractTermuxDebBinaries(ref.name, debFile, listener)
+        }
+
+        if (!prootBinary.isFile || !talloc2.isFile || !shmem.isFile) {
+            throw IOException("PRoot 组件解压不完整（缺少 proot / libtalloc.so.2 / libandroid-shmem.so）")
+        }
+        listener.onLog("[proot-installer] proot + loader + libs installed in ${prootDir.absolutePath}")
+    }
+
+    private fun extractTermuxDebBinaries(
+        pkgName: String,
+        debFile: File,
+        listener: ProgressListener,
+    ) {
+        ArArchiveInputStream(BufferedInputStream(FileInputStream(debFile))).use { ar ->
+            var arEntry = ar.nextEntry
+            while (arEntry != null) {
+                val entryName = arEntry.name.trimEnd('/')
+                if (entryName.startsWith("data.tar")) {
+                    val dataBytes = ByteArrayOutputStream().apply { ar.copyTo(this) }.toByteArray()
+                    val tarStream: InputStream = when {
+                        entryName.endsWith(".xz") -> XZCompressorInputStream(ByteArrayInputStream(dataBytes))
+                        entryName.endsWith(".gz") -> GzipCompressorInputStream(ByteArrayInputStream(dataBytes))
+                        else -> ByteArrayInputStream(dataBytes)
+                    }
+                    TarArchiveInputStream(tarStream).use { tar ->
+                        var entry = tar.nextEntry
+                        while (entry != null) {
+                            if (entry.isFile && !entry.isSymbolicLink) {
+                                val base = File(entry.name).name
+                                when (pkgName) {
+                                    "proot" -> when {
+                                        entry.name.endsWith("/bin/proot") -> {
+                                            writeTarEntryToFile(tar, prootBinary, executable = true)
+                                            listener.onLog("[proot-installer] extracted proot (${prootBinary.length()} B)")
+                                        }
+                                        entry.name.endsWith("/libexec/proot/loader") -> {
+                                            writeTarEntryToFile(tar, prootLoader, executable = true)
+                                            listener.onLog("[proot-installer] extracted loader (${prootLoader.length()} B)")
+                                        }
+                                        entry.name.endsWith("/libexec/proot/loader32") -> {
+                                            writeTarEntryToFile(tar, prootLoader32, executable = true)
+                                        }
+                                    }
+                                    "libtalloc" -> if (base.startsWith("libtalloc.so")) {
+                                        val target2 = File(prootLibDir, "libtalloc.so.2")
+                                        writeTarEntryToFile(tar, target2, executable = true)
+                                        activateExecutable(target2, File(prootLibDir, "libtalloc.so"))
+                                        listener.onLog("[proot-installer] extracted libtalloc.so.2 (${target2.length()} B)")
+                                    }
+                                    "libandroid-shmem" -> if (base.startsWith("libandroid-shmem.so")) {
+                                        val target = File(prootLibDir, "libandroid-shmem.so")
+                                        writeTarEntryToFile(tar, target, executable = true)
+                                        listener.onLog("[proot-installer] extracted libandroid-shmem.so (${target.length()} B)")
+                                    }
+                                }
+                            }
+                            entry = tar.nextEntry
+                        }
+                    }
+                    return
+                }
+                arEntry = ar.nextEntry
+            }
+        }
+        throw IOException("$pkgName.deb 中未找到 data.tar.*")
+    }
+
+    private fun writeTarEntryToFile(tar: TarArchiveInputStream, dest: File, executable: Boolean) {
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, ".${dest.name}.tmp")
+        FileOutputStream(tmp).use { out -> tar.copyTo(out) }
+        if (executable) {
+            activateExecutable(tmp, dest)
+            tmp.delete()
+        } else {
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun ensureUbuntuRootfs(
+        ubuntuArch: String,
+        stagingDir: File,
+        listener: ProgressListener,
+    ): String {
+        if (isProotRootfsReady()) {
+            listener.onLog("[proot-installer] Ubuntu rootfs already unpacked at ${prootRootfsDir.absolutePath}")
+            return "existing"
+        }
+
+        // Fast path: unpack bundled assets/runtime/rootfs.tar.xz if present in APK.
+        val bundledStream = try {
+            context.assets.open("runtime/rootfs.tar.xz")
+        } catch (_: Throwable) {
+            null
+        }
+        if (bundledStream != null) {
+            listener.onProgress("rootfs", 0.24, "正在解压内置 Ubuntu 24.04 容器镜像…")
+            listener.onLog("[proot-installer] extracting bundled assets/runtime/rootfs.tar.xz")
+            prootRootfsDir.deleteRecursively()
+            prootRootfsDir.mkdirs()
+            bundledStream.use { raw ->
+                XZCompressorInputStream(BufferedInputStream(raw)).use { xz ->
+                    extractRootfsTar(xz, prootRootfsDir, listener)
+                }
+            }
+            return "bundled-rootfs.tar.xz"
+        }
+
+        // On-demand path: download latest Ubuntu 24.04 Base tarball + verify SHA-256.
+        listener.onProgress("rootfs", 0.22, "正在查询 Ubuntu 24.04 Base 镜像 ($ubuntuArch)…")
+        val sumsUrl = "$UBUNTU_BASE_MIRROR/SHA256SUMS"
+        listener.onLog("[proot-installer] fetching $sumsUrl")
+        val sumsText = httpGetText(sumsUrl)
+        val ref = parseLatestUbuntuBaseEntry(sumsText, ubuntuArch)
+            ?: throw IOException("未在 Ubuntu 24.04 SHA256SUMS 中找到 $ubuntuArch 镜像")
+        listener.onLog("[proot-installer] selected ${ref.filename}")
+
+        val tarball = File(stagingDir, ref.filename)
+        downloadAndHash(
+            urlString = "$UBUNTU_BASE_MIRROR/${ref.filename}",
+            dest = tarball,
+            expectedHash = ref.sha256,
+            algorithm = "SHA-256",
+            progressStart = 0.25,
+            progressEnd = 0.56,
+            label = ref.filename,
+            listener = listener,
+        )
+
+        listener.onProgress("extract-rootfs", 0.58, "正在解压 Ubuntu 24.04 根文件系统…")
+        val rootfsTmp = File(runtimeRoot, "rootfs.new").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        GzipCompressorInputStream(BufferedInputStream(FileInputStream(tarball))).use { gz ->
+            extractRootfsTar(gz, rootfsTmp, listener)
+        }
+        if (prootRootfsDir.exists()) {
+            prootRootfsDir.deleteRecursively()
+        }
+        if (!rootfsTmp.renameTo(prootRootfsDir)) {
+            throw IOException("无法激活 Ubuntu 根文件系统目录")
+        }
+        listener.onLog("[proot-installer] Ubuntu rootfs ready at ${prootRootfsDir.absolutePath}")
+        return ref.filename
+    }
+
+    private fun extractRootfsTar(
+        tarBytes: InputStream,
+        destRoot: File,
+        listener: ProgressListener,
+    ) {
+        var count = 0
+        TarArchiveInputStream(tarBytes).use { tar ->
+            var entry = tar.nextEntry
+            while (entry != null) {
+                val rel = sanitizeArchiveEntryPath(entry.name)
+                if (rel == null || rel == "dev" || rel.startsWith("dev/") ||
+                    entry.isBlockDevice || entry.isCharacterDevice || entry.isFIFO
+                ) {
+                    entry = tar.nextEntry
+                    continue
+                }
+                val outFile = File(destRoot, rel)
+                when {
+                    entry.isDirectory -> {
+                        outFile.mkdirs()
+                        chmodSafe(outFile, (entry.mode and 0x1FF) or 0b111_000_000)
+                    }
+                    entry.isSymbolicLink -> {
+                        outFile.parentFile?.mkdirs()
+                        deletePathForce(outFile)
+                        runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
+                    }
+                    entry.isLink -> {
+                        val linkRel = sanitizeArchiveEntryPath(entry.linkName)
+                        if (linkRel != null) {
+                            val target = File(destRoot, linkRel)
+                            outFile.parentFile?.mkdirs()
+                            deletePathForce(outFile)
+                            val linked = runCatching { Os.link(target.absolutePath, outFile.absolutePath) }.isSuccess
+                            if (!linked && target.isFile) {
+                                runCatching { target.copyTo(outFile, overwrite = true) }
+                            } else if (!linked) {
+                                runCatching { Os.symlink("/$linkRel", outFile.absolutePath) }
+                            }
+                        }
+                    }
+                    entry.isFile -> {
+                        outFile.parentFile?.mkdirs()
+                        deletePathForce(outFile)
+                        FileOutputStream(outFile).use { out -> tar.copyTo(out) }
+                        val mode = (entry.mode and 0x1FF) or 0b110_000_000
+                        chmodSafe(outFile, mode)
+                    }
+                }
+                count++
+                if (count % 1500 == 0) {
+                    val frac = (0.58 + (count / 25000.0).coerceAtMost(0.10))
+                    listener.onProgress("extract-rootfs", frac, "正在解压 Ubuntu 文件 ($count)…")
+                }
+                entry = tar.nextEntry
+            }
+        }
+        listener.onLog("[proot-installer] unpacked $count entries into ${destRoot.name}")
+    }
+
+    private fun configureRootfsDefaults(rootfsDir: File, listener: ProgressListener) {
+        File(rootfsDir, "root/workspace").mkdirs()
+        File(rootfsDir, "usr/local/bin").mkdirs()
+        File(rootfsDir, ".l2s").mkdirs()
+        val tmpDir = File(rootfsDir, "tmp").apply { mkdirs() }
+        chmodSafe(tmpDir, 0b111_111_111)
+
+        val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
+        val resolv = File(etcDir, "resolv.conf")
+        deletePathForce(resolv)
+        resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n", Charsets.UTF_8)
+
+        val hosts = File(etcDir, "hosts")
+        if (!hosts.isFile) {
+            hosts.writeText("127.0.0.1 localhost\n::1 localhost\n", Charsets.UTF_8)
+        }
+
+        // Prevent apt `_apt` sandbox privilege-drop errors inside unprivileged PRoot.
+        val aptConfDir = File(etcDir, "apt/apt.conf.d").apply { mkdirs() }
+        File(aptConfDir, "99agy-proot").writeText(
+            "APT::Sandbox::User \"root\";\n",
+            Charsets.UTF_8,
+        )
+
+        // Export Android system CA certificates into /etc/ssl/certs/ca-certificates.crt
+        // so HTTPS works immediately inside minimal Ubuntu Base (even before `apt install ca-certificates`).
+        val certCount = exportAndroidCaBundle(File(etcDir, "ssl/certs/ca-certificates.crt"))
+        if (certCount > 0) {
+            listener.onLog("[proot-installer] synced $certCount system CA certs into rootfs")
+        }
+    }
+
+    private fun exportAndroidCaBundle(dest: File): Int {
+        return try {
+            val ks = KeyStore.getInstance("AndroidCAStore")
+            ks.load(null)
+            val encoder = Base64.getMimeEncoder(64, "\n".toByteArray(Charsets.US_ASCII))
+            val sb = StringBuilder()
+            var count = 0
+            val aliases = ks.aliases()
+            while (aliases.hasMoreElements()) {
+                val alias = aliases.nextElement()
+                val cert = ks.getCertificate(alias) as? X509Certificate ?: continue
+                sb.append("-----BEGIN CERTIFICATE-----\n")
+                sb.append(encoder.encodeToString(cert.encoded))
+                sb.append("\n-----END CERTIFICATE-----\n")
+                count++
+            }
+            if (count > 0) {
+                dest.parentFile?.mkdirs()
+                deletePathForce(dest)
+                dest.writeText(sb.toString(), Charsets.US_ASCII)
+            }
+            count
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    private fun activateExecutable(src: File, dest: File) {
+        dest.parentFile?.mkdirs()
+        val staged = File(dest.parentFile, ".${dest.name}.new")
+        src.copyTo(staged, overwrite = true)
+        staged.setExecutable(true, false)
+        chmodSafe(staged, 0b111_101_101)
+        if (!staged.renameTo(dest)) {
+            staged.copyTo(dest, overwrite = true)
+            staged.delete()
+        }
+        dest.setExecutable(true, false)
+        chmodSafe(dest, 0b111_101_101)
+    }
+
+    private fun writeVersionMeta(
+        target: File,
+        manifest: ReleaseManifest,
+        extra: Map<String, String> = emptyMap(),
+    ) {
+        val meta = JSONObject().apply {
+            put("version", manifest.version)
+            put("platform", manifest.platform)
+            put("sha512", manifest.sha512)
+            put("installedAtMs", System.currentTimeMillis())
+            for ((k, v) in extra) put(k, v)
+        }
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, ".${target.name}.tmp")
+        tmp.writeText(meta.toString(2))
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    private fun chmodSafe(file: File, mode: Int) {
+        try {
+            Os.chmod(file.absolutePath, mode)
+        } catch (_: Throwable) {}
+    }
+
+    private fun deletePathForce(file: File) {
+        try {
+            Files.deleteIfExists(file.toPath())
+        } catch (_: Throwable) {
+            file.delete()
         }
     }
 
@@ -205,27 +739,51 @@ class AgyInstaller(private val context: Context) {
         ensureDirectories()
     }
 
-    private fun downloadAndHash(
-        urlString: String,
-        dest: File,
-        expectedSha512: String,
-        listener: ProgressListener,
-    ) {
+    private fun httpGetText(urlString: String): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 25_000
-            readTimeout = 60_000
+            connectTimeout = 20_000
+            readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "agy-go/0.1.0")
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "agy-go/0.2.0")
         }
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IOException("Download failed with HTTP $code")
+                throw IOException("HTTP $code 请求失败 ($urlString)")
+            }
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun downloadAndHash(
+        urlString: String,
+        dest: File,
+        expectedHash: String,
+        algorithm: String,
+        progressStart: Double,
+        progressEnd: Double,
+        label: String,
+        listener: ProgressListener,
+    ) {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 25_000
+            readTimeout = 90_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "agy-go/0.2.0")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IOException("下载 $label 失败 (HTTP $code)")
             }
             val total = conn.contentLengthLong
-            val digest = MessageDigest.getInstance("SHA-512")
+            val digest = MessageDigest.getInstance(algorithm)
             var downloaded = 0L
             var lastReportedPct = -1
+            val span = (progressEnd - progressStart).coerceAtLeast(0.01)
 
             BufferedInputStream(conn.inputStream).use { input ->
                 FileOutputStream(dest).use { output ->
@@ -240,13 +798,13 @@ class AgyInstaller(private val context: Context) {
                             val pct = ((downloaded * 100) / total).toInt()
                             if (pct != lastReportedPct && pct % 2 == 0) {
                                 lastReportedPct = pct
-                                val fraction = 0.1 + (0.72 * downloaded / total.toDouble())
+                                val fraction = progressStart + (span * downloaded / total.toDouble())
                                 val mb = downloaded / (1024.0 * 1024.0)
                                 val totalMb = total / (1024.0 * 1024.0)
                                 listener.onProgress(
                                     "download",
-                                    fraction.coerceIn(0.1, 0.82),
-                                    String.format("Downloading %.1f / %.1f MB (%d%%)", mb, totalMb, pct),
+                                    fraction.coerceIn(progressStart, progressEnd),
+                                    String.format("正在下载 %s (%.1f / %.1f MB · %d%%)", label, mb, totalMb, pct),
                                 )
                             }
                         }
@@ -254,15 +812,15 @@ class AgyInstaller(private val context: Context) {
                 }
             }
 
-            listener.onProgress("verify", 0.83, "Verifying SHA-512 signature...")
+            listener.onProgress("verify", progressEnd, "正在校验 $label ($algorithm)…")
             val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (actualHash != expectedSha512) {
+            if (actualHash != expectedHash.lowercase().trim()) {
                 dest.delete()
                 throw SecurityException(
-                    "SHA-512 checksum mismatch! Expected $expectedSha512, got $actualHash",
+                    "$algorithm 校验失败 ($label)! Expected $expectedHash, got $actualHash",
                 )
             }
-            listener.onLog("[installer] SHA-512 verified (${downloaded / 1024} KB)")
+            listener.onLog("[installer] $algorithm verified for $label (${downloaded / 1024} KB)")
         } finally {
             conn.disconnect()
         }
@@ -288,6 +846,78 @@ class AgyInstaller(private val context: Context) {
     companion object {
         const val MANIFEST_BASE_URL =
             "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+        const val TERMUX_REPO =
+            "https://packages.termux.dev/apt/termux-main"
+        const val UBUNTU_BASE_MIRROR =
+            "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+
+        /** Parses a single package stanza (`Filename`, `SHA256`, `Version`) from a Debian/Termux `Packages` file. */
+        fun parseTermuxPackageEntry(packagesText: String, wantPackage: String): TermuxPackageRef? {
+            var curPkg = ""
+            var curVer = ""
+            var curFile = ""
+            var curSha256 = ""
+
+            fun flush(): TermuxPackageRef? {
+                if (curPkg == wantPackage && curFile.isNotBlank() && curSha256.length == 64) {
+                    return TermuxPackageRef(curPkg, curVer, curFile, curSha256.lowercase())
+                }
+                curPkg = ""
+                curVer = ""
+                curFile = ""
+                curSha256 = ""
+                return null
+            }
+
+            for (raw in packagesText.lineSequence()) {
+                val line = raw.trimEnd('\r')
+                if (line.isBlank()) {
+                    flush()?.let { return it }
+                    continue
+                }
+                if (line[0].isWhitespace()) continue
+                val idx = line.indexOf(':')
+                if (idx <= 0) continue
+                val key = line.substring(0, idx).trim()
+                val value = line.substring(idx + 1).trim()
+                when (key) {
+                    "Package" -> curPkg = value
+                    "Version" -> curVer = value
+                    "Filename" -> curFile = value
+                    "SHA256" -> curSha256 = value
+                }
+            }
+            return flush()
+        }
+
+        /** Picks the latest Ubuntu 24.04.x base tarball for [ubuntuArch] (`arm64` / `amd64`) from `SHA256SUMS`. */
+        fun parseLatestUbuntuBaseEntry(sha256Sums: String, ubuntuArch: String): UbuntuRootfsRef? {
+            val regex = Regex(
+                """^([0-9a-fA-F]{64})\s+\*?(ubuntu-base-24\.04\.(\d+)-base-${Regex.escape(ubuntuArch)}\.tar\.gz)$""",
+            )
+            var best: UbuntuRootfsRef? = null
+            for (raw in sha256Sums.lineSequence()) {
+                val m = regex.matchEntire(raw.trim()) ?: continue
+                val sha = m.groupValues[1].lowercase()
+                val file = m.groupValues[2]
+                val point = m.groupValues[3].toIntOrNull() ?: 0
+                if (best == null || point >= best.pointVersion) {
+                    best = UbuntuRootfsRef(filename = file, sha256 = sha, pointVersion = point)
+                }
+            }
+            return best
+        }
+
+        /** Normalizes a tar archive member path and rejects any `..` traversal outside the target root. */
+        fun sanitizeArchiveEntryPath(rawName: String): String? {
+            var cleaned = rawName.trim().replace('\\', '/')
+            while (cleaned.startsWith("./")) cleaned = cleaned.removePrefix("./")
+            cleaned = cleaned.trimStart('/')
+            if (cleaned.isEmpty() || cleaned == ".") return null
+            val parts = cleaned.split('/').filter { it.isNotEmpty() && it != "." }
+            if (parts.isEmpty() || parts.any { it == ".." }) return null
+            return parts.joinToString("/")
+        }
 
         val BASH_SHIM_SCRIPT: String =
             """

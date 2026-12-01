@@ -99,6 +99,119 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
 
     final runtime = ref.read(localRuntimeProvider).status;
     final cwd = ref.read(effectiveWorkingDirProvider);
+    final useProotShell = runtime.executionMode == 'proot' &&
+        runtime.prootInstalled &&
+        (runtime.prootBinPath?.isNotEmpty ?? false) &&
+        (runtime.prootRootfsPath?.isNotEmpty ?? false);
+
+    if (useProotShell) {
+      final home = runtime.homePath ?? '/data/local/tmp';
+      final rootfs = runtime.prootRootfsPath!;
+      final guestCwd = cwd.startsWith(home) ||
+              (runtime.phoneStorageMounted &&
+                  (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
+          ? cwd
+          : '/root/workspace';
+      _terminal.write('PRoot Ubuntu 24.04 终端 · 工作区: $guestCwd\r\n');
+      _terminal.write('已启用 GNU bash / apt 与 Linux 版 agy。\r\n');
+      try {
+        final l2sDir = '$rootfs/.l2s';
+        final prootTmp = '$home/.cache/proot-tmp';
+        for (final dir in [l2sDir, prootTmp]) {
+          try {
+            Directory(dir).createSync(recursive: true);
+          } catch (_) {}
+        }
+        final guestShell = File('$rootfs/bin/bash').existsSync() ||
+                File('$rootfs/usr/bin/bash').existsSync()
+            ? '/bin/bash'
+            : '/bin/sh';
+        final args = <String>[
+          '--link2symlink',
+          '-0',
+          '-r',
+          rootfs,
+          '-w',
+          guestCwd,
+          '-b',
+          '/dev',
+          '-b',
+          '/proc',
+          '-b',
+          '/sys',
+          '-b',
+          '$home:/root',
+          '-b',
+          '$home:$home',
+          if (runtime.phoneStorageMounted) ...[
+            '-b',
+            '${runtime.phoneStoragePath}:/sdcard',
+            '-b',
+            '/storage',
+          ],
+          '/usr/bin/env',
+          '-i',
+          'HOME=/root',
+          'USER=root',
+          'TERM=xterm-256color',
+          'LANG=C.UTF-8',
+          'SHELL=$guestShell',
+          'AGY_CLI_DISABLE_AUTO_UPDATE=true',
+          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin',
+          if (File('$rootfs/etc/ssl/certs/ca-certificates.crt').existsSync())
+            'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
+          if (runtime.phoneStorageMounted) 'AGY_PHONE_STORAGE=/sdcard',
+          guestShell,
+        ];
+        final hostEnv = <String, String>{
+          'PROOT_TMP_DIR': prootTmp,
+          'PROOT_L2S_DIR': l2sDir,
+          if (runtime.prootLoaderPath != null)
+            'PROOT_LOADER': runtime.prootLoaderPath!,
+          if (runtime.prootLoader32Path != null)
+            'PROOT_LOADER_32': runtime.prootLoader32Path!,
+          if (runtime.prootLibPath != null)
+            'LD_LIBRARY_PATH': runtime.prootLibPath!,
+        };
+        final proc = await Process.start(
+          runtime.prootBinPath!,
+          args,
+          environment: hostEnv,
+        );
+        _localShell = proc;
+        _subs.add(
+          proc.stdout.listen((bytes) {
+            _terminal.write(
+              utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
+            );
+          }),
+        );
+        _subs.add(
+          proc.stderr.listen((bytes) {
+            _terminal.write(
+              utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
+            );
+          }),
+        );
+        _terminal.onOutput = (data) {
+          final normalized = data == '\r' ? '\n' : data;
+          proc.stdin.add(utf8.encode(normalized));
+          if (data == '\x03') {
+            _terminal.write('^C\r\n');
+          } else if (data == '\r') {
+            _terminal.write('\r\n');
+          } else if (data == '\x7f' || data == '\b') {
+            _terminal.write('\b \b');
+          } else if (data.codeUnits.every((c) => c >= 32 || c == 9)) {
+            _terminal.write(data);
+          }
+        };
+        return;
+      } catch (e) {
+        _terminal.write('PRoot 终端启动失败，回退至本机 Shell：$e\r\n');
+      }
+    }
+
     _terminal.write('本机 Shell · 工作区: $cwd\r\n');
     if (runtime.binPath != null && runtime.binPath!.isNotEmpty) {
       _terminal.write('已将 agy 加入 PATH，可直接输入 agy --version 等命令。\r\n');

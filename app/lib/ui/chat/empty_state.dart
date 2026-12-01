@@ -106,6 +106,7 @@ class ChatEmptyState extends StatelessWidget {
     this.starting = false,
     this.onReconnect,
     this.idle,
+    this.modeSelector,
     this.workspace,
     this.onWorkspace,
     this.options,
@@ -120,6 +121,7 @@ class ChatEmptyState extends StatelessWidget {
   final bool starting;
   final VoidCallback? onReconnect;
   final ChatIdleAction? idle;
+  final Widget? modeSelector;
   final ValueChanged<ChatSuggestion> onSuggestion;
   final String? workspace;
   final VoidCallback? onWorkspace;
@@ -244,6 +246,10 @@ class ChatEmptyState extends StatelessWidget {
                     ],
                   ),
                 ),
+              ],
+              if (modeSelector != null) ...[
+                const SizedBox(height: 12),
+                enter(Center(child: modeSelector!)),
               ],
               if (slot != null) ...[
                 const SizedBox(height: 12),

@@ -6,6 +6,7 @@ import '../common/empty_view.dart';
 import '../common/list_page_row.dart';
 import '../common/search_capsule.dart';
 import '../engine/engine_screen.dart';
+import '../features/agy_customizations_pages.dart';
 import '../features/agy_extensions_pages.dart';
 import '../pet/starling_pet.dart';
 import '../phone/phone_control_screen.dart';
@@ -47,11 +48,27 @@ class _SettingSearchEntry {
 
 final _catalog = <_SettingSearchEntry>[
   _SettingSearchEntry(
-    title: '认证与本机引擎',
-    subtitle: '安装官方 agy、Google 账号登录或 Gemini API Key',
+    title: '认证与本机引擎（原生 / PRoot 运行模式）',
+    subtitle: '安装官方 agy、在原生 Android 与 PRoot Ubuntu 容器间切换、Google 登录或 API Key',
     group: 'AI 与工作区',
     icon: AppIcons.engine,
-    keywords: ['oauth', 'api key', 'gemini', 'login', '登录', '引擎', '安装', 'agy'],
+    keywords: [
+      'oauth',
+      'api key',
+      'gemini',
+      'login',
+      'proot',
+      'ubuntu',
+      'linux',
+      'bionic',
+      '原生',
+      '容器',
+      '运行模式',
+      '登录',
+      '引擎',
+      '安装',
+      'agy',
+    ],
     builder: (_) => const EngineScreen(),
   ),
   _SettingSearchEntry(
@@ -77,6 +94,30 @@ final _catalog = <_SettingSearchEntry>[
     icon: AppIcons.skill,
     keywords: ['skill', 'skills', 'memory', 'rules', 'gemini.md', '记忆', '技能', '规则'],
     builder: (_) => const SkillsAndRulesPage(),
+  ),
+  _SettingSearchEntry(
+    title: '自定义 Agents',
+    subtitle: '管理 ~/.gemini/config/agents 与 .agents/agents 中的 Custom Agents',
+    group: 'AI 与工作区',
+    icon: AppIcons.subagents,
+    keywords: ['agent', 'agents', 'custom agent', 'subagent', 'mainagent', '智能体', '子智能体'],
+    builder: (_) => const CustomAgentsPage(),
+  ),
+  _SettingSearchEntry(
+    title: '生命周期 Hooks',
+    subtitle: '配置 hooks.json（PreToolUse / PostToolUse / SessionStart / Stop）',
+    group: 'AI 与工作区',
+    icon: AppIcons.workflow,
+    keywords: ['hook', 'hooks', 'hooks.json', 'pretooluse', 'posttooluse', 'sessionstart', '钩子'],
+    builder: (_) => const HooksPage(),
+  ),
+  _SettingSearchEntry(
+    title: 'Plugins 插件管理',
+    subtitle: '扫描、创建并启停 Antigravity 插件与 plugins.json 外部路径',
+    group: 'AI 与工作区',
+    icon: AppIcons.artifacts,
+    keywords: ['plugin', 'plugins', 'plugin.json', 'plugins.json', '插件'],
+    builder: (_) => const PluginsPage(),
   ),
   _SettingSearchEntry(
     title: '引擎参数与权限规则 (settings.json)',

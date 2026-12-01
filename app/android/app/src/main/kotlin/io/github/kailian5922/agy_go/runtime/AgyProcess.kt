@@ -112,8 +112,7 @@ class AgyProcess(
             val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
             env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
             if (executionMode == "proot") {
-                env["PROOT_TMP_DIR"] = File(context.cacheDir, "proot-tmp").apply { mkdirs() }.absolutePath
-                env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
+                applyProotHostEnvironment(context, installer, env)
             }
             for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
                 env[k] = v
@@ -225,33 +224,27 @@ class AgyProcess(
     private fun buildCommand(acpLogFile: File): List<String> {
         if (useProot && installer.isProotAvailable()) {
             executionMode = "proot"
-            val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so").absolutePath
-            val cmd = ArrayList<String>().apply {
-                add(proot)
-                add("-r"); add(installer.prootRootfsDir.absolutePath)
-                add("-0")
-                add("-w"); add("/root/workspace")
-                add("-b"); add("/dev")
-                add("-b"); add("/proc")
-                add("-b"); add("/sys")
-                add("-b"); add("${installer.homeDir.absolutePath}:/root")
-                for (bind in PhoneStorage.prootBinds(phoneStorageMounted, extraWorkspaceBinds)) {
-                    add("-b"); add(bind)
+            val guestCwd = resolveProotGuestWorkdir(
+                requestedDir = initialWorkingDir,
+                homeDir = installer.homeDir,
+                phoneStorageMounted = phoneStorageMounted,
+            )
+            val extraGuestEnv = buildList {
+                for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
+                    add("$k=$v")
                 }
-                add("/usr/bin/env")
-                add("HOME=/root")
-                add("SHELL=/bin/sh")
-                add("AGY_CLI_DISABLE_AUTO_UPDATE=true")
-                add("NO_PROXY=127.0.0.1,localhost,::1")
-                add("no_proxy=127.0.0.1,localhost,::1")
-                add("PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
-                if (phoneStorageMounted) {
-                    add("AGY_PHONE_STORAGE=${PhoneStorage.GUEST_PATH}")
-                }
-                add("/root/.local/bin/agy")
-                addAll(buildAcpArgs("/root/$ACP_LOG_REL_PATH"))
             }
-            return cmd
+            return buildProotCommand(
+                installer = installer,
+                guestWorkDir = guestCwd,
+                phoneStorageMounted = phoneStorageMounted,
+                extraWorkspaceBinds = extraWorkspaceBinds,
+                guestEnv = extraGuestEnv,
+                guestArgs = buildList {
+                    add(installer.resolveProotAgyGuestPath())
+                    addAll(buildAcpArgs("/root/$ACP_LOG_REL_PATH"))
+                },
+            )
         }
         executionMode = "native_bionic"
         return buildList {
@@ -489,6 +482,106 @@ class AgyProcess(
                 lower.contains("error") ||
                 lower.contains("warn") ||
                 lower.contains("fatal")
+        }
+
+        fun applyProotHostEnvironment(
+            context: Context,
+            installer: AgyInstaller,
+            env: MutableMap<String, String>,
+        ) {
+            val prootTmp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
+            val l2sDir = File(installer.prootRootfsDir, ".l2s").apply { mkdirs() }
+            env["PROOT_TMP_DIR"] = prootTmp.absolutePath
+            env["PROOT_L2S_DIR"] = l2sDir.absolutePath
+            installer.resolveProotLoader()?.let { env["PROOT_LOADER"] = it.absolutePath }
+            installer.resolveProotLoader32()?.let { env["PROOT_LOADER_32"] = it.absolutePath }
+            val libs = buildList {
+                if (installer.prootLibDir.isDirectory) add(installer.prootLibDir.absolutePath)
+                val nativeLib = context.applicationInfo.nativeLibraryDir
+                if (!nativeLib.isNullOrBlank()) add(nativeLib)
+            }
+            if (libs.isNotEmpty()) {
+                env["LD_LIBRARY_PATH"] = libs.joinToString(":")
+            }
+        }
+
+        fun resolveProotGuestWorkdir(
+            requestedDir: String?,
+            homeDir: File,
+            phoneStorageMounted: Boolean,
+        ): String {
+            val clean = requestedDir?.trim()?.takeIf { it.startsWith("/") } ?: return "/root/workspace"
+            val homePath = homeDir.absolutePath.trimEnd('/')
+            if (clean == homePath || clean.startsWith("$homePath/")) {
+                return clean
+            }
+            if (phoneStorageMounted && (clean.startsWith("/storage/") || clean == "/sdcard" || clean.startsWith("/sdcard/"))) {
+                return clean
+            }
+            return "/root/workspace"
+        }
+
+        fun buildProotCommand(
+            installer: AgyInstaller,
+            guestWorkDir: String = "/root/workspace",
+            phoneStorageMounted: Boolean = false,
+            extraWorkspaceBinds: List<String> = emptyList(),
+            guestEnv: List<String> = emptyList(),
+            guestArgs: List<String>,
+        ): List<String> {
+            val prootExe = installer.resolveProotExecutable()?.absolutePath
+                ?: throw IllegalStateException("PRoot 可执行文件缺失，请重新安装 PRoot Ubuntu 环境")
+            val homePath = installer.homeDir.absolutePath
+            val guestShell = if (File(installer.prootRootfsDir, "bin/bash").exists() ||
+                File(installer.prootRootfsDir, "usr/bin/bash").exists()
+            ) {
+                "/bin/bash"
+            } else {
+                "/bin/sh"
+            }
+            val caBundleExists = File(installer.prootRootfsDir, "etc/ssl/certs/ca-certificates.crt").isFile
+            return buildList {
+                add(prootExe)
+                add("--link2symlink")
+                add("-0")
+                add("-r"); add(installer.prootRootfsDir.absolutePath)
+                add("-w"); add(guestWorkDir)
+                add("-b"); add("/dev")
+                add("-b"); add("/proc")
+                add("-b"); add("/sys")
+                add("-b"); add("$homePath:/root")
+                // Also bind host homeDir at its exact host path so ACP `cwd` paths match 1:1.
+                add("-b"); add("$homePath:$homePath")
+                for (bind in PhoneStorage.prootBinds(phoneStorageMounted, extraWorkspaceBinds)) {
+                    add("-b"); add(bind)
+                }
+                add("/usr/bin/env")
+                add("-i")
+                add("HOME=/root")
+                add("USER=root")
+                add("TERM=xterm-256color")
+                add("LANG=C.UTF-8")
+                add("SHELL=$guestShell")
+                add("XDG_CONFIG_HOME=/root/.config")
+                add("XDG_CACHE_HOME=/root/.cache")
+                add("XDG_DATA_HOME=/root/.local/share")
+                add("AGY_CLI_DISABLE_AUTO_UPDATE=true")
+                add("NO_PROXY=127.0.0.1,localhost,::1")
+                add("no_proxy=127.0.0.1,localhost,::1")
+                add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin")
+                if (caBundleExists) {
+                    add("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt")
+                }
+                for (proxyKey in listOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
+                    val v = System.getenv(proxyKey)
+                    if (!v.isNullOrBlank()) add("$proxyKey=$v")
+                }
+                if (phoneStorageMounted) {
+                    add("AGY_PHONE_STORAGE=${PhoneStorage.GUEST_PATH}")
+                }
+                addAll(guestEnv)
+                addAll(guestArgs)
+            }
         }
 
         fun mergeNoProxy(existing: String?): String {

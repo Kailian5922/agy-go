@@ -10,10 +10,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../chat/chat_screen.dart';
 import '../engine/engine_screen.dart';
+import '../engine/runtime_mode_sheet.dart';
 import '../features/all_features_page.dart';
 import '../pet/starling_pet.dart';
 import '../phone/phone_control_screen.dart';
@@ -58,6 +60,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   late bool _open = widget.initiallyOpen;
   bool _quickPanelOpen = false;
+  bool _runtimePickerPrompted = false;
 
   @override
   void initState() {
@@ -228,6 +231,34 @@ class _HomeShellState extends ConsumerState<HomeShell>
         (s) => (path: s.wallpaperPath, opacity: s.wallpaperOpacity),
       ),
     );
+    final startupChoice = ref.watch(
+      settingsProvider.select(
+        (s) => (loaded: s.loaded, chosen: s.runtimeModeChosen),
+      ),
+    );
+    final runtimeCaps = ref.watch(
+      localRuntimeProvider.select(
+        (r) => (
+          hydrated: r.hydrated,
+          nativeSup: r.status.nativeSupported,
+          prootSup: r.status.prootSupported,
+        ),
+      ),
+    );
+    if (widget.chatBuilder == null &&
+        !_runtimePickerPrompted &&
+        startupChoice.loaded &&
+        !startupChoice.chosen &&
+        runtimeCaps.hydrated &&
+        (runtimeCaps.nativeSup || runtimeCaps.prootSup)) {
+      _runtimePickerPrompted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(
+          showRuntimeModePickerSheet(context, ref, isFirstLaunch: true),
+        );
+      });
+    }
     final chat =
         widget.chatBuilder?.call(_openDrawer) ??
         ChatScreen(

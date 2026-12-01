@@ -18,6 +18,7 @@ import '../settings/settings_screen.dart' show PhoneStoragePage;
 import '../shell/page_frame.dart';
 import '../system/keep_alive_screen.dart';
 import '../theme/theme.dart';
+import 'runtime_mode_sheet.dart';
 
 /// Manages the on-device Android Antigravity CLI runtime, installation, auth,
 /// storage mounting link, and live redacted logs in DSH Go's Mist Glass design.
@@ -178,7 +179,12 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                           size: 17,
                         ),
                         label: Text(
-                          st.installedVersion == null ? '安装 agy' : '启动',
+                          st.installedVersion == null
+                              ? (settings.localRuntimeMode ==
+                                        LocalRuntimeMode.proot
+                                    ? '安装 PRoot'
+                                    : '安装 agy')
+                              : '启动',
                         ),
                       ),
               ),
@@ -218,6 +224,35 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
         SettingsSection(
           title: '启动与挂载',
           children: [
+            SettingsSegmentTile<LocalRuntimeMode>(
+              icon: AppIcons.terminal,
+              tint: 5,
+              title: '运行模式',
+              segments: const [
+                PillSegment(LocalRuntimeMode.nativeBionic, '原生运行'),
+                PillSegment(LocalRuntimeMode.proot, 'PRoot Ubuntu'),
+              ],
+              selected: settings.localRuntimeMode,
+              onChanged: (mode) => unawaited(
+                ref.read(localRuntimeProvider.notifier).switchRuntimeMode(
+                      mode,
+                      autoInstall: false,
+                      autoStartIfInstalled: true,
+                    ),
+              ),
+            ),
+            SettingsTile(
+              icon: AppIcons.engine,
+              tint: 0,
+              title: '运行环境对比与切换',
+              subtitle: settings.localRuntimeMode == LocalRuntimeMode.proot
+                  ? (st.prootInstalled
+                        ? 'Ubuntu 24.04 + GNU bash / apt 已就绪'
+                        : '点击对比或一键下载 PRoot Ubuntu 24.04 容器')
+                  : '原生 Android Bionic 直跑（最快最省电），可随时切 PRoot',
+              value: Text(settings.localRuntimeMode.shortLabel),
+              onTap: () => unawaited(showRuntimeModePickerSheet(context, ref)),
+            ),
             SettingsSwitchTile(
               icon: AppIcons.running,
               tint: 0,
@@ -227,17 +262,6 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                 ref.read(settingsProvider.notifier).setAutoStartLocalEngine(v),
               ),
             ),
-            if (st.prootAvailable)
-              SettingsSwitchTile(
-                icon: AppIcons.terminal,
-                tint: 5,
-                title: '优先使用 PRoot Ubuntu Linux 容器',
-                subtitle: '需要 apt/git/python 完整用户态时开启',
-                value: st.preferProot,
-                onChanged: (v) => unawaited(
-                  ref.read(localRuntimeProvider.notifier).setPreferProot(v),
-                ),
-              ),
             SettingsTile(
               icon: AppIcons.phoneStorage,
               tint: 4,
@@ -393,8 +417,21 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
           title: '运行环境',
           children: [
             InfoRow(
-              label: '已装版本',
-              value: st.installedVersion ?? '未安装',
+              label: '当前模式',
+              value: settings.localRuntimeMode.label,
+            ),
+            InfoRow(
+              label: '原生 agy',
+              value: st.nativeInstalled
+                  ? (st.nativeVersion ?? '已安装')
+                  : '未安装',
+              mono: true,
+            ),
+            InfoRow(
+              label: 'PRoot Ubuntu',
+              value: st.prootInstalled
+                  ? (st.prootVersion ?? '已安装')
+                  : (st.prootBundled ? '内置镜像待解压' : '未安装'),
               mono: true,
             ),
             if (runtime.updateCheck != null)
