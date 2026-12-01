@@ -2662,9 +2662,7 @@ class ChatController extends Notifier<ChatState> {
       final target = _sessionStateOf(sessionId);
       if (target == null || !target.isSending) return;
       _updateSessionState(sessionId, (cur) {
-        final safeRaw = retry.rawMessage == null
-            ? null
-            : ConversationExport.redactSecrets(retry.rawMessage!);
+        final safeRaw = ConversationExport.redactSecrets(retry.rawMessage);
         final nextEvents = _appendTurnEvent(
           cur.turnEvents,
           TurnActivityLogEntry(
@@ -2687,9 +2685,7 @@ class ChatController extends Notifier<ChatState> {
     }
 
     if (!state.isSending) return;
-    final safeRaw = retry.rawMessage == null
-        ? null
-        : ConversationExport.redactSecrets(retry.rawMessage!);
+    final safeRaw = ConversationExport.redactSecrets(retry.rawMessage);
     final nextEvents = _appendTurnEvent(
       state.turnEvents,
       TurnActivityLogEntry(
@@ -2862,7 +2858,7 @@ final runningSessionIdsProvider = Provider<Set<String>>((ref) {
     chatProvider.select((c) => c.backgroundRunningIds),
   );
   return {
-    if (fgBusyId != null) fgBusyId,
+    ?fgBusyId,
     ...bgIds,
   };
 });

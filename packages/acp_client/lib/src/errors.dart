@@ -56,5 +56,12 @@ base class AcpTransportException extends AcpException {
 
 /// Wire framing or schema violation from the peer.
 final class AcpProtocolException extends AcpException {
-  const AcpProtocolException(super.message);
+  const AcpProtocolException(super.message, {this.cause});
+
+  final Object? cause;
+
+  @override
+  String toString() => cause == null
+      ? 'AcpProtocolException: $message'
+      : 'AcpProtocolException: $message ($cause)';
 }
