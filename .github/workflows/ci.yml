@@ -85,7 +85,7 @@ jobs:
         run: |
           cd app/android
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --no-daemon
+          ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Upload test APK artifact
         uses: actions/upload-artifact@v4
         with:
