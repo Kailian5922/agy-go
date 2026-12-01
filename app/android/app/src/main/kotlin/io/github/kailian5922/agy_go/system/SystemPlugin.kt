@@ -504,7 +504,7 @@ class SystemPlugin(
                 }
                 break
             }
-            val activeConn = conn!!
+            val activeConn = conn
             val contentLength = activeConn.contentLengthLong
             if (contentLength > MAX_APK_BYTES) {
                 throw SecurityException("APK size exceeds limit ($contentLength bytes)")

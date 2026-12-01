@@ -418,7 +418,8 @@ class CliToolsAndMcpTest {
     @Test
     fun safetyGateAndMcpServerEnforceSecurityInvariants() {
         // 1. NFKC / zero-width / spaced CJK keyword normalization.
-        assertEquals("确认付款", SafetyGate.findSensitiveKeyword("确 认\u200B付 款"))
+        assertEquals("付款", SafetyGate.findSensitiveKeyword("确 认\u200B付 款"))
+        assertEquals("转账", SafetyGate.findSensitiveKeyword("转\u200B 账"))
         assertEquals("password", SafetyGate.findSensitiveKeyword("Ｐａｓｓｗｏｒｄ"))
         assertTrue(SafetyGate.isProtectedPackage("com.eg.android.AlipayGphone"))
         assertTrue(SafetyGate.isProtectedPackage("com.android.settings"))
