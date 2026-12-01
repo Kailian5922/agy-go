@@ -695,9 +695,9 @@ class ChatController extends Notifier<ChatState> {
 
     ref.onDispose(() {
       _stopSpeedDecayTimer();
-      for (final p in state.pendingPermissions) {
-        p.cancel();
-      }
+      // Do NOT read `state` inside Riverpod onDispose (forbidden by Riverpod 3).
+      // Active connection teardown cancels live AcpClient pending permissions;
+      // cancel any parked background sessions' pending permissions directly.
       for (final parked in _parkedSessions.values) {
         for (final p in parked.snapshot.pendingPermissions) {
           p.cancel();

@@ -42,11 +42,12 @@ class LineStreamAcpTransport extends AcpTransport {
        _maxLineBytes = maxLineBytes,
        _maxStderrLineBytes = maxStderrLineBytes {
     _incoming = StreamController<Map<String, Object?>>.broadcast(
-      onListen: _ensureStarted,
+      onListen: _flushEarlyIncoming,
     );
     _stderr = StreamController<String>.broadcast(
       onListen: _flushEarlyStderr,
     );
+    _startReading();
   }
 
   @override
@@ -62,12 +63,13 @@ class LineStreamAcpTransport extends AcpTransport {
 
   late final StreamController<Map<String, Object?>> _incoming;
   late final StreamController<String> _stderr;
+  final List<Map<String, Object?>> _earlyIncoming = <Map<String, Object?>>[];
   final List<String> _earlyStderr = <String>[];
+  bool _earlyIncomingDone = false;
   StreamSubscription<List<int>>? _inSub;
   StreamSubscription<List<int>>? _errSub;
   Future<void> _writeQueue = Future<void>.value();
   int _pendingWrites = 0;
-  bool _started = false;
   bool _closed = false;
   Future<void>? _closeFuture;
 
@@ -77,10 +79,7 @@ class LineStreamAcpTransport extends AcpTransport {
   @override
   Stream<String> get stderrLines => _stderr.stream;
 
-  void _ensureStarted() {
-    if (_started || _closed) return;
-    _started = true;
-
+  void _startReading() {
     final stdoutSplitter = _BoundedByteLineAccumulator(
       maxBytes: _maxLineBytes,
       onLine: _handleLine,
@@ -106,7 +105,11 @@ class LineStreamAcpTransport extends AcpTransport {
       },
       onDone: () {
         stdoutSplitter.finish();
-        if (!_incoming.isClosed) unawaited(_incoming.close());
+        if (_incoming.hasListener) {
+          if (!_incoming.isClosed) unawaited(_incoming.close());
+        } else {
+          _earlyIncomingDone = true;
+        }
       },
     );
 
@@ -124,6 +127,30 @@ class LineStreamAcpTransport extends AcpTransport {
           if (!_stderr.isClosed) unawaited(_stderr.close());
         },
       );
+    }
+  }
+
+  void _emitIncoming(Map<String, Object?> frame) {
+    if (_incoming.isClosed) return;
+    if (_incoming.hasListener) {
+      _incoming.add(frame);
+    } else if (_earlyIncoming.length < 256) {
+      _earlyIncoming.add(frame);
+    }
+  }
+
+  void _flushEarlyIncoming() {
+    if (_incoming.isClosed) return;
+    if (_earlyIncoming.isNotEmpty) {
+      final buffered = List<Map<String, Object?>>.from(_earlyIncoming);
+      _earlyIncoming.clear();
+      for (final frame in buffered) {
+        if (!_incoming.isClosed) _incoming.add(frame);
+      }
+    }
+    if (_earlyIncomingDone && !_incoming.isClosed) {
+      _earlyIncomingDone = false;
+      unawaited(_incoming.close());
     }
   }
 
@@ -157,9 +184,7 @@ class LineStreamAcpTransport extends AcpTransport {
     try {
       final decoded = jsonDecode(trimmed);
       if (decoded is Map<String, dynamic>) {
-        if (!_incoming.isClosed) {
-          _incoming.add(Map<String, Object?>.from(decoded));
-        }
+        _emitIncoming(Map<String, Object?>.from(decoded));
       } else {
         _onNonJsonLine?.call(rawLine);
         _emitStderr(rawLine);
@@ -230,6 +255,7 @@ class LineStreamAcpTransport extends AcpTransport {
     try {
       await _onClose();
     } catch (_) {}
+    _earlyIncoming.clear();
     _earlyStderr.clear();
     if (!_incoming.isClosed) await _incoming.close();
     if (!_stderr.isClosed) await _stderr.close();
