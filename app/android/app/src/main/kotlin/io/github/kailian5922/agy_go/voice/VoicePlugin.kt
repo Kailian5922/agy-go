@@ -347,7 +347,7 @@ class VoicePlugin(
         eventChannel.setStreamHandler(null)
         eventSink = null
 
-        val cleanup = {
+        val cleanup = Runnable {
             destroyRecognizer()
             val engine = tts
             tts = null
@@ -357,7 +357,7 @@ class VoicePlugin(
             } catch (_: Throwable) {}
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            cleanup()
+            cleanup.run()
         } else {
             mainHandler.post(cleanup)
         }
