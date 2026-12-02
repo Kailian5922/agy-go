@@ -293,5 +293,47 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('chat-body'), findsOneWidget);
     });
+
+    testWidgets('SlidingGlass stays translucent while mid-slide without flashing opaque', (
+      tester,
+    ) async {
+      final motion = ValueNotifier<double>(0.0);
+      addTearDown(motion.dispose);
+      final anim = Animation.fromValueListenable(motion);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLightTheme(
+            accent: AppAccent.mist,
+            glassStyle: GlassMaterialStyle.liquid,
+            glassTransparency: 0.8,
+          ),
+          home: Scaffold(
+            body: SlidingGlass(
+              motion: anim,
+              tier: GlassTier.sheet,
+              borderRadius: AppShape.radiusXl,
+              child: const Text('drawer-body'),
+            ),
+          ),
+        ),
+      );
+
+      // Closed (motion == 0): sampling disabled to save GPU.
+      expect(
+        tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+        isFalse,
+      );
+
+      // Mid-slide (motion == 0.35): translucent glass already active (no white flash).
+      motion.value = 0.35;
+      await tester.pump();
+      expect(
+        tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+        isTrue,
+      );
+      final glass = tester.widget<GlassSurface>(find.byType(GlassSurface));
+      expect(glass.settled, equals(1.0));
+    });
   });
 }

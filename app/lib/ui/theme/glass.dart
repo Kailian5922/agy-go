@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../common/pressable.dart';
 import 'liquid_glass.dart';
-import 'motion.dart';
 import 'shapes.dart';
 import 'surfaces.dart';
 
@@ -524,7 +523,9 @@ class _GlassShadowPainter extends CustomPainter {
   }
 }
 
-/// Sliding panel glass: opaque while moving to keep 60/120fps, smoothly settles into glass at rest.
+/// Sliding panel glass: keeps real-time translucent backdrop glass active
+/// throughout the entire slide-in / drag / slide-out transition (no solid-white
+/// flash), while disabling sampling at rest when fully closed (`motion == 0`).
 class SlidingGlass extends StatefulWidget {
   const SlidingGlass({
     super.key,
@@ -543,13 +544,8 @@ class SlidingGlass extends StatefulWidget {
   State<SlidingGlass> createState() => _SlidingGlassState();
 }
 
-class _SlidingGlassState extends State<SlidingGlass>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _settled = AnimationController(
-    vsync: this,
-    duration: AppMotion.glassIn,
-    value: widget.motion.value == 1 ? 1 : 0,
-  );
+class _SlidingGlassState extends State<SlidingGlass> {
+  late bool _visible = widget.motion.value > 0;
 
   @override
   void initState() {
@@ -569,32 +565,21 @@ class _SlidingGlassState extends State<SlidingGlass>
   @override
   void dispose() {
     widget.motion.removeListener(_sync);
-    _settled.dispose();
     super.dispose();
   }
 
   void _sync() {
-    final value = widget.motion.value;
-    if (value == 0) {
-      if (_settled.value != 0) _settled.value = 0;
-    } else if (AppMotion.reduced(context)) {
-      _settled.value = value == 1 ? 1 : 0;
-    } else if (value == 1) {
-      if (!_settled.isForwardOrCompleted) _settled.forward();
-    } else if (_settled.isForwardOrCompleted) {
-      _settled.value = 0;
+    final next = widget.motion.value > 0;
+    if (next != _visible) {
+      setState(() => _visible = next);
     }
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _settled,
-    builder: (context, child) => GlassSurface(
-      tier: widget.tier,
-      borderRadius: widget.borderRadius,
-      settled: _settled.value,
-      child: child,
-    ),
+  Widget build(BuildContext context) => GlassSurface(
+    tier: widget.tier,
+    borderRadius: widget.borderRadius,
+    settled: _visible ? 1.0 : 0.0,
     child: widget.child,
   );
 }
