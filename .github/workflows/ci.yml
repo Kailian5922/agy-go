@@ -90,11 +90,17 @@ jobs:
           if ! bash tooling/build-apk.sh --release --abi arm64 2>&1 | tee build-apk.log; then
             python3 - <<'PY'
           lines = open('build-apk.log', encoding='utf-8', errors='replace').read().splitlines()
-          errs = [l.strip() for l in lines if l.strip().startswith(('e:', 'ERROR:', 'FAILURE:', 'Caused by:', '* What went wrong:')) or 'error:' in l.lower() or 'exception' in l.lower()]
-          if errs:
-              print("::error::" + ' | '.join(errs[-12:])[:900])
+          compiler_errs = [l.strip() for l in lines if l.strip().startswith('e:') or 'Missing class' in l or 'Compilation error' in l or 'Error:' in l]
+          if compiler_errs:
+              print("::error::" + ' | '.join(compiler_errs[:12])[:900])
+          ww_idxs = [i for i, l in enumerate(lines) if '* What went wrong:' in l]
+          if ww_idxs:
+              i = ww_idxs[0]
+              block = [l.strip() for l in lines[i:i+20] if l.strip() and not l.strip().startswith('* Try:')]
+              print("::error::" + ' | '.join(block)[:900])
           else:
-              print("::error::" + ' | '.join(l.strip() for l in lines[-20:] if l.strip())[:900])
+              tail = [l.strip() for l in lines[-25:] if l.strip()]
+              print("::error::" + ' | '.join(tail)[:900])
           PY
             exit 1
           fi
