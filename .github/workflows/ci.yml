@@ -45,31 +45,10 @@ jobs:
           channel: stable
       - name: Analyze & test Flutter app
         run: |
-          set -o pipefail
           cd app
           flutter pub get
           flutter analyze
-          if ! flutter test --reporter expanded 2>&1 | tee ../flutter-test.log; then
-            python3 - <<'PY'
-          lines = open('../flutter-test.log', encoding='utf-8', errors='replace').read().splitlines()
-          hits = [i for i, l in enumerate(lines) if '[E]' in l]
-          for idx in hits[:5]:
-              window = [
-                  l.strip() for l in lines[max(0, idx - 40):idx + 1]
-                  if l.strip()
-                  and not l.strip().startswith('#')
-                  and '<asynchronous suspension>' not in l
-                  and 'package:flutter_test/' not in l
-                  and 'package:test_api/' not in l
-                  and '(elided' not in l
-              ]
-              snippet = ' | '.join(window[-14:])
-              print(f"::error::{snippet[:900]}")
-          if not hits:
-              print("::error::" + ' | '.join(l.strip() for l in lines[-15:] if l.strip())[:900])
-          PY
-            exit 1
-          fi
+          flutter test
       - name: Optional PRoot Ubuntu 24.04 arm64 rootfs
         if: ${{ inputs.include_proot == true }}
         run: bash runtime/build-rootfs.sh arm64-v8a
@@ -87,23 +66,7 @@ jobs:
             printf '%s' "$AGY_KEYSTORE_BASE64" | base64 -d > "$AGY_KEYSTORE_PATH"
             SIGNED_MODE="stable-ci-keystore"
           fi
-          if ! bash tooling/build-apk.sh --release --abi arm64 2>&1 | tee build-apk.log; then
-            python3 - <<'PY'
-          lines = open('build-apk.log', encoding='utf-8', errors='replace').read().splitlines()
-          compiler_errs = [l.strip() for l in lines if l.strip().startswith('e:') or 'Missing class' in l or 'Compilation error' in l or 'Error:' in l]
-          if compiler_errs:
-              print("::error::" + ' | '.join(compiler_errs[:12])[:900])
-          ww_idxs = [i for i, l in enumerate(lines) if '* What went wrong:' in l]
-          if ww_idxs:
-              i = ww_idxs[0]
-              block = [l.strip() for l in lines[i:i+20] if l.strip() and not l.strip().startswith('* Try:')]
-              print("::error::" + ' | '.join(block)[:900])
-          else:
-              tail = [l.strip() for l in lines[-25:] if l.strip()]
-              print("::error::" + ' | '.join(tail)[:900])
-          PY
-            exit 1
-          fi
+          bash tooling/build-apk.sh --release --abi arm64
           cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64.apk
           SHA="$(sha256sum agy-go-arm64.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64.apk | awk '{print $1}')"
@@ -120,17 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -x app/android/gradlew ]; then
-            if ! (cd app/android && ./gradlew testDebugUnitTest --no-daemon) 2>&1 | tee gradle-test.log; then
-              python3 - <<'PY'
-          lines = open('gradle-test.log', encoding='utf-8', errors='replace').read().splitlines()
-          errs = [l.strip() for l in lines if 'FAILED' in l or l.strip().startswith(('e:', 'FAILURE:', 'Caused by:', '* What went wrong:')) or 'AssertionError' in l or 'Exception' in l]
-          if errs:
-              print("::error::" + ' | '.join(errs[-12:])[:900])
-          else:
-              print("::error::" + ' | '.join(l.strip() for l in lines[-20:] if l.strip())[:900])
-          PY
-              exit 1
-            fi
+            (cd app/android && ./gradlew :app:testDebugUnitTest --no-daemon)
           fi
       - name: Upload test APK artifact
         uses: actions/upload-artifact@v4
