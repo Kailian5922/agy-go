@@ -166,5 +166,25 @@ void main() {
       expect(cmd, contains('NO_BROWSER=1'));
       expect(cmd, contains("'/opt/my'\\''bin/agy' -p /usage --output-format json </dev/null"));
     });
+
+    test('decodes dartssh2 2.18+ SHA256 ASCII fingerprints cleanly without double hex-encoding', () {
+      const openSshFp = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
+      final formatted = SshAcpConnection.formatHostKeyFingerprint(
+        'ssh-ed25519',
+        utf8.encode(openSshFp),
+      );
+      expect(formatted, 'ssh-ed25519:$openSshFp');
+    });
+
+    test('LoopbackAcpTransport rejects non-loopback hosts fail-closed', () async {
+      await expectLater(
+        LoopbackAcpTransport.connect(
+          host: '192.168.1.50',
+          port: 12345,
+          token: 'secret',
+        ),
+        throwsA(isA<AcpTransportException>()),
+      );
+    });
   });
 }

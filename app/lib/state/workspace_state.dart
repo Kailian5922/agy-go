@@ -116,10 +116,20 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     return dirs;
   }
 
+  int _dirGen = 0;
+  static const int _maxInlineReadBytes = 2 * 1024 * 1024;
+
+  static bool _isValidSegmentName(String name) =>
+      name.isNotEmpty &&
+      name != '.' &&
+      name != '..' &&
+      !name.contains('/') &&
+      !name.contains('\\');
+
   /// Creates a subdirectory inside an arbitrary parent path (for DirectoryBrowserPage).
   Future<String> createSubdirectoryAt(String parentPath, String name) async {
     final clean = name.trim();
-    if (clean.isEmpty || clean.contains('/')) {
+    if (!_isValidSegmentName(clean)) {
       throw ArgumentError('无效文件夹名称');
     }
     final target = _join(parentPath, clean);
@@ -134,6 +144,7 @@ class WorkspaceController extends Notifier<WorkspaceState> {
 
   Future<void> openDirectory(String path) async {
     if (!ref.mounted) return;
+    final gen = ++_dirGen;
     state = state.copyWith(currentPath: path, loading: true, clearError: true);
     try {
       final list = state.isRemote
@@ -143,10 +154,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
         if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
         return a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _dirGen) return;
       state = state.copyWith(entries: list, loading: false, clearError: true);
     } catch (e) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _dirGen) return;
       state = state.copyWith(loading: false, error: e.toString());
     }
   }
@@ -164,6 +175,11 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   Future<String> readTextFile(String path) async {
     if (state.isRemote) {
       final sftp = await _requireSftp();
+      final stat = await sftp.stat(path);
+      final size = stat.size ?? 0;
+      if (size > _maxInlineReadBytes) {
+        throw StateError('文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），在线编辑器最大支持 2 MB');
+      }
       final file = await sftp.open(path);
       try {
         final bytes = await file.readBytes();
@@ -173,6 +189,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       }
     }
     final file = File(path);
+    final size = await file.length();
+    if (size > _maxInlineReadBytes) {
+      throw StateError('文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），在线编辑器最大支持 2 MB');
+    }
     final bytes = await file.readAsBytes();
     return utf8.decode(bytes, allowMalformed: true);
   }
@@ -200,14 +220,14 @@ class WorkspaceController extends Notifier<WorkspaceState> {
 
   Future<void> createDirectory(String name) async {
     final clean = name.trim();
-    if (clean.isEmpty || clean.contains('/')) return;
+    if (!_isValidSegmentName(clean)) return;
     await createSubdirectoryAt(state.currentPath, clean);
     await refresh();
   }
 
   Future<void> createFile(String name) async {
     final clean = name.trim();
-    if (clean.isEmpty || clean.contains('/')) return;
+    if (!_isValidSegmentName(clean)) return;
     final target = _join(state.currentPath, clean);
     await writeTextFile(target, '');
   }

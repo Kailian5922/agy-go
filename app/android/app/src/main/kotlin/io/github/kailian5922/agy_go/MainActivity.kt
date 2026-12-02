@@ -42,11 +42,8 @@ class MainActivity : FlutterActivity() {
         runtimePlugin?.onResume()
         phonePlugin?.onResume()
         petPlugin?.onResume()
-        LiveActivity.refresh(applicationContext)
-        intent?.getStringExtra(EXTRA_PREFILL_TEXT)?.let { text ->
-            intent.removeExtra(EXTRA_PREFILL_TEXT)
-            petPlugin?.deliverPrefillText(text)
-        }
+        LiveActivity.refresh(applicationContext, invalidateFocusCache = true)
+        deliverAuthorizedPrefill(intent)
     }
 
     override fun onPause() {
@@ -57,8 +54,16 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(EXTRA_PREFILL_TEXT)?.let { text ->
-            intent.removeExtra(EXTRA_PREFILL_TEXT)
+        deliverAuthorizedPrefill(intent)
+    }
+
+    private fun deliverAuthorizedPrefill(intent: android.content.Intent?) {
+        if (intent == null) return
+        val nonce = intent.getStringExtra(EXTRA_INTERNAL_NONCE)
+        val text = intent.getStringExtra(EXTRA_PREFILL_TEXT)
+        intent.removeExtra(EXTRA_PREFILL_TEXT)
+        intent.removeExtra(EXTRA_INTERNAL_NONCE)
+        if (nonce == INTERNAL_INTENT_NONCE && !text.isNullOrBlank()) {
             petPlugin?.deliverPrefillText(text)
         }
     }
@@ -78,10 +83,7 @@ class MainActivity : FlutterActivity() {
         phonePlugin = PhonePlugin(applicationContext, messenger)
         voicePlugin = VoicePlugin(applicationContext, { this }, messenger)
         petPlugin = PetPlugin(applicationContext, messenger)
-        intent?.getStringExtra(EXTRA_PREFILL_TEXT)?.let { text ->
-            intent.removeExtra(EXTRA_PREFILL_TEXT)
-            petPlugin?.deliverPrefillText(text)
-        }
+        deliverAuthorizedPrefill(intent)
         systemPlugin = SystemPlugin(
             context = applicationContext,
             activityProvider = { this },
@@ -123,6 +125,9 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         if (runtimePlugin?.onRequestPermissionsResult(requestCode) == true) {
+            return
+        }
+        if (voicePlugin?.onRequestPermissionsResult(requestCode, grantResults) == true) {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -192,6 +197,8 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         const val EXTRA_PREFILL_TEXT = "agy_prefill_text"
+        const val EXTRA_INTERNAL_NONCE = "agy_internal_nonce"
+        val INTERNAL_INTENT_NONCE: String = java.util.UUID.randomUUID().toString()
         private const val UI_PREFS = "agy_ui_prefs"
         private const val KEY_HIDE_STATUS_BAR = "hide_status_bar"
     }

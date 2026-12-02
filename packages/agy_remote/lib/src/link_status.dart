@@ -20,4 +20,24 @@ class HostLinkStatus {
   final String? error;
 
   bool get isConnected => phase == HostLinkPhase.connected;
+
+  HostLinkStatus copyWith({
+    HostLinkPhase? phase,
+    String? detail,
+    String? error,
+  }) => HostLinkStatus(
+    phase: phase ?? this.phase,
+    detail: detail ?? this.detail,
+    error: error ?? this.error,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is HostLinkStatus &&
+      other.phase == phase &&
+      other.detail == detail &&
+      other.error == error;
+
+  @override
+  int get hashCode => Object.hash(phase, detail, error);
 }

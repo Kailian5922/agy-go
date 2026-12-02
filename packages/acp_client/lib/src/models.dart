@@ -1,10 +1,12 @@
 /// Wire models for the Agent Client Protocol (ACP v1, forward-compatible with v2 extensions).
 
-Map<String, Object?> _asMap(Object? value) =>
-    value is Map ? Map<String, Object?>.from(value) : const {};
+Map<String, Object?> _asMap(Object? value) => value is Map<String, Object?>
+    ? value
+    : (value is Map ? Map<String, Object?>.from(value) : const {});
 
-List<Object?> _asList(Object? value) =>
-    value is List ? List<Object?>.from(value) : const [];
+List<Object?> _asList(Object? value) => value is List<Object?>
+    ? value
+    : (value is List ? List<Object?>.from(value) : const []);
 
 String _asString(Object? value, [String fallback = '']) =>
     value is String ? value : fallback;
@@ -14,7 +16,13 @@ String? _asNullableString(Object? value) => value is String ? value : null;
 bool _asBool(Object? value, [bool fallback = false]) =>
     value is bool ? value : fallback;
 
+bool _asCapabilityFlag(Object? value) => value is bool ? value : value != null;
+
 int? _asInt(Object? value) => value is num ? value.toInt() : null;
+
+double? _asDouble(Object? value) => value is num
+    ? value.toDouble()
+    : (value is String ? double.tryParse(value.trim()) : null);
 
 /// Implementation identity exchanged during `initialize`.
 class AcpImplementation {
@@ -109,16 +117,16 @@ class AcpAgentCapabilities {
 
     return AcpAgentCapabilities(
       loadSession: _asBool(json['loadSession']),
-      canListSessions: sessionCaps.containsKey('list') && sessionCaps['list'] != null,
-      canResumeSession: sessionCaps.containsKey('resume') && sessionCaps['resume'] != null,
-      canCloseSession: sessionCaps.containsKey('close') && sessionCaps['close'] != null,
-      canDeleteSession: sessionCaps.containsKey('delete') && sessionCaps['delete'] != null,
+      canListSessions: _asCapabilityFlag(sessionCaps['list']),
+      canResumeSession: _asCapabilityFlag(sessionCaps['resume']),
+      canCloseSession: _asCapabilityFlag(sessionCaps['close']),
+      canDeleteSession: _asCapabilityFlag(sessionCaps['delete']),
       supportsImages: _asBool(promptCaps['image']),
       supportsAudio: _asBool(promptCaps['audio']),
       supportsEmbeddedContext: _asBool(promptCaps['embeddedContext']),
       supportsHttpMcp: _asBool(mcpCaps['http']),
       supportsSseMcp: _asBool(mcpCaps['sse']),
-      supportsLogout: authCaps.containsKey('logout') && authCaps['logout'] != null,
+      supportsLogout: _asCapabilityFlag(authCaps['logout']),
     );
   }
 
@@ -524,7 +532,7 @@ sealed class AcpContentBlock {
         }
         return const AcpTextBlock('');
       default:
-        return AcpTextBlock(_asString(json['text'], json.toString()));
+        return AcpTextBlock(_asString(json['text']));
     }
   }
 }
@@ -1161,12 +1169,17 @@ class AcpToolCall {
     final mergedMeta = incoming.meta == null
         ? meta
         : <String, Object?>{...?meta, ...incoming.meta!};
+    final nextStatus =
+        incoming.status == AcpToolStatus.pending &&
+            status != AcpToolStatus.pending
+        ? status
+        : incoming.status;
     return AcpToolCall(
       toolCallId: toolCallId,
       title: nextTitle,
       name: nextName,
       kind: nextKind,
-      status: incoming.status,
+      status: nextStatus,
       locations: incoming.locations.isNotEmpty ? incoming.locations : locations,
       content: mergedContent,
       rawInput: incoming.rawInput ?? rawInput,
@@ -1422,7 +1435,7 @@ class AcpUsageInfo {
           _asInt(src['cacheReadInputTokens']) ??
           _asInt(src['cachedContentTokenCount']),
       totalTokens: _asInt(src['totalTokens']) ?? _asInt(src['total_tokens']),
-      costAmount: (cost['amount'] as num?)?.toDouble(),
+      costAmount: _asDouble(cost['amount']),
       costCurrency: _asNullableString(cost['currency']),
     );
   }

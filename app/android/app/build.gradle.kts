@@ -35,7 +35,7 @@ val hasReleaseSigning: Boolean =
 
 android {
     namespace = "io.github.kailian5922.agy_go"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(flutter.compileSdkVersion, 36)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -68,6 +68,13 @@ android {
         jniLibs {
             // Required so optional libproot.so / libtalloc.so extract to nativeLibraryDir.
             useLegacyPackaging = true
+            // PRoot's custom static ELF loader uses minimal headers that NDK llvm-strip can reject.
+            keepDebugSymbols += setOf(
+                "**/libproot.so",
+                "**/libproot-loader.so",
+                "**/libtalloc.so",
+                "**/libandroid-shmem.so",
+            )
         }
     }
 

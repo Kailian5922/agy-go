@@ -11,7 +11,6 @@ import '../../state/phone_state.dart';
 import '../../state/runtime_state.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
-import '../common/pressable.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../theme/theme.dart';
@@ -172,15 +171,14 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
 
     final capsule = SmoothSize(
       duration: AppMotion.of(context, AppMotion.quick),
-      child: Pressable(
-        child: GlassSurface(
-          tier: GlassTier.chrome,
-          stadium: widget.inline && totalPlan == 0,
-          borderRadius: widget.inline && totalPlan == 0
-              ? null
-              : AppShape.radiusLg,
-          onTap: () => unawaited(showPlanAndActivitySheet(context, ref)),
-          child: Padding(
+      child: GlassSurface(
+        tier: GlassTier.chrome,
+        stadium: widget.inline && totalPlan == 0,
+        borderRadius: widget.inline && totalPlan == 0
+            ? null
+            : AppShape.radiusLg,
+        onTap: () => unawaited(showPlanAndActivitySheet(context, ref)),
+        child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: widget.inline ? 11 : 13,
               vertical: widget.inline ? 6 : 8,
@@ -253,7 +251,6 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
             ),
           ),
         ),
-      ),
     );
 
     if (widget.inline) return capsule;

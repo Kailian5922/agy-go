@@ -61,14 +61,24 @@ class SshAcpConnection {
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final cmd = buildRemoteQuotaCommand(agyCommand);
-    final raw = await sshClient.run(cmd).timeout(timeout);
-    return utf8.decode(raw, allowMalformed: true);
+    final session = await sshClient.execute(cmd).timeout(timeout);
+    final chunks = BytesBuilder(copy: false);
+    const maxBytes = 512 * 1024;
+    try {
+      await session.stdout.forEach((chunk) {
+        if (chunks.length < maxBytes) {
+          final remaining = maxBytes - chunks.length;
+          chunks.add(chunk.length <= remaining ? chunk : chunk.sublist(0, remaining));
+        }
+      }).timeout(timeout);
+      return utf8.decode(chunks.takeBytes(), allowMalformed: true);
+    } finally {
+      session.close();
+    }
   }
 
   Future<void> close() async {
     await transport.close();
-    execSession.close();
-    sshClient.close();
   }
 
   /// Connects via SSH, verifies host key, resolves default cwd, and spawns `agy acp`.
@@ -108,21 +118,34 @@ class SshAcpConnection {
         socket.destroy();
         throw AcpTransportException('Invalid SSH private key or passphrase', cause: e);
       }
+    } else {
+      if ((secrets.password ?? '').isEmpty) {
+        socket.destroy();
+        throw const AcpTransportException('SSH password is not configured');
+      }
     }
 
+    var passwordAttempts = 0;
+    var awaitingUserTrust = false;
     final client = SSHClient(
       socket,
       username: config.username,
       identities: identities,
       onPasswordRequest: config.authMethod == SshAuthMethod.password
-          ? () => secrets.password ?? ''
+          ? () {
+              if (passwordAttempts++ > 0) return null;
+              return secrets.password;
+            }
           : null,
       onVerifyHostKey: (String type, Uint8List fingerprintBytes) async {
         final fp = formatHostKeyFingerprint(type, fingerprintBytes);
         observedFingerprint = fp;
         final pinned = config.pinnedHostKeySha256;
         if (pinned != null && pinned.isNotEmpty) {
-          if (pinned == fp) return true;
+          // Accept either modern SHA256:<base64> or legacy hex-encoded SHA256 pin during migration.
+          if (pinned == fp || pinned == _legacyHexFingerprint(type, fingerprintBytes)) {
+            return true;
+          }
           hostKeyError = SshHostKeyException(
             host: config.host,
             keyType: type,
@@ -132,16 +155,21 @@ class SshAcpConnection {
           return false;
         }
         if (onUnknownHostKey != null) {
-          final allowed = await onUnknownHostKey(type, fp);
-          if (!allowed) {
-            hostKeyError = SshHostKeyException(
-              host: config.host,
-              keyType: type,
-              fingerprint: fp,
-              expectedFingerprint: null,
-            );
+          awaitingUserTrust = true;
+          try {
+            final allowed = await onUnknownHostKey(type, fp);
+            if (!allowed) {
+              hostKeyError = SshHostKeyException(
+                host: config.host,
+                keyType: type,
+                fingerprint: fp,
+                expectedFingerprint: null,
+              );
+            }
+            return allowed;
+          } finally {
+            awaitingUserTrust = false;
           }
-          return allowed;
         }
         // Fail closed when neither pinned nor interactively confirmed.
         hostKeyError = SshHostKeyException(
@@ -156,11 +184,18 @@ class SshAcpConnection {
     );
 
     try {
-      await client.authenticated.timeout(timeout);
+      // Allow extra time when waiting on interactive host-key confirmation.
+      await client.authenticated.timeout(
+        onUnknownHostKey != null ? const Duration(minutes: 2) : timeout,
+      );
     } catch (e) {
       client.close();
+      socket.destroy();
       if (hostKeyError != null) throw hostKeyError!;
-      throw AcpTransportException('SSH authentication failed for ${config.authority}', cause: e);
+      final reason = awaitingUserTrust
+          ? 'Timed out waiting for SSH host key confirmation for ${config.authority}'
+          : 'SSH authentication failed for ${config.authority}';
+      throw AcpTransportException(reason, cause: e);
     }
 
     // Resolve remote home / working directory before spawning `agy acp`.
@@ -170,7 +205,7 @@ class SshAcpConnection {
         final rawHome = await client.run('printf %s "\$HOME"').timeout(
           const Duration(seconds: 8),
         );
-        final resolved = String.fromCharCodes(rawHome).trim();
+        final resolved = utf8.decode(rawHome, allowMalformed: true).trim();
         cwd = resolved.isNotEmpty ? resolved : '/';
       } catch (_) {
         cwd = '/';
@@ -180,7 +215,7 @@ class SshAcpConnection {
         final rawHome = await client.run('printf %s "\$HOME"').timeout(
           const Duration(seconds: 8),
         );
-        final resolved = String.fromCharCodes(rawHome).trim();
+        final resolved = utf8.decode(rawHome, allowMalformed: true).trim();
         if (resolved.isNotEmpty) {
           cwd = '$resolved/${cwd.substring(2)}';
         }
@@ -193,22 +228,31 @@ class SshAcpConnection {
       session = await client.execute(command).timeout(timeout);
     } catch (e) {
       client.close();
+      socket.destroy();
       throw AcpTransportException(
         'Failed to launch remote "$command" on ${config.authority}',
         cause: e,
       );
     }
 
+    unawaited(client.done.catchError((_) {}));
+
     final transport = LineStreamAcpTransport(
       kind: 'ssh',
       inputBytes: session.stdout,
       stderrBytes: session.stderr,
       writeBytes: (bytes) async {
-        session.stdin.add(Uint8List.fromList(bytes));
+        if (client.isClosed) {
+          throw const AcpTransportException('SSH connection is closed');
+        }
+        session.stdin.add(
+          bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+        );
       },
       onClose: () async {
         session.close();
         client.close();
+        socket.destroy();
       },
     );
 
@@ -222,17 +266,35 @@ class SshAcpConnection {
     );
   }
 
-  /// Formats an SSH host key fingerprint deterministically for pinning.
+  /// Formats an SSH host key fingerprint deterministically for pinning & human verification.
+  ///
+  /// Starting in `dartssh2` 2.18.0, `onVerifyHostKey` passes the UTF-8 ASCII bytes of
+  /// OpenSSH's `SHA256:<base64>` fingerprint string; older versions pass raw digest bytes.
   static String formatHostKeyFingerprint(String type, Uint8List bytes) {
+    if (bytes.length >= 7) {
+      final decoded = utf8.decode(bytes, allowMalformed: true).trim();
+      if (decoded.startsWith('SHA256:')) {
+        return '$type:$decoded';
+      }
+    }
+    return _legacyHexFingerprint(type, bytes);
+  }
+
+  static String _legacyHexFingerprint(String type, Uint8List bytes) {
     final hex = bytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join(':');
     return '$type:$hex';
   }
 
+  static String _sanitizeAgyCommand(String agyCommand) {
+    final cleaned = agyCommand.replaceAll(RegExp(r'[\x00\r\n]+'), '').trim();
+    return cleaned.isEmpty ? 'agy' : cleaned;
+  }
+
   /// Builds a POSIX-safe shell command that ensures `~/.local/bin` is on PATH and execs `agy acp`.
   static String buildRemoteAcpCommand(String agyCommand) {
-    final trimmed = agyCommand.trim().isEmpty ? 'agy' : agyCommand.trim();
+    final trimmed = _sanitizeAgyCommand(agyCommand);
     final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
     return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
         'exec $quoted acp';
@@ -240,7 +302,7 @@ class SshAcpConnection {
 
   /// Builds a POSIX-safe command to fetch Antigravity 5h & weekly quota JSON on demand.
   static String buildRemoteQuotaCommand(String agyCommand) {
-    final trimmed = agyCommand.trim().isEmpty ? 'agy' : agyCommand.trim();
+    final trimmed = _sanitizeAgyCommand(agyCommand);
     final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
     return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
         'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 $quoted -p /usage --output-format json </dev/null';

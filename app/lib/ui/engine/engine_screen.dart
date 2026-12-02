@@ -360,10 +360,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                               await ref
                                   .read(localRuntimeProvider.notifier)
                                   .submitOAuthCode(code);
+                              if (!context.mounted) return;
                               _oauthCodeCtrl.clear();
-                              if (context.mounted) {
-                                showBriefNotice(context, '已提交授权码');
-                              }
+                              showBriefNotice(context, '已提交授权码');
                             },
                             child: const Text('提交授权码'),
                           ),

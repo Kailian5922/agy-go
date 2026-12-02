@@ -30,7 +30,31 @@ class _StarlingAvatarState extends State<StarlingAvatar>
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2400),
-  )..repeat();
+  );
+
+  void _syncAnimation(bool reduced) {
+    final shouldAnimate = !reduced && widget.mood != PetMood.sleeping;
+    if (shouldAnimate) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else if (_ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation(AppMotion.reduced(context));
+  }
+
+  @override
+  void didUpdateWidget(covariant StarlingAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mood != widget.mood) {
+      _syncAnimation(AppMotion.reduced(context));
+    }
+  }
 
   @override
   void dispose() {
@@ -40,11 +64,13 @@ class _StarlingAvatarState extends State<StarlingAvatar>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) => CustomPaint(
-        size: Size.square(widget.size),
-        painter: _StarlingPainter(mood: widget.mood, progress: _ctrl.value),
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) => CustomPaint(
+          size: Size.square(widget.size),
+          painter: _StarlingPainter(mood: widget.mood, progress: _ctrl.value),
+        ),
       ),
     );
   }

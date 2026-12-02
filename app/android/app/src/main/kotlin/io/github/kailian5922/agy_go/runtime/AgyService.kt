@@ -7,9 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import io.github.kailian5922.agy_go.MainActivity
+import io.github.kailian5922.agy_go.R
 
 /**
  * ForegroundService keeping the on-device `agy acp` engine alive when the user switches apps
@@ -20,7 +22,12 @@ class AgyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            // Do not keep a zombie foreground notification after OS process kill/restart.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
                 RuntimeController.get(applicationContext).stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -29,11 +36,25 @@ class AgyService : Service() {
             }
             else -> {
                 ensureChannel()
-                val text = intent?.getStringExtra(EXTRA_TEXT) ?: "On-device Antigravity CLI is active"
-                startForeground(NOTIFICATION_ID, buildNotification(text))
-                return START_STICKY
+                val text = intent.getStringExtra(EXTRA_TEXT) ?: "On-device Antigravity CLI is active"
+                val notification = buildNotification(text)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                return START_NOT_STICKY
             }
         }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -86,7 +107,7 @@ class AgyService : Service() {
         return builder
             .setContentTitle("AGY Go")
             .setContentText(contentText)
-            .setSmallIcon(applicationInfo.icon)
+            .setSmallIcon(R.drawable.ic_stat_agy)
             .setOngoing(true)
             .setContentIntent(openPi)
             .addAction(
@@ -107,15 +128,19 @@ class AgyService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_TEXT, text)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stopService(context: Context) {
-            context.stopService(Intent(context, AgyService::class.java))
+            runCatching {
+                context.stopService(Intent(context, AgyService::class.java))
+            }
         }
     }
 }

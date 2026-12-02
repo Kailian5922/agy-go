@@ -11,7 +11,6 @@ import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
-import '../common/pressable.dart';
 import '../common/sheet_navigator.dart';
 import '../features/agy_extensions_pages.dart';
 import '../theme/theme.dart';
@@ -131,15 +130,14 @@ class PermissionStatusPill extends ConsumerWidget {
       tint = scheme.primary;
     }
 
-    final pill = Pressable(
-      child: GlassSurface(
-        tier: GlassTier.chrome,
-        stadium: true,
-        style: DshSurfaces.of(context).chrome.copyWith(
-          hairline: tint.withValues(alpha: 0.4),
-        ),
-        onTap: () => unawaited(showApprovalModeSheet(context, ref)),
-        child: Padding(
+    final pill = GlassSurface(
+      tier: GlassTier.chrome,
+      stadium: true,
+      style: DshSurfaces.of(context).chrome.copyWith(
+        hairline: tint.withValues(alpha: 0.4),
+      ),
+      onTap: () => unawaited(showApprovalModeSheet(context, ref)),
+      child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -180,7 +178,6 @@ class PermissionStatusPill extends ConsumerWidget {
             ],
           ),
         ),
-      ),
     );
 
     if (inline) return pill;

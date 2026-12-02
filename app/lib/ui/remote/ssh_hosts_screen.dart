@@ -70,9 +70,30 @@ class SshHostsScreen extends ConsumerWidget {
                           color: DshColors.of(context).danger,
                         ),
                         tooltip: '删除',
-                        onPressed: () => ref
-                            .read(hostsProvider.notifier)
-                            .deleteSshHost(h.id),
+                        onPressed: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('删除 SSH 主机'),
+                              content: Text('确定删除「${h.name}」（${h.authority}）及已保存的凭据吗？'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('取消'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('删除'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            await ref
+                                .read(hostsProvider.notifier)
+                                .deleteSshHost(h.id);
+                          }
+                        },
                       ),
                     ],
                   ),
@@ -268,13 +289,17 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
     final user = _userCtrl.text.trim();
     if (host.isEmpty || user.isEmpty) return;
 
-    final id = widget.existing?.id ??
-        'ssh_${DateTime.now().microsecondsSinceEpoch}';
+    final existing = widget.existing;
+    final parsedPort = int.tryParse(_portCtrl.text.trim()) ?? 22;
+    final port = (parsedPort >= 1 && parsedPort <= 65535) ? parsedPort : 22;
+    final endpointChanged =
+        existing != null && (existing.host != host || existing.port != port);
+    final id = existing?.id ?? 'ssh_${DateTime.now().microsecondsSinceEpoch}';
     final config = SshHostConfig(
       id: id,
       name: _nameCtrl.text.trim().isEmpty ? host : _nameCtrl.text.trim(),
       host: host,
-      port: int.tryParse(_portCtrl.text.trim()) ?? 22,
+      port: port,
       username: user,
       authMethod: _authMethod,
       workingDirectory: _cwdCtrl.text.trim().isEmpty
@@ -283,7 +308,9 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
       agyCommand: _agyCmdCtrl.text.trim().isEmpty
           ? 'agy'
           : _agyCmdCtrl.text.trim(),
-      pinnedHostKeySha256: widget.existing?.pinnedHostKeySha256,
+      pinnedHostKeySha256: endpointChanged
+          ? null
+          : existing?.pinnedHostKeySha256,
     );
 
     final secrets = SshHostSecrets(

@@ -40,6 +40,21 @@ class ToolCallCard extends StatefulWidget {
 
 class _ToolCallCardState extends State<ToolCallCard> {
   bool _expanded = false;
+  final Map<String, Uint8List?> _decodedImages = {};
+
+  Uint8List? _decodeImageBytes(String data) {
+    if (_decodedImages.containsKey(data)) return _decodedImages[data];
+    if (_decodedImages.length >= 8) _decodedImages.clear();
+    try {
+      final bytes = base64Decode(data);
+      final cached = bytes.isNotEmpty ? bytes : null;
+      _decodedImages[data] = cached;
+      return cached;
+    } catch (_) {
+      _decodedImages[data] = null;
+      return null;
+    }
+  }
 
   String _verb(AcpToolKind kind) => switch (kind) {
     AcpToolKind.read => '读取',
@@ -137,26 +152,22 @@ class _ToolCallCardState extends State<ToolCallCard> {
         );
       case AcpImageBlock(:final data, :final mimeType):
         if (data.isNotEmpty) {
-          try {
-            final bytes = base64Decode(data);
-            if (bytes.isNotEmpty) {
-              return ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 220),
-                  child: Image.memory(
-                    bytes,
-                    fit: BoxFit.contain,
-                    errorBuilder: (ctx, err, st) => Text(
-                      '[图片: $mimeType]',
-                      style: AppType.monoLabel(color: dsh.textTertiary),
-                    ),
+          final bytes = _decodeImageBytes(data);
+          if (bytes != null) {
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  errorBuilder: (ctx, err, st) => Text(
+                    '[图片: $mimeType]',
+                    style: AppType.monoLabel(color: dsh.textTertiary),
                   ),
                 ),
-              );
-            }
-          } catch (_) {
-            // Malformed base64 payload: fall through to clean placeholder.
+              ),
+            );
           }
         }
         return Text(

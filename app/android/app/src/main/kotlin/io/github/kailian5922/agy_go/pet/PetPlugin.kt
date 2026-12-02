@@ -198,7 +198,8 @@ class PetPlugin(
 
     fun dispose() {
         disposed = true
-        PetOverlayService.attachBridge(null)
+        PetOverlayService.detachBridge(bridge)
+        mainHandler.removeCallbacksAndMessages(null)
         channel.setMethodCallHandler(null)
     }
 

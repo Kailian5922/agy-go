@@ -495,4 +495,64 @@ class CliToolsAndMcpTest {
             tmpHome.deleteRecursively()
         }
     }
+
+    @Test
+    fun safetyGateAndMcpServerEnforceSecurityInvariants() {
+        // 1. NFKC / zero-width / spaced CJK keyword normalization.
+        assertEquals("付款", SafetyGate.findSensitiveKeyword("确 认\u200B付 款"))
+        assertEquals("转账", SafetyGate.findSensitiveKeyword("转\u200B 账"))
+        assertEquals("password", SafetyGate.findSensitiveKeyword("Ｐａｓｓｗｏｒｄ"))
+        assertTrue(SafetyGate.isProtectedPackage("com.eg.android.AlipayGphone"))
+        assertTrue(SafetyGate.isProtectedPackage("com.android.settings"))
+
+        // 2. Protected app read-only screenshot MUST require confirmation even in CONFIRM_SENSITIVE.
+        var prompted = false
+        lateinit var gate: SafetyGate
+        gate = SafetyGate { req ->
+            prompted = true
+            assertEquals("protected", req.riskLevel)
+            gate.resolve(req.id, approved = false, reason = "test denied")
+        }
+        gate.mode = SafetyGate.Mode.CONFIRM_SENSITIVE
+        val decision = gate.evaluateAndAwait(
+            tool = "phone_screenshot",
+            isMutating = false,
+            summary = "截取当前屏幕图像",
+            foregroundPackage = "com.eg.android.AlipayGphone",
+            timeoutSeconds = 2,
+        )
+        assertTrue(prompted)
+        assertFalse(decision.allowed)
+
+        // 3. PhoneMcpServer rejects DNS-rebinding Host headers, cross-origin Origin headers,
+        //    and chunked integer-overflow payloads (0x7fffffff).
+        val server = PhoneMcpServer(
+            context = ContextWrapper(null),
+            safetyGate = SafetyGate { },
+            isEnabled = { true },
+            onAudit = { _, _, _ -> },
+        )
+        val port = server.start()
+        try {
+            val badHost = sendRawHttp(
+                port,
+                "GET /health HTTP/1.1\r\nHost: evil.attacker.test\r\nAuthorization: Bearer ${server.authToken}\r\n\r\n",
+            )
+            assertTrue(badHost.statusLine.contains("403"))
+
+            val badOrigin = sendRawHttp(
+                port,
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.test\r\nAuthorization: Bearer ${server.authToken}\r\nContent-Length: 2\r\n\r\n{}",
+            )
+            assertTrue(badOrigin.statusLine.contains("403"))
+
+            val overflowChunk = sendRawHttp(
+                port,
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${server.authToken}\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n7fffffff\r\n",
+            )
+            assertTrue(overflowChunk.statusLine.contains("400"))
+        } finally {
+            server.stop()
+        }
+    }
 }

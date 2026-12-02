@@ -44,6 +44,7 @@ class AcpClient {
   }) : _peer = AcpJsonRpcPeer(transport) {
     _peer.onNotification('session/update', _onSessionUpdate);
     _peer.onRequest('session/request_permission', _onPermissionRequest);
+    unawaited(_peer.done.whenComplete(_cleanupOnPeerDone));
   }
 
   final AcpJsonRpcPeer _peer;
@@ -321,6 +322,15 @@ class AcpClient {
     } finally {
       _pendingPermissions.remove(id);
     }
+  }
+
+  void _cleanupOnPeerDone() {
+    for (final pending in _pendingPermissions.values.toList()) {
+      pending.cancel();
+    }
+    _pendingPermissions.clear();
+    if (!_updates.isClosed) unawaited(_updates.close());
+    if (!_permissions.isClosed) unawaited(_permissions.close());
   }
 
   Future<void> close() async {

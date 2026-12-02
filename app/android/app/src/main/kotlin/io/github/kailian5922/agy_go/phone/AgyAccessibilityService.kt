@@ -23,7 +23,9 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -33,6 +35,10 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class AgyAccessibilityService : AccessibilityService() {
 
+    private val screenshotExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "agy-a11y-shot").apply { isDaemon = true }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -40,8 +46,10 @@ class AgyAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString()
-        if (!pkg.isNullOrBlank()) {
+        if (event == null) return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString()
+        if (!pkg.isNullOrBlank() && pkg != "com.android.systemui" && pkg != packageName) {
             lastForegroundPackage = pkg
         }
     }
@@ -61,6 +69,7 @@ class AgyAccessibilityService : AccessibilityService() {
             instance = null
             notifyStateChanged()
         }
+        screenshotExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -79,27 +88,134 @@ class AgyAccessibilityService : AccessibilityService() {
         return this
     }
 
-    fun foregroundPackage(): String? =
-        rootInActiveWindow?.packageName?.toString() ?: lastForegroundPackage
+    fun foregroundPackage(): String? {
+        val root = rootInActiveWindow
+        if (root != null) {
+            try {
+                val pkg = root.packageName?.toString()
+                if (!pkg.isNullOrBlank()) return pkg
+            } finally {
+                safeRecycle(root)
+            }
+        }
+        return lastForegroundPackage
+    }
 
     /** Captures a compact structured snapshot of interactive & visible UI elements. */
     fun readScreenTree(maxNodes: Int = 140): JSONObject {
         val root = rootInActiveWindow
         val result = JSONObject()
-        val pkg = root?.packageName?.toString() ?: lastForegroundPackage ?: "unknown"
-        result.put("package", pkg)
         val nodes = JSONArray()
-        if (root != null) {
-            collectNodes(root, nodes, maxNodes)
+        val pkg = if (root != null) {
+            try {
+                val p = root.packageName?.toString() ?: lastForegroundPackage ?: "unknown"
+                val visited = IntArray(1)
+                collectNodes(root, nodes, maxNodes, depth = 0, visited = visited)
+                p
+            } finally {
+                safeRecycle(root)
+            }
+        } else {
+            lastForegroundPackage ?: "unknown"
         }
+        result.put("package", pkg)
         result.put("nodeCount", nodes.length())
         result.put("nodes", nodes)
         return result
     }
 
-    private fun collectNodes(node: AccessibilityNodeInfo, out: JSONArray, maxNodes: Int) {
-        if (out.length() >= maxNodes) return
-        val text = node.text?.toString()?.trim().orEmpty()
+    /**
+     * Extracts a compact text snippet for SafetyGate keyword evaluation, prioritizing nodes
+     * enclosing an optional target coordinate (x, y) and flagging any visible password fields.
+     */
+    fun readSafetySnippet(tapX: Float? = null, tapY: Float? = null): String {
+        val root = rootInActiveWindow ?: return ""
+        val parts = ArrayList<String>(48)
+        val visited = IntArray(1)
+        val tx = tapX?.toInt()
+        val ty = tapY?.toInt()
+        try {
+            collectSafetyTexts(root, parts, depth = 0, visited = visited, tapX = tx, tapY = ty)
+        } finally {
+            safeRecycle(root)
+        }
+        return parts.joinToString(" ").take(2048)
+    }
+
+    fun isFocusedNodePassword(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        var focus: AccessibilityNodeInfo? = null
+        try {
+            focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            return focus?.isPassword == true
+        } finally {
+            if (focus != null && focus !== root) safeRecycle(focus)
+            safeRecycle(root)
+        }
+    }
+
+    private fun collectSafetyTexts(
+        node: AccessibilityNodeInfo,
+        out: MutableList<String>,
+        depth: Int,
+        visited: IntArray,
+        tapX: Int?,
+        tapY: Int?,
+    ) {
+        if (depth > MAX_TREE_DEPTH || visited[0] >= MAX_VISITED_NODES || out.size >= 48) return
+        visited[0]++
+
+        if (node.isVisibleToUser) {
+            if (node.isPassword) {
+                out.add("password")
+            } else {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty() || desc.isNotEmpty()) {
+                    var prioritize = false
+                    if (tapX != null && tapY != null) {
+                        val rect = Rect()
+                        node.getBoundsInScreen(rect)
+                        prioritize = rect.contains(tapX, tapY)
+                    }
+                    val combined = if (text.isNotEmpty() && desc.isNotEmpty() && text != desc) {
+                        "$text $desc"
+                    } else {
+                        text.ifEmpty { desc }
+                    }.take(80)
+                    if (prioritize) {
+                        out.add(0, combined)
+                    } else {
+                        out.add(combined)
+                    }
+                }
+            }
+        }
+
+        val count = node.childCount
+        for (i in 0 until count) {
+            if (visited[0] >= MAX_VISITED_NODES || out.size >= 48) break
+            val child = node.getChild(i) ?: continue
+            try {
+                collectSafetyTexts(child, out, depth + 1, visited, tapX, tapY)
+            } finally {
+                safeRecycle(child)
+            }
+        }
+    }
+
+    private fun collectNodes(
+        node: AccessibilityNodeInfo,
+        out: JSONArray,
+        maxNodes: Int,
+        depth: Int,
+        visited: IntArray,
+    ) {
+        if (out.length() >= maxNodes || depth > MAX_TREE_DEPTH || visited[0] >= MAX_VISITED_NODES) return
+        visited[0]++
+
+        val isPwd = node.isPassword
+        val text = if (isPwd) "[REDACTED]" else node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val resId = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
         val interactive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable
@@ -121,24 +237,36 @@ class AgyAccessibilityService : AccessibilityService() {
                 if (node.isEditable) obj.put("editable", true)
                 if (node.isScrollable) obj.put("scrollable", true)
                 if (node.isFocused) obj.put("focused", true)
+                if (isPwd) obj.put("password", true)
                 out.put(obj)
             }
         }
 
-        for (i in 0 until node.childCount) {
-            if (out.length() >= maxNodes) break
+        val count = node.childCount
+        for (i in 0 until count) {
+            if (out.length() >= maxNodes || visited[0] >= MAX_VISITED_NODES) break
             val child = node.getChild(i) ?: continue
-            collectNodes(child, out, maxNodes)
+            try {
+                collectNodes(child, out, maxNodes, depth + 1, visited)
+            } finally {
+                safeRecycle(child)
+            }
         }
     }
 
     fun tap(x: Float, y: Float, durationMs: Long = 60L): Boolean {
+        if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return false
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(20L, 2000L))
         return dispatchAndWait(GestureDescription.Builder().addStroke(stroke).build())
     }
 
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 320L): Boolean {
+        if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite() ||
+            x1 < 0f || y1 < 0f || x2 < 0f || y2 < 0f
+        ) {
+            return false
+        }
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
@@ -149,13 +277,22 @@ class AgyAccessibilityService : AccessibilityService() {
 
     fun inputText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: findFirstEditable(root)
-            ?: return false
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        var target: AccessibilityNodeInfo? = null
+        try {
+            target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: findFirstEditable(root, depth = 0, visited = IntArray(1))
+                ?: return false
+            if (!target.isFocused) {
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally {
+            if (target != null && target !== root) safeRecycle(target)
+            safeRecycle(root)
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun pressGlobal(actionName: String): Boolean {
@@ -176,35 +313,54 @@ class AgyAccessibilityService : AccessibilityService() {
         val out = AtomicReference<String?>(null)
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
-            mainExecutor,
+            screenshotExecutor,
             object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
+                    var hw: Bitmap? = null
+                    var soft: Bitmap? = null
+                    var resized: Bitmap? = null
                     try {
-                        val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                        val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                        screenshot.hardwareBuffer.close()
-                        hw?.recycle()
-                        if (soft != null) {
+                        val buffer = screenshot.hardwareBuffer
+                        try {
+                            hw = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                            soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                        } finally {
+                            try {
+                                buffer.close()
+                            } catch (_: Throwable) {}
+                            hw?.recycle()
+                            hw = null
+                        }
+                        val src = soft
+                        if (src != null) {
                             val maxDim = 1080
-                            val scale = minOf(1f, maxDim.toFloat() / maxOf(soft.width, soft.height))
-                            val resized = if (scale < 1f) {
+                            val scale = minOf(1f, maxDim.toFloat() / maxOf(src.width, src.height))
+                            resized = if (scale < 1f) {
                                 Bitmap.createScaledBitmap(
-                                    soft,
-                                    (soft.width * scale).toInt().coerceAtLeast(1),
-                                    (soft.height * scale).toInt().coerceAtLeast(1),
+                                    src,
+                                    (src.width * scale).toInt().coerceAtLeast(1),
+                                    (src.height * scale).toInt().coerceAtLeast(1),
                                     true,
-                                ).also { soft.recycle() }
+                                )
                             } else {
-                                soft
+                                src
                             }
                             val baos = ByteArrayOutputStream()
                             resized.compress(Bitmap.CompressFormat.JPEG, 72, baos)
-                            resized.recycle()
                             out.set(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP))
                         }
                     } catch (_: Throwable) {
                         out.set(null)
                     } finally {
+                        if (resized != null && resized !== soft && !resized.isRecycled) {
+                            resized.recycle()
+                        }
+                        if (soft != null && !soft.isRecycled) {
+                            soft.recycle()
+                        }
+                        if (hw != null && !hw.isRecycled) {
+                            hw.recycle()
+                        }
                         latch.countDown()
                     }
                 }
@@ -218,40 +374,64 @@ class AgyAccessibilityService : AccessibilityService() {
         return out.get()
     }
 
-    private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findFirstEditable(
+        node: AccessibilityNodeInfo,
+        depth: Int,
+        visited: IntArray,
+    ): AccessibilityNodeInfo? {
+        if (depth > MAX_TREE_DEPTH || visited[0] >= MAX_VISITED_NODES) return null
+        visited[0]++
         if (node.isEditable && node.isVisibleToUser) return node
-        for (i in 0 until node.childCount) {
+        val count = node.childCount
+        for (i in 0 until count) {
+            if (visited[0] >= MAX_VISITED_NODES) break
             val child = node.getChild(i) ?: continue
-            val hit = findFirstEditable(child)
-            if (hit != null) return hit
+            val hit = findFirstEditable(child, depth + 1, visited)
+            if (hit != null) {
+                if (hit !== child) safeRecycle(child)
+                return hit
+            }
+            safeRecycle(child)
         }
         return null
     }
 
     private fun dispatchAndWait(gesture: GestureDescription): Boolean {
         val latch = CountDownLatch(1)
-        var ok = false
+        val ok = AtomicBoolean(false)
         val started = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
-                    ok = true
+                    ok.set(true)
                     latch.countDown()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
-                    ok = false
+                    ok.set(false)
                     latch.countDown()
                 }
             },
             null,
         )
         if (!started) return false
-        latch.await(5, TimeUnit.SECONDS)
-        return ok
+        val completed = latch.await(5, TimeUnit.SECONDS)
+        return completed && ok.get()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun safeRecycle(node: AccessibilityNodeInfo?) {
+        if (node == null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                node.recycle()
+            } catch (_: Throwable) {}
+        }
     }
 
     companion object {
+        private const val MAX_TREE_DEPTH = 40
+        private const val MAX_VISITED_NODES = 1500
         const val RESTRICTED_GUARDED = "guarded"
         const val RESTRICTED_ACKNOWLEDGED = "acknowledged"
         const val RESTRICTED_CLEAR = "clear"

@@ -61,19 +61,31 @@ class SshHostConfig {
     this.pinnedHostKeySha256,
   });
 
-  factory SshHostConfig.fromJson(Map<String, Object?> json) => SshHostConfig(
-    id: json['id']! as String,
-    name: json['name'] as String? ?? json['host']! as String,
-    host: json['host']! as String,
-    port: (json['port'] as num?)?.toInt() ?? 22,
-    username: json['username']! as String,
-    authMethod: SshAuthMethod.parse(json['authMethod'] as String?),
-    workingDirectory: json['workingDirectory'] as String?,
-    agyCommand: (json['agyCommand'] as String?)?.trim().isNotEmpty == true
-        ? json['agyCommand']! as String
-        : 'agy',
-    pinnedHostKeySha256: json['pinnedHostKeySha256'] as String?,
-  );
+  factory SshHostConfig.fromJson(Map<String, Object?> json) {
+    final id = json['id'];
+    final host = json['host'];
+    final username = json['username'];
+    if (id is! String || id.isEmpty || host is! String || host.isEmpty || username is! String || username.isEmpty) {
+      throw const FormatException('Invalid SshHostConfig JSON: missing id, host, or username');
+    }
+    final rawPort = (json['port'] as num?)?.toInt() ?? 22;
+    final port = (rawPort >= 1 && rawPort <= 65535) ? rawPort : 22;
+    return SshHostConfig(
+      id: id,
+      name: json['name'] is String && (json['name']! as String).isNotEmpty
+          ? json['name']! as String
+          : host,
+      host: host,
+      port: port,
+      username: username,
+      authMethod: SshAuthMethod.parse(json['authMethod'] as String?),
+      workingDirectory: json['workingDirectory'] as String?,
+      agyCommand: (json['agyCommand'] as String?)?.trim().isNotEmpty == true
+          ? json['agyCommand']! as String
+          : 'agy',
+      pinnedHostKeySha256: json['pinnedHostKeySha256'] as String?,
+    );
+  }
 
   final String id;
   final String name;
@@ -100,22 +112,31 @@ class SshHostConfig {
     String? username,
     SshAuthMethod? authMethod,
     String? workingDirectory,
+    bool clearWorkingDirectory = false,
     String? agyCommand,
     String? pinnedHostKeySha256,
     bool clearPinnedKey = false,
-  }) => SshHostConfig(
-    id: id,
-    name: name ?? this.name,
-    host: host ?? this.host,
-    port: port ?? this.port,
-    username: username ?? this.username,
-    authMethod: authMethod ?? this.authMethod,
-    workingDirectory: workingDirectory ?? this.workingDirectory,
-    agyCommand: agyCommand ?? this.agyCommand,
-    pinnedHostKeySha256: clearPinnedKey
-        ? null
-        : (pinnedHostKeySha256 ?? this.pinnedHostKeySha256),
-  );
+  }) {
+    final nextHost = host ?? this.host;
+    final nextPort = port ?? this.port;
+    final endpointChanged = nextHost != this.host || nextPort != this.port;
+    return SshHostConfig(
+      id: id,
+      name: name ?? this.name,
+      host: nextHost,
+      port: nextPort,
+      username: username ?? this.username,
+      authMethod: authMethod ?? this.authMethod,
+      workingDirectory: clearWorkingDirectory
+          ? null
+          : (workingDirectory ?? this.workingDirectory),
+      agyCommand: agyCommand ?? this.agyCommand,
+      pinnedHostKeySha256: clearPinnedKey
+          ? null
+          : (pinnedHostKeySha256 ??
+                (endpointChanged ? null : this.pinnedHostKeySha256)),
+    );
+  }
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,

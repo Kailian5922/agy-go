@@ -1,8 +1,11 @@
 package io.github.kailian5922.agy_go.pet
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -12,11 +15,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import io.github.kailian5922.agy_go.MainActivity
@@ -65,22 +70,87 @@ class PetOverlayService : Service() {
     private var dockedRight: Boolean = true
     private var dockYFraction: Float = 0.34f
     private var askDraft: String = ""
+    private var longPressRunnable: Runnable? = null
+    private var screenInteractive: Boolean = true
+    private var powerSaveMode: Boolean = false
+    private var screenReceiverRegistered: Boolean = false
+    private var destroying: Boolean = false
+
+    private val saveDraftRunnable = Runnable {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(K_ASK_DRAFT, askDraft)
+            .apply()
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    updateTickerState()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    updateTickerState()
+                }
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    powerSaveMode = pm?.isPowerSaveMode == true
+                    updateTickerState()
+                }
+            }
+        }
+    }
 
     private val a11yListener: () -> Unit = {
         mainHandler.post {
-            syncVisibility()
-            notifyStatusChanged()
+            if (!destroying) {
+                syncVisibility()
+                notifyStatusChanged()
+            }
         }
     }
 
     private val ticker = object : Runnable {
         override fun run() {
+            if (!shouldTickAnimation()) return
             animPhase = (animPhase + 0.08f) % (Math.PI.toFloat() * 2f)
             petView?.setAnimPhase(animPhase)
-            if (petView != null) {
-                mainHandler.postDelayed(this, 32L)
-            }
+            mainHandler.postDelayed(this, 32L)
         }
+    }
+
+    private fun shouldTickAnimation(): Boolean {
+        if (destroying || petView == null || !screenInteractive || powerSaveMode) return false
+        return currentMood == "thinking" ||
+            currentMood == "working" ||
+            currentMood == "waitingApproval" ||
+            currentMood == "happy"
+    }
+
+    private fun updateTickerState() {
+        mainHandler.removeCallbacks(ticker)
+        if (shouldTickAnimation()) {
+            mainHandler.post(ticker)
+        } else {
+            animPhase = 0f
+            petView?.setAnimPhase(0f)
+        }
+    }
+
+    private fun screenSize(ctx: Context): Pair<Int, Int> {
+        val wm = windowManager ?: ctx.getSystemService(WINDOW_SERVICE) as? WindowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            try {
+                val bounds = wm.currentWindowMetrics.bounds
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    return bounds.width() to bounds.height()
+                }
+            } catch (_: Throwable) {}
+        }
+        val dm = ctx.resources.displayMetrics
+        return dm.widthPixels to dm.heightPixels
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -92,11 +162,52 @@ class PetOverlayService : Service() {
         dockedRight = prefs.getBoolean(K_DOCK_RIGHT, true)
         dockYFraction = prefs.getFloat(K_DOCK_Y, 0.34f).coerceIn(0.12f, 0.84f)
         askDraft = prefs.getString(K_ASK_DRAFT, "").orEmpty()
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        screenInteractive = pm?.isInteractive != false
+        powerSaveMode = pm?.isPowerSaveMode == true
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (_: Throwable) {}
         AgyAccessibilityService.addStateListener(a11yListener)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val ctx = hostContext ?: return
+        val view = petView ?: return
+        val lp = petParams ?: return
+        val density = ctx.resources.displayMetrics.density
+        val sizePx = lp.width.coerceAtLeast((62 * density).toInt())
+        val margin = (8 * density).toInt()
+        val (screenW, screenH) = screenSize(ctx)
+        lp.x = if (dockedRight) screenW - sizePx - margin else margin
+        lp.y = (screenH * dockYFraction).toInt()
+            .coerceIn(margin * 4, (screenH - sizePx - margin * 6).coerceAtLeast(margin * 4))
+        safeUpdateView(view, lp)
+        repositionSubWindows()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            if (!enabled) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            syncVisibility()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_HIDE -> {
                 enabled = false
                 removeAllWindows()
@@ -106,27 +217,40 @@ class PetOverlayService : Service() {
             }
             ACTION_SYNC -> {
                 syncVisibility()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_OPEN_ASK -> {
                 syncVisibility()
-                mainHandler.post { openAskBar(fresh = intent.getBooleanExtra(EXTRA_FRESH, false)) }
-                return START_STICKY
+                mainHandler.post {
+                    if (!destroying) openAskBar(fresh = intent.getBooleanExtra(EXTRA_FRESH, false))
+                }
+                return START_NOT_STICKY
             }
         }
-        val mood = intent?.getStringExtra(EXTRA_MOOD)
+        val mood = intent.getStringExtra(EXTRA_MOOD)
         if (mood != null) {
             currentMood = mood
             petView?.setMood(mood)
+            updateTickerState()
         }
         enabled = true
         syncVisibility()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        destroying = true
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver)
+            } catch (_: Throwable) {}
+            screenReceiverRegistered = false
+        }
         AgyAccessibilityService.removeStateListener(a11yListener)
-        removeAllWindows()
+        mainHandler.removeCallbacksAndMessages(null)
+        removeAllWindows(immediate = true)
+        hostContext = null
+        windowManager = null
         if (activeInstance === this) activeInstance = null
         isShowing = false
         notifyStatusChanged()
@@ -194,6 +318,7 @@ class PetOverlayService : Service() {
         } else {
             petView?.setMood(currentMood)
             petView?.setBadgeCount(pendingApprovalCount)
+            updateTickerState()
         }
         syncBubbleIfNeeded()
         notifyStatusChanged()
@@ -207,9 +332,9 @@ class PetOverlayService : Service() {
 
         val density = ctx.resources.displayMetrics.density
         val sizePx = (62 * density).toInt()
-        val screenW = ctx.resources.displayMetrics.widthPixels
-        val screenH = ctx.resources.displayMetrics.heightPixels
+        val (screenW, screenH) = screenSize(ctx)
         val margin = (8 * density).toInt()
+        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.coerceAtLeast((6 * density).toInt())
 
         val lp = WindowManager.LayoutParams(
             sizePx,
@@ -238,12 +363,13 @@ class PetOverlayService : Service() {
         var touchY = 0f
         var moved = false
         var longPressed = false
-        val longPressRunnable = Runnable {
-            if (!moved) {
+        val lpRunnable = Runnable {
+            if (!moved && !destroying) {
                 longPressed = true
                 openQuickMenu()
             }
         }
+        longPressRunnable = lpRunnable
 
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -254,16 +380,16 @@ class PetOverlayService : Service() {
                     touchY = event.rawY
                     moved = false
                     longPressed = false
-                    mainHandler.postDelayed(longPressRunnable, 430L)
+                    mainHandler.postDelayed(lpRunnable, 430L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) {
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
                         if (!moved) {
                             moved = true
-                            mainHandler.removeCallbacks(longPressRunnable)
+                            mainHandler.removeCallbacks(lpRunnable)
                             dismissMenu()
                         }
                     }
@@ -275,10 +401,9 @@ class PetOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    mainHandler.removeCallbacks(longPressRunnable)
+                    mainHandler.removeCallbacks(lpRunnable)
                     if (moved) {
-                        val curScreenW = ctx.resources.displayMetrics.widthPixels
-                        val curScreenH = ctx.resources.displayMetrics.heightPixels
+                        val (curScreenW, curScreenH) = screenSize(ctx)
                         val center = lp.x + sizePx / 2
                         dockedRight = center >= curScreenW / 2
                         lp.x = if (dockedRight) curScreenW - sizePx - margin else margin
@@ -308,8 +433,7 @@ class PetOverlayService : Service() {
             wm.addView(view, lp)
             petView = view
             isShowing = true
-            mainHandler.removeCallbacks(ticker)
-            mainHandler.post(ticker)
+            updateTickerState()
         } catch (_: Throwable) {
             petView = null
             petParams = null
@@ -367,10 +491,8 @@ class PetOverlayService : Service() {
                 }
                 override fun onDraftChanged(text: String) {
                     askDraft = text
-                    getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(K_ASK_DRAFT, text)
-                        .apply()
+                    mainHandler.removeCallbacks(saveDraftRunnable)
+                    mainHandler.postDelayed(saveDraftRunnable, 500L)
                 }
                 override fun onClose() = dismissAskBar()
                 override fun onImeInsets(overlapBottom: Int, visible: Boolean) {
@@ -544,6 +666,7 @@ class PetOverlayService : Service() {
 
     private fun dismissAskBar() {
         askRequestSeq++
+        mainHandler.removeCallbacks(saveDraftRunnable)
         askView?.let { v ->
             askDraft = v.input.text?.toString() ?: askDraft
             getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -666,11 +789,17 @@ class PetOverlayService : Service() {
             onTapBody = { bringAppToFront(prefill = null) },
             onDismiss = { dismissBubble() },
             onApprove = {
+                pendingPhoneApproval = null
+                pendingApprovalCount = 0
+                petView?.setBadgeCount(0)
                 dismissBubble()
                 PhoneController.get(this).resolveApproval(approval.id, approved = true)
                 callDart("resolvePhoneApproval", mapOf("id" to approval.id, "approved" to true)) { _ -> }
             },
             onDeny = {
+                pendingPhoneApproval = null
+                pendingApprovalCount = 0
+                petView?.setBadgeCount(0)
                 dismissBubble()
                 PhoneController.get(this).resolveApproval(approval.id, approved = false)
                 callDart("resolvePhoneApproval", mapOf("id" to approval.id, "approved" to false)) { _ -> }
@@ -792,17 +921,21 @@ class PetOverlayService : Service() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (!prefill.isNullOrBlank()) {
                 putExtra(MainActivity.EXTRA_PREFILL_TEXT, prefill)
+                putExtra(MainActivity.EXTRA_INTERNAL_NONCE, MainActivity.INTERNAL_INTENT_NONCE)
             }
         }
         startActivity(open)
     }
 
-    private fun removeAllWindows() {
+    private fun removeAllWindows(immediate: Boolean = false) {
         mainHandler.removeCallbacks(ticker)
+        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+        longPressRunnable = null
+        mainHandler.removeCallbacks(saveDraftRunnable)
         dismissAskBar()
         dismissMenu()
         dismissBubble()
-        petView?.let(::safeRemoveView)
+        petView?.let { v -> safeRemoveView(v, immediate) }
         petView = null
         petParams = null
         isShowing = false
@@ -814,13 +947,18 @@ class PetOverlayService : Service() {
         } catch (_: Throwable) {}
     }
 
-    private fun safeRemoveView(view: View) {
+    private fun safeRemoveView(view: View, immediate: Boolean = false) {
         try {
-            windowManager?.removeView(view)
+            if (immediate) {
+                windowManager?.removeViewImmediate(view)
+            } else {
+                windowManager?.removeView(view)
+            }
         } catch (_: Throwable) {}
     }
 
     private class StarlingOverlayView(context: Context) : View(context) {
+        private val density: Float = context.resources.displayMetrics.density
         private var mood: String = "idle"
         private var phase: Float = 0f
         private var badgeCount: Int = 0
@@ -829,7 +967,7 @@ class PetOverlayService : Service() {
         private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f
+            strokeWidth = 1.25f * density
             color = Color.argb(150, 255, 255, 255)
         }
         private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -865,7 +1003,7 @@ class PetOverlayService : Service() {
             val w = width.toFloat()
             val h = height.toFloat()
             val cx = w / 2f
-            val bob = sin(phase.toDouble()).toFloat() * (if (mood == "happy") 4.5f else 2.2f)
+            val bob = sin(phase.toDouble()).toFloat() * (if (mood == "happy") 2.2f else 1.1f) * density
             val cy = h / 2f + bob
             val r = minOf(w, h) * 0.34f
 
@@ -888,9 +1026,10 @@ class PetOverlayService : Service() {
             val eyeOffsetX = r * 0.32f
             val eyeY = cy - r * 0.06f
             if (mood == "sleeping") {
-                eyePaint.strokeWidth = 3f
-                canvas.drawLine(cx - eyeOffsetX - 5f, eyeY, cx - eyeOffsetX + 5f, eyeY, eyePaint)
-                canvas.drawLine(cx + eyeOffsetX - 5f, eyeY, cx + eyeOffsetX + 5f, eyeY, eyePaint)
+                eyePaint.strokeWidth = 1.5f * density
+                val halfLen = r * 0.18f
+                canvas.drawLine(cx - eyeOffsetX - halfLen, eyeY, cx - eyeOffsetX + halfLen, eyeY, eyePaint)
+                canvas.drawLine(cx + eyeOffsetX - halfLen, eyeY, cx + eyeOffsetX + halfLen, eyeY, eyePaint)
             } else {
                 val eyeR = r * 0.14f
                 canvas.drawCircle(cx - eyeOffsetX, eyeY, eyeR, eyePaint)
@@ -960,6 +1099,12 @@ class PetOverlayService : Service() {
 
         fun attachBridge(bridge: DartBridge?) {
             dartBridge = bridge
+        }
+
+        fun detachBridge(bridge: DartBridge) {
+            if (dartBridge === bridge) {
+                dartBridge = null
+            }
         }
 
         fun canHostOverlay(context: Context): Boolean =
@@ -1052,6 +1197,7 @@ class PetOverlayService : Service() {
                 svc.mainHandler.post {
                     svc.petView?.setMood(mood)
                     svc.petView?.setBadgeCount(pendingApprovalCount)
+                    svc.updateTickerState()
                     if (approval == null && svc.activeBubbleKey?.startsWith("approval:") == true) {
                         svc.dismissBubble()
                     }
@@ -1065,7 +1211,10 @@ class PetOverlayService : Service() {
         fun updateMood(context: Context, mood: String) {
             currentMood = mood
             activeInstance?.let { svc ->
-                svc.mainHandler.post { svc.petView?.setMood(mood) }
+                svc.mainHandler.post {
+                    svc.petView?.setMood(mood)
+                    svc.updateTickerState()
+                }
             }
         }
 

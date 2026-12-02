@@ -2,6 +2,7 @@ package io.github.kailian5922.agy_go.runtime
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
@@ -12,8 +13,11 @@ import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import kotlin.concurrent.thread
 
 /**
@@ -61,6 +65,9 @@ class AgyProcess(
 
     private val clientLock = Any()
     private val pendingFrames = ArrayDeque<String>()
+    private var pendingFrameBytes: Int = 0
+    private val trackedSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val handshakeSlots = Semaphore(MAX_CONCURRENT_HANDSHAKES)
 
     fun start() {
         installer.ensureDirectories()
@@ -83,122 +90,133 @@ class AgyProcess(
         serverSocket = server
         listenPort = server.localPort
 
-        val requestedDir = initialWorkingDir?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
-        val startDir = if (requestedDir != null && requestedDir.isDirectory) {
-            requestedDir
-        } else {
-            installer.workspaceDir
-        }
-
-        val cmd = buildCommand(acpLogFile)
-        val pb = ProcessBuilder(cmd).apply {
-            directory(startDir)
-            val env = environment()
-            env["HOME"] = installer.homeDir.absolutePath
-            env["USER"] = "agy"
-            env["SHELL"] = if (executionMode == "proot") "/bin/sh" else "/system/bin/sh"
-            env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
-            env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
-            env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
-            env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
-            env["TERM"] = "xterm-256color"
-            env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
-            val loopbackBypass = mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
-            env["NO_PROXY"] = loopbackBypass
-            env["no_proxy"] = loopbackBypass
-            if (phoneStorageMounted) {
-                env["AGY_PHONE_STORAGE"] = if (executionMode == "proot") PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
+        try {
+            val requestedDir = initialWorkingDir?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
+            val startDir = if (requestedDir != null && requestedDir.isDirectory) {
+                requestedDir
+            } else {
+                installer.workspaceDir
             }
-            val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
-            env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
-            if (executionMode == "proot") {
-                applyProotHostEnvironment(context, installer, env)
-            }
-            for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
-                env[k] = v
-            }
-        }
 
-        listener.onLog(
-            "[runtime] launching ($executionMode, cwd=${startDir.absolutePath}, storage=${if (phoneStorageMounted) "mounted" else "isolated"}, policy=${executionPolicy.toolPermission}): ${cmd.joinToString(" ")}",
-            "system",
-        )
-        val proc = pb.start()
-        process = proc
-        processStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+            val cmd = buildCommand(acpLogFile)
+            val pb = ProcessBuilder(cmd).apply {
+                directory(startDir)
+                val env = environment()
+                env["HOME"] = installer.homeDir.absolutePath
+                env["USER"] = "agy"
+                env["SHELL"] = if (executionMode == "proot") "/bin/sh" else "/system/bin/sh"
+                env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
+                env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
+                env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
+                env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                env["TERM"] = "xterm-256color"
+                env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                val loopbackBypass = mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
+                env["NO_PROXY"] = loopbackBypass
+                env["no_proxy"] = loopbackBypass
+                if (phoneStorageMounted) {
+                    env["AGY_PHONE_STORAGE"] = if (executionMode == "proot") PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
+                }
+                val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
+                env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+                if (executionMode == "proot") {
+                    applyProotHostEnvironment(context, installer, env)
+                }
+                for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
+                    env[k] = v
+                }
+            }
 
-        // Pump agy acp stdout (JSON-RPC frames) -> currently attached Flutter loopback client.
-        thread(name = "agy-stdout", isDaemon = true) {
-            try {
-                BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        val trimmed = line.trim()
-                        if (trimmed.isEmpty()) continue
-                        detectOAuthUrl(trimmed)
-                        if (trimmed.startsWith("{")) {
-                            forwardToClient(trimmed)
-                        } else {
-                            listener.onLog(AgyAuthHelper.redactLine(line, authConfig.apiKey), "stdout")
+            listener.onLog(
+                "[runtime] launching ($executionMode, cwd=${startDir.absolutePath}, storage=${if (phoneStorageMounted) "mounted" else "isolated"}, policy=${executionPolicy.toolPermission}): ${cmd.joinToString(" ")}",
+                "system",
+            )
+            val proc = pb.start()
+            process = proc
+            processStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+
+            // Pump agy acp stdout (JSON-RPC frames) -> currently attached Flutter loopback client.
+            thread(name = "agy-stdout", isDaemon = true) {
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            val trimmed = line.trim()
+                            if (trimmed.isEmpty()) continue
+                            if (trimmed.startsWith("{")) {
+                                forwardToClient(trimmed)
+                            } else {
+                                detectOAuthUrl(trimmed)
+                                listener.onLog(AgyAuthHelper.redactLine(line, authConfig.apiKey), "stdout")
+                            }
                         }
                     }
-                }
-            } catch (e: Exception) {
-                if (!stopping) {
-                    listener.onLog("[runtime] stdout pump ended: ${e.message}", "system")
-                }
-            }
-        }
-
-        // Pump agy acp stderr -> redacted logs + OAuth URL detection.
-        thread(name = "agy-stderr", isDaemon = true) {
-            try {
-                BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        detectOAuthUrl(line)
-                        listener.onLog(AgyAuthHelper.redactLine(line, authConfig.apiKey), "stderr")
+                } catch (e: Exception) {
+                    if (!stopping) {
+                        listener.onLog("[runtime] stdout pump ended: ${e.message}", "system")
                     }
                 }
-            } catch (e: Exception) {
-                if (!stopping) {
-                    listener.onLog("[runtime] stderr pump ended: ${e.message}", "system")
+            }
+
+            // Pump agy acp stderr -> redacted logs + OAuth URL detection.
+            thread(name = "agy-stderr", isDaemon = true) {
+                try {
+                    BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            detectOAuthUrl(line)
+                            listener.onLog(AgyAuthHelper.redactLine(line, authConfig.apiKey), "stderr")
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!stopping) {
+                        listener.onLog("[runtime] stderr pump ended: ${e.message}", "system")
+                    }
                 }
             }
-        }
 
-        // Tail `agy acp --log-file`: `agy acp` redirects its internal diagnostic logs
-        // away from stderr so retries (429/503/network reset), compaction, and trajectory
-        // state transitions are only visible via the log file.
-        thread(name = "agy-log-tailer", isDaemon = true) {
-            tailAcpLogFile(acpLogFile, proc)
-        }
+            // Tail `agy acp --log-file`: `agy acp` redirects its internal diagnostic logs
+            // away from stderr so retries (429/503/network reset), compaction, and trajectory
+            // state transitions are only visible via the log file.
+            thread(name = "agy-log-tailer", isDaemon = true) {
+                tailAcpLogFile(acpLogFile, proc)
+            }
 
-        // Accept loopback TCP connections from Flutter with token verification.
-        thread(name = "agy-bridge-accept", isDaemon = true) {
-            while (!stopping && !server.isClosed) {
-                val client = try {
-                    server.accept()
-                } catch (_: Exception) {
-                    break
+            // Accept loopback TCP connections from Flutter with token verification.
+            thread(name = "agy-bridge-accept", isDaemon = true) {
+                while (!stopping && !server.isClosed) {
+                    val client = try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    if (!handshakeSlots.tryAcquire()) {
+                        try {
+                            client.close()
+                        } catch (_: Exception) {}
+                        continue
+                    }
+                    handleClientConnection(client)
                 }
-                handleClientConnection(client)
             }
-        }
 
-        // Wait for child process exit.
-        thread(name = "agy-waiter", isDaemon = true) {
-            val code = try {
-                proc.waitFor()
-            } catch (_: InterruptedException) {
-                -1
+            // Wait for child process exit.
+            thread(name = "agy-waiter", isDaemon = true) {
+                val code = try {
+                    proc.waitFor()
+                } catch (_: InterruptedException) {
+                    -1
+                }
+                val expected = stopping
+                cleanupResources()
+                listener.onExit(code, expected)
             }
-            val expected = stopping
+
+            listener.onReady(listenPort, sessionToken, executionMode)
+        } catch (t: Throwable) {
             cleanupResources()
-            listener.onExit(code, expected)
+            throw t
         }
-
-        listener.onReady(listenPort, sessionToken, executionMode)
     }
 
     fun isAlive(): Boolean = process?.isAlive == true
@@ -254,15 +272,32 @@ class AgyProcess(
     }
 
     private fun handleClientConnection(socket: Socket) {
+        trackedSockets.add(socket)
         thread(name = "agy-client-reader", isDaemon = true) {
+            var slotReleased = false
+            fun releaseSlot() {
+                if (!slotReleased) {
+                    slotReleased = true
+                    handshakeSlots.release()
+                }
+            }
             try {
                 socket.tcpNoDelay = true
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                socket.soTimeout = AUTH_READ_TIMEOUT_MS
+                val input = BufferedInputStream(socket.getInputStream())
                 val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
 
-                val firstLine = reader.readLine()
+                val firstLine = readBoundedLine(input, MAX_AUTH_LINE_BYTES)
                 val authed = try {
-                    firstLine != null && JSONObject(firstLine).optString("auth") == sessionToken
+                    if (firstLine == null) {
+                        false
+                    } else {
+                        val provided = JSONObject(firstLine).optString("auth", "")
+                        MessageDigest.isEqual(
+                            provided.toByteArray(Charsets.UTF_8),
+                            sessionToken.toByteArray(Charsets.UTF_8),
+                        )
+                    }
                 } catch (_: Exception) {
                     false
                 }
@@ -273,6 +308,10 @@ class AgyProcess(
                     socket.close()
                     return@thread
                 }
+
+                // Clear handshake timeout once authenticated; release handshake slot.
+                socket.soTimeout = 0
+                releaseSlot()
 
                 writer.write("{\"ok\":true}\n")
                 writer.flush()
@@ -290,12 +329,13 @@ class AgyProcess(
                         writer.newLine()
                         writer.flush()
                         pendingFrames.removeFirst()
+                        pendingFrameBytes = (pendingFrameBytes - queued.length).coerceAtLeast(0)
                     }
                 }
                 listener.onLog("[bridge] Flutter client attached on 127.0.0.1:$listenPort", "system")
 
                 while (!stopping) {
-                    val frame = reader.readLine() ?: break
+                    val frame = readBoundedLine(input, MAX_CLIENT_FRAME_BYTES) ?: break
                     val stdin = processStdin ?: break
                     synchronized(stdin) {
                         stdin.write(frame)
@@ -306,6 +346,8 @@ class AgyProcess(
             } catch (_: Exception) {
                 // Client detached; keep agy process alive so Flutter can reattach.
             } finally {
+                releaseSlot()
+                trackedSockets.remove(socket)
                 synchronized(clientLock) {
                     if (activeClient === socket) {
                         activeClient = null
@@ -319,11 +361,34 @@ class AgyProcess(
         }
     }
 
-    private fun enqueuePendingFrameLocked(line: String) {
-        if (pendingFrames.size >= MAX_PENDING_FRAMES) {
-            pendingFrames.removeFirst()
+    private fun readBoundedLine(input: BufferedInputStream, maxBytes: Int): String? {
+        val baos = ByteArrayOutputStream(256)
+        while (true) {
+            val b = input.read()
+            if (b < 0) {
+                return if (baos.size() == 0) null else String(baos.toByteArray(), Charsets.UTF_8).trimEnd('\r')
+            }
+            if (b == '\n'.code) {
+                return String(baos.toByteArray(), Charsets.UTF_8).trimEnd('\r')
+            }
+            if (baos.size() >= maxBytes) {
+                return null
+            }
+            baos.write(b)
         }
-        pendingFrames.addLast(line)
+    }
+
+    private fun enqueuePendingFrameLocked(line: String) {
+        while (pendingFrames.size >= MAX_PENDING_FRAMES ||
+            (pendingFrames.isNotEmpty() && pendingFrameBytes + line.length > MAX_PENDING_BYTES)
+        ) {
+            val dropped = pendingFrames.removeFirst()
+            pendingFrameBytes = (pendingFrameBytes - dropped.length).coerceAtLeast(0)
+        }
+        if (line.length <= MAX_PENDING_BYTES) {
+            pendingFrames.addLast(line)
+            pendingFrameBytes += line.length
+        }
     }
 
     private fun forwardToClient(line: String) {
@@ -351,8 +416,12 @@ class AgyProcess(
     private fun tailAcpLogFile(logFile: File, proc: Process) {
         var offset = 0L
         val lineBuf = ByteArrayOutputStream(512)
+        val readBuf = ByteArray(32768)
         var lineTruncated = false
-        while (!stopping && proc.isAlive) {
+        var idleTicks = 0
+
+        fun drainOnce(): Boolean {
+            var readAny = false
             try {
                 if (logFile.exists()) {
                     val fileLen = logFile.length()
@@ -365,15 +434,15 @@ class AgyProcess(
                         RandomAccessFile(logFile, "r").use { raf ->
                             raf.seek(offset)
                             var remaining = fileLen - offset
-                            while (remaining > 0L && !stopping) {
-                                val chunkSize = remaining.coerceAtMost(32768L).toInt()
-                                val buf = ByteArray(chunkSize)
-                                val read = raf.read(buf)
+                            while (remaining > 0L) {
+                                val toRead = remaining.coerceAtMost(readBuf.size.toLong()).toInt()
+                                val read = raf.read(readBuf, 0, toRead)
                                 if (read <= 0) break
+                                readAny = true
                                 offset += read
                                 remaining -= read
                                 for (i in 0 until read) {
-                                    val b = buf[i]
+                                    val b = readBuf[i]
                                     if (b == '\n'.code.toByte()) {
                                         val raw = String(lineBuf.toByteArray(), Charsets.UTF_8)
                                             .trimEnd('\r')
@@ -395,11 +464,31 @@ class AgyProcess(
             } catch (_: Exception) {
                 // File may be mid-rotation or temporarily unreadable; retry next tick.
             }
+            return readAny
+        }
+
+        while (!stopping && proc.isAlive) {
+            if (drainOnce()) {
+                idleTicks = 0
+            } else {
+                idleTicks = (idleTicks + 1).coerceAtMost(6)
+            }
+            val sleepMs = when {
+                idleTicks <= 2 -> LOG_TAIL_POLL_MS
+                idleTicks <= 4 -> 1000L
+                else -> 2000L
+            }
             try {
-                Thread.sleep(LOG_TAIL_POLL_MS)
+                Thread.sleep(sleepMs)
             } catch (_: InterruptedException) {
                 break
             }
+        }
+        // Final drain pass so last crash/fatal log lines are not dropped on process exit.
+        drainOnce()
+        if (lineBuf.size() > 0) {
+            val tail = String(lineBuf.toByteArray(), Charsets.UTF_8).trimEnd('\r')
+            handleAcpLogLine(tail)
         }
     }
 
@@ -412,8 +501,12 @@ class AgyProcess(
     }
 
     private fun detectOAuthUrl(line: String) {
-        val match = OAUTH_URL_REGEX.find(line) ?: return
-        listener.onOAuthUrl(match.value)
+        val cleaned = ANSI_ESCAPE_REGEX.replace(line, "")
+        val match = OAUTH_URL_REGEX.find(cleaned) ?: return
+        val url = match.value.trimEnd('.', ',', ';', ')', ']')
+        if (url.isNotEmpty()) {
+            listener.onOAuthUrl(url)
+        }
     }
 
     private fun cleanupResources() {
@@ -424,11 +517,24 @@ class AgyProcess(
             activeClient = null
             activeClientWriter = null
             pendingFrames.clear()
+            pendingFrameBytes = 0
         }
+        for (sock in trackedSockets) {
+            try {
+                sock.close()
+            } catch (_: Exception) {}
+        }
+        trackedSockets.clear()
         try {
             serverSocket?.close()
         } catch (_: Exception) {}
         serverSocket = null
+
+        val stdin = processStdin
+        processStdin = null
+        try {
+            stdin?.close()
+        } catch (_: Exception) {}
 
         val proc = process
         if (proc != null && proc.isAlive) {
@@ -442,14 +548,19 @@ class AgyProcess(
             }
         }
         process = null
-        processStdin = null
     }
 
     companion object {
         private const val ACP_LOG_REL_PATH = ".cache/agy-acp-live.log"
         private const val MAX_PENDING_FRAMES = 512
+        private const val MAX_PENDING_BYTES = 8 * 1024 * 1024
         private const val MAX_LOG_LINE_BYTES = 16384
+        private const val MAX_AUTH_LINE_BYTES = 512
+        private const val MAX_CLIENT_FRAME_BYTES = 32 * 1024 * 1024
+        private const val AUTH_READ_TIMEOUT_MS = 5_000
+        private const val MAX_CONCURRENT_HANDSHAKES = 4
         private const val LOG_TAIL_POLL_MS = 350L
+        private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
         private val OAUTH_URL_REGEX = Regex("https://accounts\\.google\\.com/[^\\s\"'<>]+")
 
         internal fun shouldForwardAcpLog(line: String): Boolean {

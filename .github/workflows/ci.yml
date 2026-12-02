@@ -6,10 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      include_proot:
-        description: "Bundle optional PRoot Ubuntu 24.04 arm64 rootfs into test APK"
+      build_proot:
+        description: "Also build arm64 APK with bundled PRoot Ubuntu 24.04 rootfs"
         type: boolean
-        default: false
+        default: true
 
 jobs:
   dart-packages:
@@ -19,6 +19,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
       - name: Test acp_client
         run: |
           cd packages/acp_client
@@ -43,16 +44,14 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
       - name: Analyze & test Flutter app
         run: |
           cd app
           flutter pub get
           flutter analyze
           flutter test
-      - name: Optional PRoot Ubuntu 24.04 arm64 rootfs
-        if: ${{ inputs.include_proot == true }}
-        run: bash runtime/build-rootfs.sh arm64-v8a
-      - name: Build Android arm64 test APK (Release AOT, fixed package & signing key, no GitHub Release)
+      - name: Build Android arm64 standard test APK (without bundled PRoot)
         env:
           AGY_KEYSTORE_BASE64: ${{ secrets.AGY_KEYSTORE_BASE64 }}
           AGY_KEYSTORE_PASSWORD: ${{ secrets.AGY_KEYSTORE_PASSWORD }}
@@ -71,24 +70,74 @@ jobs:
           SHA="$(sha256sum agy-go-arm64.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64.apk | awk '{print $1}')"
           {
-            echo "### Android arm64 Test APK (Not Released)"
+            echo "### Android arm64 Standard Test APK (Native Bionic + On-Demand PRoot)"
             echo "- Application ID: \`io.github.kailian5922.agy_go\`"
             echo "- File: \`agy-go-arm64.apk\`"
             echo "- Signing: \`$SIGNED_MODE\`"
             echo "- Size: \`$SIZE\`"
             echo "- SHA-256: \`$SHA\`"
-            echo "- PRoot Ubuntu bundled: \`${{ inputs.include_proot == true }}\`"
+            echo "- PRoot Ubuntu bundled: \`false\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Run Android Kotlin unit tests
         run: |
           set -euo pipefail
-          if [ -x app/android/gradlew ]; then
-            (cd app/android && ./gradlew :app:testDebugUnitTest --no-daemon)
-          fi
-      - name: Upload test APK artifact
+          cd app/android
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Upload standard test APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: agy-go-arm64-test-apk
           path: agy-go-arm64.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  android-proot-apk:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_proot != false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build bundled PRoot Ubuntu 24.04 arm64 rootfs
+        run: bash runtime/build-rootfs.sh arm64-v8a
+      - name: Build Android arm64 PRoot test APK (with bundled Ubuntu 24.04 rootfs)
+        env:
+          AGY_KEYSTORE_BASE64: ${{ secrets.AGY_KEYSTORE_BASE64 }}
+          AGY_KEYSTORE_PASSWORD: ${{ secrets.AGY_KEYSTORE_PASSWORD }}
+          AGY_KEY_ALIAS: ${{ secrets.AGY_KEY_ALIAS }}
+          AGY_KEY_PASSWORD: ${{ secrets.AGY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SIGNED_MODE="debug-ephemeral"
+          if [ -n "${AGY_KEYSTORE_BASE64:-}" ]; then
+            export AGY_KEYSTORE_PATH="$RUNNER_TEMP/agy-signing.jks"
+            printf '%s' "$AGY_KEYSTORE_BASE64" | base64 -d > "$AGY_KEYSTORE_PATH"
+            SIGNED_MODE="stable-ci-keystore"
+          fi
+          bash tooling/build-apk.sh --release --abi arm64
+          cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64-proot.apk
+          SHA="$(sha256sum agy-go-arm64-proot.apk | awk '{print $1}')"
+          SIZE="$(du -h agy-go-arm64-proot.apk | awk '{print $1}')"
+          {
+            echo "### Android arm64 PRoot Test APK (Bundled Ubuntu 24.04 Rootfs + PRoot)"
+            echo "- Application ID: \`io.github.kailian5922.agy_go\`"
+            echo "- File: \`agy-go-arm64-proot.apk\`"
+            echo "- Signing: \`$SIGNED_MODE\`"
+            echo "- Size: \`$SIZE\`"
+            echo "- SHA-256: \`$SHA\`"
+            echo "- PRoot Ubuntu bundled: \`true\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload PRoot test APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-go-arm64-proot-test-apk
+          path: agy-go-arm64-proot.apk
           retention-days: 14
           if-no-files-found: error

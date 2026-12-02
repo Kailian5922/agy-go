@@ -185,10 +185,9 @@ class RuntimePlugin(
     }
 
     override fun onEvent(event: Map<String, Any?>) {
-        val sink = eventSink ?: return
         mainHandler.post {
             try {
-                sink.success(event)
+                eventSink?.success(event)
             } catch (_: Throwable) {}
         }
     }
@@ -198,7 +197,9 @@ class RuntimePlugin(
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null
+        pendingStorageResult?.success(PhoneStorage.status(context))
         pendingStorageResult = null
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     companion object {

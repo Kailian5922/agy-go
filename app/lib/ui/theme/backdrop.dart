@@ -50,11 +50,17 @@ class AppBackdrop extends StatelessWidget {
         if (hasWallpaper)
           Positioned.fill(
             child: IgnorePointer(
-              child: Opacity(
-                opacity: wallpaperOpacity.clamp(0.05, 0.65),
+              child: RepaintBoundary(
                 child: Image.file(
                   File(wallpaperPath!),
                   fit: BoxFit.cover,
+                  opacity: AlwaysStoppedAnimation(
+                    wallpaperOpacity.clamp(0.05, 0.65),
+                  ),
+                  cacheWidth: (MediaQuery.sizeOf(context).width *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .round()
+                      .clamp(360, 2160),
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),

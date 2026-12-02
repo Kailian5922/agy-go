@@ -37,6 +37,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   Process? _localShell;
   final _subs = <StreamSubscription<Object?>>[];
   _TerminalMode _mode = _TerminalMode.local;
+  int _attachGen = 0;
 
   @override
   void initState() {
@@ -47,6 +48,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   }
 
   Future<void> _detach() async {
+    _attachGen++;
     for (final s in _subs) {
       unawaited(s.cancel());
     }
@@ -68,11 +70,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   }
 
   Future<void> _attach(_TerminalMode mode) async {
+    final gen = ++_attachGen;
     final conn = ref.read(activeConnectionProvider).value;
     if (mode == _TerminalMode.ssh && conn != null && conn.sshConnection != null) {
       _terminal.write('正在连接 SSH 终端 (${conn.label})...\r\n');
       try {
         final shell = await conn.sshConnection!.openShell();
+        if (!mounted || gen != _attachGen) {
+          shell.close();
+          return;
+        }
         _sshShell = shell;
         _subs.add(
           shell.stdout.listen((bytes) {
@@ -85,14 +92,20 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           }),
         );
         _terminal.onOutput = (data) {
-          shell.stdin.add(Uint8List.fromList(utf8.encode(data)));
+          try {
+            shell.stdin.add(Uint8List.fromList(utf8.encode(data)));
+          } catch (_) {}
         };
         _terminal.onResize = (w, h, pw, ph) {
-          shell.resizeTerminal(w, h, pw, ph);
+          try {
+            shell.resizeTerminal(w, h, pw, ph);
+          } catch (_) {}
         };
         return;
       } catch (e) {
-        _terminal.write('SSH 终端启动失败：$e\r\n');
+        if (mounted && gen == _attachGen) {
+          _terminal.write('SSH 终端启动失败：$e\r\n');
+        }
         return;
       }
     }
@@ -119,13 +132,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         final prootTmp = '$home/.cache/proot-tmp';
         for (final dir in [l2sDir, prootTmp]) {
           try {
-            Directory(dir).createSync(recursive: true);
+            await Directory(dir).create(recursive: true);
           } catch (_) {}
         }
-        final guestShell = File('$rootfs/bin/bash').existsSync() ||
-                File('$rootfs/usr/bin/bash').existsSync()
-            ? '/bin/bash'
-            : '/bin/sh';
+        final hasBash = await File('$rootfs/bin/bash').exists() ||
+            await File('$rootfs/usr/bin/bash').exists();
+        final guestShell = hasBash ? '/bin/bash' : '/bin/sh';
+        final hasCaBundle =
+            await File('$rootfs/etc/ssl/certs/ca-certificates.crt').exists();
+        if (!mounted || gen != _attachGen) return;
         final args = <String>[
           '--link2symlink',
           '-0',
@@ -158,7 +173,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           'SHELL=$guestShell',
           'AGY_CLI_DISABLE_AUTO_UPDATE=true',
           'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin',
-          if (File('$rootfs/etc/ssl/certs/ca-certificates.crt').existsSync())
+          if (hasCaBundle)
             'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
           if (runtime.phoneStorageMounted) 'AGY_PHONE_STORAGE=/sdcard',
           guestShell,
@@ -178,6 +193,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           args,
           environment: hostEnv,
         );
+        if (!mounted || gen != _attachGen) {
+          proc.kill();
+          return;
+        }
         _localShell = proc;
         _subs.add(
           proc.stdout.listen((bytes) {
@@ -195,7 +214,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         );
         _terminal.onOutput = (data) {
           final normalized = data == '\r' ? '\n' : data;
-          proc.stdin.add(utf8.encode(normalized));
+          try {
+            proc.stdin.add(utf8.encode(normalized));
+          } catch (_) {}
           if (data == '\x03') {
             _terminal.write('^C\r\n');
           } else if (data == '\r') {
@@ -208,6 +229,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         };
         return;
       } catch (e) {
+        if (!mounted || gen != _attachGen) return;
         _terminal.write('PRoot 终端启动失败，回退至本机 Shell：$e\r\n');
       }
     }
@@ -217,9 +239,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       _terminal.write('已将 agy 加入 PATH，可直接输入 agy --version 等命令。\r\n');
     }
     try {
-      final shellBin = File('/system/bin/sh').existsSync()
+      final shellBin = await File('/system/bin/sh').exists()
           ? '/system/bin/sh'
           : '/bin/sh';
+      if (!mounted || gen != _attachGen) return;
       final sysPath =
           Platform.environment['PATH'] ?? '/system/bin:/system/xbin:/bin';
       final home = runtime.homePath;
@@ -227,7 +250,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       final tmpDir = hasHome ? '$home/.cache/tmp' : Directory.systemTemp.path;
       if (hasHome) {
         try {
-          Directory(tmpDir).createSync(recursive: true);
+          await Directory(tmpDir).create(recursive: true);
         } catch (_) {}
       }
       final env = <String, String>{
@@ -247,12 +270,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
             : sysPath,
         'TERM': 'xterm-256color',
       };
+      final cwdExists = await Directory(cwd).exists();
+      if (!mounted || gen != _attachGen) return;
       final proc = await Process.start(
         shellBin,
         const [],
-        workingDirectory: Directory(cwd).existsSync() ? cwd : null,
+        workingDirectory: cwdExists ? cwd : null,
         environment: env,
       );
+      if (!mounted || gen != _attachGen) {
+        proc.kill();
+        return;
+      }
       _localShell = proc;
       _subs.add(
         proc.stdout.listen((bytes) {
@@ -270,7 +299,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       );
       _terminal.onOutput = (data) {
         final normalized = data == '\r' ? '\n' : data;
-        proc.stdin.add(utf8.encode(normalized));
+        try {
+          proc.stdin.add(utf8.encode(normalized));
+        } catch (_) {}
         // Local /system/bin/sh is non-PTY so echo printable input cleanly.
         if (data == '\x03') {
           _terminal.write('^C\r\n');
@@ -283,7 +314,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         }
       };
     } catch (e) {
-      _terminal.write('无法启动本机 Shell：$e\r\n');
+      if (mounted && gen == _attachGen) {
+        _terminal.write('无法启动本机 Shell：$e\r\n');
+      }
     }
   }
 

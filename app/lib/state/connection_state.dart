@@ -38,14 +38,37 @@ class HostConnection {
 class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
   @override
   Future<HostConnection?> build() async {
-    final hosts = ref.watch(hostsProvider);
-    if (!hosts.loaded) return null;
-    final activeHost = hosts.active;
+    // Watch ONLY the active host's connection-defining fields so editing
+    // unrelated SSH hosts or pinning the first-connect host key never tears
+    // down the live ACP connection.
+    final activeSelection = ref.watch(
+      hostsProvider.select((h) {
+        final active = h.active;
+        final ssh = active.isLocal ? null : h.sshById(active.id);
+        return (
+          loaded: h.loaded,
+          active: active,
+          sshSignature: ssh == null
+              ? null
+              : (
+                  ssh.id,
+                  ssh.host,
+                  ssh.port,
+                  ssh.username,
+                  ssh.authMethod,
+                  ssh.workingDirectory,
+                  ssh.agyCommand,
+                ),
+        );
+      }),
+    );
+    if (!activeSelection.loaded) return null;
+    final activeHost = activeSelection.active;
 
     if (activeHost.isLocal) {
       return _connectLocal();
     }
-    final sshConfig = hosts.sshById(activeHost.id);
+    final sshConfig = ref.read(hostsProvider).sshById(activeHost.id);
     if (sshConfig == null) return null;
     return _connectSsh(sshConfig);
   }

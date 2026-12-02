@@ -110,9 +110,16 @@ class RuntimeController private constructor(private val context: Context) {
     fun recentLogs(): List<String> = synchronized(logRing) { logRing.toList() }
 
     fun setAuthConfig(mode: String, apiKey: String, baseUrl: String) {
+        val cfg: AgyAuthHelper.AuthConfig
+        val pol: AgyAuthHelper.ExecutionPolicy
         synchronized(lock) {
-            authConfig = AgyAuthHelper.AuthConfig(mode = mode, apiKey = apiKey, baseUrl = baseUrl)
-            AgyAuthHelper.applySettings(installer.homeDir, authConfig, executionPolicy)
+            cfg = AgyAuthHelper.AuthConfig(mode = mode, apiKey = apiKey, baseUrl = baseUrl)
+            authConfig = cfg
+            pol = executionPolicy
+        }
+        worker.execute {
+            runCatching { AgyAuthHelper.applySettings(installer.homeDir, cfg, pol) }
+            emitStatus()
         }
         emitStatus()
     }
@@ -124,14 +131,16 @@ class RuntimeController private constructor(private val context: Context) {
         allowNonWorkspaceAccess: Boolean,
         queuedMessages: String,
     ) {
+        val pol: AgyAuthHelper.ExecutionPolicy
         synchronized(lock) {
-            executionPolicy = AgyAuthHelper.ExecutionPolicy(
+            pol = AgyAuthHelper.ExecutionPolicy(
                 agentMode = agentMode,
                 toolPermission = toolPermission,
                 artifactReviewPolicy = artifactReviewPolicy,
                 allowNonWorkspaceAccess = allowNonWorkspaceAccess,
                 queuedMessages = queuedMessages,
             )
+            executionPolicy = pol
             prefs.edit()
                 .putString(K_AGENT_MODE, agentMode)
                 .putString(K_TOOL_PERMISSION, toolPermission)
@@ -139,13 +148,18 @@ class RuntimeController private constructor(private val context: Context) {
                 .putBoolean(K_ALLOW_NON_WS, allowNonWorkspaceAccess)
                 .putString(K_QUEUED_MESSAGES, queuedMessages)
                 .apply()
-            AgyAuthHelper.applyExecutionPolicy(installer.homeDir, executionPolicy)
+        }
+        worker.execute {
+            runCatching { AgyAuthHelper.applyExecutionPolicy(installer.homeDir, pol) }
+            emitStatus()
         }
         emitStatus()
     }
 
     fun setPreferProot(enabled: Boolean) {
-        var wasRunning = false
+        val prevProc: AgyProcess?
+        val storageOn: Boolean
+        val phoneCtrl: Boolean
         synchronized(lock) {
             if (preferProot == enabled) {
                 emitStatus()
@@ -157,60 +171,80 @@ class RuntimeController private constructor(private val context: Context) {
                 emitStatus()
                 return
             }
-            if (process?.isAlive() == true || phase == "running" || phase == "starting") {
-                wasRunning = true
-                stopLocked()
+            prevProc = if (process?.isAlive() == true || phase == "running" || phase == "starting") {
+                detachProcessLocked()
+            } else {
+                null
             }
             preferProot = enabled
             prefs.edit().putBoolean(K_PREFER_PROOT, enabled).apply()
             lastError = null
             refreshInstalledStateLocked()
-            val mounted = phoneStorageEnabled && PhoneStorage.isGranted(context)
+            storageOn = phoneStorageEnabled
+            phoneCtrl = phoneControlEnabled
+        }
+        emitStatus()
+        worker.execute {
+            if (prevProc != null) {
+                prevProc.stop()
+                AgyService.stopService(context)
+            }
+            val mounted = storageOn && PhoneStorage.isGranted(context)
             GuestWorkspaceSetup.writeInstructions(
                 homeDir = installer.homeDir,
                 workspaceDir = installer.workspaceDir,
-                useProot = preferProot && installer.isProotInstalled(),
+                useProot = enabled && installer.isProotInstalled(),
                 phoneStorageMounted = mounted,
-                phoneControlEnabled = phoneControlEnabled,
+                phoneControlEnabled = phoneCtrl,
             )
+            emitStatus()
         }
-        if (wasRunning) {
-            AgyService.stopService(context)
-        }
-        emitStatus()
     }
 
     fun setPhoneStorage(enabled: Boolean) {
+        val useProot: Boolean
+        val phoneCtrl: Boolean
         synchronized(lock) {
             phoneStorageEnabled = enabled
             prefs.edit().putBoolean(K_PHONE_STORAGE, enabled).apply()
+            useProot = preferProot && installer.isProotAvailable()
+            phoneCtrl = phoneControlEnabled
+        }
+        worker.execute {
             val mounted = enabled && PhoneStorage.isGranted(context)
             PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, mounted)
             GuestWorkspaceSetup.writeInstructions(
                 homeDir = installer.homeDir,
                 workspaceDir = installer.workspaceDir,
-                useProot = preferProot && installer.isProotAvailable(),
+                useProot = useProot,
                 phoneStorageMounted = mounted,
-                phoneControlEnabled = phoneControlEnabled,
+                phoneControlEnabled = phoneCtrl,
             )
+            emitStatus()
         }
         emitStatus()
     }
 
     fun setWorkspaceBinds(paths: List<String>) {
         synchronized(lock) {
-            extraWorkspaceBinds = paths.filter { it.startsWith("/") }.distinct()
+            extraWorkspaceBinds = paths.filter { it.startsWith("/") && !it.contains(':') }.distinct()
         }
     }
 
     fun setPhoneControlEnabled(enabled: Boolean) {
+        val storageOn: Boolean
+        val useProot: Boolean
         synchronized(lock) {
             phoneControlEnabled = enabled
-            val mounted = phoneStorageEnabled && PhoneStorage.isGranted(context)
+            storageOn = phoneStorageEnabled
+            useProot = preferProot && installer.isProotAvailable()
+        }
+        worker.execute {
+            val mounted = storageOn && PhoneStorage.isGranted(context)
             GuestWorkspaceSetup.writeInstructions(
                 homeDir = installer.homeDir,
                 workspaceDir = installer.workspaceDir,
-                useProot = preferProot && installer.isProotAvailable(),
+                useProot = useProot,
                 phoneStorageMounted = mounted,
                 phoneControlEnabled = enabled,
             )
@@ -220,11 +254,10 @@ class RuntimeController private constructor(private val context: Context) {
     fun installOrUpdate(forProot: Boolean? = null) {
         worker.execute {
             val targetProot: Boolean
+            val prevProc: AgyProcess?
             synchronized(lock) {
                 if (phase == "installing") return@execute
-                if (phase == "running" || phase == "starting") {
-                    stopLocked()
-                }
+                prevProc = if (phase == "running" || phase == "starting") detachProcessLocked() else null
                 if (forProot != null) {
                     preferProot = forProot
                     prefs.edit().putBoolean(K_PREFER_PROOT, forProot).apply()
@@ -234,6 +267,7 @@ class RuntimeController private constructor(private val context: Context) {
                 phase = "installing"
                 lastError = null
             }
+            prevProc?.stop()
             emitStatus()
 
             try {
@@ -311,7 +345,6 @@ class RuntimeController private constructor(private val context: Context) {
             val currentPolicy: AgyAuthHelper.ExecutionPolicy
             val mountStorage: Boolean
             val binds: List<String>
-            val phoneCtrl: Boolean
             val startDir: String?
             synchronized(lock) {
                 if (phoneStorage != null) {
@@ -319,7 +352,7 @@ class RuntimeController private constructor(private val context: Context) {
                     prefs.edit().putBoolean(K_PHONE_STORAGE, phoneStorage).apply()
                 }
                 if (extraBinds != null) {
-                    extraWorkspaceBinds = extraBinds.filter { it.startsWith("/") }.distinct()
+                    extraWorkspaceBinds = extraBinds.filter { it.startsWith("/") && !it.contains(':') }.distinct()
                 }
                 if (!workingDir.isNullOrBlank()) {
                     preferredWorkingDir = workingDir.trim()
@@ -349,17 +382,22 @@ class RuntimeController private constructor(private val context: Context) {
                 currentPolicy = executionPolicy
                 mountStorage = phoneStorageEnabled && PhoneStorage.isGranted(context)
                 binds = extraWorkspaceBinds
-                phoneCtrl = io.github.kailian5922.agy_go.phone.PhoneController.get(context).prepareForEngineLaunch()
-                phoneControlEnabled = phoneCtrl
                 startDir = preferredWorkingDir
+            }
+            // Prepare PhoneController OUTSIDE RuntimeController.lock to avoid AB-BA deadlock.
+            val phoneCtrl = io.github.kailian5922.agy_go.phone.PhoneController.get(context).prepareForEngineLaunch()
+            synchronized(lock) {
+                phoneControlEnabled = phoneCtrl
             }
             if (phoneStorageEnabled && !mountStorage) {
                 appendLog("[runtime] phone storage requested but permission not granted", "system")
             }
             emitStatus()
 
+            var launchedProc: AgyProcess? = null
             try {
-                val proc = AgyProcess(
+                lateinit var proc: AgyProcess
+                proc = AgyProcess(
                     context = context,
                     installer = installer,
                     authConfig = currentAuth,
@@ -375,13 +413,16 @@ class RuntimeController private constructor(private val context: Context) {
                         }
 
                         override fun onReady(port: Int, token: String, executionMode: String) {
-                            synchronized(lock) {
+                            val isActive = synchronized(lock) {
+                                if (this@RuntimeController.process !== proc) return@synchronized false
                                 this@RuntimeController.port = port
                                 this@RuntimeController.token = token
                                 this@RuntimeController.executionMode = executionMode
                                 phase = "running"
                                 lastError = null
+                                true
                             }
+                            if (!isActive) return
                             AgyService.startForegroundService(
                                 context,
                                 "Antigravity CLI running ($executionMode · :$port)",
@@ -395,8 +436,8 @@ class RuntimeController private constructor(private val context: Context) {
 
                         override fun onExit(code: Int, expected: Boolean) {
                             appendLog("[runtime] agy exited (code=$code, expected=$expected)", "system")
-                            AgyService.stopService(context)
-                            synchronized(lock) {
+                            val wasActive = synchronized(lock) {
+                                if (this@RuntimeController.process !== proc) return@synchronized false
                                 process = null
                                 port = null
                                 token = null
@@ -406,11 +447,15 @@ class RuntimeController private constructor(private val context: Context) {
                                     phase = "error"
                                     lastError = "agy exited unexpectedly with code $code"
                                 }
+                                true
                             }
+                            if (!wasActive) return
+                            AgyService.stopService(context)
                             emitStatus()
                         }
                     },
                 )
+                launchedProc = proc
                 synchronized(lock) {
                     process = proc
                 }
@@ -418,25 +463,29 @@ class RuntimeController private constructor(private val context: Context) {
             } catch (e: Throwable) {
                 val msg = e.message ?: e.javaClass.simpleName
                 appendLog("[runtime] start failed: $msg", "error")
-                AgyService.stopService(context)
-                synchronized(lock) {
+                val wasActive = synchronized(lock) {
+                    if (launchedProc != null && process !== launchedProc) return@synchronized false
                     process = null
                     port = null
                     token = null
                     phase = "error"
                     lastError = msg
+                    true
                 }
-                emitStatus()
+                if (wasActive) {
+                    AgyService.stopService(context)
+                    emitStatus()
+                }
             }
         }
     }
 
     fun stop() {
         worker.execute {
-            synchronized(lock) {
-                stopLocked()
-                refreshInstalledStateLocked()
+            val prevProc = synchronized(lock) {
+                detachProcessLocked().also { refreshInstalledStateLocked() }
             }
+            prevProc?.stop()
             AgyService.stopService(context)
             emitStatus()
         }
@@ -444,9 +493,10 @@ class RuntimeController private constructor(private val context: Context) {
 
     fun reset(keepHome: Boolean) {
         worker.execute {
+            val prevProc = synchronized(lock) { detachProcessLocked() }
+            prevProc?.stop()
+            installer.resetRuntime(keepHome = keepHome)
             synchronized(lock) {
-                stopLocked()
-                installer.resetRuntime(keepHome = keepHome)
                 refreshInstalledStateLocked()
                 lastError = null
             }
@@ -511,23 +561,24 @@ class RuntimeController private constructor(private val context: Context) {
                             while (true) {
                                 val line = reader.readLine() ?: break
                                 appendLog(AgyAuthHelper.redactLine(line, authConfig.apiKey), "auth")
-                                val match = Regex("https://accounts\\.google\\.com/[^\\s\"'<>]+").find(line)
+                                val match = Regex("https://accounts\\.google\\.com/[^\\s\"'<>\\u001B]+").find(line)
                                 if (match != null) {
-                                    emit(mapOf("type" to "oauthUrl", "url" to match.value))
+                                    val cleanUrl = match.value.trimEnd('.', ',', ';', ')', ']')
+                                    emit(mapOf("type" to "oauthUrl", "url" to cleanUrl))
                                 }
                             }
                         }
                     } finally {
                         val code = try {
-                            proc.waitFor()
+                            if (proc.waitFor(5, TimeUnit.SECONDS)) proc.exitValue() else -1
                         } catch (_: Exception) {
                             -1
                         }
                         appendLog("[auth] login process finished (code=$code)", "system")
                         emit(mapOf("type" to "oauthDone", "exitCode" to code))
-                        stopLoginProcess()
+                        stopLoginProcess(expected = proc)
                     }
-                }, "agy-oauth-reader").start()
+                }, "agy-oauth-reader").apply { isDaemon = true }.start()
             } catch (e: Throwable) {
                 appendLog("[auth] login failed: ${e.message}", "error")
             }
@@ -537,8 +588,10 @@ class RuntimeController private constructor(private val context: Context) {
     fun submitOAuthCode(code: String) {
         worker.execute {
             val stdin = loginStdin ?: return@execute
+            val sanitized = code.replace(Regex("[\\r\\n]+"), "").trim()
+            if (sanitized.isEmpty()) return@execute
             try {
-                stdin.write(code.trim())
+                stdin.write(sanitized)
                 stdin.newLine()
                 stdin.flush()
                 appendLog("[auth] submitted authorization code", "system")
@@ -659,12 +712,16 @@ class RuntimeController private constructor(private val context: Context) {
                         }
                     } catch (_: Exception) {}
                 }, "agy-quota-stderr")
+                outReader.isDaemon = true
+                errReader.isDaemon = true
                 outReader.start()
                 errReader.start()
 
                 val finished = proc.waitFor(30, TimeUnit.SECONDS)
                 if (!finished) {
                     proc.destroyForcibly()
+                    runCatching { proc.inputStream.close() }
+                    runCatching { proc.errorStream.close() }
                     outReader.join(1000)
                     errReader.join(1000)
                     callback(Result.failure(IllegalStateException("查询额度超时（30 秒）")))
@@ -693,37 +750,58 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     fun notifyStorageChanged() {
-        synchronized(lock) {
-            val mounted = phoneStorageEnabled && PhoneStorage.isGranted(context)
+        worker.execute {
+            val storageOn: Boolean
+            val useProot: Boolean
+            val phoneCtrl: Boolean
+            synchronized(lock) {
+                storageOn = phoneStorageEnabled
+                useProot = preferProot && installer.isProotAvailable()
+                phoneCtrl = phoneControlEnabled
+            }
+            val mounted = storageOn && PhoneStorage.isGranted(context)
             PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, mounted)
             GuestWorkspaceSetup.writeInstructions(
                 homeDir = installer.homeDir,
                 workspaceDir = installer.workspaceDir,
-                useProot = preferProot && installer.isProotAvailable(),
+                useProot = useProot,
                 phoneStorageMounted = mounted,
-                phoneControlEnabled = phoneControlEnabled,
+                phoneControlEnabled = phoneCtrl,
             )
+            emitStatus()
         }
-        emitStatus()
     }
 
-    private fun stopLoginProcess() {
-        try {
-            loginProcess?.destroy()
-        } catch (_: Exception) {}
+    private fun stopLoginProcess(expected: Process? = null) {
+        val current = loginProcess
+        if (expected != null && current !== expected) return
         loginProcess = null
+        val stdin = loginStdin
         loginStdin = null
+        try {
+            stdin?.close()
+        } catch (_: Exception) {}
+        if (current != null && current.isAlive) {
+            try {
+                current.destroy()
+                if (!current.waitFor(1, TimeUnit.SECONDS)) {
+                    current.destroyForcibly()
+                }
+            } catch (_: Exception) {
+                runCatching { current.destroyForcibly() }
+            }
+        }
     }
 
-    private fun stopLocked() {
+    private fun detachProcessLocked(): AgyProcess? {
         val current = process
         if (current != null) {
             phase = "stopping"
-            current.stop()
             process = null
         }
         port = null
         token = null
+        return current
     }
 
     private fun refreshInstalledStateLocked() {

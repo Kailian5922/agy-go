@@ -972,9 +972,7 @@ List<DrawerBlock> watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
   final createdAt = ref.watch(
     sessionsProvider.select((s) => s.sessionCreatedAt),
   );
-  final runningIds = ref.watch(
-    chatProvider.select((c) => c.runningSessionIds),
-  );
+  final runningIds = ref.watch(runningSessionIdsProvider);
   return drawerBlocks(
     sessions: scope.sessions,
     pinnedIds: pinnedIds,

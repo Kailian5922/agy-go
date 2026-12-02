@@ -123,7 +123,9 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                       Expanded(
                         child: Text(
                           transcript.title?.isNotEmpty == true
-                              ? transcript.title!
+                              ? ConversationExport.redactSecrets(
+                                  transcript.title!,
+                                )
                               : 'AGY Go 对话分享卡',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -131,7 +133,7 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                         ),
                       ),
                       Text(
-                        hosts.activeLabel(),
+                        ConversationExport.redactSecrets(hosts.activeLabel()),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: dsh.textTertiary,
                         ),
@@ -285,9 +287,16 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
       final boundary =
           _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) return;
-      final image = await boundary.toImage(pixelRatio: 3.0);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (data == null) return;
+      final height = boundary.size.height;
+      final ratio = height > 2000 ? (6000 / height).clamp(1.0, 3.0) : 3.0;
+      final image = await boundary.toImage(pixelRatio: ratio);
+      final ByteData? data;
+      try {
+        data = await image.toByteData(format: ui.ImageByteFormat.png);
+      } finally {
+        image.dispose();
+      }
+      if (data == null || !mounted) return;
       await ref.read(systemToolsProvider.notifier).shareBytes(
         bytes: data.buffer.asUint8List(),
         filename: 'agy-share-card.png',
@@ -327,9 +336,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
       ),
     );
     ctrl.dispose();
-    if (raw == null || raw.isEmpty) return;
+    if (!mounted || raw == null || raw.isEmpty) return;
     try {
       final parsed = ConversationExport.parseReplayJson(raw);
+      if (!mounted) return;
       setState(() {
         _replaying = parsed;
         _replayStep = parsed.items.isEmpty ? 0 : 1;

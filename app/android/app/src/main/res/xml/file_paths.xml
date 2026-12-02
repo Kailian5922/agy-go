@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="shared_cache" path="." />
-    <files-path name="shared_files" path="." />
+    <cache-path name="shares" path="shares/" />
+    <cache-path name="attachments" path="attachments/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

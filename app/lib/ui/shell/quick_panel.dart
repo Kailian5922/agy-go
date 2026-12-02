@@ -78,7 +78,7 @@ class QuickPanel extends ConsumerWidget {
     );
     final settings = ref.watch(settingsProvider);
     final hosts = ref.watch(hostsProvider);
-    final runtime = ref.watch(localRuntimeProvider).status;
+    final runtime = ref.watch(localRuntimeProvider.select((s) => s.status));
     final cwd = ref.watch(effectiveWorkingDirProvider);
     final hasSession = sessionId != null;
     final activeMode = chat.sessionAgentMode ?? settings.agentMode;
