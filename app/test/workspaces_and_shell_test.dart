@@ -138,11 +138,11 @@ void main() {
       expect(find.text('手机存储挂载'), findsOneWidget);
       expect(find.text('工作区管理'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('外观、配色与壁纸'),
+        find.text('外观、液态玻璃与壁纸'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('外观、配色与壁纸'), findsOneWidget);
+      expect(find.text('外观、液态玻璃与壁纸'), findsOneWidget);
     });
 
     testWidgets('AllFeaturesPage renders 2-column feature tiles', (

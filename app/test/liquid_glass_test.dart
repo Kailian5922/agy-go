@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
   });
@@ -208,16 +209,22 @@ void main() {
       expect(stylePill, findsOneWidget);
 
       // Switch to Frosted mode — liquid-only controls collapse cleanly.
-      await tester.tap(
-        find.descendant(of: stylePill, matching: find.text('柔雾磨砂')),
+      final frostedBtn = find.descendant(
+        of: stylePill,
+        matching: find.text('柔雾磨砂'),
       );
+      await tester.ensureVisible(frostedBtn);
+      await tester.tap(frostedBtn);
       await tester.pumpAndSettle();
       expect(find.text('边缘棱镜色散'), findsNothing);
 
       // Switch back to Liquid Glass mode.
-      await tester.tap(
-        find.descendant(of: stylePill, matching: find.text('液态玻璃')),
+      final liquidBtn = find.descendant(
+        of: stylePill,
+        matching: find.text('液态玻璃'),
       );
+      await tester.ensureVisible(liquidBtn);
+      await tester.tap(liquidBtn);
       await tester.pumpAndSettle();
       expect(find.text('边缘棱镜色散'), findsOneWidget);
     });
