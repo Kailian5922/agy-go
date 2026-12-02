@@ -190,11 +190,11 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
   }
 
   @override
-  RenderObject createRenderObject(BuildContext context) {
+  RenderLiquidGlassBackdrop createRenderObject(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final scroll = Scrollable.maybeOf(context)?.position;
     final route = _collectRouteAnimations(context);
-    return _RenderLiquidGlassBackdrop(
+    return RenderLiquidGlassBackdrop(
       program: program,
       enabled: enabled,
       optics: optics,
@@ -216,7 +216,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
   @override
   void updateRenderObject(
     BuildContext context,
-    covariant _RenderLiquidGlassBackdrop renderObject,
+    covariant RenderLiquidGlassBackdrop renderObject,
   ) {
     renderObject
       ..program = program
@@ -238,14 +238,16 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
 
   @override
   void didUnmountRenderObject(
-    covariant _RenderLiquidGlassBackdrop renderObject,
+    covariant RenderLiquidGlassBackdrop renderObject,
   ) {
     renderObject.detachRepaintSources();
   }
 }
 
-class _RenderLiquidGlassBackdrop extends RenderProxyBox {
-  _RenderLiquidGlassBackdrop({
+/// Render object backing [LiquidGlassBackdrop], pushing a composited
+/// [BackdropFilterLayer] driven by `shaders/liquid_glass.frag`.
+class RenderLiquidGlassBackdrop extends RenderProxyBox {
+  RenderLiquidGlassBackdrop({
     required ui.FragmentProgram program,
     required bool enabled,
     required LiquidGlassOptics optics,

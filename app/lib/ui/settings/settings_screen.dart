@@ -1041,7 +1041,8 @@ class _PreviewPatternPainter extends CustomPainter {
     orb(
       Offset(size.width * 0.80, size.height * 0.72),
       size.height * 0.56,
-      const Color(0xFF8B6BFF).withValues(alpha: dark ? 0.45 : 0.42),
+      Color.lerp(secondary, const Color(0xFF8B6BFF), 0.55)!
+          .withValues(alpha: dark ? 0.48 : 0.45),
     );
     orb(
       Offset(size.width * 0.58, size.height * 0.22),
