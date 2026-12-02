@@ -32,6 +32,7 @@ class SearchCapsule extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final surfaces = DshSurfaces.of(context);
     final dark = theme.brightness == Brightness.dark;
     final fill = dark
         ? Colors.white.withValues(alpha: 0.08)
@@ -40,67 +41,75 @@ class SearchCapsule extends StatelessWidget {
       fontSize: 15,
       height: 1.35,
     );
+    final inner = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: height),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 44,
+            height: height,
+            child: Center(
+              child: Icon(
+                AppIcons.search,
+                size: 19,
+                color: colors.textTertiary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              focusNode: focusNode,
+              autofocus: autofocus,
+              onChanged: onChanged,
+              style: textStyle,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: hint,
+                hintStyle: textStyle?.copyWith(color: colors.textTertiary),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+            ),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              if (value.text.isEmpty) {
+                return const SizedBox(width: 14);
+              }
+              return SizedBox(
+                width: 44,
+                height: height,
+                child: IconButton(
+                  icon: Icon(
+                    AppIcons.clear,
+                    size: 18,
+                    color: colors.textTertiary,
+                  ),
+                  tooltip: '清除',
+                  onPressed: onClear,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    if (surfaces.isLiquidGlass) {
+      return GlassSurface(
+        tier: GlassTier.pill,
+        stadium: true,
+        child: inner,
+      );
+    }
     return DecoratedBox(
       decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: height),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 44,
-              height: height,
-              child: Center(
-                child: Icon(
-                  AppIcons.search,
-                  size: 19,
-                  color: colors.textTertiary,
-                ),
-              ),
-            ),
-            Expanded(
-              child: TextField(
-                controller: controller,
-                focusNode: focusNode,
-                autofocus: autofocus,
-                onChanged: onChanged,
-                style: textStyle,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: hint,
-                  hintStyle: textStyle?.copyWith(color: colors.textTertiary),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                ),
-              ),
-            ),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: controller,
-              builder: (context, value, _) {
-                if (value.text.isEmpty) {
-                  return const SizedBox(width: 14);
-                }
-                return SizedBox(
-                  width: 44,
-                  height: height,
-                  child: IconButton(
-                    icon: Icon(
-                      AppIcons.clear,
-                      size: 18,
-                      color: colors.textTertiary,
-                    ),
-                    tooltip: '清除',
-                    onPressed: onClear,
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+      child: inner,
     );
   }
 }
@@ -120,6 +129,7 @@ class SearchCapsuleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final surfaces = DshSurfaces.of(context);
     final dark = theme.brightness == Brightness.dark;
     final fill = dark
         ? Colors.white.withValues(alpha: 0.08)
@@ -128,6 +138,43 @@ class SearchCapsuleButton extends StatelessWidget {
       SearchCapsule.height,
       MediaQuery.textScalerOf(context).scale(15) * 1.35 + 18,
     );
+    final row = SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          const SizedBox(width: 14),
+          Icon(AppIcons.search, size: 18, color: colors.textTertiary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontSize: 15,
+                height: 1.35,
+                color: colors.textTertiary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+        ],
+      ),
+    );
+    if (surfaces.isLiquidGlass) {
+      return Semantics(
+        button: true,
+        label: hint,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: GlassSurface(
+          tier: GlassTier.pill,
+          stadium: true,
+          onTap: onTap,
+          child: row,
+        ),
+      );
+    }
     return Semantics(
       button: true,
       label: hint,
@@ -141,29 +188,7 @@ class SearchCapsuleButton extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             customBorder: const StadiumBorder(),
-            child: SizedBox(
-              height: height,
-              child: Row(
-                children: [
-                  const SizedBox(width: 14),
-                  Icon(AppIcons.search, size: 18, color: colors.textTertiary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      hint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontSize: 15,
-                        height: 1.35,
-                        color: colors.textTertiary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                ],
-              ),
-            ),
+            child: row,
           ),
         ),
       ),

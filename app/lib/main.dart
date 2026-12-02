@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
@@ -6,9 +7,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/theme/liquid_glass.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(LiquidGlassShader.precache());
   SystemChrome.setEnabledSystemUIMode(
     SystemUiMode.manual,
     overlays: const [SystemUiOverlay.bottom],

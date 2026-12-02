@@ -20,13 +20,22 @@ import 'typography.dart';
 ThemeData buildLightTheme({
   AppAccent accent = AppAccent.mist,
   bool glassBlur = true,
+  GlassMaterialStyle? glassStyle,
+  bool liquidDispersion = true,
+  double liquidIntensity = 1.0,
   Locale? glyphLocale,
   bool instantPages = false,
   bool fluid = true,
 }) => _build(
   DshPalette.lightScheme(accent),
   DshColors.forAccent(Brightness.light, accent),
-  DshSurfaces.light(accent, blurEnabled: glassBlur),
+  DshSurfaces.light(
+    accent,
+    blurEnabled: glassBlur,
+    glassStyle: glassStyle,
+    liquidDispersion: liquidDispersion,
+    liquidIntensity: liquidIntensity,
+  ),
   glyphLocale,
   instantPages,
   fluid,
@@ -35,13 +44,22 @@ ThemeData buildLightTheme({
 ThemeData buildDarkTheme({
   AppAccent accent = AppAccent.mist,
   bool glassBlur = true,
+  GlassMaterialStyle? glassStyle,
+  bool liquidDispersion = true,
+  double liquidIntensity = 1.0,
   Locale? glyphLocale,
   bool instantPages = false,
   bool fluid = true,
 }) => _build(
   DshPalette.darkScheme(accent),
   DshColors.forAccent(Brightness.dark, accent),
-  DshSurfaces.dark(accent, blurEnabled: glassBlur),
+  DshSurfaces.dark(
+    accent,
+    blurEnabled: glassBlur,
+    glassStyle: glassStyle,
+    liquidDispersion: liquidDispersion,
+    liquidIntensity: liquidIntensity,
+  ),
   glyphLocale,
   instantPages,
   fluid,
@@ -233,10 +251,16 @@ ThemeData _build(
     dialogTheme: DialogThemeData(
       constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
       elevation: 0,
-      backgroundColor: popupFill,
+      backgroundColor: surfaces.isLiquidGlass
+          ? popupFill.withValues(alpha: isDark ? 0.92 : 0.94)
+          : popupFill,
       surfaceTintColor: Colors.transparent,
       barrierColor: surfaces.scrim,
-      shape: AppShape.outlined(hairline, radius: AppShape.xl, width: 0.5),
+      shape: AppShape.outlined(
+        surfaces.isLiquidGlass ? surfaces.sheet.rim.withValues(alpha: isDark ? 0.28 : 0.72) : hairline,
+        radius: AppShape.xl,
+        width: surfaces.isLiquidGlass ? 0.85 : 0.5,
+      ),
       titleTextStyle: textTheme.headlineSmall,
       contentTextStyle: textTheme.bodyMedium?.copyWith(
         color: scheme.onSurfaceVariant,

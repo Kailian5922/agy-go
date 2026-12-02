@@ -42,6 +42,7 @@ class AppBackdrop extends StatelessWidget {
                   bottom: s.backdropBottom,
                   glowPrimary: glow ? s.glowPrimary : null,
                   glowSecondary: glow ? s.glowSecondary : null,
+                  liquidAura: glow && s.isLiquidGlass,
                 ),
               ),
             ),
@@ -88,6 +89,11 @@ class BackdropVeil extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = DshSurfaces.of(context);
     final total = height + feather;
+    // In Liquid Glass mode, keep the top veil semi-translucent so scrolling
+    // content visibly glides beneath floating chrome pills and refracts cleanly.
+    final veilColor = s.isLiquidGlass
+        ? s.backdropTop.withValues(alpha: 0.56)
+        : s.backdropTop;
     return IgnorePointer(
       child: Align(
         alignment: Alignment.topCenter,
@@ -97,9 +103,9 @@ class BackdropVeil extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: featherFade(
-                color: s.backdropTop,
+                color: veilColor,
                 height: total,
-                solidUntil: height,
+                solidUntil: s.isLiquidGlass ? height * 0.45 : height,
               ),
             ),
           ),
@@ -115,12 +121,14 @@ class _BackdropPainter extends CustomPainter {
     required this.bottom,
     this.glowPrimary,
     this.glowSecondary,
+    this.liquidAura = false,
   });
 
   final Color top;
   final Color bottom;
   final Color? glowPrimary;
   final Color? glowSecondary;
+  final bool liquidAura;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -137,9 +145,26 @@ class _BackdropPainter extends CustomPainter {
     final longest = size.longestSide;
     if (glowPrimary case final color?) {
       _glow(canvas, Offset(size.width * 0.92, 0), longest * 0.62, color);
+      if (liquidAura) {
+        // Subtle mid-left caustic ambient orb so scrolling glass chrome bends rich tone.
+        _glow(
+          canvas,
+          Offset(size.width * 0.12, size.height * 0.36),
+          longest * 0.44,
+          color.withValues(alpha: color.a * 0.52),
+        );
+      }
     }
     if (glowSecondary case final color?) {
       _glow(canvas, Offset(0, size.height), longest * 0.55, color);
+      if (liquidAura) {
+        _glow(
+          canvas,
+          Offset(size.width * 0.88, size.height * 0.78),
+          longest * 0.42,
+          color.withValues(alpha: color.a * 0.55),
+        );
+      }
     }
   }
 
@@ -160,5 +185,6 @@ class _BackdropPainter extends CustomPainter {
       old.top != top ||
       old.bottom != bottom ||
       old.glowPrimary != glowPrimary ||
-      old.glowSecondary != glowSecondary;
+      old.glowSecondary != glowSecondary ||
+      old.liquidAura != liquidAura;
 }

@@ -248,8 +248,10 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.theme,
               tint: SettingsHues.appearance,
-              title: '外观、配色与壁纸',
-              value: Text(AppAccent.fromId(settings.accent).label),
+              title: '外观、液态玻璃与壁纸',
+              value: Text(
+                '${settings.glassStyle.label} · ${AppAccent.fromId(settings.accent).label}',
+              ),
               onTap: () => _push(context, const AppearancePage()),
             ),
             SettingsSegmentTile<double>(
@@ -633,7 +635,7 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
   }
 }
 
-/// Appearance settings mirroring DSH Go's AppearancePage.
+/// Appearance settings mirroring DSH Go's AppearancePage with live Liquid Glass preview.
 class AppearancePage extends ConsumerWidget {
   const AppearancePage({super.key});
 
@@ -644,9 +646,69 @@ class AppearancePage extends ConsumerWidget {
     final brightness = Theme.of(context).brightness;
 
     return AppPage.list(
-      title: '外观与配色',
-      subtitle: const Text('雾面玻璃层次、OKLCH 主题色与动效'),
+      title: '外观与液态玻璃',
+      subtitle: const Text('光学透镜折射、棱镜色散、OKLCH 主题色与动效'),
       children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: _LiquidGlassPreviewStage(),
+        ),
+        SettingsSection(
+          title: '玻璃材质与光学（Liquid Glass）',
+          footer: Text(settings.glassStyle.description),
+          children: [
+            SettingsSegmentTile<GlassMaterialStyle>(
+              icon: AppIcons.edgeGlow,
+              tint: SettingsHues.appearance,
+              title: '玻璃质感',
+              segments: const [
+                PillSegment(GlassMaterialStyle.liquid, '液态玻璃'),
+                PillSegment(GlassMaterialStyle.frosted, '柔雾磨砂'),
+                PillSegment(GlassMaterialStyle.solid, '纯色省电'),
+              ],
+              selected: settings.glassStyle,
+              onChanged: (style) => unawaited(notifier.setGlassStyle(style)),
+            ),
+            if (settings.glassStyle == GlassMaterialStyle.liquid) ...[
+              SettingsSwitchTile(
+                icon: AppIcons.theme,
+                tint: SettingsHues.appearance,
+                title: '边缘棱镜色散',
+                subtitle: '在曲面玻璃边沿呈现柔和 7 段红蓝光谱色散（参考 AndroidLiquidGlass）',
+                value: settings.liquidDispersion,
+                onChanged: (v) => unawaited(notifier.setLiquidDispersion(v)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                child: Row(
+                  children: [
+                    Text(
+                      '折射与高光强度',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Slider.adaptive(
+                        value: settings.liquidIntensity,
+                        min: 0.4,
+                        max: 1.6,
+                        divisions: 12,
+                        onChanged: (v) =>
+                            unawaited(notifier.setLiquidIntensity(v)),
+                      ),
+                    ),
+                    Text(
+                      '${(settings.liquidIntensity * 100).round()}%',
+                      style: AppType.monoLabel(
+                        color: DshColors.of(context).textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
         SettingsSection(
           title: '浅色与深色',
           children: [
@@ -690,7 +752,7 @@ class AppearancePage extends ConsumerWidget {
         SettingsSection(
           title: '聊天壁纸',
           footer: const Text(
-            '自定义图片会叠放在雾面玻璃底色之上，磨砂顶栏、抽屉和输入框会自动柔化背景细节。',
+            '自定义图片会叠放在背景底色之上，液态玻璃顶栏、抽屉和输入框会实时折射并柔化壁纸色彩。',
           ),
           children: [
             SettingsTile(
@@ -746,7 +808,7 @@ class AppearancePage extends ConsumerWidget {
                 title: '清除壁纸',
                 onTap: () async {
                   await notifier.setWallpaperPath(null);
-                  if (context.mounted) showBriefNotice(context, '已恢复默认雾面背景');
+                  if (context.mounted) showBriefNotice(context, '已恢复默认背景');
                 },
               ),
             ],
@@ -764,14 +826,6 @@ class AppearancePage extends ConsumerWidget {
               onChanged: (v) => unawaited(notifier.setHideStatusBar(v)),
             ),
             SettingsSwitchTile(
-              icon: AppIcons.edgeGlow,
-              tint: SettingsHues.appearance,
-              title: '毛玻璃实时模糊',
-              subtitle: '关闭后改用高透明纯色填充，降低低端机 GPU 负载',
-              value: settings.glassBlur,
-              onChanged: (v) => unawaited(notifier.setGlassBlur(v)),
-            ),
-            SettingsSwitchTile(
               icon: AppIcons.running,
               tint: SettingsHues.appearance,
               title: '流式灵动动效',
@@ -784,6 +838,254 @@ class AppearancePage extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Interactive Liquid Glass showcase card: drag the floating glass capsule to
+/// experience live GPU lens refraction, prismatic dispersion, and Fresnel rims.
+class _LiquidGlassPreviewStage extends StatefulWidget {
+  const _LiquidGlassPreviewStage();
+
+  @override
+  State<_LiquidGlassPreviewStage> createState() =>
+      _LiquidGlassPreviewStageState();
+}
+
+class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
+  final ValueNotifier<Offset> _offset = ValueNotifier<Offset>(Offset.zero);
+
+  @override
+  void dispose() {
+    _offset.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final surfaces = DshSurfaces.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final accent = surfaces.accent;
+
+    return ClipRSuperellipse(
+      borderRadius: AppShape.radiusXl,
+      child: SizedBox(
+        key: const ValueKey('liquid-glass-preview'),
+        height: 168,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxDx = (constraints.maxWidth * 0.24).clamp(24.0, 96.0);
+            const maxDy = 34.0;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // Rich optical backdrop with high-contrast lines & color orbs so
+                // curved lens refraction and RGB dispersion are immediately clear.
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: dark
+                          ? [
+                              accent.containerDark,
+                              surfaces.backdropTop,
+                              accent.hazeDark,
+                            ]
+                          : [
+                              accent.glow,
+                              surfaces.backdropTop,
+                              accent.haze,
+                            ],
+                    ),
+                  ),
+                  child: CustomPaint(
+                    painter: _PreviewPatternPainter(
+                      primary: accent.seedFor(theme.brightness),
+                      secondary: dark ? accent.hazeDark : accent.haze,
+                      ink: scheme.onSurface,
+                      dark: dark,
+                    ),
+                  ),
+                ),
+                // Draggable floating Liquid Glass lens capsule + companion droplet.
+                ValueListenableBuilder<Offset>(
+                  valueListenable: _offset,
+                  builder: (context, delta, _) {
+                    return Center(
+                      child: Transform.translate(
+                        offset: delta,
+                        child: GestureDetector(
+                          onPanUpdate: (d) {
+                            final next = _offset.value + d.delta;
+                            _offset.value = Offset(
+                              next.dx.clamp(-maxDx, maxDx),
+                              next.dy.clamp(-maxDy, maxDy),
+                            );
+                          },
+                          onDoubleTap: () => _offset.value = Offset.zero,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GlassSurface(
+                                tier: GlassTier.chrome,
+                                stadium: true,
+                                repaint: _offset,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                    vertical: 12,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        AppIcons.edgeGlow,
+                                        size: 18,
+                                        color: scheme.primary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            surfaces.glassStyle.label,
+                                            style: theme.textTheme.titleSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          Text(
+                                            '拖动胶囊体验实时透镜折射',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: DshColors.of(
+                                                    context,
+                                                  ).textTertiary,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              SizedBox.square(
+                                dimension: 48,
+                                child: GlassSurface(
+                                  tier: GlassTier.chrome,
+                                  circle: true,
+                                  repaint: _offset,
+                                  onTap: () => _offset.value = Offset.zero,
+                                  child: Center(
+                                    child: Icon(
+                                      AppIcons.providers,
+                                      size: 20,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewPatternPainter extends CustomPainter {
+  const _PreviewPatternPainter({
+    required this.primary,
+    required this.secondary,
+    required this.ink,
+    required this.dark,
+  });
+
+  final Color primary;
+  final Color secondary;
+  final Color ink;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Soft luminous color spheres behind the glass.
+    void orb(Offset center, double radius, Color color) {
+      final bounds = Rect.fromCircle(center: center, radius: radius);
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [color, color.withValues(alpha: 0)],
+          ).createShader(bounds),
+      );
+    }
+
+    orb(
+      Offset(size.width * 0.20, size.height * 0.28),
+      size.height * 0.52,
+      primary.withValues(alpha: dark ? 0.55 : 0.50),
+    );
+    orb(
+      Offset(size.width * 0.80, size.height * 0.72),
+      size.height * 0.56,
+      const Color(0xFF8B6BFF).withValues(alpha: dark ? 0.45 : 0.42),
+    );
+    orb(
+      Offset(size.width * 0.58, size.height * 0.22),
+      size.height * 0.36,
+      const Color(0xFF39C6B4).withValues(alpha: dark ? 0.38 : 0.35),
+    );
+
+    // Crisp geometric grid lines so edge lens bending is dramatically visible.
+    final gridPaint = Paint()
+      ..color = ink.withValues(alpha: dark ? 0.14 : 0.10)
+      ..strokeWidth = 1.0;
+    const step = 22.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    // Subtle background editorial typography that curves through the lens bevel.
+    final tp = TextPainter(
+      text: TextSpan(
+        text: 'AGY · LIQUID GLASS · REFRACTION',
+        style: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 2.2,
+          color: ink.withValues(alpha: dark ? 0.22 : 0.16),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    for (final y in [22.0, 74.0, 126.0]) {
+      tp.paint(canvas, Offset((size.width - tp.width) / 2, y));
+    }
+    tp.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_PreviewPatternPainter old) =>
+      old.primary != primary ||
+      old.secondary != secondary ||
+      old.ink != ink ||
+      old.dark != dark;
 }
 
 class _AccentPill extends StatelessWidget {
