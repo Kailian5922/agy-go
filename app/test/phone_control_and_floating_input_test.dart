@@ -217,7 +217,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('需先解除「受限设置」再开无障碍'), findsOneWidget);
+      expect(find.text('需授权 Shizuku 或解除「受限设置」'), findsOneWidget);
       expect(find.text('打开应用信息（解除受限设置）'), findsOneWidget);
 
       final listFinder = find.byType(Scrollable).first;

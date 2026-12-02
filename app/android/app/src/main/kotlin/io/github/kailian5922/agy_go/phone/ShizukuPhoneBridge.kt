@@ -1,0 +1,693 @@
+package io.github.kailian5922.agy_go.phone
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.IBinder
+import android.util.Base64
+import android.view.Display
+import android.view.Surface
+import org.json.JSONArray
+import org.json.JSONObject
+import rikka.shizuku.Shizuku
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Process-wide bridge between AGY Go and the privileged Shizuku [RutoShizukuUserService]
+ * adapted from iamr0s/Ruto-GLM (Apache-2.0).
+ *
+ * Safe to instantiate even when Shizuku is not installed or inside JVM unit tests: every
+ * static `Shizuku.*` call is guarded so non-Shizuku devices fall back cleanly to Accessibility.
+ */
+class ShizukuPhoneBridge(private val appContext: Context) {
+
+    data class DisplayInfoModel(
+        val displayId: Int,
+        val name: String,
+        val width: Int,
+        val height: Int,
+        val densityDpi: Int,
+        val ownedByAgy: Boolean,
+        val previewAttached: Boolean,
+        val foregroundPackage: String? = null,
+    ) {
+        fun toMap(): Map<String, Any?> = mapOf(
+            "displayId" to displayId,
+            "name" to name,
+            "width" to width,
+            "height" to height,
+            "densityDpi" to densityDpi,
+            "ownedByAgy" to ownedByAgy,
+            "previewAttached" to previewAttached,
+            "foregroundPackage" to foregroundPackage,
+        )
+    }
+
+    data class Status(
+        val installed: Boolean,
+        val running: Boolean,
+        val permissionGranted: Boolean,
+        val serviceConnected: Boolean,
+        val uid: Int?,
+    ) {
+        val ready: Boolean get() = running && permissionGranted
+    }
+
+    private val stateListeners = CopyOnWriteArraySet<() -> Unit>()
+    private val bindLock = Any()
+    private val imeLock = Any()
+    private val listenersRegistered = AtomicBoolean(false)
+
+    @Volatile private var boundService: IRutoControlService? = null
+    @Volatile private var activeConnection: ServiceConnection? = null
+    @Volatile private var activeServiceArgs: Shizuku.UserServiceArgs? = null
+    @Volatile private var cachedDisplays: List<DisplayInfoModel> = emptyList()
+    private val pendingBindLatch = AtomicReference<CountDownLatch?>(null)
+
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        notifyStateChanged()
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        clearBoundService()
+        notifyStateChanged()
+    }
+
+    private val permissionResultListener = Shizuku.OnRequestPermissionResultListener { code, grantResult ->
+        if (code == REQ_SHIZUKU_PERMISSION) {
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                // Eagerly warm up UserService on a daemon thread after grant.
+                Thread({ ensureService() }, "agy-shizuku-warmup").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            notifyStateChanged()
+        }
+    }
+
+    init {
+        registerShizukuListenersSafely()
+    }
+
+    private fun registerShizukuListenersSafely() {
+        if (!listenersRegistered.compareAndSet(false, true)) return
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+            Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        } catch (_: Throwable) {
+            listenersRegistered.set(false)
+        }
+    }
+
+    fun addStateListener(listener: () -> Unit) {
+        stateListeners.add(listener)
+    }
+
+    fun removeStateListener(listener: () -> Unit) {
+        stateListeners.remove(listener)
+    }
+
+    private fun notifyStateChanged() {
+        for (l in stateListeners) {
+            try {
+                l()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun status(): Status {
+        val installed = isShizukuInstalled()
+        val running = isBinderAlive()
+        val granted = if (running) hasPermission() else false
+        val uid = if (running) {
+            try {
+                Shizuku.getUid()
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        val connected = isServiceAlive()
+        return Status(
+            installed = installed,
+            running = running,
+            permissionGranted = granted,
+            serviceConnected = connected,
+            uid = uid,
+        )
+    }
+
+    fun isShizukuInstalled(): Boolean {
+        val pm = try {
+            appContext.packageManager
+        } catch (_: Throwable) {
+            return false
+        } ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(SHIZUKU_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(SHIZUKU_PACKAGE, 0)
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isBinderAlive(): Boolean = try {
+        Shizuku.pingBinder()
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun hasPermission(): Boolean {
+        if (!isBinderAlive()) return false
+        return try {
+            if (Shizuku.isPreV11()) false
+            else Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun requestPermission(): Boolean {
+        if (!isBinderAlive()) return false
+        return try {
+            if (Shizuku.isPreV11()) return false
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                notifyStateChanged()
+                return true
+            }
+            Shizuku.requestPermission(REQ_SHIZUKU_PERMISSION)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun openShizukuApp(): Boolean {
+        return try {
+            val intent = appContext.packageManager?.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+                ?: return false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isServiceAlive(): Boolean {
+        val svc = boundService ?: return false
+        return try {
+            val binder = svc.asBinder()
+            binder.isBinderAlive && binder.pingBinder()
+        } catch (_: Throwable) {
+            clearBoundService()
+            false
+        }
+    }
+
+    fun ensureService(timeoutMs: Long = 5_000L): IRutoControlService? {
+        if (isServiceAlive()) return boundService
+        if (!isBinderAlive() || !hasPermission()) return null
+
+        val latch: CountDownLatch
+        val shouldInitiateBind: Boolean
+        synchronized(bindLock) {
+            if (isServiceAlive()) return boundService
+            val existingLatch = pendingBindLatch.get()
+            if (existingLatch != null) {
+                latch = existingLatch
+                shouldInitiateBind = false
+            } else {
+                latch = CountDownLatch(1)
+                pendingBindLatch.set(latch)
+                shouldInitiateBind = true
+            }
+        }
+
+        if (shouldInitiateBind) {
+            try {
+                val component = ComponentName(appContext.packageName, RutoShizukuUserService::class.java.name)
+                val args = Shizuku.UserServiceArgs(component)
+                    .daemon(false)
+                    .processNameSuffix("ruto_ctrl")
+                    .debuggable(false)
+                    .version(USER_SERVICE_VERSION)
+
+                val conn = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                        if (service != null && service.pingBinder()) {
+                            boundService = IRutoControlService.Stub.asInterface(service)
+                        }
+                        pendingBindLatch.getAndSet(null)?.countDown()
+                        notifyStateChanged()
+                    }
+
+                    override fun onServiceDisconnected(name: ComponentName?) {
+                        clearBoundService()
+                        notifyStateChanged()
+                    }
+                }
+                activeServiceArgs = args
+                activeConnection = conn
+                Shizuku.bindUserService(args, conn)
+            } catch (_: Throwable) {
+                clearBoundService()
+                pendingBindLatch.getAndSet(null)?.countDown()
+                return null
+            }
+        }
+
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return if (isServiceAlive()) boundService else null
+    }
+
+    fun disconnectService() {
+        val args = activeServiceArgs
+        val conn = activeConnection
+        clearBoundService()
+        if (args != null && conn != null) {
+            try {
+                Shizuku.unbindUserService(args, conn, true)
+            } catch (_: Throwable) {}
+        }
+        notifyStateChanged()
+    }
+
+    private fun clearBoundService() {
+        boundService = null
+        activeConnection = null
+        activeServiceArgs = null
+        cachedDisplays = emptyList()
+    }
+
+    // ── Display APIs ─────────────────────────────────────────────────────────────────
+
+    fun cachedManagedDisplays(): List<DisplayInfoModel> =
+        cachedDisplays.filter { it.ownedByAgy }
+
+    fun listDisplays(includeForeground: Boolean = false): List<DisplayInfoModel> {
+        val svc = ensureService() ?: return emptyList()
+        return try {
+            val raw = svc.listDisplaysJson() ?: return emptyList()
+            val arr = JSONArray(raw)
+            val parsed = buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optInt("displayId", -1)
+                    if (id < 0) continue
+                    val fg = if (includeForeground) {
+                        try {
+                            svc.getForegroundPackage(id)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                    add(
+                        DisplayInfoModel(
+                            displayId = id,
+                            name = obj.optString("name", "屏幕 #$id"),
+                            width = obj.optInt("width", 0),
+                            height = obj.optInt("height", 0),
+                            densityDpi = obj.optInt("densityDpi", 320),
+                            ownedByAgy = obj.optBoolean("ownedByAgy", false),
+                            previewAttached = obj.optBoolean("previewAttached", false),
+                            foregroundPackage = fg,
+                        ),
+                    )
+                }
+            }
+            cachedDisplays = parsed
+            parsed
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun getDisplayDimensions(displayId: Int): Pair<Int, Int>? {
+        val match = listDisplays().firstOrNull { it.displayId == displayId }
+        if (match != null && match.width > 0 && match.height > 0) {
+            return match.width to match.height
+        }
+        return null
+    }
+
+    fun createVirtualDisplay(
+        name: String? = null,
+        width: Int = 0,
+        height: Int = 0,
+        densityDpi: Int = 0,
+        surface: Surface? = null,
+    ): Int {
+        val svc = ensureService() ?: return -1
+        return try {
+            val id = svc.createVirtualDisplay(name, width, height, densityDpi, surface)
+            if (id > 0) {
+                listDisplays(includeForeground = false)
+                notifyStateChanged()
+            }
+            id
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
+    fun setDisplaySurface(displayId: Int, surface: Surface?): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            val ok = svc.setDisplaySurface(displayId, surface)
+            if (ok) {
+                listDisplays(includeForeground = false)
+                notifyStateChanged()
+            }
+            ok
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun releaseDisplay(displayId: Int): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            val ok = svc.releaseDisplay(displayId)
+            if (ok) {
+                listDisplays(includeForeground = false)
+                notifyStateChanged()
+            }
+            ok
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    // ── Screen observation ───────────────────────────────────────────────────────────
+
+    fun getForegroundPackage(displayId: Int = Display.DEFAULT_DISPLAY): String? {
+        val svc = ensureService() ?: return null
+        return try {
+            svc.getForegroundPackage(displayId)?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun captureScreenshotJpegBase64(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        maxDim: Int = 1080,
+        quality: Int = 75,
+    ): String? {
+        val svc = ensureService() ?: return null
+        return try {
+            val bytes = svc.captureDisplayJpeg(displayId, maxDim, quality) ?: return null
+            if (bytes.isEmpty()) return null
+            Base64.encodeToString(bytes, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun readScreenTree(displayId: Int = Display.DEFAULT_DISPLAY, maxNodes: Int = 140): JSONObject? {
+        val svc = ensureService() ?: return null
+        return try {
+            val dims = getDisplayDimensions(displayId)
+            val fg = try {
+                svc.getForegroundPackage(displayId)
+            } catch (_: Throwable) {
+                null
+            }
+            val xml = try {
+                svc.dumpUiHierarchyXml(displayId).orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
+            RutoUiXmlParser.parseUiHierarchyXml(
+                xml = xml,
+                displayId = displayId,
+                width = dims?.first ?: 0,
+                height = dims?.second ?: 0,
+                fallbackPackage = fg,
+                maxNodes = maxNodes,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun readSafetySnippet(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        tapX: Float? = null,
+        tapY: Float? = null,
+    ): String {
+        val svc = ensureService() ?: return ""
+        return try {
+            val xml = svc.dumpUiHierarchyXml(displayId).orEmpty()
+            RutoUiXmlParser.extractSafetySnippetFromXml(xml, tapX?.toInt(), tapY?.toInt())
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    // ── Input gestures & keys ────────────────────────────────────────────────────────
+
+    fun tap(x: Float, y: Float, durationMs: Long = 60L, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            svc.tap(x, y, durationMs, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun doubleTap(x: Float, y: Float, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            svc.doubleTap(x, y, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun longPress(x: Float, y: Float, durationMs: Long = 800L, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            svc.longPress(x, y, durationMs, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun swipe(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long = 400L,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+    ): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            svc.swipe(x1, y1, x2, y2, durationMs, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun injectTouchMotion(
+        x: Float,
+        y: Float,
+        action: Int,
+        downTime: Long,
+        displayId: Int,
+    ): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            svc.injectTouchMotion(x, y, action, downTime, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun pressKey(rawKey: String, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val svc = ensureService() ?: return false
+        val lower = rawKey.trim().lowercase()
+        return try {
+            when (lower) {
+                "notifications" -> svc.expandStatusBar(false)
+                "quick_settings" -> svc.expandStatusBar(true)
+                else -> {
+                    val code = RutoUiXmlParser.resolveKeyCode(lower) ?: return false
+                    svc.pressKey(code, displayId)
+                }
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    // ── Text input via built-in auxiliary IME (adapted from Ruto-GLM ImeManagerService) ─
+
+    fun inputText(
+        text: String,
+        clearFirst: Boolean = false,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+    ): Boolean {
+        val svc = ensureService() ?: return false
+        val committed = runWithAuxiliaryIme(svc) { ime ->
+            if (clearFirst) ime.clearText()
+            if (text.isEmpty()) true else ime.commitText(text)
+        }
+        if (committed) return true
+
+        // Fallback for pure printable ASCII when target input did not bind IME.
+        if (!clearFirst && text.all { it.code in 0x20..0x7E }) {
+            return try {
+                svc.inputAsciiText(text, displayId)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return false
+    }
+
+    fun clearText(): Boolean {
+        val svc = ensureService() ?: return false
+        return runWithAuxiliaryIme(svc) { ime -> ime.clearText() }
+    }
+
+    private fun runWithAuxiliaryIme(
+        svc: IRutoControlService,
+        action: (AgyPhoneInputMethodService) -> Boolean,
+    ): Boolean = synchronized(imeLock) {
+        val myImeId = ComponentName(appContext, AgyPhoneInputMethodService::class.java)
+            .flattenToShortString()
+        val originalImeId = try {
+            svc.defaultIme
+        } catch (_: Throwable) {
+            null
+        }
+        val needSwitch = originalImeId != myImeId
+        try {
+            if (needSwitch) {
+                svc.setImeEnabled(myImeId, true)
+                svc.switchIme(myImeId)
+            }
+            var readyIme: AgyPhoneInputMethodService? = null
+            for (i in 0 until 50) {
+                val inst = AgyPhoneInputMethodService.instance
+                if (inst != null && inst.hasActiveInputConnection()) {
+                    readyIme = inst
+                    break
+                }
+                Thread.sleep(50L)
+            }
+            val target = readyIme ?: AgyPhoneInputMethodService.instance ?: return@synchronized false
+            action(target)
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (needSwitch) {
+                try {
+                    if (!originalImeId.isNullOrBlank()) {
+                        svc.setImeEnabled(originalImeId, true)
+                        svc.switchIme(originalImeId)
+                    }
+                    svc.setImeEnabled(myImeId, false)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    // ── Fuzzy app resolution & launch on arbitrary display ───────────────────────────
+
+    fun listInstalledApps(): List<RutoUiXmlParser.InstalledAppEntry> {
+        val pm = try {
+            appContext.packageManager
+        } catch (_: Throwable) {
+            return emptyList()
+        } ?: return emptyList()
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = try {
+            pm.queryIntentActivities(query, 0)
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        val seen = HashSet<String>()
+        return buildList {
+            for (ri in activities) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (!seen.add(pkg)) continue
+                val label = try {
+                    ri.loadLabel(pm).toString()
+                } catch (_: Throwable) {
+                    pkg
+                }
+                add(RutoUiXmlParser.InstalledAppEntry(pkg, label))
+            }
+        }
+    }
+
+    fun resolveAppPackage(queryOrPackage: String): RutoUiXmlParser.InstalledAppEntry? {
+        val clean = queryOrPackage.trim()
+        if (clean.isEmpty()) return null
+        val apps = listInstalledApps()
+        RutoUiXmlParser.matchInstalledApp(clean, apps)?.let { return it }
+        // Direct package fallback for launchable apps without launcher intent cached.
+        val pm = try {
+            appContext.packageManager
+        } catch (_: Throwable) {
+            null
+        }
+        if (pm?.getLaunchIntentForPackage(clean) != null) {
+            return RutoUiXmlParser.InstalledAppEntry(clean, clean)
+        }
+        return null
+    }
+
+    fun launchAppOnDisplay(packageName: String, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
+        val pm = try {
+            appContext.packageManager
+        } catch (_: Throwable) {
+            return false
+        } ?: return false
+        val launchIntent = pm.getLaunchIntentForPackage(packageName) ?: return false
+        val comp = launchIntent.component?.flattenToShortString()
+            ?: run {
+                val resolved = pm.resolveActivity(launchIntent, 0)?.activityInfo
+                if (resolved != null) "${resolved.packageName}/${resolved.name}" else null
+            }
+            ?: return false
+
+        val svc = ensureService() ?: return false
+        return try {
+            svc.launchActivityOnDisplay(comp, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    companion object {
+        const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+        private const val REQ_SHIZUKU_PERMISSION = 49201
+        private const val USER_SERVICE_VERSION = 1
+    }
+}

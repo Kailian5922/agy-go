@@ -1,0 +1,783 @@
+package io.github.kailian5922.agy_go.phone
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Process
+import android.os.SystemClock
+import android.view.Display
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.Surface
+import androidx.annotation.Keep
+import org.json.JSONArray
+import org.json.JSONObject
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.system.exitProcess
+
+/**
+ * Privileged Shizuku UserService (runs in shell UID 2000 or root UID 0) adapted from
+ * iamr0s/Ruto-GLM (Apache-2.0):
+ * - VirtualDisplay creation, live surface re-attachment, release, and PixelCopy / screencap capture
+ * - Multi-display IInputManager event injection (click, double-click, long-press, cubic-eased swipe, keys)
+ * - Activity launching on arbitrary displayId via `am start --display`
+ * - UI hierarchy dump (`uiautomator dump`) & foreground package resolution per displayId
+ * - System IME enable/switch (`ime enable/set/disable`) for reliable Unicode/Chinese input
+ */
+@Keep
+@SuppressLint("PrivateApi")
+class RutoShizukuUserService : IRutoControlService.Stub {
+
+    private data class ManagedDisplay(
+        val displayId: Int,
+        val name: String,
+        val width: Int,
+        val height: Int,
+        val densityDpi: Int,
+        val virtualDisplay: VirtualDisplay,
+        val imageReader: ImageReader,
+        @Volatile var activeSurface: Surface,
+        @Volatile var hasExternalSurface: Boolean = false,
+    )
+
+    private val serviceContext: Context?
+    private val managedDisplays = ConcurrentHashMap<Int, ManagedDisplay>()
+    private val pixelCopyThread = HandlerThread("agy-ruto-pixelcopy").apply { start() }
+    private val pixelCopyHandler = Handler(pixelCopyThread.looper)
+
+    @Keep
+    constructor(context: Context) : super() {
+        initHiddenApiBypass()
+        serviceContext = context
+    }
+
+    @Keep
+    constructor() : super() {
+        initHiddenApiBypass()
+        serviceContext = resolveFallbackContext()
+    }
+
+    private fun initHiddenApiBypass() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                HiddenApiBypass.addHiddenApiExemptions("")
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun resolveFallbackContext(): Context? {
+        return try {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val current = atClass.getMethod("currentActivityThread").invoke(null)
+                ?: atClass.getMethod("systemMain").invoke(null)
+            (atClass.getMethod("getSystemContext").invoke(current) as? Context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    // ── Hidden framework reflection caches ───────────────────────────────────────────
+
+    private val inputManager: Any? by lazy {
+        try {
+            val sm = Class.forName("android.os.ServiceManager")
+            val binder = sm.getMethod("getService", String::class.java).invoke(null, Context.INPUT_SERVICE) as? IBinder
+                ?: return@lazy null
+            val stub = Class.forName("android.hardware.input.IInputManager\$Stub")
+            stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val setDisplayIdMethod: Method? by lazy {
+        try {
+            InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val injectToTargetMethod: Method? by lazy {
+        val mgr = inputManager ?: return@lazy null
+        try {
+            mgr.javaClass.getMethod(
+                "injectInputEventToTarget",
+                InputEvent::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val injectLegacyMethod: Method? by lazy {
+        val mgr = inputManager ?: return@lazy null
+        try {
+            mgr.javaClass.getMethod(
+                "injectInputEvent",
+                InputEvent::class.java,
+                Int::class.javaPrimitiveType,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val displayManagerGlobal: Any? by lazy {
+        try {
+            val cls = Class.forName("android.hardware.display.DisplayManagerGlobal")
+            cls.getMethod("getInstance").invoke(null)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private data class DisplayMetricsInfo(
+        val displayId: Int,
+        val name: String,
+        val width: Int,
+        val height: Int,
+        val densityDpi: Int,
+        val physicalId: String?,
+    )
+
+    @SuppressLint("PrivateApi")
+    private fun queryDisplayInfo(displayId: Int): DisplayMetricsInfo? {
+        managedDisplays[displayId]?.let { m ->
+            return DisplayMetricsInfo(m.displayId, m.name, m.width, m.height, m.densityDpi, null)
+        }
+        try {
+            val dmg = displayManagerGlobal
+            if (dmg != null) {
+                val info = dmg.javaClass.getMethod("getDisplayInfo", Int::class.javaPrimitiveType)
+                    .invoke(dmg, displayId)
+                if (info != null) {
+                    val cls = info.javaClass
+                    val w = (cls.getField("logicalWidth").get(info) as? Int) ?: 0
+                    val h = (cls.getField("logicalHeight").get(info) as? Int) ?: 0
+                    val dpi = (cls.getField("logicalDensityDpi").get(info) as? Int) ?: 320
+                    val name = (cls.getField("name").get(info) as? String)?.takeIf { it.isNotBlank() }
+                        ?: if (displayId == Display.DEFAULT_DISPLAY) "主屏幕" else "屏幕 #$displayId"
+                    val physId = extractPhysicalDisplayId(info, displayId)
+                    if (w > 0 && h > 0) {
+                        return DisplayMetricsInfo(displayId, name, w, h, dpi, physId)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+
+        // Fallback via public DisplayManager if DisplayManagerGlobal reflection fails.
+        try {
+            val dm = serviceContext?.getSystemService(DisplayManager::class.java)
+            val d = dm?.getDisplay(displayId)
+            if (d != null) {
+                val mode = d.mode
+                @Suppress("DEPRECATION")
+                val metrics = android.util.DisplayMetrics().also { d.getRealMetrics(it) }
+                val w = if (mode != null && mode.physicalWidth > 0) mode.physicalWidth else metrics.widthPixels
+                val h = if (mode != null && mode.physicalHeight > 0) mode.physicalHeight else metrics.heightPixels
+                val dpi = metrics.densityDpi.takeIf { it > 0 } ?: 320
+                val name = d.name?.takeIf { it.isNotBlank() } ?: "屏幕 #$displayId"
+                return DisplayMetricsInfo(displayId, name, w, h, dpi, null)
+            }
+        } catch (_: Throwable) {}
+
+        return null
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun extractPhysicalDisplayId(displayInfo: Any, displayId: Int): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return displayId.toString()
+        return try {
+            val addr = displayInfo.javaClass.getField("address").get(displayInfo) ?: return null
+            if (!addr.javaClass.name.endsWith("Physical")) return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                addr.javaClass.getMethod("getPhysicalDisplayId").invoke(addr)?.toString()
+            } else {
+                val f = addr.javaClass.getDeclaredField("mPhysicalDisplayId").apply { isAccessible = true }
+                f.get(addr)?.toString()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    // ── Lifecycle ────────────────────────────────────────────────────────────────────
+
+    override fun destroy() {
+        for (entry in managedDisplays.values) {
+            try {
+                entry.virtualDisplay.release()
+            } catch (_: Throwable) {}
+            try {
+                entry.imageReader.close()
+            } catch (_: Throwable) {}
+        }
+        managedDisplays.clear()
+        try {
+            pixelCopyThread.quitSafely()
+        } catch (_: Throwable) {}
+        exitProcess(0)
+    }
+
+    override fun isAlive(): Boolean = true
+
+    // ── Display management ───────────────────────────────────────────────────────────
+
+    override fun listDisplaysJson(): String {
+        val ids = LinkedHashSet<Int>()
+        ids.add(Display.DEFAULT_DISPLAY)
+        try {
+            val dmg = displayManagerGlobal
+            if (dmg != null) {
+                val raw = dmg.javaClass.getMethod("getDisplayIds").invoke(dmg) as? IntArray
+                if (raw != null) {
+                    for (id in raw) ids.add(id)
+                }
+            }
+        } catch (_: Throwable) {
+            try {
+                val dm = serviceContext?.getSystemService(DisplayManager::class.java)
+                dm?.displays?.forEach { ids.add(it.displayId) }
+            } catch (_: Throwable) {}
+        }
+        ids.addAll(managedDisplays.keys)
+
+        val arr = JSONArray()
+        for (id in ids) {
+            val info = queryDisplayInfo(id) ?: continue
+            val managed = managedDisplays[id]
+            arr.put(
+                JSONObject()
+                    .put("displayId", id)
+                    .put("name", info.name)
+                    .put("width", info.width)
+                    .put("height", info.height)
+                    .put("densityDpi", info.densityDpi)
+                    .put("ownedByAgy", managed != null)
+                    .put("previewAttached", managed?.hasExternalSurface == true),
+            )
+        }
+        return arr.toString()
+    }
+
+    override fun createVirtualDisplay(
+        name: String?,
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+        surface: Surface?,
+    ): Int {
+        val dm = serviceContext?.getSystemService(DisplayManager::class.java) ?: return -1
+        val base = queryDisplayInfo(Display.DEFAULT_DISPLAY)
+        val w = (if (width > 0) width else (base?.width ?: 1080)).coerceIn(360, 2560)
+        val h = (if (height > 0) height else (base?.height ?: 2400)).coerceIn(360, 3200)
+        val dpi = (if (densityDpi > 0) densityDpi else (base?.densityDpi ?: 420)).coerceIn(120, 640)
+        val displayName = name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "agy-virtual-${System.currentTimeMillis() % 100000}"
+
+        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        val targetSurface = surface ?: reader.surface
+
+        // Prefer PUBLIC + OWN_CONTENT_ONLY + TRUSTED so apps on the virtual display accept
+        // injected touch/key events and IME focus cleanly across Android 11–16; fall back
+        // gracefully to simpler flags on stricter OEM ROMs (matching Ruto-GLM).
+        val flagCandidates = intArrayOf(
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                VIRTUAL_DISPLAY_FLAG_TRUSTED,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+            0,
+        )
+
+        var created: VirtualDisplay? = null
+        for (flags in flagCandidates) {
+            try {
+                created = dm.createVirtualDisplay(displayName, w, h, dpi, targetSurface, flags)
+                if (created != null) break
+            } catch (_: Throwable) {}
+        }
+        if (created == null) {
+            try {
+                reader.close()
+            } catch (_: Throwable) {}
+            return -1
+        }
+
+        val id = created.display.displayId
+        managedDisplays[id] = ManagedDisplay(
+            displayId = id,
+            name = displayName,
+            width = w,
+            height = h,
+            densityDpi = dpi,
+            virtualDisplay = created,
+            imageReader = reader,
+            activeSurface = targetSurface,
+            hasExternalSurface = surface != null,
+        )
+        return id
+    }
+
+    override fun setDisplaySurface(displayId: Int, surface: Surface?): Boolean {
+        val managed = managedDisplays[displayId] ?: return false
+        return try {
+            val target = surface ?: managed.imageReader.surface
+            managed.virtualDisplay.surface = target
+            managed.activeSurface = target
+            managed.hasExternalSurface = surface != null
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    override fun releaseDisplay(displayId: Int): Boolean {
+        val managed = managedDisplays.remove(displayId) ?: return false
+        try {
+            managed.virtualDisplay.release()
+        } catch (_: Throwable) {}
+        try {
+            managed.imageReader.close()
+        } catch (_: Throwable) {}
+        return true
+    }
+
+    override fun isManagedDisplay(displayId: Int): Boolean = managedDisplays.containsKey(displayId)
+
+    // ── Screen observation ───────────────────────────────────────────────────────────
+
+    override fun captureDisplayJpeg(displayId: Int, maxDim: Int, quality: Int): ByteArray? {
+        val safeMaxDim = maxDim.coerceIn(320, 2160)
+        val safeQuality = quality.coerceIn(35, 95)
+        val rawBitmap = captureBitmap(displayId) ?: return null
+        var scaled: Bitmap? = null
+        return try {
+            val scale = minOf(1f, safeMaxDim.toFloat() / maxOf(rawBitmap.width, rawBitmap.height))
+            scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    rawBitmap,
+                    (rawBitmap.width * scale).toInt().coerceAtLeast(1),
+                    (rawBitmap.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                rawBitmap
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, safeQuality, out)
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            if (scaled != null && scaled !== rawBitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            if (!rawBitmap.isRecycled) {
+                rawBitmap.recycle()
+            }
+        }
+    }
+
+    private fun captureBitmap(displayId: Int): Bitmap? {
+        val managed = managedDisplays[displayId]
+        if (managed != null) {
+            // 1. PixelCopy directly from the virtual display's active Surface (Ruto-GLM strategy).
+            val copied = pixelCopySurface(managed.activeSurface, managed.width, managed.height)
+            if (copied != null) return copied
+            // 2. Fallback: read latest RGBA image from ImageReader when headless.
+            if (!managed.hasExternalSurface) {
+                val fromReader = readImageReaderBitmap(managed.imageReader)
+                if (fromReader != null) return fromReader
+            }
+        }
+        return shellScreencap(displayId)
+    }
+
+    private fun pixelCopySurface(surface: Surface, width: Int, height: Int): Bitmap? {
+        if (!surface.isValid || width <= 0 || height <= 0) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val latch = CountDownLatch(1)
+        val resultCode = AtomicInteger(-1)
+        return try {
+            PixelCopy.request(
+                surface,
+                Rect(0, 0, width, height),
+                bitmap,
+                { code ->
+                    resultCode.set(code)
+                    latch.countDown()
+                },
+                pixelCopyHandler,
+            )
+            val done = latch.await(3, TimeUnit.SECONDS)
+            if (done && resultCode.get() == PixelCopy.SUCCESS) {
+                bitmap
+            } else {
+                bitmap.recycle()
+                null
+            }
+        } catch (_: Throwable) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            null
+        }
+    }
+
+    private fun readImageReaderBitmap(reader: ImageReader): Bitmap? {
+        val image = try {
+            reader.acquireLatestImage()
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        return try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * image.width
+            val paddedWidth = image.width + rowPadding / pixelStride
+            val full = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+            full.copyPixelsFromBuffer(buffer)
+            if (paddedWidth == image.width) {
+                full
+            } else {
+                val cropped = Bitmap.createBitmap(full, 0, 0, image.width, image.height)
+                full.recycle()
+                cropped
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                image.close()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun shellScreencap(displayId: Int): Bitmap? {
+        val info = queryDisplayInfo(displayId)
+        val physId = info?.physicalId
+        val cmdCandidates = buildList {
+            if (!physId.isNullOrBlank()) {
+                add(listOf("screencap", "-d", physId, "-p"))
+            }
+            if (displayId > 0) {
+                add(listOf("screencap", "-d", displayId.toString(), "-p"))
+            }
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                add(listOf("screencap", "-p"))
+            }
+        }
+        for (cmd in cmdCandidates) {
+            val bytes = execBytes(cmd, timeoutSec = 6)
+            if (bytes != null && bytes.size > 128) {
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) return bmp
+            }
+        }
+        return null
+    }
+
+    override fun getForegroundPackage(displayId: Int): String? {
+        val acts = execString(listOf("dumpsys", "activity", "activities"), timeoutSec = 4)
+        if (!acts.isNullOrBlank()) {
+            RutoUiXmlParser.parseForegroundPackageForDisplay(acts, displayId)?.let { return it }
+        }
+        val wins = execString(listOf("dumpsys", "window", "displays"), timeoutSec = 4)
+        if (!wins.isNullOrBlank()) {
+            RutoUiXmlParser.parseForegroundPackageForDisplay(wins, displayId)?.let { return it }
+        }
+        return null
+    }
+
+    override fun dumpUiHierarchyXml(displayId: Int): String? {
+        val tmp = File("/data/local/tmp/agy_ui_dump_$displayId.xml")
+        try {
+            tmp.delete()
+        } catch (_: Throwable) {}
+        val cmd = if (displayId == Display.DEFAULT_DISPLAY) {
+            listOf("uiautomator", "dump", tmp.absolutePath)
+        } else {
+            // Some Android 14+ builds accept `--display-id`; fall back if rejected.
+            listOf("uiautomator", "dump", "--display-id", displayId.toString(), tmp.absolutePath)
+        }
+        execString(cmd, timeoutSec = 8)
+        val content = try {
+            if (tmp.isFile && tmp.length() > 0L) tmp.readText(Charsets.UTF_8) else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                tmp.delete()
+            } catch (_: Throwable) {}
+        }
+        return content
+    }
+
+    // ── Input injection (ported from Ruto-GLM InputManagerService) ───────────────────
+
+    private fun injectEvent(event: InputEvent, displayId: Int): Boolean {
+        if (displayId != Display.DEFAULT_DISPLAY) {
+            try {
+                setDisplayIdMethod?.invoke(event, displayId)
+            } catch (_: Throwable) {}
+        }
+        val mgr = inputManager ?: return false
+        return try {
+            val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && injectToTargetMethod != null) {
+                injectToTargetMethod!!.invoke(mgr, event, INJECT_MODE_WAIT_FOR_FINISH, Process.INVALID_UID) as? Boolean
+            } else if (injectLegacyMethod != null) {
+                injectLegacyMethod!!.invoke(mgr, event, INJECT_MODE_WAIT_FOR_FINISH) as? Boolean
+            } else {
+                false
+            }
+            ok == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun sendTouch(x: Float, y: Float, action: Int, displayId: Int, downTime: Long): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val ev = MotionEvent.obtain(downTime, now, action, x, y, 0)
+        ev.source = InputDevice.SOURCE_TOUCHSCREEN
+        return try {
+            injectEvent(ev, displayId)
+        } finally {
+            ev.recycle()
+        }
+    }
+
+    override fun injectTouchMotion(
+        x: Float,
+        y: Float,
+        action: Int,
+        downTime: Long,
+        displayId: Int,
+    ): Boolean {
+        if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return false
+        val effectiveDown = if (downTime > 0L) downTime else SystemClock.uptimeMillis()
+        return sendTouch(x, y, action, displayId, effectiveDown)
+    }
+
+    override fun tap(x: Float, y: Float, durationMs: Long, displayId: Int): Boolean {
+        if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return false
+        val hold = durationMs.coerceIn(20L, 2000L)
+        val downTime = SystemClock.uptimeMillis()
+        if (sendTouch(x, y, MotionEvent.ACTION_DOWN, displayId, downTime)) {
+            SystemClock.sleep(hold)
+            return sendTouch(x, y, MotionEvent.ACTION_UP, displayId, downTime)
+        }
+        return execExitZero(buildInputCmd(displayId, "tap", x.toInt().toString(), y.toInt().toString()))
+    }
+
+    override fun doubleTap(x: Float, y: Float, displayId: Int): Boolean {
+        if (!tap(x, y, 60L, displayId)) return false
+        SystemClock.sleep(90L)
+        return tap(x, y, 60L, displayId)
+    }
+
+    override fun longPress(x: Float, y: Float, durationMs: Long, displayId: Int): Boolean {
+        val hold = durationMs.coerceIn(450L, 3000L)
+        return tap(x, y, hold, displayId)
+    }
+
+    override fun swipe(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long,
+        displayId: Int,
+    ): Boolean {
+        if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite() ||
+            x1 < 0f || y1 < 0f || x2 < 0f || y2 < 0f
+        ) {
+            return false
+        }
+        val dur = durationMs.coerceIn(80L, 3000L)
+        val downTime = SystemClock.uptimeMillis()
+        if (sendTouch(x1, y1, MotionEvent.ACTION_DOWN, displayId, downTime)) {
+            // Smooth cubic-eased trajectory adapted from Ruto-GLM InputManagerService.swipe.
+            val rampDuration = (dur * 9.0 / 11.0).coerceAtLeast(40.0)
+            val stepMs = 12L
+            while (true) {
+                val elapsed = SystemClock.uptimeMillis() - downTime
+                if (elapsed >= dur) break
+                val progress = (elapsed.toDouble() / rampDuration).coerceIn(0.0, 1.0)
+                val eased = RutoUiXmlParser.cubicEase(progress)
+                val curX = x1 + (x2 - x1) * eased.toFloat()
+                val curY = y1 + (y2 - y1) * eased.toFloat()
+                sendTouch(curX, curY, MotionEvent.ACTION_MOVE, displayId, downTime)
+                SystemClock.sleep(stepMs)
+            }
+            sendTouch(x2, y2, MotionEvent.ACTION_MOVE, displayId, downTime)
+            return sendTouch(x2, y2, MotionEvent.ACTION_UP, displayId, downTime)
+        }
+        return execExitZero(
+            buildInputCmd(
+                displayId,
+                "swipe",
+                x1.toInt().toString(),
+                y1.toInt().toString(),
+                x2.toInt().toString(),
+                y2.toInt().toString(),
+                dur.toString(),
+            ),
+        )
+    }
+
+    override fun pressKey(keyCode: Int, displayId: Int): Boolean {
+        if (keyCode <= 0) return false
+        val downTime = SystemClock.uptimeMillis()
+        val down = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0).apply {
+            source = InputDevice.SOURCE_KEYBOARD
+        }
+        val up = KeyEvent(downTime, downTime + 40L, KeyEvent.ACTION_UP, keyCode, 0).apply {
+            source = InputDevice.SOURCE_KEYBOARD
+        }
+        if (injectEvent(down, displayId)) {
+            SystemClock.sleep(40L)
+            return injectEvent(up, displayId)
+        }
+        return execExitZero(buildInputCmd(displayId, "keyevent", keyCode.toString()))
+    }
+
+    // ── App launching & IME / status bar ─────────────────────────────────────────────
+
+    override fun launchActivityOnDisplay(componentName: String?, displayId: Int): Boolean {
+        val clean = componentName?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        val primary = buildList {
+            add("am")
+            add("start")
+            add("--display")
+            add(displayId.toString())
+            add("-a")
+            add("android.intent.action.MAIN")
+            add("-c")
+            add("android.intent.category.LAUNCHER")
+            add("-f")
+            add("0x10200000") // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            add("-n")
+            add(clean)
+        }
+        if (execExitZero(primary, timeoutSec = 6)) return true
+        // Retry without launcher category for non-standard exported activities.
+        val fallback = listOf("am", "start", "--display", displayId.toString(), "-n", clean)
+        return execExitZero(fallback, timeoutSec = 6)
+    }
+
+    override fun getDefaultIme(): String? {
+        return execString(listOf("settings", "get", "secure", "default_input_method"), timeoutSec = 3)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "null" }
+    }
+
+    override fun setImeEnabled(imeId: String?, enabled: Boolean): Boolean {
+        val clean = imeId?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return execExitZero(listOf("ime", if (enabled) "enable" else "disable", clean), timeoutSec = 3)
+    }
+
+    override fun switchIme(imeId: String?): Boolean {
+        val clean = imeId?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return execExitZero(listOf("ime", "set", clean), timeoutSec = 3)
+    }
+
+    override fun inputAsciiText(text: String?, displayId: Int): Boolean {
+        val safeText = text.orEmpty()
+        if (safeText.isEmpty()) return true
+        // `input text` accepts %s for spaces and ASCII chars only.
+        val encoded = safeText.replace(" ", "%s")
+        return execExitZero(buildInputCmd(displayId, "text", encoded), timeoutSec = 5)
+    }
+
+    override fun expandStatusBar(quickSettings: Boolean): Boolean {
+        val sub = if (quickSettings) "expand-settings" else "expand-notifications"
+        return execExitZero(listOf("cmd", "statusbar", sub), timeoutSec = 3)
+    }
+
+    // ── Subprocess helpers ───────────────────────────────────────────────────────────
+
+    private fun buildInputCmd(displayId: Int, vararg args: String): List<String> = buildList {
+        add("input")
+        if (displayId != Display.DEFAULT_DISPLAY) {
+            add("-d")
+            add(displayId.toString())
+        }
+        addAll(args)
+    }
+
+    private fun execExitZero(cmd: List<String>, timeoutSec: Long = 5): Boolean {
+        return try {
+            val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return false
+            }
+            proc.exitValue() == 0
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun execString(cmd: List<String>, timeoutSec: Long = 5): String? {
+        val bytes = execBytes(cmd, timeoutSec) ?: return null
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun execBytes(cmd: List<String>, timeoutSec: Long = 5): ByteArray? {
+        return try {
+            val proc = ProcessBuilder(cmd).start()
+            val out = ByteArrayOutputStream()
+            val reader = Thread {
+                try {
+                    proc.inputStream.copyTo(out)
+                } catch (_: Throwable) {}
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return null
+            }
+            reader.join(1000)
+            if (proc.exitValue() == 0) out.toByteArray() else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    companion object {
+        private const val INJECT_MODE_WAIT_FOR_FINISH = 2
+        private const val VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 shl 10
+    }
+}

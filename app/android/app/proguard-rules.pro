@@ -5,5 +5,9 @@
 -dontwarn org.brotli.**
 -dontwarn javax.naming.**
 
-# Keep Android service / plugin classes referenced from AndroidManifest.xml
+# Keep Android service / plugin / Shizuku UserService classes referenced from AndroidManifest.xml or reflection
 -keep class io.github.kailian5922.agy_go.** { *; }
+-keep class rikka.shizuku.** { *; }
+-keep class org.lsposed.hiddenapibypass.** { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn org.lsposed.hiddenapibypass.**

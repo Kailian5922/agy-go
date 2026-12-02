@@ -4,8 +4,10 @@ import android.app.AppOpsManager
 import android.content.ContextWrapper
 import io.github.kailian5922.agy_go.pet.FloatingAskPlace
 import io.github.kailian5922.agy_go.phone.AgyAccessibilityService
+import io.github.kailian5922.agy_go.phone.PhoneBackendMode
 import io.github.kailian5922.agy_go.phone.PhoneController
 import io.github.kailian5922.agy_go.phone.PhoneMcpServer
+import io.github.kailian5922.agy_go.phone.RutoUiXmlParser
 import io.github.kailian5922.agy_go.phone.SafetyGate
 import io.github.kailian5922.agy_go.runtime.AgyAuthHelper
 import io.github.kailian5922.agy_go.runtime.AgyInstaller
@@ -125,7 +127,7 @@ class CliToolsAndMcpTest {
             )
             assertTrue(notifReply.statusLine.contains("202"))
 
-            // 6. POST /mcp with Transfer-Encoding: chunked -> tools/list returns all 8 phone tools!
+            // 6. POST /mcp with Transfer-Encoding: chunked -> tools/list returns all 14 phone tools!
             val part1 = """{"jsonrpc":"2.0","id":2,"""
             val part2 = """"method":"tools/list","params":{"note":"中文测试"}}"""
             val b1 = part1.toByteArray(Charsets.UTF_8)
@@ -138,8 +140,15 @@ class CliToolsAndMcpTest {
             val listReply = sendRawHttp(port, chunkedReq)
             assertTrue(listReply.statusLine.contains("200"))
             val tools = JSONObject(listReply.body).getJSONObject("result").getJSONArray("tools")
-            assertEquals(8, tools.length())
-            assertEquals("phone_get_screen", tools.getJSONObject(0).getString("name"))
+            assertEquals(14, tools.length())
+            val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
+            assertEquals("phone_get_screen", names.first())
+            assertTrue(names.contains("phone_double_tap"))
+            assertTrue(names.contains("phone_long_press"))
+            assertTrue(names.contains("phone_clear_text"))
+            assertTrue(names.contains("phone_list_displays"))
+            assertTrue(names.contains("phone_create_display"))
+            assertTrue(names.contains("phone_release_display"))
         } finally {
             server.stop()
         }
@@ -555,6 +564,129 @@ class CliToolsAndMcpTest {
                 "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${server.authToken}\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n7fffffff\r\n",
             )
             assertTrue(overflowChunk.statusLine.contains("400"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun rutoShizukuUiParserAppMatcherAndDualBackendMcpWorkCorrectly() {
+        // 1. Weighted fuzzy app matching (exact package > exact label > startsWith > contains > package contains).
+        val apps = listOf(
+            RutoUiXmlParser.InstalledAppEntry("com.tencent.wework", "企业微信"),
+            RutoUiXmlParser.InstalledAppEntry("com.tencent.mm", "微信"),
+            RutoUiXmlParser.InstalledAppEntry("com.ss.android.ugc.aweme", "抖音"),
+            RutoUiXmlParser.InstalledAppEntry("com.ss.android.ugc.aweme.lite", "抖音极速版"),
+        )
+        assertEquals("com.tencent.mm", RutoUiXmlParser.matchInstalledApp("微信", apps)?.packageName)
+        assertEquals("com.tencent.wework", RutoUiXmlParser.matchInstalledApp("com.tencent.wework", apps)?.packageName)
+        assertEquals("com.ss.android.ugc.aweme", RutoUiXmlParser.matchInstalledApp("抖音", apps)?.packageName)
+        assertEquals("com.ss.android.ugc.aweme.lite", RutoUiXmlParser.matchInstalledApp("极速", apps)?.packageName)
+        assertEquals("com.tencent.mm", RutoUiXmlParser.matchInstalledApp("tencent.mm", apps)?.packageName)
+        assertEquals(null, RutoUiXmlParser.matchInstalledApp("不存在应用", apps))
+
+        // 2. 0..1000 normalized coordinate scaling & cubic ease trajectory.
+        assertEquals(540f, RutoUiXmlParser.resolveCoordinate(500f, 1080, normalized = true), 0.01f)
+        assertEquals(1200f, RutoUiXmlParser.resolveCoordinate(500f, 2400, normalized = true), 0.01f)
+        assertEquals(1080f, RutoUiXmlParser.resolveCoordinate(1200f, 1080, normalized = true), 0.01f)
+        assertEquals(333f, RutoUiXmlParser.resolveCoordinate(333f, 1080, normalized = false), 0.01f)
+        assertEquals(0.0, RutoUiXmlParser.cubicEase(0.0), 1e-6)
+        assertEquals(0.5, RutoUiXmlParser.cubicEase(0.5), 1e-6)
+        assertEquals(1.0, RutoUiXmlParser.cubicEase(1.0), 1e-6)
+        assertTrue(RutoUiXmlParser.cubicEase(0.25) < 0.25)
+        assertTrue(RutoUiXmlParser.cubicEase(0.75) > 0.75)
+
+        // 3. Keycode resolution.
+        assertEquals(4, RutoUiXmlParser.resolveKeyCode("back"))
+        assertEquals(3, RutoUiXmlParser.resolveKeyCode("HOME"))
+        assertEquals(187, RutoUiXmlParser.resolveKeyCode("recents"))
+        assertEquals(66, RutoUiXmlParser.resolveKeyCode("enter"))
+        assertEquals(24, RutoUiXmlParser.resolveKeyCode("24"))
+        assertEquals(null, RutoUiXmlParser.resolveKeyCode("999"))
+        assertEquals(null, RutoUiXmlParser.resolveKeyCode("unknown_key"))
+
+        // 4. Multi-display dumpsys foreground package extraction.
+        val sampleDumpsys = """
+            Display #0 (activities from top to bottom):
+              mResumedActivity: ActivityRecord{abc u0 com.android.launcher3/.Launcher t12}
+            Display #3 (activities from top to bottom):
+              topResumedActivity=ActivityRecord{def u0 com.tencent.mm/.ui.LauncherUI t45}
+        """.trimIndent()
+        assertEquals(
+            "com.android.launcher3",
+            RutoUiXmlParser.parseForegroundPackageForDisplay(sampleDumpsys, 0),
+        )
+        assertEquals(
+            "com.tencent.mm",
+            RutoUiXmlParser.parseForegroundPackageForDisplay(sampleDumpsys, 3),
+        )
+        assertEquals(
+            null,
+            RutoUiXmlParser.parseForegroundPackageForDisplay(sampleDumpsys, 9),
+        )
+
+        // 5. uiautomator XML parsing with bounds center computation & password redaction.
+        val sampleXml = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+            <hierarchy rotation="0">
+              <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.demo.shop" content-desc="" clickable="false" scrollable="false" focused="false" password="false" bounds="[0,0][1080,2400]">
+                <node index="0" text="立即支付" resource-id="com.demo.shop:id/pay_btn" class="android.widget.Button" package="com.demo.shop" content-desc="" clickable="true" scrollable="false" focused="false" password="false" bounds="[100,1800][980,1960]" />
+                <node index="1" text="123456" resource-id="com.demo.shop:id/pwd" class="android.widget.EditText" package="com.demo.shop" content-desc="" clickable="true" scrollable="false" focused="true" password="true" bounds="[100,900][980,1040]" />
+              </node>
+            </hierarchy>
+        """.trimIndent()
+        val parsed = RutoUiXmlParser.parseUiHierarchyXml(
+            xml = sampleXml,
+            displayId = 3,
+            width = 1080,
+            height = 2400,
+        )
+        assertEquals("com.demo.shop", parsed.getString("package"))
+        assertEquals(3, parsed.getInt("displayId"))
+        assertEquals("shizuku", parsed.getString("backend"))
+        val nodes = parsed.getJSONArray("nodes")
+        assertEquals(2, nodes.length())
+        val payBtn = nodes.getJSONObject(0)
+        assertEquals("立即支付", payBtn.getString("text"))
+        assertEquals("pay_btn", payBtn.getString("id"))
+        assertEquals(540, payBtn.getInt("cx"))
+        assertEquals(1880, payBtn.getInt("cy"))
+        val pwdField = nodes.getJSONObject(1)
+        assertEquals("[REDACTED]", pwdField.getString("text"))
+        assertTrue(pwdField.getBoolean("password"))
+        assertTrue(pwdField.getBoolean("editable"))
+
+        val snippet = RutoUiXmlParser.extractSafetySnippetFromXml(sampleXml, tapX = 540, tapY = 1880)
+        assertTrue(snippet.startsWith("立即支付"))
+        assertTrue(snippet.contains("password"))
+        assertFalse(snippet.contains("123456"))
+
+        // 6. PhoneBackendMode parsing & MCP virtual display tool error when Shizuku is unavailable.
+        assertEquals(PhoneBackendMode.AUTO, PhoneBackendMode.parse("auto"))
+        assertEquals(PhoneBackendMode.SHIZUKU, PhoneBackendMode.parse("SHIZUKU"))
+        assertEquals(PhoneBackendMode.ACCESSIBILITY, PhoneBackendMode.parse("accessibility"))
+        assertEquals(PhoneBackendMode.AUTO, PhoneBackendMode.parse("invalid"))
+
+        val server = PhoneMcpServer(
+            context = ContextWrapper(null),
+            safetyGate = SafetyGate { },
+            isEnabled = { true },
+            onAudit = { _, _, _ -> },
+        )
+        val port = server.start()
+        try {
+            val createBody = """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"phone_create_display","arguments":{"name":"test-vd"}}}"""
+            val createBytes = createBody.toByteArray(Charsets.UTF_8)
+            val createReply = sendRawHttp(
+                port,
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${server.authToken}\r\n" +
+                    "Content-Type: application/json\r\nContent-Length: ${createBytes.size}\r\n\r\n$createBody",
+            )
+            assertTrue(createReply.statusLine.contains("200"))
+            val toolRes = JSONObject(createReply.body).getJSONObject("result")
+            assertTrue(toolRes.getBoolean("isError"))
+            val errText = toolRes.getJSONArray("content").getJSONObject(0).getString("text")
+            assertTrue(errText.contains("Shizuku"))
         } finally {
             server.stop()
         }

@@ -19,12 +19,31 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+enum class PhoneBackendMode(val wire: String) {
+    AUTO("auto"),
+    SHIZUKU("shizuku"),
+    ACCESSIBILITY("accessibility");
+
+    companion object {
+        fun parse(raw: String?): PhoneBackendMode {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.wire.equals(clean, ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
 /**
  * Standard MCP (Model Context Protocol) Streamable HTTP JSON-RPC 2.0 server listening on
  * `http://127.0.0.1:<port>/mcp` with per-session Bearer token authentication.
  *
- * Connected directly to Antigravity CLI (`agy acp`) via ACP `session/new` `mcpServers` or
- * `~/.gemini/antigravity-cli/settings.json` — zero engine binary patching required.
+ * Supports dual backends:
+ * - Privileged Shizuku backend (adapted from iamr0s/Ruto-GLM): multi-display virtual screens,
+ *   system-level IInputManager gestures/keys, PixelCopy/screencap screenshots, fuzzy app launch,
+ *   and auxiliary IME Unicode text input.
+ * - Zero-Shizuku AccessibilityService fallback (`AgyAccessibilityService`) on display 0.
+ *
+ * Connected directly to Antigravity CLI (`agy acp`) via `~/.gemini/config/mcp_config.json`
+ * (`serverUrl`) — zero engine binary patching required.
  */
 class PhoneMcpServer(
     private val context: Context,
@@ -32,6 +51,8 @@ class PhoneMcpServer(
     private val isEnabled: () -> Boolean,
     private val onAudit: (tool: String, summary: String, outcome: String) -> Unit,
     private val onClientActivity: ((clientName: String?) -> Unit)? = null,
+    private val shizuku: ShizukuPhoneBridge? = null,
+    private val backendModeProvider: () -> PhoneBackendMode = { PhoneBackendMode.AUTO },
 ) {
     @Volatile var authToken: String = generateToken()
         private set
@@ -403,11 +424,14 @@ class PhoneMcpServer(
                         )
                         put(
                             "serverInfo",
-                            JSONObject().put("name", "agy-go-phone").put("version", "0.2.0"),
+                            JSONObject().put("name", "agy-go-phone").put("version", "0.3.0"),
                         )
                         put(
                             "instructions",
-                            "Use phone_* tools to inspect the current Android screen and interact with apps when requested by the user.",
+                            "Use phone_* tools to inspect and interact with the Android device. " +
+                                "When Shizuku is active, you can pass optional displayId (or create a background virtual display via phone_create_display) " +
+                                "to automate apps in the background without interrupting the user's main screen, use phone_launch_app with either packageName or fuzzy appName (e.g. '微信'), " +
+                                "and pass normalized=true to use 0..1000 coordinates.",
                         )
                     },
                 )
@@ -429,6 +453,51 @@ class PhoneMcpServer(
         }
     }
 
+    private enum class ActiveBackend { SHIZUKU, ACCESSIBILITY, LOCAL }
+
+    private fun resolveDisplayDimensions(displayId: Int, useShizuku: Boolean): Pair<Int, Int> {
+        if (useShizuku) {
+            shizuku?.getDisplayDimensions(displayId)?.let { return it }
+        }
+        return try {
+            val dm = context.resources?.displayMetrics
+            val w = dm?.widthPixels ?: 1080
+            val h = dm?.heightPixels ?: 2400
+            w to h
+        } catch (_: Throwable) {
+            1080 to 2400
+        }
+    }
+
+    private fun resolveAppLaunchTarget(args: JSONObject): RutoUiXmlParser.InstalledAppEntry? {
+        val rawPkg = args.optStringSafe("packageName", "").trim()
+        val rawName = args.optStringSafe("appName", "").trim()
+        val query = rawPkg.ifEmpty { rawName }
+        if (query.isEmpty()) return null
+        shizuku?.resolveAppPackage(query)?.let { return it }
+        val pm = try {
+            context.packageManager
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        val launchQuery = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = try {
+            pm.queryIntentActivities(launchQuery, 0).map { ri ->
+                RutoUiXmlParser.InstalledAppEntry(
+                    packageName = ri.activityInfo.packageName,
+                    label = ri.loadLabel(pm).toString(),
+                )
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        RutoUiXmlParser.matchInstalledApp(query, apps)?.let { return it }
+        if (pm.getLaunchIntentForPackage(query) != null) {
+            return RutoUiXmlParser.InstalledAppEntry(query, query)
+        }
+        return null
+    }
+
     private fun executeToolCall(params: JSONObject): JSONObject {
         val toolName = params.optStringSafe("name", "")
         val args = params.optJSONObject("arguments") ?: JSONObject()
@@ -438,39 +507,147 @@ class PhoneMcpServer(
             return toolText("Phone control is currently disabled by the user in AGY Go.", isError = true)
         }
 
-        val initialSvc = AgyAccessibilityService.instance
-        if (initialSvc == null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
-            onAudit(toolName, "无障碍服务未开启", "error")
-            return toolText(
-                "AGY Go Accessibility Service is not enabled. Ask the user to enable it in Phone Control settings.",
-                isError = true,
-            )
+        val displayId = args.optInt("displayId", 0).coerceAtLeast(0)
+        val mode = backendModeProvider()
+        val shizukuReady = shizuku != null && shizuku.isBinderAlive() && shizuku.hasPermission()
+        val initialA11y = AgyAccessibilityService.instance
+
+        val requiresShizuku = displayId > 0 || toolName in setOf(
+            "phone_create_display",
+            "phone_list_displays",
+            "phone_release_display",
+        )
+
+        val backend: ActiveBackend = when {
+            toolName == "phone_list_apps" -> ActiveBackend.LOCAL
+            requiresShizuku -> {
+                if (mode == PhoneBackendMode.ACCESSIBILITY) {
+                    onAudit(toolName, "当前仅使用无障碍后端，不支持虚拟屏操作", "error")
+                    return toolText(
+                        "Virtual display operations require the Shizuku backend. Switch backend mode to Auto or Shizuku in Phone Control settings.",
+                        isError = true,
+                    )
+                }
+                if (!shizukuReady) {
+                    onAudit(toolName, "Shizuku 未运行或未授权", "error")
+                    return toolText(
+                        "Shizuku is not running or not authorized. Ask the user to start Shizuku and grant permission in AGY Go Phone Control settings.",
+                        isError = true,
+                    )
+                }
+                ActiveBackend.SHIZUKU
+            }
+            toolName == "phone_launch_app" -> {
+                if (mode != PhoneBackendMode.ACCESSIBILITY && shizukuReady) {
+                    ActiveBackend.SHIZUKU
+                } else {
+                    ActiveBackend.LOCAL
+                }
+            }
+            mode == PhoneBackendMode.SHIZUKU -> {
+                if (!shizukuReady) {
+                    onAudit(toolName, "Shizuku 未运行或未授权", "error")
+                    return toolText(
+                        "Shizuku backend is selected, but Shizuku is not running or not authorized.",
+                        isError = true,
+                    )
+                }
+                ActiveBackend.SHIZUKU
+            }
+            mode == PhoneBackendMode.ACCESSIBILITY -> {
+                if (initialA11y == null) {
+                    onAudit(toolName, "无障碍服务未开启", "error")
+                    return toolText(
+                        "AGY Go Accessibility Service is not enabled. Ask the user to enable it in Phone Control settings.",
+                        isError = true,
+                    )
+                }
+                ActiveBackend.ACCESSIBILITY
+            }
+            shizukuReady -> ActiveBackend.SHIZUKU
+            initialA11y != null -> ActiveBackend.ACCESSIBILITY
+            else -> {
+                onAudit(toolName, "Shizuku 与无障碍服务均未就绪", "error")
+                return toolText(
+                    "Neither Shizuku nor AGY Go Accessibility Service is ready. Ask the user to authorize Shizuku (recommended) or enable Accessibility in Phone Control settings.",
+                    isError = true,
+                )
+            }
         }
 
-        val fgPkg = initialSvc?.foregroundPackage()
-        val targetPkg = if (toolName == "phone_launch_app") {
-            args.optStringSafe("packageName", "").trim().takeIf { it.isNotEmpty() }
+        val resolvedLaunchTarget = if (toolName == "phone_launch_app") {
+            resolveAppLaunchTarget(args)
         } else {
             null
         }
-        val isMutating = toolName !in setOf("phone_get_screen", "phone_screenshot", "phone_list_apps")
-        val focusedPassword = toolName == "phone_input_text" && initialSvc?.isFocusedNodePassword() == true
-        val rawInputText = if (toolName == "phone_input_text") args.optStringSafe("text", "") else ""
-        val summary = describeToolCall(toolName, args, redactInput = focusedPassword)
+        val targetPkg = if (toolName == "phone_launch_app") {
+            resolvedLaunchTarget?.packageName
+                ?: args.optStringSafe("packageName", "").trim().takeIf { it.isNotEmpty() }
+                ?: args.optStringSafe("appName", "").trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
 
-        val tapX = when (toolName) {
-            "phone_tap" -> args.optDouble("x", Double.NaN).takeIf { it.isFinite() }?.toFloat()
-            "phone_swipe" -> args.optDouble("x1", Double.NaN).takeIf { it.isFinite() }?.toFloat()
-            else -> null
+        val fgPkg = when {
+            toolName in setOf("phone_list_apps", "phone_list_displays", "phone_create_display") -> null
+            displayId == 0 && initialA11y != null -> initialA11y.foregroundPackage()
+            backend == ActiveBackend.SHIZUKU -> shizuku?.getForegroundPackage(displayId)
+            else -> initialA11y?.foregroundPackage()
         }
-        val tapY = when (toolName) {
-            "phone_tap" -> args.optDouble("y", Double.NaN).takeIf { it.isFinite() }?.toFloat()
-            "phone_swipe" -> args.optDouble("y1", Double.NaN).takeIf { it.isFinite() }?.toFloat()
-            else -> null
+
+        val isMutating = toolName !in setOf(
+            "phone_get_screen",
+            "phone_screenshot",
+            "phone_list_apps",
+            "phone_list_displays",
+        )
+        val focusedPassword = toolName == "phone_input_text" &&
+            displayId == 0 &&
+            initialA11y?.isFocusedNodePassword() == true
+        val rawInputText = if (toolName == "phone_input_text") args.optStringSafe("text", "") else ""
+        val summary = describeToolCall(toolName, args, redactInput = focusedPassword, resolvedTarget = resolvedLaunchTarget)
+
+        val normalized = args.optBoolean("normalized", false)
+        val dims = if (normalized || toolName in setOf("phone_screenshot", "phone_get_screen")) {
+            resolveDisplayDimensions(displayId, backend == ActiveBackend.SHIZUKU)
+        } else {
+            null
         }
+
+        val rawTapX = when (toolName) {
+            "phone_tap", "phone_double_tap", "phone_long_press" -> args.optDouble("x", Double.NaN)
+            "phone_swipe" -> args.optDouble("x1", Double.NaN)
+            else -> Double.NaN
+        }.takeIf { it.isFinite() }?.toFloat()
+        val rawTapY = when (toolName) {
+            "phone_tap", "phone_double_tap", "phone_long_press" -> args.optDouble("y", Double.NaN)
+            "phone_swipe" -> args.optDouble("y1", Double.NaN)
+            else -> Double.NaN
+        }.takeIf { it.isFinite() }?.toFloat()
+        val resolvedTapX = if (rawTapX != null && dims != null) {
+            RutoUiXmlParser.resolveCoordinate(rawTapX, dims.first, normalized)
+        } else {
+            rawTapX
+        }
+        val resolvedTapY = if (rawTapY != null && dims != null) {
+            RutoUiXmlParser.resolveCoordinate(rawTapY, dims.second, normalized)
+        } else {
+            rawTapY
+        }
+
         val screenSnippet = buildString {
-            if (initialSvc != null && toolName != "phone_list_apps") {
-                append(initialSvc.readSafetySnippet(tapX, tapY))
+            val skipSnippet = toolName in setOf(
+                "phone_list_apps",
+                "phone_list_displays",
+                "phone_create_display",
+                "phone_release_display",
+            )
+            if (!skipSnippet) {
+                if (displayId == 0 && initialA11y != null) {
+                    append(initialA11y.readSafetySnippet(resolvedTapX, resolvedTapY))
+                } else if (backend == ActiveBackend.SHIZUKU && isMutating) {
+                    append(shizuku?.readSafetySnippet(displayId, resolvedTapX, resolvedTapY).orEmpty())
+                }
             }
             if (rawInputText.isNotEmpty()) {
                 if (isNotEmpty()) append(' ')
@@ -495,13 +672,22 @@ class PhoneMcpServer(
             return toolText("Action denied by SafetyGate: ${decision.reason}", isError = true)
         }
 
+        // Fail-closed post-confirmation checks on both backends.
         val svc = AgyAccessibilityService.instance
-        if (svc == null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
+        if (backend == ActiveBackend.ACCESSIBILITY && svc == null) {
             onAudit(toolName, "无障碍服务在确认期间已断开", "error")
             return toolText("AGY Go Accessibility Service disconnected before execution.", isError = true)
         }
-        if (svc != null && toolName != "phone_list_apps" && toolName != "phone_launch_app") {
-            val postFgPkg = svc.foregroundPackage()
+        if (backend == ActiveBackend.SHIZUKU && (shizuku == null || !shizuku.isBinderAlive() || !shizuku.hasPermission())) {
+            onAudit(toolName, "Shizuku 服务在确认期间已断开", "error")
+            return toolText("Shizuku disconnected before execution.", isError = true)
+        }
+        if (toolName !in setOf("phone_list_apps", "phone_launch_app", "phone_list_displays", "phone_create_display", "phone_release_display")) {
+            val postFgPkg = when {
+                displayId == 0 && svc != null -> svc.foregroundPackage()
+                backend == ActiveBackend.SHIZUKU -> shizuku?.getForegroundPackage(displayId)
+                else -> svc?.foregroundPackage()
+            }
             if (fgPkg != null && postFgPkg != null && postFgPkg != fgPkg &&
                 (isMutating || SafetyGate.isProtectedPackage(postFgPkg))
             ) {
@@ -515,86 +701,292 @@ class PhoneMcpServer(
 
         return try {
             val out = when (toolName) {
-                "phone_get_screen" -> toolText(svc!!.readScreenTree().toString())
-                "phone_screenshot" -> {
-                    val b64 = svc!!.captureScreenshotJpegBase64()
-                    if (b64 == null) {
-                        toolText("Screenshot failed (requires Android 11+ / API 30, Accessibility permission, and non-secure window).", isError = true)
+                "phone_get_screen" -> {
+                    if (displayId == 0 && svc != null && mode != PhoneBackendMode.SHIZUKU) {
+                        val tree = svc.readScreenTree()
+                        tree.put("displayId", 0)
+                        tree.put("backend", if (backend == ActiveBackend.SHIZUKU) "shizuku+accessibility" else "accessibility")
+                        dims?.let {
+                            tree.put("width", it.first)
+                            tree.put("height", it.second)
+                        }
+                        toolText(tree.toString())
+                    } else if (backend == ActiveBackend.SHIZUKU) {
+                        val tree = shizuku!!.readScreenTree(displayId)
+                        if (tree != null) {
+                            toolText(tree.toString())
+                        } else {
+                            toolText("Failed to read screen hierarchy via Shizuku on display $displayId.", isError = true)
+                        }
                     } else {
+                        toolText(svc!!.readScreenTree().toString())
+                    }
+                }
+                "phone_screenshot" -> {
+                    val b64 = if (backend == ActiveBackend.SHIZUKU) {
+                        shizuku!!.captureScreenshotJpegBase64(displayId)
+                            ?: if (displayId == 0) svc?.captureScreenshotJpegBase64() else null
+                    } else {
+                        svc!!.captureScreenshotJpegBase64()
+                    }
+                    if (b64 == null) {
+                        toolText(
+                            if (displayId > 0) {
+                                "Screenshot failed on virtual display $displayId (ensure an app is rendered on that display)."
+                            } else {
+                                "Screenshot failed (authorize Shizuku, or use Android 11+ Accessibility on a non-secure window)."
+                            },
+                            isError = true,
+                        )
+                    } else {
+                        val meta = JSONObject()
+                            .put("displayId", displayId)
+                            .put("backend", if (backend == ActiveBackend.SHIZUKU) "shizuku" else "accessibility")
+                        dims?.let {
+                            meta.put("width", it.first)
+                            meta.put("height", it.second)
+                        }
                         JSONObject().apply {
                             put(
                                 "content",
-                                JSONArray().put(
-                                    JSONObject()
-                                        .put("type", "image")
-                                        .put("data", b64)
-                                        .put("mimeType", "image/jpeg"),
-                                ),
+                                JSONArray()
+                                    .put(
+                                        JSONObject()
+                                            .put("type", "image")
+                                            .put("data", b64)
+                                            .put("mimeType", "image/jpeg"),
+                                    )
+                                    .put(
+                                        JSONObject()
+                                            .put("type", "text")
+                                            .put("text", meta.toString()),
+                                    ),
                             )
                             put("isError", false)
                         }
                     }
                 }
                 "phone_tap" -> {
-                    val x = args.getDouble("x").toFloat()
-                    val y = args.getDouble("y").toFloat()
+                    val rawX = args.getDouble("x").toFloat()
+                    val rawY = args.getDouble("y").toFloat()
+                    val x = if (dims != null) RutoUiXmlParser.resolveCoordinate(rawX, dims.first, normalized) else rawX
+                    val y = if (dims != null) RutoUiXmlParser.resolveCoordinate(rawY, dims.second, normalized) else rawY
                     if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) {
-                        toolText("Invalid tap coordinates: ($x, $y).", isError = true)
+                        toolText("Invalid tap coordinates: ($rawX, $rawY).", isError = true)
                     } else {
                         val dur = args.optLong("durationMs", 60L)
-                        val ok = svc!!.tap(x, y, dur)
-                        toolText(if (ok) "Tapped ($x, $y)." else "Tap gesture failed.", isError = !ok)
+                        val ok = if (backend == ActiveBackend.SHIZUKU) {
+                            shizuku!!.tap(x, y, dur, displayId)
+                        } else {
+                            svc!!.tap(x, y, dur)
+                        }
+                        toolText(if (ok) "Tapped (${x.toInt()}, ${y.toInt()}) on display $displayId." else "Tap gesture failed.", isError = !ok)
+                    }
+                }
+                "phone_double_tap" -> {
+                    val rawX = args.getDouble("x").toFloat()
+                    val rawY = args.getDouble("y").toFloat()
+                    val x = if (dims != null) RutoUiXmlParser.resolveCoordinate(rawX, dims.first, normalized) else rawX
+                    val y = if (dims != null) RutoUiXmlParser.resolveCoordinate(rawY, dims.second, normalized) else rawY
+                    if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) {
+                        toolText("Invalid double-tap coordinates: ($rawX, $rawY).", isError = true)
+                    } else {
+                        val ok = if (backend == ActiveBackend.SHIZUKU) {
+                            shizuku!!.doubleTap(x, y, displayId)
+                        } else {
+                            val first = svc!!.tap(x, y, 55L)
+                            if (first) {
+                                Thread.sleep(90L)
+                                svc.tap(x, y, 55L)
+                            } else {
+                                false
+                            }
+                        }
+                        toolText(if (ok) "Double-tapped (${x.toInt()}, ${y.toInt()}) on display $displayId." else "Double-tap failed.", isError = !ok)
+                    }
+                }
+                "phone_long_press" -> {
+                    val rawX = args.getDouble("x").toFloat()
+                    val rawY = args.getDouble("y").toFloat()
+                    val x = if (dims != null) RutoUiXmlParser.resolveCoordinate(rawX, dims.first, normalized) else rawX
+                    val y = if (dims != null) RutoUiXmlParser.resolveCoordinate(rawY, dims.second, normalized) else rawY
+                    if (!x.isFinite() || !y.isFinite() || x < 0f || y < 0f) {
+                        toolText("Invalid long-press coordinates: ($rawX, $rawY).", isError = true)
+                    } else {
+                        val dur = args.optLong("durationMs", 800L).coerceIn(450L, 3000L)
+                        val ok = if (backend == ActiveBackend.SHIZUKU) {
+                            shizuku!!.longPress(x, y, dur, displayId)
+                        } else {
+                            svc!!.tap(x, y, dur)
+                        }
+                        toolText(if (ok) "Long-pressed (${x.toInt()}, ${y.toInt()}) for ${dur}ms on display $displayId." else "Long-press failed.", isError = !ok)
                     }
                 }
                 "phone_swipe" -> {
-                    val x1 = args.getDouble("x1").toFloat()
-                    val y1 = args.getDouble("y1").toFloat()
-                    val x2 = args.getDouble("x2").toFloat()
-                    val y2 = args.getDouble("y2").toFloat()
+                    val rx1 = args.getDouble("x1").toFloat()
+                    val ry1 = args.getDouble("y1").toFloat()
+                    val rx2 = args.getDouble("x2").toFloat()
+                    val ry2 = args.getDouble("y2").toFloat()
+                    val x1 = if (dims != null) RutoUiXmlParser.resolveCoordinate(rx1, dims.first, normalized) else rx1
+                    val y1 = if (dims != null) RutoUiXmlParser.resolveCoordinate(ry1, dims.second, normalized) else ry1
+                    val x2 = if (dims != null) RutoUiXmlParser.resolveCoordinate(rx2, dims.first, normalized) else rx2
+                    val y2 = if (dims != null) RutoUiXmlParser.resolveCoordinate(ry2, dims.second, normalized) else ry2
                     if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite() ||
                         x1 < 0f || y1 < 0f || x2 < 0f || y2 < 0f
                     ) {
                         toolText("Invalid swipe coordinates.", isError = true)
                     } else {
-                        val dur = args.optLong("durationMs", 320L)
-                        val ok = svc!!.swipe(x1, y1, x2, y2, dur)
-                        toolText(if (ok) "Swiped ($x1,$y1)->($x2,$y2)." else "Swipe failed.", isError = !ok)
+                        val dur = args.optLong("durationMs", if (backend == ActiveBackend.SHIZUKU) 420L else 320L)
+                        val ok = if (backend == ActiveBackend.SHIZUKU) {
+                            shizuku!!.swipe(x1, y1, x2, y2, dur, displayId)
+                        } else {
+                            svc!!.swipe(x1, y1, x2, y2, dur)
+                        }
+                        toolText(
+                            if (ok) "Swiped (${x1.toInt()},${y1.toInt()})->(${x2.toInt()},${y2.toInt()}) on display $displayId." else "Swipe failed.",
+                            isError = !ok,
+                        )
                     }
                 }
                 "phone_input_text" -> {
                     val text = args.optStringSafe("text", "")
-                    val ok = svc!!.inputText(text)
-                    toolText(if (ok) "Entered text (${text.length} chars)." else "No focused editable input field found.", isError = !ok)
+                    val clearFirst = args.optBoolean("clear", false)
+                    val ok = if (backend == ActiveBackend.SHIZUKU) {
+                        shizuku!!.inputText(text, clearFirst = clearFirst, displayId = displayId)
+                            || (displayId == 0 && svc?.inputText(text) == true)
+                    } else {
+                        svc!!.inputText(text)
+                    }
+                    toolText(
+                        if (ok) "Entered text (${text.length} chars) on display $displayId."
+                        else "Text input failed (ensure an input field is focused first).",
+                        isError = !ok,
+                    )
+                }
+                "phone_clear_text" -> {
+                    val ok = if (backend == ActiveBackend.SHIZUKU) {
+                        shizuku!!.clearText() || (displayId == 0 && svc?.inputText("") == true)
+                    } else {
+                        svc!!.inputText("")
+                    }
+                    toolText(if (ok) "Cleared focused input text." else "Failed to clear text.", isError = !ok)
                 }
                 "phone_press_key" -> {
                     val key = args.optStringSafe("key", "back")
-                    val ok = svc!!.pressGlobal(key)
-                    toolText(if (ok) "Pressed global key '$key'." else "Unsupported or failed key '$key'.", isError = !ok)
+                    val ok = if (backend == ActiveBackend.SHIZUKU) {
+                        shizuku!!.pressKey(key, displayId)
+                    } else {
+                        svc!!.pressGlobal(key)
+                    }
+                    toolText(
+                        if (ok) "Pressed key '$key' on display $displayId."
+                        else "Unsupported or failed key '$key'.",
+                        isError = !ok,
+                    )
                 }
                 "phone_launch_app" -> {
-                    val pkg = args.optStringSafe("packageName", "").trim()
-                    val intent = if (pkg.isEmpty()) null else context.packageManager.getLaunchIntentForPackage(pkg)
-                    if (intent == null) {
-                        toolText("App package '$pkg' not found or not launchable.", isError = true)
+                    val resolved = resolvedLaunchTarget
+                    val pkg = resolved?.packageName ?: args.optStringSafe("packageName", "").trim()
+                    if (pkg.isEmpty()) {
+                        toolText("App not found. Specify packageName or appName (e.g. '微信', '设置').", isError = true)
+                    } else if (backend == ActiveBackend.SHIZUKU) {
+                        val ok = shizuku!!.launchAppOnDisplay(pkg, displayId)
+                        if (ok) {
+                            toolText("Launched ${resolved?.label ?: pkg} ($pkg) on display $displayId.")
+                        } else if (displayId == 0) {
+                            val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                            if (intent != null) {
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                                toolText("Launched ${resolved?.label ?: pkg} ($pkg) on display 0.")
+                            } else {
+                                toolText("App '$pkg' not launchable.", isError = true)
+                            }
+                        } else {
+                            toolText("Failed to launch $pkg on virtual display $displayId.", isError = true)
+                        }
                     } else {
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(intent)
-                        toolText("Launched $pkg.")
+                        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                        if (intent == null) {
+                            toolText("App package '$pkg' not found or not launchable.", isError = true)
+                        } else {
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                            toolText("Launched ${resolved?.label ?: pkg} ($pkg).")
+                        }
                     }
                 }
                 "phone_list_apps" -> {
+                    val queryFilter = args.optStringSafe("query", "").trim()
                     val pm = context.packageManager
                     val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                     val apps = pm.queryIntentActivities(query, 0)
                     val arr = JSONArray()
-                    for (ri in apps.take(150)) {
+                    for (ri in apps) {
+                        val pkg = ri.activityInfo.packageName
+                        val label = ri.loadLabel(pm).toString()
+                        if (queryFilter.isNotEmpty() &&
+                            !label.contains(queryFilter, ignoreCase = true) &&
+                            !pkg.contains(queryFilter, ignoreCase = true)
+                        ) {
+                            continue
+                        }
                         arr.put(
                             JSONObject()
-                                .put("packageName", ri.activityInfo.packageName)
-                                .put("label", ri.loadLabel(pm).toString()),
+                                .put("packageName", pkg)
+                                .put("label", label),
+                        )
+                        if (arr.length() >= 150) break
+                    }
+                    toolText(arr.toString())
+                }
+                "phone_list_displays" -> {
+                    val displays = shizuku!!.listDisplays(includeForeground = true)
+                    val arr = JSONArray()
+                    for (d in displays) {
+                        arr.put(
+                            JSONObject()
+                                .put("displayId", d.displayId)
+                                .put("name", d.name)
+                                .put("width", d.width)
+                                .put("height", d.height)
+                                .put("densityDpi", d.densityDpi)
+                                .put("ownedByAgy", d.ownedByAgy)
+                                .put("foregroundPackage", d.foregroundPackage ?: JSONObject.NULL),
                         )
                     }
                     toolText(arr.toString())
+                }
+                "phone_create_display" -> {
+                    val name = args.optStringSafe("name", "").trim().takeIf { it.isNotEmpty() }
+                    val w = args.optInt("width", 0)
+                    val h = args.optInt("height", 0)
+                    val dpi = args.optInt("densityDpi", 0)
+                    val createdId = shizuku!!.createVirtualDisplay(name = name, width = w, height = h, densityDpi = dpi)
+                    if (createdId <= 0) {
+                        toolText("Failed to create virtual display via Shizuku.", isError = true)
+                    } else {
+                        val createdInfo = shizuku.listDisplays().firstOrNull { it.displayId == createdId }
+                        val json = JSONObject()
+                            .put("displayId", createdId)
+                            .put("name", createdInfo?.name ?: (name ?: "virtual-$createdId"))
+                            .put("width", createdInfo?.width ?: w)
+                            .put("height", createdInfo?.height ?: h)
+                            .put("densityDpi", createdInfo?.densityDpi ?: dpi)
+                        toolText(json.toString())
+                    }
+                }
+                "phone_release_display" -> {
+                    if (displayId <= 0) {
+                        toolText("Cannot release default display 0; specify a virtual displayId > 0.", isError = true)
+                    } else {
+                        val ok = shizuku!!.releaseDisplay(displayId)
+                        toolText(
+                            if (ok) "Released virtual display $displayId."
+                            else "Virtual display $displayId not found or not owned by AGY Go.",
+                            isError = !ok,
+                        )
+                    }
                 }
                 else -> toolText("Unknown phone tool: $toolName", isError = true)
             }
@@ -606,77 +998,190 @@ class PhoneMcpServer(
         }
     }
 
-    private fun describeToolCall(name: String, args: JSONObject, redactInput: Boolean = false): String = when (name) {
-        "phone_get_screen" -> "读取当前屏幕元素树"
-        "phone_screenshot" -> "截取当前屏幕图像"
-        "phone_tap" -> "点击屏幕 (${args.optInt("x")}, ${args.optInt("y")})"
-        "phone_swipe" -> "滑动 (${args.optInt("x1")},${args.optInt("y1")}) -> (${args.optInt("x2")},${args.optInt("y2")})"
-        "phone_input_text" -> {
-            val raw = args.optStringSafe("text", "")
-            val sensitive = redactInput || SafetyGate.findSensitiveKeyword(raw) != null
-            if (sensitive) "在输入框键入 [已脱敏 ${raw.length} 字符]" else "在输入框键入「${raw.take(24)}」"
+    private fun describeToolCall(
+        name: String,
+        args: JSONObject,
+        redactInput: Boolean = false,
+        resolvedTarget: RutoUiXmlParser.InstalledAppEntry? = null,
+    ): String {
+        val displayId = args.optInt("displayId", 0).coerceAtLeast(0)
+        val dispTag = if (displayId > 0) " [虚拟屏 #$displayId]" else ""
+        return when (name) {
+            "phone_get_screen" -> "读取屏幕元素树$dispTag"
+            "phone_screenshot" -> "截取屏幕图像$dispTag"
+            "phone_tap" -> "点击 (${args.optInt("x")}, ${args.optInt("y")})$dispTag"
+            "phone_double_tap" -> "双击 (${args.optInt("x")}, ${args.optInt("y")})$dispTag"
+            "phone_long_press" -> "长按 (${args.optInt("x")}, ${args.optInt("y")})$dispTag"
+            "phone_swipe" -> "滑动 (${args.optInt("x1")},${args.optInt("y1")}) -> (${args.optInt("x2")},${args.optInt("y2")})$dispTag"
+            "phone_input_text" -> {
+                val raw = args.optStringSafe("text", "")
+                val sensitive = redactInput || SafetyGate.findSensitiveKeyword(raw) != null
+                if (sensitive) "键入文本 [已脱敏 ${raw.length} 字符]$dispTag" else "键入「${raw.take(24)}」$dispTag"
+            }
+            "phone_clear_text" -> "清空输入框文本$dispTag"
+            "phone_press_key" -> "按下按键 ${args.optStringSafe("key", "")}$dispTag"
+            "phone_launch_app" -> {
+                val label = resolvedTarget?.label
+                    ?: args.optStringSafe("appName", "").ifEmpty { args.optStringSafe("packageName", "") }
+                "打开应用 $label$dispTag"
+            }
+            "phone_list_apps" -> "列出已安装应用"
+            "phone_list_displays" -> "列出可用屏幕与虚拟屏"
+            "phone_create_display" -> "创建后台虚拟屏幕"
+            "phone_release_display" -> "销毁虚拟屏幕 #$displayId"
+            else -> name
         }
-        "phone_press_key" -> "按下系统键 ${args.optStringSafe("key", "")}"
-        "phone_launch_app" -> "打开应用 ${args.optStringSafe("packageName", "")}"
-        "phone_list_apps" -> "列出已安装应用"
-        else -> name
     }
 
     private fun JSONObject.optStringSafe(key: String, fallback: String): String =
         if (isNull(key)) fallback else optString(key, fallback)
 
     private fun toolCatalog(): JSONArray = JSONArray().apply {
-        put(toolDef("phone_get_screen", "Read the active Android app package and interactive UI element tree with coordinates.", JSONObject()))
-        put(toolDef("phone_screenshot", "Capture a JPEG screenshot of the current Android screen (Android 11+).", JSONObject()))
+        val displayIdProp = JSONObject()
+            .put("type", "integer")
+            .put("description", "Target display ID (0 = main screen, >0 = background virtual display from phone_create_display).")
+        val normalizedProp = JSONObject()
+            .put("type", "boolean")
+            .put("description", "When true, interpret coordinates in 0..1000 normalized display space instead of raw pixels.")
+
+        put(
+            toolDef(
+                "phone_get_screen",
+                "Read the active Android app package, dimensions, and interactive UI element tree with coordinates.",
+                JSONObject().put("displayId", displayIdProp),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_screenshot",
+                "Capture a JPEG screenshot of the main screen or a background virtual display (returns image + logical width/height).",
+                JSONObject().put("displayId", displayIdProp),
+            ),
+        )
         put(
             toolDef(
                 "phone_tap",
-                "Tap the screen at pixel coordinates (x, y).",
+                "Tap the screen at pixel coordinates (x, y), or 0..1000 coordinates when normalized=true.",
                 JSONObject()
                     .put("x", JSONObject().put("type", "number"))
                     .put("y", JSONObject().put("type", "number"))
-                    .put("durationMs", JSONObject().put("type", "integer")),
+                    .put("durationMs", JSONObject().put("type", "integer"))
+                    .put("displayId", displayIdProp)
+                    .put("normalized", normalizedProp),
+                listOf("x", "y"),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_double_tap",
+                "Double-tap the screen at coordinates (x, y) on the main or virtual display.",
+                JSONObject()
+                    .put("x", JSONObject().put("type", "number"))
+                    .put("y", JSONObject().put("type", "number"))
+                    .put("displayId", displayIdProp)
+                    .put("normalized", normalizedProp),
+                listOf("x", "y"),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_long_press",
+                "Long-press the screen at coordinates (x, y) for durationMs (default 800ms).",
+                JSONObject()
+                    .put("x", JSONObject().put("type", "number"))
+                    .put("y", JSONObject().put("type", "number"))
+                    .put("durationMs", JSONObject().put("type", "integer"))
+                    .put("displayId", displayIdProp)
+                    .put("normalized", normalizedProp),
                 listOf("x", "y"),
             ),
         )
         put(
             toolDef(
                 "phone_swipe",
-                "Swipe from (x1, y1) to (x2, y2).",
+                "Swipe smoothly from (x1, y1) to (x2, y2) on the main or virtual display.",
                 JSONObject()
                     .put("x1", JSONObject().put("type", "number"))
                     .put("y1", JSONObject().put("type", "number"))
                     .put("x2", JSONObject().put("type", "number"))
                     .put("y2", JSONObject().put("type", "number"))
-                    .put("durationMs", JSONObject().put("type", "integer")),
+                    .put("durationMs", JSONObject().put("type", "integer"))
+                    .put("displayId", displayIdProp)
+                    .put("normalized", normalizedProp),
                 listOf("x1", "y1", "x2", "y2"),
             ),
         )
         put(
             toolDef(
                 "phone_input_text",
-                "Set text into the currently focused editable field.",
-                JSONObject().put("text", JSONObject().put("type", "string")),
+                "Type Unicode/Chinese/English text into the currently focused field (uses Shizuku auxiliary IME when available, with Accessibility fallback).",
+                JSONObject()
+                    .put("text", JSONObject().put("type", "string"))
+                    .put("clear", JSONObject().put("type", "boolean").put("description", "Clear existing text before typing."))
+                    .put("displayId", displayIdProp),
                 listOf("text"),
             ),
         )
         put(
             toolDef(
+                "phone_clear_text",
+                "Clear text in the currently focused input field.",
+                JSONObject().put("displayId", displayIdProp),
+            ),
+        )
+        put(
+            toolDef(
                 "phone_press_key",
-                "Trigger a global Android navigation key: back, home, recents, notifications.",
-                JSONObject().put("key", JSONObject().put("type", "string")),
+                "Press an Android key: back, home, recents, enter, delete, notifications, quick_settings, volume_up, volume_down, power, or numeric KEYCODE.",
+                JSONObject()
+                    .put("key", JSONObject().put("type", "string"))
+                    .put("displayId", displayIdProp),
                 listOf("key"),
             ),
         )
         put(
             toolDef(
                 "phone_launch_app",
-                "Launch an installed Android app by packageName.",
-                JSONObject().put("packageName", JSONObject().put("type", "string")),
-                listOf("packageName"),
+                "Launch an installed Android app by exact packageName OR fuzzy appName (e.g. '微信', '设置', 'Chrome'), optionally onto a background virtual displayId.",
+                JSONObject()
+                    .put("packageName", JSONObject().put("type", "string"))
+                    .put("appName", JSONObject().put("type", "string"))
+                    .put("displayId", displayIdProp),
             ),
         )
-        put(toolDef("phone_list_apps", "List installed launchable Android apps and their package names.", JSONObject()))
+        put(
+            toolDef(
+                "phone_list_apps",
+                "List installed launchable Android apps and their package names (optionally filtered by query).",
+                JSONObject().put("query", JSONObject().put("type", "string")),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_list_displays",
+                "List all physical and AGY-managed background virtual displays with their displayId, resolution, and foreground app (requires Shizuku).",
+                JSONObject(),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_create_display",
+                "Create an isolated background virtual display (requires Shizuku) so you can launch and operate apps without disturbing the user's main screen.",
+                JSONObject()
+                    .put("name", JSONObject().put("type", "string"))
+                    .put("width", JSONObject().put("type", "integer"))
+                    .put("height", JSONObject().put("type", "integer"))
+                    .put("densityDpi", JSONObject().put("type", "integer")),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_release_display",
+                "Release a background virtual display previously created with phone_create_display (requires Shizuku).",
+                JSONObject().put("displayId", displayIdProp),
+                listOf("displayId"),
+            ),
+        )
     }
 
     private fun toolDef(
@@ -837,11 +1342,17 @@ class PhoneMcpServer(
             "phone_get_screen",
             "phone_screenshot",
             "phone_tap",
+            "phone_double_tap",
+            "phone_long_press",
             "phone_swipe",
             "phone_input_text",
+            "phone_clear_text",
             "phone_press_key",
             "phone_launch_app",
             "phone_list_apps",
+            "phone_list_displays",
+            "phone_create_display",
+            "phone_release_display",
         )
 
         private fun generateToken(): String {

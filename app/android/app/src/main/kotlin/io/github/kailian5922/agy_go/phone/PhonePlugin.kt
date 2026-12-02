@@ -58,6 +58,64 @@ class PhonePlugin(
             "setSafetyMode" -> {
                 result.success(controller.setSafetyMode(call.argument<String>("mode")))
             }
+            "setBackendMode" -> {
+                controller.setBackendModeAsync(call.argument<String>("mode")) { snap ->
+                    result.success(snap)
+                }
+            }
+            "requestShizukuPermission" -> {
+                result.success(controller.requestShizukuPermission())
+            }
+            "openShizukuApp" -> {
+                result.success(controller.openShizukuApp())
+            }
+            "listDisplays" -> {
+                controller.listDisplaysAsync { displays ->
+                    result.success(displays)
+                }
+            }
+            "createVirtualDisplay" -> {
+                val name = call.argument<String>("name")
+                val width = call.argument<Int>("width") ?: 0
+                val height = call.argument<Int>("height") ?: 0
+                val densityDpi = call.argument<Int>("densityDpi") ?: 0
+                controller.createVirtualDisplayAsync(name, width, height, densityDpi) { res ->
+                    result.success(res)
+                }
+            }
+            "releaseDisplay" -> {
+                val displayId = call.argument<Int>("displayId") ?: -1
+                controller.releaseDisplayAsync(displayId) { ok ->
+                    result.success(ok)
+                }
+            }
+            "launchAppOnDisplay" -> {
+                val query = call.argument<String>("query") ?: ""
+                val displayId = call.argument<Int>("displayId") ?: 0
+                controller.launchAppOnDisplayAsync(query, displayId) { res ->
+                    result.success(res)
+                }
+            }
+            "pressKeyOnDisplay" -> {
+                val displayId = call.argument<Int>("displayId") ?: 0
+                val key = call.argument<String>("key") ?: "back"
+                controller.pressKeyOnDisplayAsync(displayId, key) { ok ->
+                    result.success(ok)
+                }
+            }
+            "inputTextOnDisplay" -> {
+                val displayId = call.argument<Int>("displayId") ?: 0
+                val text = call.argument<String>("text") ?: ""
+                val clear = call.argument<Boolean>("clear") ?: false
+                controller.inputTextOnDisplayAsync(displayId, text, clear) { ok ->
+                    result.success(ok)
+                }
+            }
+            "listInstalledApps" -> {
+                controller.listInstalledAppsAsync { apps ->
+                    result.success(apps)
+                }
+            }
             "resolveApproval" -> {
                 val id = call.argument<String>("id") ?: ""
                 val approved = call.argument<Boolean>("approved") ?: false

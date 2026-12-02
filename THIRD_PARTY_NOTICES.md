@@ -39,3 +39,9 @@ This file lists third-party source code, fonts, and icons adapted or bundled in 
 - **Copyright**: Copyright 2025 Kyant
 - **License**: Apache License 2.0
 - **Usage**: Rounded-rect SDF meniscus refraction equations, `circleMap` curvature profile, 7-band prismatic chromatic dispersion weights, vibrancy color math, and directional Fresnel highlight optics adapted to Flutter Impeller GLSL (`app/shaders/liquid_glass.frag`, `app/lib/ui/theme/liquid_glass.dart`, `app/lib/ui/theme/glass.dart`).
+
+## 6. Ruto-GLM, Shizuku-API & AndroidHiddenApiBypass (Apache-2.0)
+
+- **Project**: Ruto-GLM — https://github.com/iamr0s/Ruto-GLM (Apache License 2.0)
+- **Libraries**: Rikka Shizuku API (`dev.rikka.shizuku:api`, `provider` — Apache-2.0) & LSPosed AndroidHiddenApiBypass (`org.lsposed.hiddenapibypass:hiddenapibypass` — Apache-2.0)
+- **Usage**: Shizuku privileged `UserService` multi-display architecture, `VirtualDisplay` lifecycle & `PixelCopy`/`screencap` capture, `IInputManager` multi-display gesture/key injection with cubic swipe easing, fuzzy app-label launcher, built-in auxiliary `InputMethodService` switching, and live virtual-display `SurfaceView` preview adapted into AGY Go's MCP phone-control backend (`app/android/.../phone/RutoShizukuUserService.kt`, `ShizukuPhoneBridge.kt`, `AgyPhoneInputMethodService.kt`, `RutoUiXmlParser.kt`, `VirtualDisplayPlatformView.kt`, `app/lib/ui/phone/virtual_display_preview_page.dart`).
