@@ -54,7 +54,9 @@ class BottomFade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = DshSurfaces.of(context).backdropBottom;
+    final surfaces = DshSurfaces.of(context);
+    final bottom = surfaces.backdropBottom;
+    final liquid = surfaces.isLiquidGlass;
     return IgnorePointer(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -66,11 +68,17 @@ class BottomFade extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.bottomCenter,
                 end: Alignment.topCenter,
-                colors: [
-                  bottom,
-                  bottom.withValues(alpha: bottom.a * 0.85),
-                  bottom.withValues(alpha: 0),
-                ],
+                colors: liquid
+                    ? [
+                        bottom.withValues(alpha: bottom.a * 0.66),
+                        bottom.withValues(alpha: bottom.a * 0.28),
+                        bottom.withValues(alpha: 0),
+                      ]
+                    : [
+                        bottom,
+                        bottom.withValues(alpha: bottom.a * 0.85),
+                        bottom.withValues(alpha: 0),
+                      ],
                 stops: const [0.0, 0.55, 1.0],
               ),
             ),

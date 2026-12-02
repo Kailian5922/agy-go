@@ -91,12 +91,26 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final surfaces = DshSurfaces.of(context);
+    final liquid = surfaces.isLiquidGlass;
     final dark = theme.brightness == Brightness.dark;
     final enabled = widget.onChanged != null;
     final n = widget.segments.length;
-    final track = dark
-        ? Colors.white.withValues(alpha: 0.07)
-        : colors.onSurface.withValues(alpha: 0.06);
+    final track = liquid
+        ? (dark
+              ? Colors.white.withValues(alpha: 0.08)
+              : colors.onSurface.withValues(alpha: 0.055))
+        : (dark
+              ? Colors.white.withValues(alpha: 0.07)
+              : colors.onSurface.withValues(alpha: 0.06));
+    final trackSide = liquid
+        ? BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.12)
+                : Colors.white.withValues(alpha: 0.65),
+            width: 0.65,
+          )
+        : BorderSide.none;
     final thumb = dark ? Colors.white.withValues(alpha: 0.2) : Colors.white;
     final style = SegmentedPill.labelStyle(context);
     final height = math.max(
@@ -117,6 +131,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
       final current = _drag == null
           ? _index
           : ((left - SegmentedPill.inset) / segment).round().clamp(0, n - 1);
+      final dragging = _drag != null;
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onHorizontalDragStart:
@@ -147,12 +162,12 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
             height: height,
             decoration: ShapeDecoration(
               color: track,
-              shape: const StadiumBorder(),
+              shape: StadiumBorder(side: trackSide),
             ),
             child: Stack(
               children: [
                 AnimatedPositioned(
-                  duration: _drag != null
+                  duration: dragging
                       ? Duration.zero
                       : (fluid
                             ? AppMotion.thumbCurve.duration
@@ -162,19 +177,59 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
                   top: SegmentedPill.inset,
                   bottom: SegmentedPill.inset,
                   width: segment,
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: thumb,
-                      shape: const StadiumBorder(),
-                      shadows: dark
-                          ? null
-                          : [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.08),
-                                blurRadius: 6,
-                                offset: const Offset(0, 1),
+                  child: AnimatedScale(
+                    scale: liquid && dragging ? 1.035 : 1.0,
+                    duration: AppMotion.of(context, AppMotion.quick),
+                    curve: AppMotion.std,
+                    child: DecoratedBox(
+                      decoration: liquid
+                          ? ShapeDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: dark
+                                    ? [
+                                        Colors.white.withValues(alpha: 0.28),
+                                        Colors.white.withValues(alpha: 0.14),
+                                      ]
+                                    : [
+                                        Colors.white.withValues(alpha: 0.96),
+                                        Colors.white.withValues(alpha: 0.80),
+                                      ],
                               ),
-                            ],
+                              shape: StadiumBorder(
+                                side: BorderSide(
+                                  color: dark
+                                      ? Colors.white.withValues(alpha: 0.34)
+                                      : Colors.white.withValues(alpha: 0.96),
+                                  width: 0.8,
+                                ),
+                              ),
+                              shadows: [
+                                BoxShadow(
+                                  color: dark
+                                      ? Colors.black.withValues(alpha: 0.30)
+                                      : Colors.black.withValues(alpha: 0.10),
+                                  blurRadius: dragging ? 12 : 8,
+                                  offset: Offset(0, dragging ? 3 : 2),
+                                ),
+                              ],
+                            )
+                          : ShapeDecoration(
+                              color: thumb,
+                              shape: const StadiumBorder(),
+                              shadows: dark
+                                  ? null
+                                  : [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.08,
+                                        ),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 1),
+                                      ),
+                                    ],
+                            ),
                     ),
                   ),
                 ),

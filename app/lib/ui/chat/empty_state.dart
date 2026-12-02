@@ -372,7 +372,48 @@ class QuietChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final surfaces = DshSurfaces.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 36),
+      child: Padding(
+        padding: EdgeInsetsDirectional.fromSTEB(
+          icon != null ? 13 : 14,
+          6,
+          trailing != null ? 10 : 14,
+          6,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 16, color: muted),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: 2),
+              Icon(trailing, size: 18, color: muted),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (surfaces.isLiquidGlass) {
+      return GlassSurface(
+        tier: GlassTier.pill,
+        stadium: true,
+        onTap: onTap,
+        child: content,
+      );
+    }
     return Pressable(
       enabled: onTap != null,
       child: Material(
@@ -382,38 +423,7 @@ class QuietChip extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           customBorder: const StadiumBorder(),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 36),
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                icon != null ? 13 : 14,
-                6,
-                trailing != null ? 10 : 14,
-                6,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon, size: 16, color: muted),
-                    const SizedBox(width: 6),
-                  ],
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-                    ),
-                  ),
-                  if (trailing != null) ...[
-                    const SizedBox(width: 2),
-                    Icon(trailing, size: 18, color: muted),
-                  ],
-                ],
-              ),
-            ),
-          ),
+          child: content,
         ),
       ),
     );
@@ -571,6 +581,7 @@ class _SuggestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
+    final surfaces = DshSurfaces.of(context);
     final tint = _tintColor(context, suggestion.tint);
     final shape = AppShape.outlined(
       quietCardRim(theme),
@@ -578,6 +589,60 @@ class _SuggestionCard extends StatelessWidget {
       width: 0.5,
     );
     final tap = enabled ? onTap : null;
+    final body = Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          DecoratedBox(
+            decoration: ShapeDecoration(
+              color: tint.withValues(alpha: 0.14),
+              shape: const SquircleBorder(
+                borderRadius: AppShape.radiusSm,
+              ),
+            ),
+            child: SizedBox.square(
+              dimension: 34,
+              child: Icon(suggestion.icon, size: 18, color: tint),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  suggestion.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  suggestion.detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: dsh.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (surfaces.isLiquidGlass) {
+      return GlassSurface(
+        tier: GlassTier.card,
+        borderRadius: AppShape.radiusLg,
+        onTap: tap,
+        child: body,
+      );
+    }
 
     return Pressable(
       enabled: tap != null,
@@ -588,51 +653,7 @@ class _SuggestionCard extends StatelessWidget {
         child: InkWell(
           onTap: tap,
           customBorder: shape,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: tint.withValues(alpha: 0.14),
-                    shape: const SquircleBorder(
-                      borderRadius: AppShape.radiusSm,
-                    ),
-                  ),
-                  child: SizedBox.square(
-                    dimension: 34,
-                    child: Icon(suggestion.icon, size: 18, color: tint),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        suggestion.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: theme.colorScheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        suggestion.detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: dsh.textTertiary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: body,
         ),
       ),
     );

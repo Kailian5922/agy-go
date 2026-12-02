@@ -338,6 +338,52 @@ class _UserBubble extends ConsumerWidget {
       color: surfaces.onUserBubble,
     );
 
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final bubbleContent = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 9,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (split.quote != null && split.quote!.isNotEmpty) ...[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(
+                    color: surfaces.onUserBubble.withValues(
+                      alpha: 0.28,
+                    ),
+                    width: 2,
+                  ),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(
+                  split.quote!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.chatBody(
+                    context,
+                    scale: scale * 0.88,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+            if (split.body.isNotEmpty) const SizedBox(height: 6),
+          ],
+          if (split.body.isNotEmpty)
+            Text(split.body, style: bodyStyle),
+        ],
+      ),
+    );
+
     return LayoutBuilder(
       builder: (context, constraints) => Align(
         alignment: Alignment.centerRight,
@@ -345,56 +391,27 @@ class _UserBubble extends ConsumerWidget {
           constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.82),
           child: GestureDetector(
             onLongPress: () => unawaited(_openMenu(context, ref)),
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: surfaces.userBubble,
-                shape: AppShape.bubble,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 9,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (split.quote != null && split.quote!.isNotEmpty) ...[
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            left: BorderSide(
-                              color: surfaces.onUserBubble.withValues(
-                                alpha: 0.28,
-                              ),
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Text(
-                            split.quote!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppType.chatBody(
-                              context,
-                              scale: scale * 0.88,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
+            child: surfaces.isLiquidGlass
+                ? GlassSurface(
+                    tier: GlassTier.card,
+                    borderRadius: AppShape.radiusLg,
+                    style: surfaces.card.copyWith(
+                      fill: surfaces.userBubble.withValues(
+                        alpha: dark
+                            ? 0.92 - 0.38 * surfaces.glassTransparency
+                            : 0.94 - 0.36 * surfaces.glassTransparency,
                       ),
-                      if (split.body.isNotEmpty) const SizedBox(height: 6),
-                    ],
-                    if (split.body.isNotEmpty)
-                      Text(split.body, style: bodyStyle),
-                  ],
-                ),
-              ),
-            ),
+                      fallbackFill: surfaces.userBubble,
+                    ),
+                    child: bubbleContent,
+                  )
+                : DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: surfaces.userBubble,
+                      shape: AppShape.bubble,
+                    ),
+                    child: bubbleContent,
+                  ),
           ),
         ),
       ),

@@ -32,3 +32,10 @@ This file lists third-party source code, fonts, and icons adapted or bundled in 
 - **Copyright**: Copyright 2020 The JetBrains Mono Project Authors
 - **License**: SIL Open Font License 1.1 (full text in `app/assets/fonts/OFL.txt`)
 - **Files**: `app/assets/fonts/JetBrainsMono-Regular.ttf`, `JetBrainsMono-Italic.ttf`, `JetBrainsMono-Medium.ttf`, `JetBrainsMono-Bold.ttf`.
+
+## 5. AndroidLiquidGlass / Backdrop (Apache-2.0)
+
+- **Project**: AndroidLiquidGlass (`io.github.kyant0:backdrop`) — https://github.com/Kyant0/AndroidLiquidGlass
+- **Copyright**: Copyright 2025 Kyant
+- **License**: Apache License 2.0
+- **Usage**: Rounded-rect SDF meniscus refraction equations, `circleMap` curvature profile, 7-band prismatic chromatic dispersion weights, vibrancy color math, and directional Fresnel highlight optics adapted to Flutter Impeller GLSL (`app/shaders/liquid_glass.frag`, `app/lib/ui/theme/liquid_glass.dart`, `app/lib/ui/theme/glass.dart`).

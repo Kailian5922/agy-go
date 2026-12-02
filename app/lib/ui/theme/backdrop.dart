@@ -9,6 +9,28 @@ import 'package:material_ui/material_ui.dart';
 import 'feather.dart';
 import 'surfaces.dart';
 
+/// Propagates the user's custom wallpaper image and opacity to every
+/// [AppBackdrop] across the entire app (home shell, all secondary [AppPage]
+/// routes, terminal, etc.) without triggering theme rebuilds.
+class AppWallpaperScope extends InheritedWidget {
+  const AppWallpaperScope({
+    super.key,
+    required this.path,
+    required this.opacity,
+    required super.child,
+  });
+
+  final String? path;
+  final double opacity;
+
+  static AppWallpaperScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppWallpaperScope>();
+
+  @override
+  bool updateShouldNotify(AppWallpaperScope oldWidget) =>
+      oldWidget.path != path || oldWidget.opacity != opacity;
+}
+
 /// Full-screen Mist Glass backdrop: vertical low-chroma mist/night gradient plus
 /// two subtle ambient corner glows (and optional custom wallpaper under a mist scrim)
 /// so frosted chrome/sheet glass picks up soft colour.
@@ -18,18 +40,21 @@ class AppBackdrop extends StatelessWidget {
     required this.child,
     this.glow = true,
     this.wallpaperPath,
-    this.wallpaperOpacity = 0.22,
+    this.wallpaperOpacity,
   });
 
   final Widget child;
   final bool glow;
   final String? wallpaperPath;
-  final double wallpaperOpacity;
+  final double? wallpaperOpacity;
 
   @override
   Widget build(BuildContext context) {
     final s = DshSurfaces.of(context);
-    final hasWallpaper = wallpaperPath != null && wallpaperPath!.isNotEmpty;
+    final scope = AppWallpaperScope.maybeOf(context);
+    final resolvedPath = wallpaperPath ?? scope?.path;
+    final resolvedOpacity = wallpaperOpacity ?? scope?.opacity ?? 0.22;
+    final hasWallpaper = resolvedPath != null && resolvedPath.isNotEmpty;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -42,6 +67,7 @@ class AppBackdrop extends StatelessWidget {
                   bottom: s.backdropBottom,
                   glowPrimary: glow ? s.glowPrimary : null,
                   glowSecondary: glow ? s.glowSecondary : null,
+                  liquidAura: glow && s.isLiquidGlass,
                 ),
               ),
             ),
@@ -52,10 +78,11 @@ class AppBackdrop extends StatelessWidget {
             child: IgnorePointer(
               child: RepaintBoundary(
                 child: Image.file(
-                  File(wallpaperPath!),
+                  File(resolvedPath),
                   fit: BoxFit.cover,
+                  gaplessPlayback: true,
                   opacity: AlwaysStoppedAnimation(
-                    wallpaperOpacity.clamp(0.05, 0.65),
+                    resolvedOpacity.clamp(0.05, 0.65),
                   ),
                   cacheWidth: (MediaQuery.sizeOf(context).width *
                           MediaQuery.devicePixelRatioOf(context))
@@ -88,6 +115,11 @@ class BackdropVeil extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = DshSurfaces.of(context);
     final total = height + feather;
+    // In Liquid Glass mode, keep the top veil semi-translucent so scrolling
+    // content visibly glides beneath floating chrome pills and refracts cleanly.
+    final veilColor = s.isLiquidGlass
+        ? s.backdropTop.withValues(alpha: 0.56)
+        : s.backdropTop;
     return IgnorePointer(
       child: Align(
         alignment: Alignment.topCenter,
@@ -97,9 +129,9 @@ class BackdropVeil extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: featherFade(
-                color: s.backdropTop,
+                color: veilColor,
                 height: total,
-                solidUntil: height,
+                solidUntil: s.isLiquidGlass ? height * 0.45 : height,
               ),
             ),
           ),
@@ -115,12 +147,14 @@ class _BackdropPainter extends CustomPainter {
     required this.bottom,
     this.glowPrimary,
     this.glowSecondary,
+    this.liquidAura = false,
   });
 
   final Color top;
   final Color bottom;
   final Color? glowPrimary;
   final Color? glowSecondary;
+  final bool liquidAura;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -137,9 +171,26 @@ class _BackdropPainter extends CustomPainter {
     final longest = size.longestSide;
     if (glowPrimary case final color?) {
       _glow(canvas, Offset(size.width * 0.92, 0), longest * 0.62, color);
+      if (liquidAura) {
+        // Subtle mid-left caustic ambient orb so scrolling glass chrome bends rich tone.
+        _glow(
+          canvas,
+          Offset(size.width * 0.12, size.height * 0.36),
+          longest * 0.44,
+          color.withValues(alpha: color.a * 0.52),
+        );
+      }
     }
     if (glowSecondary case final color?) {
       _glow(canvas, Offset(0, size.height), longest * 0.55, color);
+      if (liquidAura) {
+        _glow(
+          canvas,
+          Offset(size.width * 0.88, size.height * 0.78),
+          longest * 0.42,
+          color.withValues(alpha: color.a * 0.55),
+        );
+      }
     }
   }
 
@@ -160,5 +211,6 @@ class _BackdropPainter extends CustomPainter {
       old.top != top ||
       old.bottom != bottom ||
       old.glowPrimary != glowPrimary ||
-      old.glowSecondary != glowSecondary;
+      old.glowSecondary != glowSecondary ||
+      old.liquidAura != liquidAura;
 }

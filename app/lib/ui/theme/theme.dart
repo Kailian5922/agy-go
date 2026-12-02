@@ -5,6 +5,7 @@ export 'backdrop.dart';
 export 'feather.dart';
 export 'glass.dart';
 export 'ink_glow.dart';
+export 'liquid_glass.dart';
 export 'motion.dart';
 export 'oklch.dart';
 export 'page_transitions.dart';

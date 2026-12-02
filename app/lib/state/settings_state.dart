@@ -25,6 +25,41 @@ enum AppAccentId {
   };
 }
 
+/// Visual glass material mode across floating chrome, sheets, cards, and pills.
+enum GlassMaterialStyle {
+  /// Optical Liquid Glass (Kyant0/AndroidLiquidGlass-inspired lens refraction,
+  /// 7-band chromatic dispersion, directional Fresnel specular rim & vibrancy).
+  liquid,
+
+  /// Classic DSH Go Mist Glass (frosted Gaussian backdrop blur + top rim).
+  frosted,
+
+  /// Reduced transparency solid surfaces (lowest GPU cost / highest contrast).
+  solid;
+
+  String get wireValue => name;
+
+  String get label => switch (this) {
+    GlassMaterialStyle.liquid => '液态玻璃',
+    GlassMaterialStyle.frosted => '柔雾磨砂',
+    GlassMaterialStyle.solid => '纯色省电',
+  };
+
+  String get description => switch (this) {
+    GlassMaterialStyle.liquid => '边缘透镜折射、棱镜色散与双轴菲涅尔镜面高光（Impeller GPU 加速）',
+    GlassMaterialStyle.frosted => '经典雾面高斯模糊与柔和顶光描边',
+    GlassMaterialStyle.solid => '关闭实时透明模糊，使用高对比度实色面，最低功耗',
+  };
+
+  static GlassMaterialStyle parse(String? raw, {bool fallbackBlur = true}) =>
+      switch (raw?.trim().toLowerCase()) {
+        'liquid' => GlassMaterialStyle.liquid,
+        'frosted' || 'mist' => GlassMaterialStyle.frosted,
+        'solid' || 'off' || 'none' => GlassMaterialStyle.solid,
+        _ => fallbackBlur ? GlassMaterialStyle.liquid : GlassMaterialStyle.solid,
+      };
+}
+
 enum LocalAuthMode {
   oauth,
   geminiApiKey;
@@ -182,7 +217,10 @@ class AppSettings {
     this.loaded = false,
     this.themeMode = ThemeMode.system,
     this.accent = AppAccentId.mist,
-    this.glassBlur = true,
+    this.glassStyle = GlassMaterialStyle.liquid,
+    this.glassTransparency = 0.58,
+    this.liquidDispersion = true,
+    this.liquidIntensity = 1.0,
     this.fluidMotion = true,
     this.hideStatusBar = true,
     this.chatTextScale = 1.0,
@@ -214,7 +252,10 @@ class AppSettings {
   final bool loaded;
   final ThemeMode themeMode;
   final AppAccentId accent;
-  final bool glassBlur;
+  final GlassMaterialStyle glassStyle;
+  final double glassTransparency; // 0.0 (milky frosted) .. 1.0 (crystal clear)
+  final bool liquidDispersion;
+  final double liquidIntensity;
   final bool fluidMotion;
   final bool hideStatusBar;
   final double chatTextScale;
@@ -242,6 +283,9 @@ class AppSettings {
   final String? preferredModelId;
   final String? preferredThoughtLevel;
 
+  /// Legacy convenience getter kept in sync with [glassStyle].
+  bool get glassBlur => glassStyle != GlassMaterialStyle.solid;
+
   /// Legacy convenience getter kept in sync with [toolPermission].
   bool get autoApproveCommands =>
       toolPermission == AgyToolPermission.alwaysProceed;
@@ -258,7 +302,11 @@ class AppSettings {
     bool? loaded,
     ThemeMode? themeMode,
     AppAccentId? accent,
+    GlassMaterialStyle? glassStyle,
     bool? glassBlur,
+    double? glassTransparency,
+    bool? liquidDispersion,
+    double? liquidIntensity,
     bool? fluidMotion,
     bool? hideStatusBar,
     double? chatTextScale,
@@ -289,7 +337,17 @@ class AppSettings {
     loaded: loaded ?? this.loaded,
     themeMode: themeMode ?? this.themeMode,
     accent: accent ?? this.accent,
-    glassBlur: glassBlur ?? this.glassBlur,
+    glassStyle: glassStyle ??
+        (glassBlur == null
+            ? this.glassStyle
+            : (glassBlur
+                  ? (this.glassStyle == GlassMaterialStyle.solid
+                        ? GlassMaterialStyle.liquid
+                        : this.glassStyle)
+                  : GlassMaterialStyle.solid)),
+    glassTransparency: glassTransparency ?? this.glassTransparency,
+    liquidDispersion: liquidDispersion ?? this.liquidDispersion,
+    liquidIntensity: liquidIntensity ?? this.liquidIntensity,
     fluidMotion: fluidMotion ?? this.fluidMotion,
     hideStatusBar: hideStatusBar ?? this.hideStatusBar,
     chatTextScale: chatTextScale ?? this.chatTextScale,
@@ -333,6 +391,10 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kThemeMode = 'agy.themeMode';
   static const _kAccent = 'agy.accent';
   static const _kGlassBlur = 'agy.glassBlur';
+  static const _kGlassStyle = 'agy.glassStyle';
+  static const _kGlassTransparency = 'agy.glassTransparency';
+  static const _kLiquidDispersion = 'agy.liquidDispersion';
+  static const _kLiquidIntensity = 'agy.liquidIntensity';
   static const _kFluidMotion = 'agy.fluidMotion';
   static const _kHideStatusBar = 'agy.hideStatusBar';
   static const _kChatTextScale = 'agy.chatTextScale';
@@ -390,12 +452,27 @@ class SettingsController extends Notifier<AppSettings> {
                 ? AgyToolPermission.alwaysProceed
                 : AgyToolPermission.requestReview);
 
+      final legacyGlassBlur = prefs.getBool(_kGlassBlur) ?? true;
+      final glassStyle = GlassMaterialStyle.parse(
+        prefs.getString(_kGlassStyle),
+        fallbackBlur: legacyGlassBlur,
+      );
+
       if (!ref.mounted) return;
       state = AppSettings(
         loaded: true,
         themeMode: themeMode,
         accent: AppAccentId.parse(prefs.getString(_kAccent)),
-        glassBlur: prefs.getBool(_kGlassBlur) ?? true,
+        glassStyle: glassStyle,
+        glassTransparency: (prefs.getDouble(_kGlassTransparency) ?? 0.58).clamp(
+          0.0,
+          1.0,
+        ),
+        liquidDispersion: prefs.getBool(_kLiquidDispersion) ?? true,
+        liquidIntensity: (prefs.getDouble(_kLiquidIntensity) ?? 1.0).clamp(
+          0.4,
+          1.6,
+        ),
         fluidMotion: prefs.getBool(_kFluidMotion) ?? true,
         hideStatusBar: prefs.getBool(_kHideStatusBar) ?? true,
         chatTextScale: (prefs.getDouble(_kChatTextScale) ?? 1.0).clamp(0.85, 1.3),
@@ -456,10 +533,40 @@ class SettingsController extends Notifier<AppSettings> {
     await prefs.setString(_kAccent, accent.name);
   }
 
-  Future<void> setGlassBlur(bool enabled) async {
-    state = state.copyWith(glassBlur: enabled);
+  Future<void> setGlassStyle(GlassMaterialStyle style) async {
+    state = state.copyWith(glassStyle: style);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_kGlassBlur, enabled);
+    await prefs.setString(_kGlassStyle, style.wireValue);
+    await prefs.setBool(_kGlassBlur, style != GlassMaterialStyle.solid);
+  }
+
+  Future<void> setGlassBlur(bool enabled) async {
+    final nextStyle = enabled
+        ? (state.glassStyle == GlassMaterialStyle.solid
+              ? GlassMaterialStyle.liquid
+              : state.glassStyle)
+        : GlassMaterialStyle.solid;
+    await setGlassStyle(nextStyle);
+  }
+
+  Future<void> setGlassTransparency(double transparency) async {
+    final clamped = transparency.clamp(0.0, 1.0);
+    state = state.copyWith(glassTransparency: clamped);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kGlassTransparency, clamped);
+  }
+
+  Future<void> setLiquidDispersion(bool enabled) async {
+    state = state.copyWith(liquidDispersion: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kLiquidDispersion, enabled);
+  }
+
+  Future<void> setLiquidIntensity(double intensity) async {
+    final clamped = intensity.clamp(0.4, 1.6);
+    state = state.copyWith(liquidIntensity: clamped);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kLiquidIntensity, clamped);
   }
 
   Future<void> setFluidMotion(bool enabled) async {

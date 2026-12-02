@@ -110,7 +110,6 @@ Future<T?> showAppSheet<T>(
       );
       Widget surface([Animation<double>? held]) => glass
           ? _SheetGlass(
-              held: held,
               child: Material(type: MaterialType.transparency, child: content),
             )
           : content;
@@ -155,65 +154,19 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
   }
 }
 
-class _SheetGlass extends StatefulWidget {
-  const _SheetGlass({this.held, required this.child});
+class _SheetGlass extends StatelessWidget {
+  const _SheetGlass({required this.child});
 
-  final Animation<double>? held;
   final Widget child;
 
   @override
-  State<_SheetGlass> createState() => _SheetGlassState();
-}
-
-class _SheetGlassState extends State<_SheetGlass>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _settled = AnimationController(
-    vsync: this,
-    duration: AppMotion.glassIn,
-  );
-  Animation<double>? _route;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_route != null) return;
-    _route = ModalRoute.of(context)!.animation!..addStatusListener(_onRoute);
-    widget.held?.addListener(_sync);
-    _sync();
-  }
-
-  @override
-  void dispose() {
-    _route?.removeStatusListener(_onRoute);
-    widget.held?.removeListener(_sync);
-    _settled.dispose();
-    super.dispose();
-  }
-
-  void _onRoute(AnimationStatus _) => _sync();
-
-  void _sync() {
-    if (!_route!.isCompleted || (widget.held?.value ?? 0) != 0) {
-      if (_settled.value != 0) _settled.value = 0;
-    } else if (AppMotion.reduced(context)) {
-      _settled.value = 1;
-    } else if (!_settled.isForwardOrCompleted) {
-      unawaited(_settled.forward());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _settled,
-    builder: (context, child) => GlassSurface(
-      tier: GlassTier.sheet,
-      borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(AppShape.xl),
-      ),
-      settled: _settled.value,
-      child: child,
+  Widget build(BuildContext context) => GlassSurface(
+    tier: GlassTier.sheet,
+    borderRadius: const BorderRadius.vertical(
+      top: Radius.circular(AppShape.xl),
     ),
-    child: widget.child,
+    settled: 1.0,
+    child: child,
   );
 }
 

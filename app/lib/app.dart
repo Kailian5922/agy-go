@@ -30,7 +30,10 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
   static const _systemChannel = MethodChannel('agy/system');
 
   AppAccent? _accent;
-  bool? _glassBlur;
+  GlassMaterialStyle? _glassStyle;
+  double? _glassTransparency;
+  bool? _liquidDispersion;
+  double? _liquidIntensity;
   bool? _instantPages;
   bool? _fluid;
   bool? _hideStatusBar;
@@ -119,30 +122,45 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
 
   void _ensureThemes({
     required AppAccent accent,
-    required bool glassBlur,
+    required GlassMaterialStyle glassStyle,
+    required double glassTransparency,
+    required bool liquidDispersion,
+    required double liquidIntensity,
     required bool instantPages,
     required bool fluid,
   }) {
     if (accent == _accent &&
-        glassBlur == _glassBlur &&
+        glassStyle == _glassStyle &&
+        glassTransparency == _glassTransparency &&
+        liquidDispersion == _liquidDispersion &&
+        liquidIntensity == _liquidIntensity &&
         instantPages == _instantPages &&
         fluid == _fluid) {
       return;
     }
     _accent = accent;
-    _glassBlur = glassBlur;
+    _glassStyle = glassStyle;
+    _glassTransparency = glassTransparency;
+    _liquidDispersion = liquidDispersion;
+    _liquidIntensity = liquidIntensity;
     _instantPages = instantPages;
     _fluid = fluid;
     _light = buildLightTheme(
       accent: accent,
-      glassBlur: glassBlur,
+      glassStyle: glassStyle,
+      glassTransparency: glassTransparency,
+      liquidDispersion: liquidDispersion,
+      liquidIntensity: liquidIntensity,
       glyphLocale: const Locale('zh', 'CN'),
       instantPages: instantPages,
       fluid: fluid,
     );
     _dark = buildDarkTheme(
       accent: accent,
-      glassBlur: glassBlur,
+      glassStyle: glassStyle,
+      glassTransparency: glassTransparency,
+      liquidDispersion: liquidDispersion,
+      liquidIntensity: liquidIntensity,
       glyphLocale: const Locale('zh', 'CN'),
       instantPages: instantPages,
       fluid: fluid,
@@ -172,7 +190,10 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _syncBackgroundKeepAlive(chatBusy);
     _ensureThemes(
       accent: AppAccent.fromId(settings.accent),
-      glassBlur: settings.glassBlur,
+      glassStyle: settings.glassStyle,
+      glassTransparency: settings.glassTransparency,
+      liquidDispersion: settings.liquidDispersion,
+      liquidIntensity: settings.liquidIntensity,
       instantPages: reduced,
       fluid: fluid,
     );
@@ -196,10 +217,14 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       locale: settings.locale ?? const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      builder: (context, child) => AppMotionScope(
-        key: _layersKey,
-        fluid: fluid,
-        child: MirroredSideInsets(child: child!),
+      builder: (context, child) => AppWallpaperScope(
+        path: settings.wallpaperPath,
+        opacity: settings.wallpaperOpacity,
+        child: AppMotionScope(
+          key: _layersKey,
+          fluid: fluid,
+          child: MirroredSideInsets(child: child!),
+        ),
       ),
       home: widget.home ?? const HomeShell(),
     );

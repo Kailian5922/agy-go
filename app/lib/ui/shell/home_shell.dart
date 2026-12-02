@@ -58,6 +58,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     duration: AppMotion.emphasized,
   );
 
+  late final Listenable _sideMotion = Listenable.merge([_drawer, _quickPanel]);
+
   late bool _open = widget.initiallyOpen;
   bool _quickPanelOpen = false;
   bool _runtimePickerPrompted = false;
@@ -226,11 +228,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final quickPanelOn = ref.watch(
       settingsProvider.select((s) => s.quickPanelSwipe),
     );
-    final wallpaper = ref.watch(
-      settingsProvider.select(
-        (s) => (path: s.wallpaperPath, opacity: s.wallpaperOpacity),
-      ),
-    );
     final startupChoice = ref.watch(
       settingsProvider.select(
         (s) => (loaded: s.loaded, chosen: s.runtimeModeChosen),
@@ -280,8 +277,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: dshSystemOverlay(Theme.of(context).brightness),
         child: AppBackdrop(
-          wallpaperPath: wallpaper.path,
-          wallpaperOpacity: wallpaper.opacity,
           child: Scaffold(
             backgroundColor: Colors.transparent,
             resizeToAvoidBottomInset: false,
@@ -291,6 +286,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
                 ExcludeSemantics(
                   excluding: _open || _quickPanelOpen,
                   child: _SideParallax(
+                    motion: _sideMotion,
                     drawer: _drawer,
                     drawerWidth: width,
                     quickPanel: _quickPanel,
@@ -350,6 +346,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
 class _SideParallax extends StatelessWidget {
   const _SideParallax({
+    required this.motion,
     required this.drawer,
     required this.drawerWidth,
     required this.quickPanel,
@@ -357,6 +354,7 @@ class _SideParallax extends StatelessWidget {
     required this.child,
   });
 
+  final Listenable motion;
   final Animation<double> drawer;
   final double drawerWidth;
   final Animation<double> quickPanel;
@@ -368,19 +366,22 @@ class _SideParallax extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fluid = AppMotion.fluid(context);
-    return AnimatedBuilder(
-      animation: Listenable.merge([drawer, quickPanel]),
-      child: child,
-      builder: (context, child) => Transform.translate(
-        offset: Offset(
-          fluid
-              ? _share *
-                    (drawer.value * drawerWidth -
-                        quickPanel.value * quickPanelWidth)
-              : 0,
-          0,
-        ),
+    return LiquidGlassMotionScope(
+      repaint: motion,
+      child: AnimatedBuilder(
+        animation: motion,
         child: child,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(
+            fluid
+                ? _share *
+                      (drawer.value * drawerWidth -
+                          quickPanel.value * quickPanelWidth)
+                : 0,
+            0,
+          ),
+          child: child,
+        ),
       ),
     );
   }
