@@ -3,6 +3,7 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -804,18 +805,18 @@ class AppearancePage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '聊天壁纸',
+          title: '全局背景壁纸',
           footer: const Text(
-            '自定义图片会叠放在背景底色之上，液态玻璃顶栏、抽屉和输入框会实时折射并柔化壁纸色彩。',
+            '自定义图片会在主页、设置及全部子页面全局生效，液态玻璃顶栏、抽屉和输入框会实时折射并柔化壁纸色彩。',
           ),
           children: [
             SettingsTile(
               icon: AppIcons.image,
               tint: SettingsHues.appearance,
-              title: settings.wallpaperPath != null ? '更换聊天壁纸' : '选择聊天壁纸',
+              title: settings.wallpaperPath != null ? '更换背景壁纸' : '选择背景壁纸',
               subtitle: settings.wallpaperPath != null
                   ? settings.wallpaperPath!.split('/').last
-                  : '从手机相册选择一张图片作为对话背景',
+                  : '从手机相册选择一张图片作为全局背景',
               onTap: () async {
                 final picked = await ref
                     .read(systemToolsProvider.notifier)
@@ -823,7 +824,7 @@ class AppearancePage extends ConsumerWidget {
                 if (picked != null && picked.path.isNotEmpty) {
                   await notifier.setWallpaperPath(picked.path);
                   if (context.mounted) {
-                    showBriefNotice(context, '已应用聊天壁纸');
+                    showBriefNotice(context, '已应用全局背景壁纸');
                   }
                 }
               },
@@ -918,6 +919,9 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final surfaces = DshSurfaces.of(context);
+    final wallpaper = AppWallpaperScope.maybeOf(context);
+    final wallpaperPath = wallpaper?.path;
+    final hasWallpaper = wallpaperPath != null && wallpaperPath.isNotEmpty;
     final dark = theme.brightness == Brightness.dark;
     final accent = surfaces.accent;
 
@@ -953,13 +957,23 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
                             ],
                     ),
                   ),
-                  child: CustomPaint(
-                    painter: _PreviewPatternPainter(
-                      primary: accent.seedFor(theme.brightness),
-                      secondary: dark ? accent.hazeDark : accent.haze,
-                      ink: scheme.onSurface,
-                      dark: dark,
+                ),
+                if (hasWallpaper)
+                  Image.file(
+                    File(wallpaperPath),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    opacity: AlwaysStoppedAnimation(
+                      (wallpaper!.opacity * 1.15).clamp(0.18, 0.65),
                     ),
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                CustomPaint(
+                  painter: _PreviewPatternPainter(
+                    primary: accent.seedFor(theme.brightness),
+                    secondary: dark ? accent.hazeDark : accent.haze,
+                    ink: scheme.onSurface,
+                    dark: dark,
                   ),
                 ),
                 // Draggable floating Liquid Glass lens capsule + companion droplet.

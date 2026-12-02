@@ -217,10 +217,14 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       locale: settings.locale ?? const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      builder: (context, child) => AppMotionScope(
-        key: _layersKey,
-        fluid: fluid,
-        child: MirroredSideInsets(child: child!),
+      builder: (context, child) => AppWallpaperScope(
+        path: settings.wallpaperPath,
+        opacity: settings.wallpaperOpacity,
+        child: AppMotionScope(
+          key: _layersKey,
+          fluid: fluid,
+          child: MirroredSideInsets(child: child!),
+        ),
       ),
       home: widget.home ?? const HomeShell(),
     );

@@ -326,6 +326,9 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
 
   ui.FragmentProgram _program;
   ui.FragmentShader? _shader;
+  ui.FragmentShader? _retiredShader;
+  ui.ImageFilter? _lastFilter;
+  _LiquidGlassUniforms? _lastUniforms;
   bool _enabled;
   LiquidGlassOptics _optics;
   double _saturation;
@@ -345,11 +348,19 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     if (attached) markNeedsPaint();
   }
 
+  void _disposeShaders() {
+    _retiredShader?.dispose();
+    _retiredShader = null;
+    _shader?.dispose();
+    _shader = null;
+    _lastFilter = null;
+    _lastUniforms = null;
+  }
+
   set program(ui.FragmentProgram value) {
     if (identical(_program, value)) return;
     _program = value;
-    _shader?.dispose();
-    _shader = null;
+    _disposeShaders();
     markNeedsCompositingBitsUpdate();
     markNeedsPaint();
   }
@@ -457,8 +468,7 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
   @override
   void dispose() {
     detachRepaintSources();
-    _shader?.dispose();
-    _shader = null;
+    _disposeShaders();
     super.dispose();
   }
 
@@ -484,7 +494,6 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
       return;
     }
 
-    final shader = _shader ??= _program.fragmentShader();
     final dpr = _devicePixelRatio;
     final halfW = rect.width * 0.5;
     final halfH = rect.height * 0.5;
@@ -505,37 +514,68 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     }
 
     final s = _strength.clamp(0.0, 2.0);
-    shader
-      // uRect (2..5)
-      ..setFloat(2, rect.center.dx * dpr)
-      ..setFloat(3, rect.center.dy * dpr)
-      ..setFloat(4, halfW * dpr)
-      ..setFloat(5, halfH * dpr)
-      // uCornerRadii (6..9)
-      ..setFloat(6, tl * dpr)
-      ..setFloat(7, tr * dpr)
-      ..setFloat(8, br * dpr)
-      ..setFloat(9, bl * dpr)
-      // uOptics (10..13)
-      ..setFloat(10, _optics.refractionHeight * dpr)
-      ..setFloat(11, _optics.refractionAmount * dpr * s)
-      ..setFloat(12, _optics.depthEffect)
-      ..setFloat(
-        13,
-        _dispersionEnabled ? _optics.chromaticAberration * s : 0.0,
-      )
-      // uSurface (14..17)
-      ..setFloat(14, _optics.blurRadius * dpr)
-      ..setFloat(15, _saturation)
-      ..setFloat(16, _optics.vibrancyBrightness)
-      ..setFloat(17, _optics.causticStrength * s)
-      // uTint (18..21)
-      ..setFloat(18, _tint.r)
-      ..setFloat(19, _tint.g)
-      ..setFloat(20, _tint.b)
-      ..setFloat(21, _tint.a);
+    final uniforms = _LiquidGlassUniforms(
+      centerX: rect.center.dx * dpr,
+      centerY: rect.center.dy * dpr,
+      halfW: halfW * dpr,
+      halfH: halfH * dpr,
+      tl: tl * dpr,
+      tr: tr * dpr,
+      br: br * dpr,
+      bl: bl * dpr,
+      refractionHeight: _optics.refractionHeight * dpr,
+      refractionAmount: _optics.refractionAmount * dpr * s,
+      depthEffect: _optics.depthEffect,
+      chromatic: _dispersionEnabled ? _optics.chromaticAberration * s : 0.0,
+      blurPx: _optics.blurRadius * dpr,
+      saturation: _saturation,
+      vibrancyBrightness: _optics.vibrancyBrightness,
+      caustic: _optics.causticStrength * s,
+      tintR: _tint.r,
+      tintG: _tint.g,
+      tintB: _tint.b,
+      tintA: _tint.a,
+    );
 
-    final filter = ui.ImageFilter.shader(shader);
+    final ui.ImageFilter filter;
+    if (_lastFilter != null && _lastUniforms == uniforms) {
+      filter = _lastFilter!;
+    } else {
+      _retiredShader?.dispose();
+      _retiredShader = _shader;
+      final shader = _program.fragmentShader();
+      _shader = shader;
+      shader
+        // uRect (2..5)
+        ..setFloat(2, uniforms.centerX)
+        ..setFloat(3, uniforms.centerY)
+        ..setFloat(4, uniforms.halfW)
+        ..setFloat(5, uniforms.halfH)
+        // uCornerRadii (6..9)
+        ..setFloat(6, uniforms.tl)
+        ..setFloat(7, uniforms.tr)
+        ..setFloat(8, uniforms.br)
+        ..setFloat(9, uniforms.bl)
+        // uOptics (10..13)
+        ..setFloat(10, uniforms.refractionHeight)
+        ..setFloat(11, uniforms.refractionAmount)
+        ..setFloat(12, uniforms.depthEffect)
+        ..setFloat(13, uniforms.chromatic)
+        // uSurface (14..17)
+        ..setFloat(14, uniforms.blurPx)
+        ..setFloat(15, uniforms.saturation)
+        ..setFloat(16, uniforms.vibrancyBrightness)
+        ..setFloat(17, uniforms.caustic)
+        // uTint (18..21)
+        ..setFloat(18, uniforms.tintR)
+        ..setFloat(19, uniforms.tintG)
+        ..setFloat(20, uniforms.tintB)
+        ..setFloat(21, uniforms.tintA);
+      filter = ui.ImageFilter.shader(shader);
+      _lastFilter = filter;
+      _lastUniforms = uniforms;
+    }
+
     final existing = layer;
     final BackdropFilterLayer filterLayer;
     if (existing is BackdropFilterLayer) {
@@ -548,4 +588,99 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     }
     context.pushLayer(filterLayer, super.paint, offset);
   }
+}
+
+@immutable
+class _LiquidGlassUniforms {
+  const _LiquidGlassUniforms({
+    required this.centerX,
+    required this.centerY,
+    required this.halfW,
+    required this.halfH,
+    required this.tl,
+    required this.tr,
+    required this.br,
+    required this.bl,
+    required this.refractionHeight,
+    required this.refractionAmount,
+    required this.depthEffect,
+    required this.chromatic,
+    required this.blurPx,
+    required this.saturation,
+    required this.vibrancyBrightness,
+    required this.caustic,
+    required this.tintR,
+    required this.tintG,
+    required this.tintB,
+    required this.tintA,
+  });
+
+  final double centerX;
+  final double centerY;
+  final double halfW;
+  final double halfH;
+  final double tl;
+  final double tr;
+  final double br;
+  final double bl;
+  final double refractionHeight;
+  final double refractionAmount;
+  final double depthEffect;
+  final double chromatic;
+  final double blurPx;
+  final double saturation;
+  final double vibrancyBrightness;
+  final double caustic;
+  final double tintR;
+  final double tintG;
+  final double tintB;
+  final double tintA;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _LiquidGlassUniforms &&
+      other.centerX == centerX &&
+      other.centerY == centerY &&
+      other.halfW == halfW &&
+      other.halfH == halfH &&
+      other.tl == tl &&
+      other.tr == tr &&
+      other.br == br &&
+      other.bl == bl &&
+      other.refractionHeight == refractionHeight &&
+      other.refractionAmount == refractionAmount &&
+      other.depthEffect == depthEffect &&
+      other.chromatic == chromatic &&
+      other.blurPx == blurPx &&
+      other.saturation == saturation &&
+      other.vibrancyBrightness == vibrancyBrightness &&
+      other.caustic == caustic &&
+      other.tintR == tintR &&
+      other.tintG == tintG &&
+      other.tintB == tintB &&
+      other.tintA == tintA;
+
+  @override
+  int get hashCode => Object.hashAll([
+    centerX,
+    centerY,
+    halfW,
+    halfH,
+    tl,
+    tr,
+    br,
+    bl,
+    refractionHeight,
+    refractionAmount,
+    depthEffect,
+    chromatic,
+    blurPx,
+    saturation,
+    vibrancyBrightness,
+    caustic,
+    tintR,
+    tintG,
+    tintB,
+    tintA,
+  ]);
 }

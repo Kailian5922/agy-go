@@ -185,7 +185,7 @@ final _catalog = <_SettingSearchEntry>[
   ),
   _SettingSearchEntry(
     title: '外观、液态玻璃与壁纸',
-    subtitle: '液态玻璃透镜折射、棱镜色散、浅色/深色主题、OKLCH 配色、隐藏状态栏与聊天壁纸',
+    subtitle: '液态玻璃透镜折射、棱镜色散、浅色/深色主题、OKLCH 配色、隐藏状态栏与全局壁纸',
     group: '外观',
     icon: AppIcons.theme,
     keywords: [

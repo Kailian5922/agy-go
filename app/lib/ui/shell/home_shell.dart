@@ -228,11 +228,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final quickPanelOn = ref.watch(
       settingsProvider.select((s) => s.quickPanelSwipe),
     );
-    final wallpaper = ref.watch(
-      settingsProvider.select(
-        (s) => (path: s.wallpaperPath, opacity: s.wallpaperOpacity),
-      ),
-    );
     final startupChoice = ref.watch(
       settingsProvider.select(
         (s) => (loaded: s.loaded, chosen: s.runtimeModeChosen),
@@ -282,8 +277,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: dshSystemOverlay(Theme.of(context).brightness),
         child: AppBackdrop(
-          wallpaperPath: wallpaper.path,
-          wallpaperOpacity: wallpaper.opacity,
           child: Scaffold(
             backgroundColor: Colors.transparent,
             resizeToAvoidBottomInset: false,
@@ -298,7 +291,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
                     drawerWidth: width,
                     quickPanel: _quickPanel,
                     quickPanelWidth: _quickPanelWidth(context),
-                    overlayOpen: _open || _quickPanelOpen,
                     child: RawGestureDetector(
                       behavior: HitTestBehavior.translucent,
                       gestures: {
@@ -359,7 +351,6 @@ class _SideParallax extends StatelessWidget {
     required this.drawerWidth,
     required this.quickPanel,
     required this.quickPanelWidth,
-    required this.overlayOpen,
     required this.child,
   });
 
@@ -368,7 +359,6 @@ class _SideParallax extends StatelessWidget {
   final double drawerWidth;
   final Animation<double> quickPanel;
   final double quickPanelWidth;
-  final bool overlayOpen;
   final Widget child;
 
   static const _share = 0.14;
@@ -378,7 +368,6 @@ class _SideParallax extends StatelessWidget {
     final fluid = AppMotion.fluid(context);
     return LiquidGlassMotionScope(
       repaint: motion,
-      suspendShader: overlayOpen,
       child: AnimatedBuilder(
         animation: motion,
         child: child,

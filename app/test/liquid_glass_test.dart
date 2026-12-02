@@ -1,8 +1,10 @@
+import 'package:agy_go/app.dart';
 import 'package:agy_go/state/settings_state.dart';
 import 'package:agy_go/ui/common/search_capsule.dart';
 import 'package:agy_go/ui/common/segmented_pill.dart';
 import 'package:agy_go/ui/settings/settings_screen.dart';
 import 'package:agy_go/ui/shell/home_shell.dart';
+import 'package:agy_go/ui/shell/page_frame.dart';
 import 'package:agy_go/ui/theme/theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -271,9 +273,11 @@ void main() {
       expect(find.text('边缘棱镜色散'), findsOneWidget);
     });
 
-    testWidgets('HomeShell with open sidebar suspends background shader cleanly', (
+    testWidgets('HomeShell keeps home Liquid Glass active when opening sidebar', (
       tester,
     ) async {
+      bool? suspended;
+      Listenable? repaintSource;
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -284,7 +288,13 @@ void main() {
             ),
             home: HomeShell(
               initiallyOpen: true,
-              chatBuilder: (openDrawer) => const Center(child: Text('chat-body')),
+              chatBuilder: (openDrawer) => Builder(
+                builder: (context) {
+                  suspended = LiquidGlassMotionScope.isShaderSuspendedOf(context);
+                  repaintSource = LiquidGlassMotionScope.maybeOf(context);
+                  return const Center(child: Text('chat-body'));
+                },
+              ),
             ),
           ),
         ),
@@ -292,6 +302,75 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('chat-body'), findsOneWidget);
+      expect(suspended, isFalse);
+      expect(repaintSource, isNotNull);
+    });
+
+    testWidgets('Custom wallpaper propagates globally across HomeShell and secondary AppPage routes', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'agy.wallpaperPath': '/tmp/custom-global-bg.png',
+        'agy.wallpaperOpacity': 0.36,
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: AgyGoApp(
+            home: Builder(
+              builder: (context) => AppPage.list(
+                title: '二级页面测试',
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SettingsScreen(),
+                      ),
+                    ),
+                    child: const Text('打开设置'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Secondary AppPage receives global wallpaper via AppWallpaperScope.
+      final firstBackdropImages = tester
+          .widgetList<Image>(
+            find.descendant(
+              of: find.byType(AppBackdrop),
+              matching: find.byType(Image),
+            ),
+          )
+          .toList();
+      expect(firstBackdropImages, isNotEmpty);
+      expect(
+        firstBackdropImages.first.opacity?.value,
+        closeTo(0.36, 1e-6),
+      );
+
+      // Pushing another secondary page (SettingsScreen) also inherits the same wallpaper.
+      await tester.tap(find.text('打开设置'));
+      await tester.pumpAndSettle();
+
+      final settingsBackdrops = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(AppBackdrop),
+      );
+      expect(settingsBackdrops, findsOneWidget);
+      final settingsImages = tester
+          .widgetList<Image>(
+            find.descendant(
+              of: settingsBackdrops,
+              matching: find.byType(Image),
+            ),
+          )
+          .toList();
+      expect(settingsImages, hasLength(1));
+      expect(settingsImages.first.opacity?.value, closeTo(0.36, 1e-6));
     });
 
     testWidgets('SlidingGlass stays translucent while mid-slide without flashing opaque', (
