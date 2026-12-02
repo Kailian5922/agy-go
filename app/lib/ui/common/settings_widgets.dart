@@ -8,9 +8,11 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 import 'app_sheet.dart';
 import 'list_page_row.dart' show ListPageRow;
+import 'liquid_controls.dart';
 import 'overview_card.dart' show OverviewChevron;
 import 'segmented_pill.dart';
 
+export 'liquid_controls.dart' show LiquidSlider, LiquidToggle;
 export 'segmented_pill.dart' show PillSegment, SegmentedPill;
 
 const kSettingsGroupMargin = EdgeInsets.fromLTRB(16, 0, 16, 24);
@@ -219,9 +221,9 @@ class SettingsSwitchTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fluid = AppMotion.fluid(context);
-    void change(bool next) {
+    void rowTap() {
       if (fluid) HapticFeedback.selectionClick();
-      onChanged!(next);
+      onChanged!(!value);
     }
 
     return MergeSemantics(
@@ -231,10 +233,10 @@ class SettingsSwitchTile extends StatelessWidget {
         subtitle: subtitle,
         tint: tint,
         tinted: tinted,
-        onTap: onChanged == null ? null : () => change(!value),
-        trailing: Switch.adaptive(
+        onTap: onChanged == null ? null : rowTap,
+        trailing: LiquidToggle(
           value: value,
-          onChanged: onChanged == null ? null : change,
+          onChanged: onChanged,
         ),
       ),
     );

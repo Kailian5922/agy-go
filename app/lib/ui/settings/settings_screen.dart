@@ -701,7 +701,7 @@ class AppearancePage extends ConsumerWidget {
                               ),
                         ),
                         Expanded(
-                          child: Slider.adaptive(
+                          child: LiquidSlider(
                             key: const ValueKey('glass-transparency-slider'),
                             value: settings.glassTransparency,
                             min: 0.0,
@@ -742,7 +742,7 @@ class AppearancePage extends ConsumerWidget {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Slider.adaptive(
+                      child: LiquidSlider(
                         key: const ValueKey('liquid-intensity-slider'),
                         value: settings.liquidIntensity,
                         min: 0.4,
@@ -840,7 +840,7 @@ class AppearancePage extends ConsumerWidget {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Slider.adaptive(
+                      child: LiquidSlider(
                         value: settings.wallpaperOpacity,
                         min: 0.08,
                         max: 0.55,

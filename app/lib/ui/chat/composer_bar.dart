@@ -25,6 +25,7 @@ import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
+import '../common/liquid_controls.dart';
 import '../common/pressable.dart';
 import '../common/sheet_navigator.dart';
 import '../common/smooth_size.dart';
@@ -1441,7 +1442,7 @@ class _PlusPanelBody extends ConsumerWidget {
                   icon: AppIcons.planMode,
                   title: '计划模式 (Plan)',
                   subtitle: planOn ? '已开启：只读调研，先出方案再执行' : '先调研并生成可审核的实施方案',
-                  trailing: Switch.adaptive(
+                  trailing: LiquidToggle(
                     value: planOn,
                     onChanged: (v) => unawaited(
                       ref

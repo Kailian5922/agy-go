@@ -652,7 +652,7 @@ class _HooksPageState extends ConsumerState<HooksPage> {
                         '${entry.scope == 'workspace' ? '工作区' : '全局'} · ${entry.eventLabel}',
                     subtitle: entry.summary,
                     subtitleMaxLines: 2,
-                    trailing: Switch.adaptive(
+                    trailing: LiquidToggle(
                       value: entry.enabled,
                       onChanged: (v) => unawaited(
                         ref
@@ -1017,7 +1017,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                         plugin.dirPath,
                     ].join('\n'),
                     subtitleMaxLines: 2,
-                    trailing: Switch.adaptive(
+                    trailing: LiquidToggle(
                       value: plugin.enabled,
                       onChanged: (v) => unawaited(
                         ref

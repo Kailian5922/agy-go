@@ -253,7 +253,7 @@ class McpServersPage extends ConsumerWidget {
                   subtitle: entry.isRemote
                       ? entry.url
                       : '${entry.command} ${entry.args.join(' ')}'.trim(),
-                  trailing: Switch.adaptive(
+                  trailing: LiquidToggle(
                     value: entry.enabled,
                     onChanged: (v) => unawaited(
                       ref

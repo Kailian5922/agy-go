@@ -38,7 +38,7 @@ This file lists third-party source code, fonts, and icons adapted or bundled in 
 - **Project**: AndroidLiquidGlass (`io.github.kyant0:backdrop`) — https://github.com/Kyant0/AndroidLiquidGlass
 - **Copyright**: Copyright 2025 Kyant
 - **License**: Apache License 2.0
-- **Usage**: Rounded-rect SDF meniscus refraction equations, `circleMap` curvature profile, 7-band prismatic chromatic dispersion weights, vibrancy color math, and directional Fresnel highlight optics adapted to Flutter Impeller GLSL (`app/shaders/liquid_glass.frag`, `app/lib/ui/theme/liquid_glass.dart`, `app/lib/ui/theme/glass.dart`).
+- **Usage**: Rounded-rect SDF meniscus refraction equations, `circleMap` curvature profile, 7-band prismatic chromatic dispersion weights, vibrancy color math, directional Fresnel highlight optics, and interactive damped-spring magnifying droplet controls (`LiquidToggle`, `LiquidSlider`, `DampedDragAnimation`, and `SegmentedPill` lens overlay) adapted to Flutter Impeller GLSL (`app/shaders/liquid_glass.frag`, `app/lib/ui/theme/liquid_glass.dart`, `app/lib/ui/theme/glass.dart`, `app/lib/ui/common/liquid_controls.dart`, `app/lib/ui/common/segmented_pill.dart`).
 
 ## 6. Ruto-GLM, Shizuku-API & AndroidHiddenApiBypass (Apache-2.0)
 

@@ -192,12 +192,21 @@ void main() {
     vec4 bg = sampleBlurred(refractedPx, blurPx, safeSize);
 
     // Inject prismatic spectral dispersion along curved bevel corners while
-    // preserving the smooth frost blur in the interior.
+    // preserving the smooth frost blur in the interior. For crystal-clear
+    // interactive droplets (blurPx == 0), use Kyant's pure 7-band dispersion
+    // directly for vivid rainbow meniscus refraction.
     if (chromatic > 0.01 && dot(dispersedPx, dispersedPx) > 0.12) {
-        vec4 sharpCenter = sampleBackdrop(refractedPx, safeSize);
-        vec4 dispersed = sampleDispersed(refractedPx, dispersedPx, safeSize);
-        if (dispersed.a >= 0.5 && sharpCenter.a >= 0.5) {
-            bg.rgb = clamp(bg.rgb + (dispersed.rgb - sharpCenter.rgb) * 0.9, 0.0, 1.0);
+        if (blurPx < 0.5) {
+            vec4 dispersed = sampleDispersed(refractedPx, dispersedPx, safeSize);
+            if (dispersed.a >= 0.5) {
+                bg = dispersed;
+            }
+        } else {
+            vec4 sharpCenter = sampleBackdrop(refractedPx, safeSize);
+            vec4 dispersed = sampleDispersed(refractedPx, dispersedPx, safeSize);
+            if (dispersed.a >= 0.5 && sharpCenter.a >= 0.5) {
+                bg.rgb = clamp(bg.rgb + (dispersed.rgb - sharpCenter.rgb) * 0.9, 0.0, 1.0);
+            }
         }
     }
 

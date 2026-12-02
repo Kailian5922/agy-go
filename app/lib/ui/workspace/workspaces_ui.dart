@@ -20,6 +20,7 @@ import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
+import '../common/liquid_controls.dart';
 import '../common/row_marks.dart';
 import '../common/sheet_navigator.dart';
 import '../shell/page_frame.dart';
@@ -1320,7 +1321,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                       ? '系统权限已就绪，开启即可挂载手机存储'
                       : '点击授权并挂载手机存储',
                   chevron: false,
-                  trailing: Switch.adaptive(
+                  trailing: LiquidToggle(
                     value: storageMounted,
                     onChanged: (v) => unawaited(_togglePhoneStorage(v)),
                   ),
