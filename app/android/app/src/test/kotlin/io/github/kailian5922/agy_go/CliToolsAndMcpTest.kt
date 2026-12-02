@@ -357,6 +357,10 @@ class CliToolsAndMcpTest {
             "corp.internal,127.0.0.1,localhost,::1",
             AgyProcess.mergeNoProxy("corp.internal, 127.0.0.1 "),
         )
+        assertFalse(AgyProcess.shouldForwardAcpLog("2026-12-02T15:42:09.429Z INFO step completed in 1429ms"))
+        assertFalse(AgyProcess.shouldForwardAcpLog("INFO port=5037 latency=502ms tokens=504 quota_remaining=95%"))
+        assertTrue(AgyProcess.shouldForwardAcpLog("HTTP/2 429 Too Many Requests"))
+        assertTrue(AgyProcess.shouldForwardAcpLog("status=503 Service Unavailable"))
 
         assertEquals(
             AgyAccessibilityService.RESTRICTED_CLEAR,

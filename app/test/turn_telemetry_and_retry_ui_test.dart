@@ -89,6 +89,41 @@ void main() {
         parseRetryFromLogLine('[stderr] loaded workspace successfully'),
         isNull,
       );
+      // Numeric substrings like timestamps, durations, token counts, ports, or line numbers
+      // containing 429/502/503/504 MUST NOT trigger false rate-limit / service-busy alerts.
+      expect(
+        parseRetryFromLogLine(
+          '[acp] 2026-12-02T15:42:09.429Z INFO completed step in 1429ms (429 tokens)',
+        ),
+        isNull,
+      );
+      expect(
+        parseRetryFromLogLine(
+          '[acp] INFO listening on 127.0.0.1:42912 pid=5037 duration=502ms line=504',
+        ),
+        isNull,
+      );
+      expect(
+        parseRetryFromLogLine(
+          '[acp] INFO optional tool git unavailable on android bionic',
+        ),
+        isNull,
+      );
+      // Genuine HTTP / RPC 429 & 5xx status codes still parse accurately.
+      final status429 = parseRetryFromLogLine(
+        '[acp] request failed with status_code=429, backoff 3s',
+        now: now,
+      );
+      expect(status429, isNotNull);
+      expect(status429!.rateLimited, isTrue);
+      expect(status429.retryInSeconds, 3);
+      final status503 = parseRetryFromLogLine(
+        '[acp] upstream returned HTTP/2 503',
+        now: now,
+      );
+      expect(status503, isNotNull);
+      expect(status503!.rateLimited, isFalse);
+      expect(status503.summary, contains('上游服务繁忙'));
     });
 
     test('parseRetryFromUnknownUpdate and parseRetryFromRawNotification detect structured retry events', () {

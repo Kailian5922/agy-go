@@ -681,6 +681,14 @@ final _delaySecondsRegex = RegExp(
   r'(?:in|after|wait(?:ing)?|backoff|retry[-_ ]?after[:\s=]*)\s*(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|seconds|秒)',
   caseSensitive: false,
 );
+final _http429Regex = RegExp(
+  r'(?:http(?:/[0-9.]+)?\s+|status(?:[_ -]?code)?[\s:=]+|code[\s:=]+|error[\s:=]+)429\b|\b429\s+(?:too many requests|rate[_ -]?limit|resource_exhausted)',
+  caseSensitive: false,
+);
+final _http5xxBusyRegex = RegExp(
+  r'(?:http(?:/[0-9.]+)?\s+|status(?:[_ -]?code)?[\s:=]+|code[\s:=]+|error[\s:=]+)(?:502|503|504)\b|\b(?:502\s+bad gateway|503\s+service unavailable|504\s+gateway timeout)',
+  caseSensitive: false,
+);
 
 /// Cleans stream prefixes and ANSI codes from a raw engine log line.
 String cleanEngineLogLine(String raw) {
@@ -712,7 +720,7 @@ TurnRetryInfo? parseRetryFromLogLine(String rawLine, {DateTime? now}) {
       cleaned.contains('重试');
 
   final isRateLimit =
-      lower.contains('429') ||
+      _http429Regex.hasMatch(cleaned) ||
       lower.contains('rate limit') ||
       lower.contains('rate_limit') ||
       lower.contains('too many requests') ||
@@ -720,12 +728,14 @@ TurnRetryInfo? parseRetryFromLogLine(String rawLine, {DateTime? now}) {
       lower.contains('quota exceeded');
 
   final isServiceBusy =
-      lower.contains('503') ||
-      lower.contains('502') ||
-      lower.contains('504') ||
+      _http5xxBusyRegex.hasMatch(cleaned) ||
       lower.contains('overloaded') ||
       lower.contains('service unavailable') ||
-      lower.contains('unavailable');
+      lower.contains('temporarily unavailable') ||
+      lower.contains('upstream unavailable') ||
+      lower.contains('server unavailable') ||
+      (lower.contains('unavailable') &&
+          (hasRetryKeyword || lower.contains('grpc') || lower.contains('rpc')));
 
   final isNetworkDrop =
       lower.contains('connection reset') ||

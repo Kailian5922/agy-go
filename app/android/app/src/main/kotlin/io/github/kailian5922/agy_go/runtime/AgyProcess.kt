@@ -562,22 +562,30 @@ class AgyProcess(
         private const val LOG_TAIL_POLL_MS = 350L
         private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
         private val OAUTH_URL_REGEX = Regex("https://accounts\\.google\\.com/[^\\s\"'<>]+")
+        private val HTTP_429_REGEX = Regex(
+            "(?:http(?:/[0-9.]+)?\\s+|status(?:[_ -]?code)?[\\s:=]+|code[\\s:=]+|error[\\s:=]+)429\\b|\\b429\\s+(?:too many requests|rate[_ -]?limit|resource_exhausted)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val HTTP_5XX_BUSY_REGEX = Regex(
+            "(?:http(?:/[0-9.]+)?\\s+|status(?:[_ -]?code)?[\\s:=]+|code[\\s:=]+|error[\\s:=]+)(?:502|503|504)\\b|\\b(?:502\\s+bad gateway|503\\s+service unavailable|504\\s+gateway timeout)",
+            RegexOption.IGNORE_CASE,
+        )
 
         internal fun shouldForwardAcpLog(line: String): Boolean {
             val lower = line.lowercase()
             return lower.contains("retry") ||
                 lower.contains("backoff") ||
                 lower.contains("reconnect") ||
-                lower.contains("429") ||
+                HTTP_429_REGEX.containsMatchIn(line) ||
                 lower.contains("rate limit") ||
                 lower.contains("rate_limit") ||
+                lower.contains("too many requests") ||
                 lower.contains("resource_exhausted") ||
-                lower.contains("quota") ||
-                lower.contains("502") ||
-                lower.contains("503") ||
-                lower.contains("504") ||
+                lower.contains("quota exceeded") ||
+                HTTP_5XX_BUSY_REGEX.containsMatchIn(line) ||
                 lower.contains("overloaded") ||
-                lower.contains("unavailable") ||
+                lower.contains("service unavailable") ||
+                lower.contains("temporarily unavailable") ||
                 lower.contains("connection reset") ||
                 lower.contains("broken pipe") ||
                 lower.contains("unexpected eof") ||
