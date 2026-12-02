@@ -2,5 +2,6 @@
 <paths>
     <cache-path name="shares" path="shares/" />
     <cache-path name="attachments" path="attachments/" />
+    <cache-path name="opened" path="opened/" />
     <cache-path name="updates" path="updates/" />
 </paths>

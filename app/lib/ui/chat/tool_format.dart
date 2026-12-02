@@ -554,3 +554,51 @@ String stripAgyCommandResultHeader(String raw) {
   final normalized = raw.replaceAll('\r\n', '\n');
   return normalized.replaceFirst(_kAgyTimestampHeaderRe, '').trim();
 }
+
+final _kJsonDisplayIdRe = RegExp(r'"displayId"\s*:\s*(\d+)');
+final _kTagDisplayIdRe = RegExp(r'虚拟屏\s*#(\d+)');
+
+/// Extracts a positive virtual display ID (`> 0`) targeted or created by an
+/// [AcpToolCall] (from `rawInput`, `rawOutput`, text content JSON, or title).
+int? extractToolDisplayId(AcpToolCall tc) {
+  int? readMapDisplayId(Object? obj) {
+    if (obj is! Map) return null;
+    for (final key in const ['displayId', 'display_id']) {
+      final v = obj[key];
+      if (v is int && v > 0) return v;
+      if (v is num && v.toInt() > 0) return v.toInt();
+      if (v is String) {
+        final parsed = int.tryParse(v.trim());
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    }
+    return null;
+  }
+
+  final fromInput = readMapDisplayId(tc.rawInput);
+  if (fromInput != null) return fromInput;
+
+  final fromOutput = readMapDisplayId(tc.rawOutput);
+  if (fromOutput != null) return fromOutput;
+
+  if (tc.rawOutput is String) {
+    final m = _kJsonDisplayIdRe.firstMatch(tc.rawOutput as String);
+    final parsed = int.tryParse(m?.group(1) ?? '');
+    if (parsed != null && parsed > 0) return parsed;
+  }
+
+  for (final item in tc.content) {
+    if (item is AcpBlockToolContent && item.block is AcpTextBlock) {
+      final text = (item.block as AcpTextBlock).text;
+      final m = _kJsonDisplayIdRe.firstMatch(text);
+      final parsed = int.tryParse(m?.group(1) ?? '');
+      if (parsed != null && parsed > 0) return parsed;
+    }
+  }
+
+  final titleMatch = _kTagDisplayIdRe.firstMatch(tc.title);
+  final fromTitle = int.tryParse(titleMatch?.group(1) ?? '');
+  if (fromTitle != null && fromTitle > 0) return fromTitle;
+
+  return null;
+}

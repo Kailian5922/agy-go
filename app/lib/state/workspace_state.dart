@@ -197,6 +197,38 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     return utf8.decode(bytes, allowMalformed: true);
   }
 
+  /// Reads raw bytes of a file (for inline image previews & fullscreen lightbox)
+  /// from either local Android storage or the active remote SSH host via SFTP.
+  Future<Uint8List> readFileBytes(
+    String path, {
+    int maxBytes = 12 * 1024 * 1024,
+  }) async {
+    if (state.isRemote) {
+      final sftp = await _requireSftp();
+      final stat = await sftp.stat(path);
+      final size = stat.size ?? 0;
+      if (size > maxBytes) {
+        throw StateError(
+          '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），超出预览限制',
+        );
+      }
+      final file = await sftp.open(path);
+      try {
+        return await file.readBytes();
+      } finally {
+        await file.close();
+      }
+    }
+    final file = File(path);
+    final size = await file.length();
+    if (size > maxBytes) {
+      throw StateError(
+        '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），超出预览限制',
+      );
+    }
+    return file.readAsBytes();
+  }
+
   Future<void> writeTextFile(String path, String content) async {
     final bytes = Uint8List.fromList(utf8.encode(content));
     if (state.isRemote) {

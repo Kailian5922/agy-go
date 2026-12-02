@@ -19,6 +19,7 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -229,6 +230,95 @@ class SystemPlugin(
                     } catch (e: Throwable) {
                         mainHandler.post {
                             result.error("SHARE_FAILED", e.message, null)
+                        }
+                    }
+                }
+            }
+            "openLocalFile" -> {
+                val rawPath = call.argument<String>("path")?.trim() ?: ""
+                val explicitMime = call.argument<String>("mimeType")?.trim()?.takeIf { it.isNotEmpty() }
+                if (rawPath.isEmpty()) {
+                    result.error("INVALID_ARGS", "path required", null)
+                    return
+                }
+                thread(name = "agy-open-file", isDaemon = true) {
+                    try {
+                        val src = File(rawPath)
+                        if (!src.exists() || !src.isFile || !src.canRead()) {
+                            mainHandler.post {
+                                result.error("FILE_NOT_FOUND", "文件不存在或无权限读取", null)
+                            }
+                            return@thread
+                        }
+                        val fileLen = src.length()
+                        if (fileLen > MAX_OPEN_FILE_BYTES) {
+                            mainHandler.post {
+                                result.error("FILE_TOO_LARGE", "文件超过 100 MB，无法直接调用外部应用打开", null)
+                            }
+                            return@thread
+                        }
+                        val outDir = File(context.cacheDir, "opened").apply { mkdirs() }
+                        pruneCacheDir(outDir, maxFiles = 20, maxAgeMs = 24L * 3600 * 1000)
+                        val safeName = src.name
+                            .replace(Regex("[^A-Za-z0-9._\\-\\u4E00-\\u9FFF]"), "_")
+                            .trimStart('.')
+                            .take(96)
+                            .ifBlank { "file_${System.currentTimeMillis()}" }
+                        val staged = File(outDir, safeName)
+                        val canonDir = outDir.canonicalPath + File.separator
+                        if (!staged.canonicalPath.startsWith(canonDir)) {
+                            throw SecurityException("Invalid staged filename")
+                        }
+                        src.inputStream().use { input ->
+                            FileOutputStream(staged).use { output ->
+                                input.copyTo(output, bufferSize = 32 * 1024)
+                            }
+                        }
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            staged,
+                        )
+                        val mime = inferMimeType(src.name, explicitMime)
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mime)
+                            clipData = ClipData.newRawUri("", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        mainHandler.post {
+                            try {
+                                val host = activityProvider()
+                                if (host != null) {
+                                    viewIntent.removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    host.startActivity(viewIntent)
+                                } else {
+                                    context.startActivity(viewIntent)
+                                }
+                                result.success(true)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                // Retry with generic chooser when exact MIME has no default handler.
+                                try {
+                                    val fallback = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, "*/*")
+                                        clipData = ClipData.newRawUri("", uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    val chooser = Intent.createChooser(fallback, "选择打开方式").apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(chooser)
+                                    result.success(true)
+                                } catch (e: Throwable) {
+                                    result.error("NO_APP_FOUND", "没有找到可打开此文件的应用", e.message)
+                                }
+                            } catch (e: Throwable) {
+                                result.error("OPEN_FAILED", e.message, null)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        mainHandler.post {
+                            result.error("OPEN_FAILED", e.message, null)
                         }
                     }
                 }
@@ -716,6 +806,34 @@ class SystemPlugin(
         startFirstIntent(listOf(appDetailsIntent()))
     }
 
+    private fun inferMimeType(filename: String, explicitMime: String?): String {
+        if (!explicitMime.isNullOrBlank()) return explicitMime
+        val ext = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext.isNotEmpty()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
+            return when (ext) {
+                "md", "markdown", "txt", "log", "dart", "kt", "kts", "java",
+                "py", "js", "ts", "tsx", "jsx", "rs", "go", "c", "cpp", "h",
+                "hpp", "sh", "bash", "zsh", "yaml", "yml", "toml", "ini",
+                "conf", "cfg", "gradle", "sql", "css", "scss", "csv" -> "text/plain"
+                "json" -> "application/json"
+                "xml" -> "application/xml"
+                "html", "htm" -> "text/html"
+                "pdf" -> "application/pdf"
+                "apk" -> "application/vnd.android.package-archive"
+                "zip" -> "application/zip"
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "mp4" -> "video/mp4"
+                "mp3" -> "audio/mpeg"
+                else -> "*/*"
+            }
+        }
+        return "*/*"
+    }
+
     fun dispose() {
         AgyService.setTurnActive(context, false)
         channel.setMethodCallHandler(null)
@@ -732,6 +850,7 @@ class SystemPlugin(
         private const val REQ_CAPTURE_PHOTO = 0x603
         private const val MAX_INLINE_BYTES = 6L * 1024 * 1024
         private const val MAX_STAGED_BYTES = 40L * 1024 * 1024
+        private const val MAX_OPEN_FILE_BYTES = 100L * 1024 * 1024
         private const val MAX_APK_BYTES = 250L * 1024 * 1024
         private const val MAX_UPDATE_REDIRECTS = 5
         private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")

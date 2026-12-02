@@ -155,27 +155,47 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: switch (item) {
-                          UserTranscriptItem(:final text) => Align(
-                            alignment: Alignment.centerRight,
-                            child: DecoratedBox(
-                              decoration: ShapeDecoration(
-                                color: surfaces.userBubble,
-                                shape: AppShape.bubble,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
+                          UserTranscriptItem(:final text, :final attachments) =>
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: DecoratedBox(
+                                decoration: ShapeDecoration(
+                                  color: surfaces.userBubble,
+                                  shape: AppShape.bubble,
                                 ),
-                                child: Text(
-                                  ConversationExport.redactSecrets(text),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: surfaces.onUserBubble,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  child: Text(
+                                    ConversationExport.redactSecrets(
+                                      [
+                                        if (attachments.isNotEmpty)
+                                          attachments
+                                              .map(
+                                                (a) => switch (a) {
+                                                  AcpImageBlock() => '[图片]',
+                                                  AcpResourceLinkBlock(
+                                                    :final title,
+                                                    :final name,
+                                                  ) =>
+                                                    '[附件: ${title ?? name}]',
+                                                  AcpTextBlock(:final text) =>
+                                                    text,
+                                                },
+                                              )
+                                              .join(' '),
+                                        if (text.isNotEmpty) text,
+                                      ].join('\n'),
+                                    ),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: surfaces.onUserBubble,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
                           AssistantTranscriptItem(
                             :final text,
                             :final toolCalls,

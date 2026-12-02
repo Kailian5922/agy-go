@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: MIT
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:acp_client/acp_client.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/phone_state.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
 import '../theme/theme.dart';
+import 'chat_content_opener.dart';
 import 'diff_and_output_page.dart';
 import 'tool_format.dart';
 
@@ -23,6 +26,9 @@ class ToolCallCard extends StatefulWidget {
     required this.toolCall,
     this.workspaceCwd,
     this.showLiveDiffPreview = false,
+    this.activeVirtualDisplays = const [],
+    this.onOpenVirtualDisplay,
+    this.onOpenTarget,
   });
 
   final AcpToolCall toolCall;
@@ -33,6 +39,16 @@ class ToolCallCard extends StatefulWidget {
   /// When true, renders a compact 4-line inline diff snippet underneath the
   /// row while the edit is live so file changes are immediately visible.
   final bool showLiveDiffPreview;
+
+  /// Active Shizuku virtual displays, used to surface a one-tap live viewer
+  /// chip on `phone_*` tool calls targeting a live virtual screen.
+  final List<PhoneVirtualDisplay> activeVirtualDisplays;
+
+  /// Invoked when the user taps the inline virtual display preview chip.
+  final void Function(int displayId)? onOpenVirtualDisplay;
+
+  /// Invoked when the user taps a file location or resource link inside the card.
+  final void Function(String target, {String? title, int? line})? onOpenTarget;
 
   @override
   State<ToolCallCard> createState() => _ToolCallCardState();
@@ -150,25 +166,104 @@ class _ToolCallCardState extends State<ToolCallCard> {
           _formatBlockOutput(tc, text),
           style: AppType.monoSmall(color: dsh.codeWellFg),
         );
-      case AcpImageBlock(:final data, :final mimeType):
+      case AcpImageBlock(:final data, :final mimeType, :final uri):
         if (data.isNotEmpty) {
           final bytes = _decodeImageBytes(data);
           if (bytes != null) {
-            return ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 220),
-                child: Image.memory(
+            final label = tc.title.trim().isNotEmpty ? tc.title.trim() : '屏幕截图';
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => unawaited(
+                openChatImageBytes(
+                  context,
                   bytes,
-                  fit: BoxFit.contain,
-                  errorBuilder: (ctx, err, st) => Text(
-                    '[图片: $mimeType]',
-                    style: AppType.monoLabel(color: dsh.textTertiary),
+                  title: label,
+                  mimeType: mimeType,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 72,
+                    minHeight: 48,
+                    maxHeight: 220,
+                  ),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Image.memory(
+                        bytes,
+                        fit: BoxFit.contain,
+                        errorBuilder: (ctx, err, st) => Text(
+                          '[图片: $mimeType]',
+                          style: AppType.monoLabel(color: dsh.textTertiary),
+                        ),
+                      ),
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.52),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  AppIcons.preview,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
+                                SizedBox(width: 3),
+                                Text(
+                                  '放大',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             );
           }
+        }
+        if (uri != null && uri.isNotEmpty && widget.onOpenTarget != null) {
+          return InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => widget.onOpenTarget!(uri, title: tc.title),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(AppIcons.image, size: 14, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '[图片: $mimeType] $uri',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.monoSmall(color: scheme.primary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
         }
         return Text(
           '[图片: $mimeType]',
@@ -176,22 +271,70 @@ class _ToolCallCardState extends State<ToolCallCard> {
         );
       case AcpResourceLinkBlock(:final uri, :final name, :final title):
         final heading = (title != null && title.isNotEmpty) ? title : name;
-        final text = heading == uri ? uri : '$heading\n$uri';
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Icon(AppIcons.link, size: 13, color: scheme.primary),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: SelectableText(
-                text,
-                style: AppType.monoSmall(color: scheme.onSurfaceVariant),
+        final canOpen = widget.onOpenTarget != null && uri.trim().isNotEmpty;
+        return Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: canOpen
+                ? () => widget.onOpenTarget!(uri, title: heading)
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(AppIcons.link, size: 13, color: scheme.primary),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          heading,
+                          style: AppType.monoSmall(
+                            color: canOpen
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ).copyWith(
+                            decoration:
+                                canOpen ? TextDecoration.underline : null,
+                            decorationColor:
+                                scheme.primary.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        if (heading != uri)
+                          Text(
+                            uri,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.monoLabel(color: dsh.textTertiary),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: uri));
+                      showBriefNotice(context, '已复制链接');
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        AppIcons.copy,
+                        size: 13,
+                        color: dsh.textTertiary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         );
     }
   }
@@ -333,6 +476,14 @@ class _ToolCallCardState extends State<ToolCallCard> {
     final showCompactLiveDiff =
         widget.showLiveDiffPreview && !_expanded && diffs.isNotEmpty;
 
+    final toolDisplayId = extractToolDisplayId(tc);
+    final activeVirtualDisplay =
+        (toolDisplayId != null && widget.onOpenVirtualDisplay != null)
+        ? widget.activeVirtualDisplays
+              .where((d) => d.displayId == toolDisplayId)
+              .firstOrNull
+        : null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -448,6 +599,44 @@ class _ToolCallCardState extends State<ToolCallCard> {
                         ),
                       ),
                     ],
+                    if (activeVirtualDisplay != null) ...[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => widget.onOpenVirtualDisplay!(
+                          activeVirtualDisplay.displayId,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: scheme.primary.withValues(alpha: 0.14),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                AppIcons.preview,
+                                size: 11,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '看屏 #${activeVirtualDisplay.displayId}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 10.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                     if (statusWidget != null) ...[
                       const SizedBox(width: 8),
                       statusWidget,
@@ -515,20 +704,60 @@ class _ToolCallCardState extends State<ToolCallCard> {
                             loc.path,
                             baseCwd: cwd,
                           );
+                          final canOpen = widget.onOpenTarget != null &&
+                              copyPath.trim().isNotEmpty;
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    loc.line != null
-                                        ? '$shownLoc:${loc.line}'
-                                        : shownLoc,
-                                    style: AppType.monoLabel(
-                                      color: scheme.onSurfaceVariant,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: canOpen
+                                        ? () => widget.onOpenTarget!(
+                                            copyPath,
+                                            title: shownLoc.split('/').last,
+                                            line: loc.line,
+                                          )
+                                        : null,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 2,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          if (canOpen) ...[
+                                            Icon(
+                                              AppIcons.file,
+                                              size: 12,
+                                              color: scheme.primary,
+                                            ),
+                                            const SizedBox(width: 5),
+                                          ],
+                                          Expanded(
+                                            child: Text(
+                                              loc.line != null
+                                                  ? '$shownLoc:${loc.line}'
+                                                  : shownLoc,
+                                              style: AppType.monoLabel(
+                                                color: canOpen
+                                                    ? scheme.primary
+                                                    : scheme.onSurfaceVariant,
+                                              ).copyWith(
+                                                decoration: canOpen
+                                                    ? TextDecoration.underline
+                                                    : null,
+                                                decorationColor: scheme.primary
+                                                    .withValues(alpha: 0.45),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
+                                const SizedBox(width: 6),
                                 GestureDetector(
                                   onTap: () {
                                     Clipboard.setData(
@@ -601,11 +830,31 @@ class _ToolCallCardState extends State<ToolCallCard> {
                           style: AppType.monoSmall(color: dsh.codeWellFg),
                         ),
                       ),
-                    if (counts != null || hasTextOutput) ...[
+                    if (counts != null ||
+                        hasTextOutput ||
+                        activeVirtualDisplay != null) ...[
                       const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 4,
                         children: [
+                          if (activeVirtualDisplay != null)
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                              ),
+                              icon: const Icon(AppIcons.preview, size: 14),
+                              label: Text(
+                                '查看虚拟屏 #${activeVirtualDisplay.displayId}',
+                              ),
+                              onPressed: () => widget.onOpenVirtualDisplay!(
+                                activeVirtualDisplay.displayId,
+                              ),
+                            ),
                           if (counts != null)
                             TextButton.icon(
                               style: TextButton.styleFrom(

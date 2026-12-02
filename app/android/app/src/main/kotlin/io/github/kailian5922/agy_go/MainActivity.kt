@@ -82,7 +82,7 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         disposePlugins()
         runtimePlugin = RuntimePlugin(applicationContext, { this }, messenger)
-        phonePlugin = PhonePlugin(applicationContext, messenger)
+        phonePlugin = PhonePlugin(applicationContext, messenger, flutterEngine.renderer)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             VirtualDisplayViewFactory.VIEW_TYPE,
             VirtualDisplayViewFactory { PhoneController.get(applicationContext).shizuku },

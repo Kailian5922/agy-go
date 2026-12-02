@@ -527,6 +527,64 @@ class PhoneControlController extends Notifier<PhoneControlState> {
     }
   }
 
+  /// Creates and attaches a Flutter GPU [Texture] backed by Android
+  /// `SurfaceProducer` directly to a Shizuku virtual display so the full
+  /// `width × height` frame scales cleanly without cropping.
+  Future<int?> attachDisplayPreview(
+    int displayId, {
+    required int width,
+    required int height,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'attachDisplayPreview',
+        {
+          'displayId': displayId,
+          'width': width,
+          'height': height,
+        },
+      );
+      final id = (raw?['textureId'] as num?)?.toInt();
+      return (id != null && id >= 0) ? id : null;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> detachDisplayPreview(int textureId) async {
+    try {
+      await _methods.invokeMethod<bool>('detachDisplayPreview', {
+        'textureId': textureId,
+      });
+    } on MissingPluginException {
+      // Non-Android environment.
+    } catch (_) {
+      // Ignore detach errors during teardown.
+    }
+  }
+
+  Future<void> injectDisplayTouch({
+    required int displayId,
+    required double x,
+    required double y,
+    required int action,
+  }) async {
+    try {
+      await _methods.invokeMethod<bool>('injectDisplayTouch', {
+        'displayId': displayId,
+        'x': x,
+        'y': y,
+        'action': action,
+      });
+    } on MissingPluginException {
+      // Non-Android environment.
+    } catch (_) {
+      // Ignore transient touch injection errors.
+    }
+  }
+
   Future<({bool ok, String? packageName, String? label})> launchAppOnDisplay(
     String query,
     int displayId,

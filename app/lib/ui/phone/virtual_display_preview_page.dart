@@ -11,12 +11,78 @@ import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
+import '../common/list_page_row.dart';
 import '../common/search_capsule.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 
+/// Opens [VirtualDisplayPreviewPage] for [preferredDisplayId] (if active),
+/// directly opens the sole active virtual screen when only one exists, or shows
+/// a compact Liquid Glass sheet picker when multiple virtual screens are active.
+Future<void> openVirtualDisplayPreview(
+  BuildContext context,
+  List<PhoneVirtualDisplay> displays, {
+  int? preferredDisplayId,
+}) async {
+  if (displays.isEmpty) {
+    showBriefNotice(context, '当前没有运行中的虚拟屏幕');
+    return;
+  }
+  PhoneVirtualDisplay? target;
+  if (preferredDisplayId != null && preferredDisplayId > 0) {
+    for (final d in displays) {
+      if (d.displayId == preferredDisplayId) {
+        target = d;
+        break;
+      }
+    }
+  }
+  if (target == null && displays.length == 1) {
+    target = displays.first;
+  }
+  target ??= await showAppSheet<PhoneVirtualDisplay>(
+    context,
+    builder: (sheetCtx) => SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SheetHeader('选择要查看的虚拟屏幕'),
+          SheetGroup(
+            children: [
+              for (final d in displays)
+                ListPageRow(
+                  icon: AppIcons.thisPhone,
+                  title: '虚拟屏 #${d.displayId} · ${d.name}',
+                  subtitle: d.foregroundPackage != null &&
+                          d.foregroundPackage!.isNotEmpty
+                      ? '${d.width}×${d.height} · ${d.foregroundPackage}'
+                      : '${d.width}×${d.height} · 点击查看并触控接管',
+                  onTap: () => Navigator.of(sheetCtx).pop(d),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
+      ),
+    ),
+  );
+  if (target == null || !context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => VirtualDisplayPreviewPage(display: target!),
+    ),
+  );
+}
+
 /// Live hardware-accelerated preview & manual touch-takeover screen for a
 /// Shizuku-backed background [PhoneVirtualDisplay].
+///
+/// Renders via Flutter's native GPU [Texture] backed by Android's
+/// `SurfaceProducer` (falling back to a `TextureView` [AndroidView]) so the
+/// full `width × height` virtual display frame scales cleanly to fit the
+/// viewport with zero right/bottom cropping and exact 1:1 touch mapping.
 class VirtualDisplayPreviewPage extends ConsumerStatefulWidget {
   const VirtualDisplayPreviewPage({super.key, required this.display});
 
@@ -29,8 +95,96 @@ class VirtualDisplayPreviewPage extends ConsumerStatefulWidget {
 
 class _VirtualDisplayPreviewPageState
     extends ConsumerState<VirtualDisplayPreviewPage> {
+  static const int _actionDown = 0;
+  static const int _actionUp = 1;
+  static const int _actionMove = 2;
+  static const int _actionCancel = 3;
+
   String? _activeAppLabel;
   bool _releasing = false;
+  bool _immersive = false;
+  int? _textureId;
+  bool _attachingTexture = false;
+  int? _activePointerId;
+  Offset? _touchFeedbackNorm;
+  Timer? _touchFadeTimer;
+
+  PhoneControlController? _phoneCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _phoneCtrl = ref.read(phoneControlProvider.notifier);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_attachGpuTexture());
+    }
+  }
+
+  Future<void> _attachGpuTexture() async {
+    if (_attachingTexture) return;
+    _attachingTexture = true;
+    final d = widget.display;
+    final id = await _phoneCtrl?.attachDisplayPreview(
+      d.displayId,
+      width: d.width > 0 ? d.width : 1080,
+      height: d.height > 0 ? d.height : 2400,
+    );
+    if (!mounted) {
+      if (id != null) {
+        unawaited(_phoneCtrl?.detachDisplayPreview(id));
+      }
+      return;
+    }
+    setState(() {
+      _textureId = id;
+      _attachingTexture = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _touchFadeTimer?.cancel();
+    final tid = _textureId;
+    _textureId = null;
+    if (tid != null) {
+      unawaited(_phoneCtrl?.detachDisplayPreview(tid));
+    }
+    super.dispose();
+  }
+
+  void _sendTouch(
+    PhoneVirtualDisplay d,
+    BoxConstraints box,
+    Offset localPosition,
+    int action,
+  ) {
+    final w = box.maxWidth;
+    final h = box.maxHeight;
+    if (w <= 0 || h <= 0) return;
+    final nx = (localPosition.dx / w).clamp(0.0, 1.0);
+    final ny = (localPosition.dy / h).clamp(0.0, 1.0);
+    final logicalW = (d.width > 0 ? d.width : 1080).toDouble();
+    final logicalH = (d.height > 0 ? d.height : 2400).toDouble();
+    unawaited(
+      ref.read(phoneControlProvider.notifier).injectDisplayTouch(
+            displayId: d.displayId,
+            x: nx * logicalW,
+            y: ny * logicalH,
+            action: action,
+          ),
+    );
+    if (action == _actionDown || action == _actionMove) {
+      _touchFadeTimer?.cancel();
+      if (mounted) {
+        setState(() => _touchFeedbackNorm = Offset(nx, ny));
+      }
+    } else {
+      _touchFadeTimer?.cancel();
+      _touchFadeTimer = Timer(const Duration(milliseconds: 140), () {
+        if (mounted) setState(() => _touchFeedbackNorm = null);
+      });
+    }
+  }
 
   Future<void> _pickAndLaunchApp() async {
     final apps = await ref
@@ -138,6 +292,112 @@ class _VirtualDisplayPreviewPageState
     Navigator.of(context).maybePop();
   }
 
+  Widget _buildViewport(
+    BuildContext context,
+    PhoneVirtualDisplay d,
+    bool isAndroid,
+  ) {
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    if (!isAndroid) {
+      return ColoredBox(
+        color: theme.colorScheme.surfaceContainerHigh,
+        child: Center(
+          child: Text(
+            '虚拟屏 #${d.displayId} (${d.width}×${d.height})\n仅 Android 真机渲染画面',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: dsh.textTertiary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final tid = _textureId;
+    if (tid != null) {
+      return LayoutBuilder(
+        builder: (context, constraints) => Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) {
+            if (_activePointerId != null && _activePointerId != e.pointer) {
+              return;
+            }
+            _activePointerId = e.pointer;
+            _sendTouch(d, constraints, e.localPosition, _actionDown);
+          },
+          onPointerMove: (e) {
+            if (_activePointerId != e.pointer) return;
+            _sendTouch(d, constraints, e.localPosition, _actionMove);
+          },
+          onPointerUp: (e) {
+            if (_activePointerId != e.pointer) return;
+            _activePointerId = null;
+            _sendTouch(d, constraints, e.localPosition, _actionUp);
+          },
+          onPointerCancel: (e) {
+            if (_activePointerId != e.pointer) return;
+            _activePointerId = null;
+            _sendTouch(d, constraints, e.localPosition, _actionCancel);
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const ColoredBox(color: Colors.black),
+              Texture(
+                textureId: tid,
+                filterQuality: FilterQuality.medium,
+              ),
+              if (_touchFeedbackNorm case final norm?)
+                Positioned(
+                  left: norm.dx * constraints.maxWidth - 14,
+                  top: norm.dy * constraints.maxHeight - 14,
+                  child: IgnorePointer(
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: theme.colorScheme.primary.withValues(alpha: 0.28),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_attachingTexture) {
+      return ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: Icon(
+            AppIcons.thisPhone,
+            size: 28,
+            color: Colors.white.withValues(alpha: 0.35),
+          ),
+        ),
+      );
+    }
+
+    // Fallback to upgraded TextureView PlatformView if GPU texture is unavailable.
+    return AndroidView(
+      viewType: 'agy/virtual_display_view',
+      creationParams: <String, Object>{
+        'displayId': d.displayId,
+        'width': d.width,
+        'height': d.height,
+      },
+      creationParamsCodec: const StandardMessageCodec(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -145,176 +405,265 @@ class _VirtualDisplayPreviewPageState
     final surfaces = DshSurfaces.of(context);
     final padding = MediaQuery.paddingOf(context);
     final top = padding.top > 8 ? padding.top : 8.0;
-    final d = widget.display;
+    final liveDisplays = ref.watch(
+      phoneControlProvider.select((p) => p.virtualDisplays),
+    );
+    final liveMatch = liveDisplays
+        .where((e) => e.displayId == widget.display.displayId)
+        .firstOrNull;
+    final d = liveMatch ?? widget.display;
+    final displayClosed = liveDisplays.isNotEmpty && liveMatch == null;
     final ratio = (d.width > 0 && d.height > 0) ? d.width / d.height : 9 / 19.5;
     final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final subtitleText = displayClosed
+        ? '虚拟屏已释放'
+        : _activeAppLabel != null
+        ? '${d.width}×${d.height} · $_activeAppLabel'
+        : (d.foregroundPackage != null && d.foregroundPackage!.isNotEmpty)
+        ? '${d.width}×${d.height} · ${d.foregroundPackage}'
+        : '${d.width}×${d.height} · 可直接触控接管';
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
       child: AppBackdrop(
         child: Scaffold(
-          backgroundColor: Colors.transparent,
+          backgroundColor: _immersive ? Colors.black : Colors.transparent,
           body: Stack(
             fit: StackFit.expand,
             children: [
-              // Centered hardware-accelerated live virtual display canvas
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  top + 64,
-                  16,
-                  padding.bottom + 88,
-                ),
+              // Centered full-frame live virtual display canvas (zero cropping)
+              AnimatedPadding(
+                duration: AppMotion.of(context, AppMotion.quick),
+                curve: AppMotion.std,
+                padding: _immersive
+                    ? EdgeInsets.fromLTRB(
+                        4,
+                        top + 4,
+                        4,
+                        padding.bottom + 4,
+                      )
+                    : EdgeInsets.fromLTRB(
+                        10,
+                        top + 60,
+                        10,
+                        padding.bottom + 82,
+                      ),
                 child: Center(
                   child: AspectRatio(
-                    aspectRatio: ratio.clamp(0.35, 1.5),
+                    aspectRatio: ratio.clamp(0.25, 4.0),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        borderRadius: AppShape.radiusXl,
+                        borderRadius: _immersive
+                            ? BorderRadius.circular(14)
+                            : AppShape.radiusXl,
                         border: Border.all(
-                          color: surfaces.chrome.rim.withValues(alpha: 0.72),
+                          color: surfaces.chrome.rim.withValues(
+                            alpha: _immersive ? 0.35 : 0.72,
+                          ),
                           width: 1.0,
                         ),
-                        boxShadow: surfaces.sheet.shadows,
+                        boxShadow: _immersive ? const [] : surfaces.sheet.shadows,
                       ),
                       child: ClipRRect(
-                        borderRadius: AppShape.radiusXl,
-                        child: isAndroid
-                            ? AndroidView(
-                                viewType: 'agy/virtual_display_view',
-                                creationParams: <String, Object>{
-                                  'displayId': d.displayId,
-                                  'width': d.width,
-                                  'height': d.height,
-                                },
-                                creationParamsCodec:
-                                    const StandardMessageCodec(),
-                              )
-                            : ColoredBox(
-                                color: theme.colorScheme.surfaceContainerHigh,
-                                child: Center(
-                                  child: Text(
-                                    '虚拟屏 #${d.displayId} (${d.width}×${d.height})\n仅 Android 真机渲染画面',
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: dsh.textTertiary,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                        borderRadius: _immersive
+                            ? BorderRadius.circular(14)
+                            : AppShape.radiusXl,
+                        child: _buildViewport(context, d, isAndroid),
                       ),
                     ),
                   ),
                 ),
               ),
-              // Floating Liquid Glass top bar
-              Positioned(
-                top: top,
-                left: 12,
-                right: 12,
-                height: 56,
-                child: Row(
-                  children: [
-                    GlassIconButton(
-                      icon: AppIcons.back,
-                      tooltip: '返回',
-                      onPressed: () => Navigator.of(context).maybePop(),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: GlassSurface(
-                          tier: GlassTier.chrome,
-                          stadium: true,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '虚拟屏 #${d.displayId} · ${d.name}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              Text(
-                                _activeAppLabel != null
-                                    ? '${d.width}×${d.height} · $_activeAppLabel'
-                                    : '${d.width}×${d.height} · 可直接触控接管',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: dsh.textTertiary,
+              if (!_immersive) ...[
+                // Floating Liquid Glass top bar
+                Positioned(
+                  top: top,
+                  left: 12,
+                  right: 12,
+                  height: 56,
+                  child: Row(
+                    children: [
+                      GlassIconButton(
+                        icon: AppIcons.back,
+                        tooltip: '返回对话',
+                        onPressed: () => Navigator.of(context).maybePop(),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: GlassSurface(
+                            tier: GlassTier.chrome,
+                            stadium: true,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '虚拟屏 #${d.displayId} · ${d.name}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall,
                                 ),
-                              ),
-                            ],
+                                Text(
+                                  subtitleText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: displayClosed
+                                        ? dsh.warning
+                                        : dsh.textTertiary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    GlassIconButton(
-                      icon: AppIcons.delete,
-                      tooltip: '销毁虚拟屏',
-                      onPressed: _releasing ? null : _releaseAndClose,
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      GlassIconButton(
+                        icon: AppIcons.mediaUpscale,
+                        tooltip: '全屏沉浸接管',
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _immersive = true);
+                        },
+                      ),
+                      const SizedBox(width: 6),
+                      GlassIconButton(
+                        icon: AppIcons.delete,
+                        tooltip: '销毁虚拟屏',
+                        onPressed: _releasing ? null : _releaseAndClose,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              // Floating Liquid Glass bottom control dock
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: padding.bottom + 14,
-                child: Center(
+                // Floating Liquid Glass bottom control dock
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: padding.bottom + 12,
+                  child: Center(
+                    child: GlassSurface(
+                      tier: GlassTier.chrome,
+                      stadium: true,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _DockAction(
+                            icon: AppIcons.back,
+                            label: '返回',
+                            onTap: () => unawaited(
+                              ref
+                                  .read(phoneControlProvider.notifier)
+                                  .pressKeyOnDisplay(d.displayId, 'back'),
+                            ),
+                          ),
+                          _DockAction(
+                            icon: AppIcons.phoneControl,
+                            label: '主页',
+                            onTap: () => unawaited(
+                              ref
+                                  .read(phoneControlProvider.notifier)
+                                  .pressKeyOnDisplay(d.displayId, 'home'),
+                            ),
+                          ),
+                          _DockAction(
+                            icon: AppIcons.allFeatures,
+                            label: '启动应用',
+                            onTap: _pickAndLaunchApp,
+                          ),
+                          _DockAction(
+                            icon: AppIcons.edit,
+                            label: '输入文字',
+                            onTap: _promptInputText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ] else
+                // Compact floating controls in immersive full-screen takeover mode
+                Positioned(
+                  top: top + 8,
+                  right: 12,
                   child: GlassSurface(
                     tier: GlassTier.chrome,
                     stadium: true,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
+                      horizontal: 6,
+                      vertical: 4,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _DockAction(
+                        _MiniImmersionButton(
                           icon: AppIcons.back,
-                          label: '返回',
+                          tooltip: '虚拟屏返回键',
                           onTap: () => unawaited(
                             ref
                                 .read(phoneControlProvider.notifier)
                                 .pressKeyOnDisplay(d.displayId, 'back'),
                           ),
                         ),
-                        _DockAction(
-                          icon: AppIcons.phoneControl,
-                          label: '主页',
-                          onTap: () => unawaited(
-                            ref
-                                .read(phoneControlProvider.notifier)
-                                .pressKeyOnDisplay(d.displayId, 'home'),
-                          ),
-                        ),
-                        _DockAction(
-                          icon: AppIcons.allFeatures,
-                          label: '启动应用',
-                          onTap: _pickAndLaunchApp,
-                        ),
-                        _DockAction(
+                        _MiniImmersionButton(
                           icon: AppIcons.edit,
-                          label: '输入文字',
+                          tooltip: '输入文字',
                           onTap: _promptInputText,
+                        ),
+                        _MiniImmersionButton(
+                          icon: AppIcons.close,
+                          tooltip: '退出全屏',
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _immersive = false);
+                          },
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniImmersionButton extends StatelessWidget {
+  const _MiniImmersionButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 18,
+        child: SizedBox.square(
+          dimension: 34,
+          child: Icon(
+            icon,
+            size: 17,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
       ),

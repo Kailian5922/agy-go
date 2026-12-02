@@ -5,26 +5,45 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.MotionEvent
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Flutter MethodChannel / EventChannel adapter (`agy/phone`, `agy/phone/events`) backed by the
  * process-wide [PhoneController] singleton. Disposing this plugin on Activity teardown detaches
- * only the Flutter sink without stopping the active MCP server.
+ * only the Flutter sink and preview textures without stopping the active MCP server.
  */
 class PhonePlugin(
     private val context: Context,
     messenger: BinaryMessenger,
+    private val textureRegistry: TextureRegistry? = null,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+
+    private data class PreviewTextureBinding(
+        val displayId: Int,
+        val width: Int,
+        val height: Int,
+        val producer: TextureRegistry.SurfaceProducer,
+        @Volatile var released: Boolean = false,
+    )
 
     private val controller = PhoneController.get(context)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
+    private val previewTextures = ConcurrentHashMap<Long, PreviewTextureBinding>()
+    private val gestureDownTimes = ConcurrentHashMap<Int, Long>()
+    private val previewExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "agy-vdisplay-preview").apply { isDaemon = true }
+    }
 
     @Volatile private var eventSink: EventChannel.EventSink? = null
 
@@ -44,6 +63,106 @@ class PhonePlugin(
     /** Called by MainActivity.onResume() so returning from Accessibility Settings updates immediately. */
     fun onResume() {
         controller.refreshStatus()
+    }
+
+    private fun attachDisplayPreview(
+        displayId: Int,
+        reqWidth: Int,
+        reqHeight: Int,
+        result: MethodChannel.Result,
+    ) {
+        val registry = textureRegistry
+        if (registry == null || displayId <= 0) {
+            result.success(null)
+            return
+        }
+        val safeW = reqWidth.coerceIn(120, 3200)
+        val safeH = reqHeight.coerceIn(120, 3200)
+
+        // Detach any stale preview binding for the same virtual display first.
+        for ((existingId, existing) in previewTextures.entries.toList()) {
+            if (existing.displayId == displayId) {
+                detachDisplayPreviewInternal(existingId)
+            }
+        }
+
+        val producer = try {
+            registry.createSurfaceProducer(TextureRegistry.SurfaceLifecycle.resetInBackground)
+        } catch (_: Throwable) {
+            try {
+                registry.createSurfaceProducer()
+            } catch (e: Throwable) {
+                result.error("PREVIEW_TEXTURE_FAILED", e.message, null)
+                return
+            }
+        }
+        producer.setSize(safeW, safeH)
+        val textureId = producer.id()
+        val binding = PreviewTextureBinding(
+            displayId = displayId,
+            width = safeW,
+            height = safeH,
+            producer = producer,
+        )
+        previewTextures[textureId] = binding
+
+        producer.setCallback(
+            object : TextureRegistry.SurfaceProducer.Callback {
+                override fun onSurfaceAvailable() {
+                    if (binding.released) return
+                    producer.setSize(binding.width, binding.height)
+                    val surface = try {
+                        producer.surface
+                    } catch (_: Throwable) {
+                        null
+                    } ?: return
+                    previewExecutor.execute {
+                        if (!binding.released) {
+                            controller.shizuku.setDisplaySurface(binding.displayId, surface)
+                        }
+                    }
+                }
+
+                override fun onSurfaceCleanup() {
+                    previewExecutor.execute {
+                        controller.shizuku.setDisplaySurface(binding.displayId, null)
+                    }
+                }
+            },
+        )
+
+        val surface = try {
+            producer.surface
+        } catch (e: Throwable) {
+            previewTextures.remove(textureId)
+            runCatching { producer.release() }
+            result.error("PREVIEW_SURFACE_FAILED", e.message, null)
+            return
+        }
+        previewExecutor.execute {
+            if (!binding.released) {
+                controller.shizuku.setDisplaySurface(displayId, surface)
+            }
+        }
+        result.success(
+            mapOf(
+                "textureId" to textureId,
+                "width" to safeW,
+                "height" to safeH,
+            ),
+        )
+    }
+
+    private fun detachDisplayPreviewInternal(textureId: Long) {
+        val binding = previewTextures.remove(textureId) ?: return
+        binding.released = true
+        runCatching { binding.producer.setCallback(null) }
+        previewExecutor.execute {
+            controller.shizuku.setDisplaySurface(binding.displayId, null)
+        }
+        mainHandler.post {
+            runCatching { binding.producer.release() }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -88,6 +207,41 @@ class PhonePlugin(
                 controller.releaseDisplayAsync(displayId) { ok ->
                     result.success(ok)
                 }
+            }
+            "attachDisplayPreview" -> {
+                val displayId = call.argument<Int>("displayId") ?: -1
+                val width = call.argument<Int>("width") ?: 1080
+                val height = call.argument<Int>("height") ?: 2400
+                attachDisplayPreview(displayId, width, height, result)
+            }
+            "detachDisplayPreview" -> {
+                val textureId = (call.argument<Any>("textureId") as? Number)?.toLong() ?: -1L
+                if (textureId >= 0L) {
+                    detachDisplayPreviewInternal(textureId)
+                }
+                result.success(true)
+            }
+            "injectDisplayTouch" -> {
+                val displayId = call.argument<Int>("displayId") ?: -1
+                val x = (call.argument<Any>("x") as? Number)?.toFloat() ?: 0f
+                val y = (call.argument<Any>("y") as? Number)?.toFloat() ?: 0f
+                val action = call.argument<Int>("action") ?: MotionEvent.ACTION_DOWN
+                if (displayId > 0 &&
+                    (action == MotionEvent.ACTION_DOWN ||
+                        action == MotionEvent.ACTION_MOVE ||
+                        action == MotionEvent.ACTION_UP ||
+                        action == MotionEvent.ACTION_CANCEL)
+                ) {
+                    val downTime = if (action == MotionEvent.ACTION_DOWN) {
+                        SystemClock.uptimeMillis().also { gestureDownTimes[displayId] = it }
+                    } else {
+                        gestureDownTimes[displayId] ?: SystemClock.uptimeMillis()
+                    }
+                    previewExecutor.execute {
+                        controller.shizuku.injectTouchMotion(x, y, action, downTime, displayId)
+                    }
+                }
+                result.success(true)
             }
             "launchAppOnDisplay" -> {
                 val query = call.argument<String>("query") ?: ""
@@ -174,11 +328,15 @@ class PhonePlugin(
     }
 
     fun dispose() {
+        for (textureId in previewTextures.keys.toList()) {
+            detachDisplayPreviewInternal(textureId)
+        }
         controller.removeListener(listener)
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null
         mainHandler.removeCallbacksAndMessages(null)
+        previewExecutor.shutdown()
     }
 
     companion object {

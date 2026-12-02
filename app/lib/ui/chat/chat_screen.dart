@@ -22,6 +22,7 @@ import '../../state/workspaces_state.dart';
 import '../common/status_dot.dart';
 import '../engine/engine_screen.dart';
 import '../phone/phone_control_screen.dart';
+import '../phone/virtual_display_preview_page.dart';
 import '../shell/sessions_drawer.dart';
 import '../theme/theme.dart';
 import 'activity_strip.dart';
@@ -579,6 +580,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               ),
                             ),
                           const TurnAlertBanner(),
+                          const _ActiveVirtualDisplayStrip(),
                           const _ComposerStatusRow(),
                           ComposerBar(
                             controller: _composerController,
@@ -905,6 +907,182 @@ class _ComposerStatusRow extends ConsumerWidget {
               if (showPerm) const PermissionStatusPill(inline: true),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact Liquid Glass strip directly above [ComposerBar] whenever one or more
+/// Shizuku virtual displays are running, allowing one-tap live viewing and touch
+/// takeover without leaving the conversation.
+class _ActiveVirtualDisplayStrip extends ConsumerWidget {
+  const _ActiveVirtualDisplayStrip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final displays = ref.watch(
+      phoneControlProvider.select((p) => p.virtualDisplays),
+    );
+    if (displays.isEmpty) return const SizedBox.shrink();
+
+    final latestAudit = ref.watch(
+      phoneControlProvider.select(
+        (p) => p.auditLog.isNotEmpty ? p.auditLog.first : null,
+      ),
+    );
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dsh = DshColors.of(context);
+
+    Widget buildSinglePill(PhoneVirtualDisplay d) {
+      final hasRecentAction =
+          latestAudit != null &&
+          latestAudit.summary.contains('#${d.displayId}') &&
+          DateTime.now().difference(latestAudit.at).inSeconds < 45;
+      final detail = hasRecentAction
+          ? latestAudit.summary
+          : (d.foregroundPackage != null && d.foregroundPackage!.isNotEmpty)
+          ? d.foregroundPackage!
+          : '点击查看实时画面 / 接管';
+      return GlassSurface(
+        key: ValueKey('chat-vdisplay-pill-${d.displayId}'),
+        tier: GlassTier.chrome,
+        stadium: true,
+        style: DshSurfaces.of(context).chrome.copyWith(
+          hairline: scheme.primary.withValues(alpha: 0.38),
+        ),
+        onTap: () => unawaited(
+          openVirtualDisplayPreview(
+            context,
+            displays,
+            preferredDisplayId: d.displayId,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            children: [
+              const StatusDot(tone: StatusTone.busy, size: 7),
+              const SizedBox(width: 7),
+              Icon(AppIcons.thisPhone, size: 14, color: scheme.primary),
+              const SizedBox(width: 5),
+              Text(
+                '虚拟屏 #${d.displayId}',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Text(
+                  '·',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: dsh.textTertiary,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: dsh.textTertiary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '查看',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(AppIcons.disclosure, size: 13, color: scheme.primary),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.floatInset,
+        0,
+        AppSpace.floatInset,
+        6,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
+          child: displays.length == 1
+              ? buildSinglePill(displays.first)
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < displays.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        GlassSurface(
+                          key: ValueKey(
+                            'chat-vdisplay-pill-${displays[i].displayId}',
+                          ),
+                          tier: GlassTier.chrome,
+                          stadium: true,
+                          style: DshSurfaces.of(context).chrome.copyWith(
+                            hairline: scheme.primary.withValues(alpha: 0.38),
+                          ),
+                          onTap: () => unawaited(
+                            openVirtualDisplayPreview(
+                              context,
+                              displays,
+                              preferredDisplayId: displays[i].displayId,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const StatusDot(
+                                  tone: StatusTone.busy,
+                                  size: 6.5,
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  AppIcons.preview,
+                                  size: 13,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '虚拟屏 #${displays[i].displayId}',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                Icon(
+                                  AppIcons.disclosure,
+                                  size: 12,
+                                  color: scheme.primary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
         ),
       ),
     );

@@ -1453,16 +1453,13 @@ class ChatController extends Notifier<ChatState> {
       TurnActivityLogEntry(timestamp: turnNow, label: '已发送请求，等待模型响应'),
     ];
 
-    final displayPrompt = [
-      if (stagedAttachments.isNotEmpty)
-        stagedAttachments
-            .map((a) => a.isImage ? '[图片: ${a.name}]' : '[附件: ${a.name}]')
-            .join(' '),
-      if (text.isNotEmpty) text,
-    ].join('\n');
+    final attachmentBlocks = <AcpContentBlock>[
+      for (final a in stagedAttachments) a.toAcpBlock(),
+    ];
+    final displayPrompt = text;
 
     final blocks = <AcpContentBlock>[
-      for (final a in stagedAttachments) a.toAcpBlock(),
+      ...attachmentBlocks,
       if (text.isNotEmpty) AcpTextBlock(text),
     ];
 
@@ -1470,7 +1467,11 @@ class ChatController extends Notifier<ChatState> {
     // before awaiting `session/new` / model setup RPCs so the UI leaves the empty
     // welcome state on frame 0 instead of hiding the submitted prompt.
     final initialTranscript = isFirstTurn
-        ? state.transcript.appendUserPrompt(displayPrompt, now: turnNow)
+        ? state.transcript.appendUserPrompt(
+            displayPrompt,
+            now: turnNow,
+            attachments: attachmentBlocks,
+          )
         : state.transcript;
 
     state = state.copyWith(
@@ -1603,7 +1604,11 @@ class ChatController extends Notifier<ChatState> {
           final promotedTranscript = state.transcript.items.isEmpty
               ? state.transcript
                     .copyWith(modes: modes, configOptions: configs)
-                    .appendUserPrompt(displayPrompt, now: turnNow)
+                    .appendUserPrompt(
+                      displayPrompt,
+                      now: turnNow,
+                      attachments: attachmentBlocks,
+                    )
               : state.transcript.copyWith(modes: modes, configOptions: configs);
           state = state.copyWith(
             sessionId: sid,
@@ -1625,7 +1630,10 @@ class ChatController extends Notifier<ChatState> {
               transcript: ChatTranscript(
                 modes: modes,
                 configOptions: configs,
-              ).appendUserPrompt(displayPrompt),
+              ).appendUserPrompt(
+                displayPrompt,
+                attachments: attachmentBlocks,
+              ),
               sessionAgentMode: capturedAgentMode,
               sessionToolPermission: capturedToolPerm,
               allowAllForSession: capturedAllowAll,
@@ -1688,7 +1696,10 @@ class ChatController extends Notifier<ChatState> {
         _updateSessionState(
           sid,
           (cur) => cur.copyWith(
-            transcript: cur.transcript.appendUserPrompt(displayPrompt),
+            transcript: cur.transcript.appendUserPrompt(
+              displayPrompt,
+              attachments: attachmentBlocks,
+            ),
           ),
         );
       }

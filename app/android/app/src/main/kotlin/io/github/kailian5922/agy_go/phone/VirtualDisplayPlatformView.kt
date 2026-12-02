@@ -2,21 +2,27 @@ package io.github.kailian5922.agy_go.phone
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /**
  * Flutter PlatformView factory (`agy/virtual_display_view`) adapted from iamr0s/Ruto-GLM's
- * live virtual display preview: binds a native hardware [SurfaceView] directly to the Shizuku
- * VirtualDisplay via [ShizukuPhoneBridge.setDisplaySurface] and forwards user touch gestures
- * cleanly onto that background virtual display.
+ * live virtual display preview (`MultiTaskPreviewScreen.kt`):
+ *
+ * Uses a hardware-accelerated [TextureView] with an explicit `setDefaultBufferSize(logicalWidth,
+ * logicalHeight)` and an aspect-preserving center-fit [Matrix] so the entire virtual screen
+ * renders completely without right/bottom cropping regardless of the preview container bounds,
+ * and maps touch events 1:1 from the fitted content rect onto the virtual display coordinates.
  */
 class VirtualDisplayViewFactory(
     private val bridgeProvider: () -> ShizukuPhoneBridge,
@@ -48,20 +54,59 @@ private class VirtualDisplayPlatformView(
     private val displayId: Int,
     private val logicalWidth: Int,
     private val logicalHeight: Int,
-) : PlatformView, SurfaceHolder.Callback {
+) : PlatformView, TextureView.SurfaceTextureListener {
 
     private val touchExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "agy-vdisplay-touch").apply { isDaemon = true }
     }
 
     @Volatile private var gestureDownTime: Long = 0L
+    @Volatile private var boundSurface: Surface? = null
+    @Volatile private var contentLeft: Float = 0f
+    @Volatile private var contentTop: Float = 0f
+    @Volatile private var contentWidth: Float = 0f
+    @Volatile private var contentHeight: Float = 0f
 
-    private val surfaceView = SurfaceView(context).apply {
-        holder.addCallback(this@VirtualDisplayPlatformView)
+    private val textureView = TextureView(context).apply {
+        isOpaque = true
+        surfaceTextureListener = this@VirtualDisplayPlatformView
         setOnTouchListener { view, event ->
+            view.parent?.requestDisallowInterceptTouchEvent(true)
             handleTouch(view, event)
             true
         }
+    }
+
+    private fun updateTransformMatrix(viewW: Int, viewH: Int) {
+        if (viewW <= 0 || viewH <= 0) return
+        val vw = viewW.toFloat()
+        val vh = viewH.toFloat()
+        val lw = logicalWidth.toFloat()
+        val lh = logicalHeight.toFloat()
+        val viewAspect = vw / vh
+        val bufferAspect = lw / lh
+        if (abs(viewAspect - bufferAspect) < 0.002f) {
+            contentLeft = 0f
+            contentTop = 0f
+            contentWidth = vw
+            contentHeight = vh
+            textureView.setTransform(null)
+            return
+        }
+        val fitScale = minOf(vw / lw, vh / lh)
+        val drawW = lw * fitScale
+        val drawH = lh * fitScale
+        val dx = (vw - drawW) / 2f
+        val dy = (vh - drawH) / 2f
+        contentLeft = dx
+        contentTop = dy
+        contentWidth = drawW
+        contentHeight = drawH
+        val matrix = Matrix().apply {
+            setScale(drawW / vw, drawH / vh)
+            postTranslate(dx, dy)
+        }
+        textureView.setTransform(matrix)
     }
 
     private fun handleTouch(view: View, event: MotionEvent) {
@@ -74,8 +119,12 @@ private class VirtualDisplayPlatformView(
         ) {
             return
         }
-        val scaledX = (event.x / view.width.toFloat()).coerceIn(0f, 1f) * logicalWidth.toFloat()
-        val scaledY = (event.y / view.height.toFloat()).coerceIn(0f, 1f) * logicalHeight.toFloat()
+        val cw = if (contentWidth > 1f) contentWidth else view.width.toFloat()
+        val ch = if (contentHeight > 1f) contentHeight else view.height.toFloat()
+        val nx = ((event.x - contentLeft) / cw).coerceIn(0f, 1f)
+        val ny = ((event.y - contentTop) / ch).coerceIn(0f, 1f)
+        val scaledX = nx * logicalWidth.toFloat()
+        val scaledY = ny * logicalHeight.toFloat()
         if (action == MotionEvent.ACTION_DOWN) {
             gestureDownTime = SystemClock.uptimeMillis()
         }
@@ -85,37 +134,67 @@ private class VirtualDisplayPlatformView(
         }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
+    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        st.setDefaultBufferSize(logicalWidth, logicalHeight)
+        updateTransformMatrix(width, height)
         if (displayId <= 0) return
-        val surface = holder.surface
+        val surface = Surface(st)
+        val old = boundSurface
+        boundSurface = surface
         touchExecutor.execute {
             bridge.setDisplaySurface(displayId, surface)
+            try {
+                old?.release()
+            } catch (_: Throwable) {}
         }
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (displayId <= 0) return
-        val surface = holder.surface
-        touchExecutor.execute {
-            bridge.setDisplaySurface(displayId, surface)
-        }
+    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+        // Android's TextureView resets the SurfaceTexture buffer size on layout changes;
+        // re-assert the full logical virtual display resolution so frames never crop.
+        st.setDefaultBufferSize(logicalWidth, logicalHeight)
+        updateTransformMatrix(width, height)
     }
 
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (displayId <= 0) return
-        touchExecutor.execute {
-            bridge.setDisplaySurface(displayId, null)
-        }
-    }
-
-    override fun getView(): View = surfaceView
-
-    override fun dispose() {
-        surfaceView.holder.removeCallback(this)
+    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+        val old = boundSurface
+        boundSurface = null
         if (displayId > 0) {
             touchExecutor.execute {
                 bridge.setDisplaySurface(displayId, null)
+                try {
+                    old?.release()
+                } catch (_: Throwable) {}
             }
+        } else {
+            try {
+                old?.release()
+            } catch (_: Throwable) {}
+        }
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+        st.setDefaultBufferSize(logicalWidth, logicalHeight)
+    }
+
+    override fun getView(): View = textureView
+
+    override fun dispose() {
+        textureView.surfaceTextureListener = null
+        val old = boundSurface
+        boundSurface = null
+        if (displayId > 0) {
+            touchExecutor.execute {
+                bridge.setDisplaySurface(displayId, null)
+                try {
+                    old?.release()
+                } catch (_: Throwable) {}
+            }
+        } else {
+            try {
+                old?.release()
+            } catch (_: Throwable) {}
         }
         touchExecutor.shutdown()
     }

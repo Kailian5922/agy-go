@@ -20,7 +20,6 @@ import '../../state/system_state.dart';
 import '../../state/voice_state.dart';
 import '../../state/workspace_state.dart';
 import '../../state/workspaces_state.dart';
-import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
@@ -35,6 +34,7 @@ import '../shell/drawer_destination.dart';
 import '../shell/session_search_page.dart';
 import '../theme/theme.dart';
 import '../workspace/workspaces_ui.dart';
+import 'chat_content_opener.dart';
 import 'chat_header.dart';
 import 'diff_and_output_page.dart';
 import 'permission_controls.dart';
@@ -459,41 +459,42 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
   }
 
   void _previewAttachment(ChatAttachment item) {
-    if (!item.isImage) return;
-    unawaited(
-      showAppDialog<void>(
-        context: context,
-        builder: (dialog) => Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(16),
-          child: Stack(
-            children: [
-              ClipRRect(
-                borderRadius: AppShape.radiusLg,
-                child: InteractiveViewer(
-                  child: item.bytes != null && item.bytes!.isNotEmpty
-                      ? Image.memory(item.bytes!, fit: BoxFit.contain)
-                      : Image.file(File(item.path), fit: BoxFit.contain),
-                ),
-              ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: GlassSurface(
-                  tier: GlassTier.chrome,
-                  circle: true,
-                  onTap: () => Navigator.of(dialog).pop(),
-                  child: const SizedBox.square(
-                    dimension: 36,
-                    child: Icon(AppIcons.close, size: 18),
-                  ),
-                ),
-              ),
-            ],
+    if (item.isImage) {
+      if (item.bytes != null && item.bytes!.isNotEmpty) {
+        unawaited(
+          openChatImageBytes(
+            context,
+            item.bytes!,
+            title: item.name,
+            mimeType: item.mimeType,
           ),
+        );
+        return;
+      }
+      if (item.path.isNotEmpty) {
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ChatImageViewerPage.file(
+                filePath: item.path,
+                title: item.name,
+              ),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (item.path.isNotEmpty) {
+      unawaited(
+        openChatTarget(
+          context,
+          ref,
+          item.path,
+          title: item.name,
         ),
-      ),
-    );
+      );
+    }
   }
 
   @override
@@ -1237,37 +1238,40 @@ class _AttachmentThumb extends StatelessWidget {
       );
     }
 
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 168),
-      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-      decoration: ShapeDecoration(
-        color: scheme.onSurface.withValues(alpha: 0.06),
-        shape: Squircle.border(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(AppIcons.file, size: 16, color: scheme.primary),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              item.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurface,
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 168),
+        padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+        decoration: ShapeDecoration(
+          color: scheme.onSurface.withValues(alpha: 0.06),
+          shape: Squircle.border(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(AppIcons.file, size: 16, color: scheme.primary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurface,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          GestureDetector(
-            onTap: onRemove,
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Icon(AppIcons.close, size: 14, color: dsh.textTertiary),
+            const SizedBox(width: 4),
+            GestureDetector(
+              onTap: onRemove,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(AppIcons.close, size: 14, color: dsh.textTertiary),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

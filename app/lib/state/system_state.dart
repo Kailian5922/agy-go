@@ -168,6 +168,13 @@ class SystemToolsController extends Notifier<SystemToolsState> {
     });
   }
 
+  Future<void> openLocalFile(String path, {String? mimeType}) async {
+    await _channel.invokeMethod<bool>('openLocalFile', {
+      'path': path,
+      if (mimeType != null && mimeType.isNotEmpty) 'mimeType': mimeType,
+    });
+  }
+
   Future<PickedMediaItem?> pickImage() => _invokePicker('pickImage');
 
   Future<PickedMediaItem?> capturePhoto() => _invokePicker('capturePhoto');
