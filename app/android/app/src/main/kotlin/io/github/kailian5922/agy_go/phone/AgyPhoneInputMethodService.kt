@@ -39,6 +39,8 @@ class AgyPhoneInputMethodService : InputMethodService() {
 
     override fun onEvaluateInputViewShown(): Boolean = false
 
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
     override fun onCreateInputView(): View = View(this)
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -54,6 +56,12 @@ class AgyPhoneInputMethodService : InputMethodService() {
     override fun onFinishInput() {
         editorInfo = null
         super.onFinishInput()
+    }
+
+    fun currentDisplayId(): Int = try {
+        window?.window?.decorView?.display?.displayId ?: -1
+    } catch (_: Throwable) {
+        -1
     }
 
     fun hasActiveInputConnection(): Boolean = currentInputConnection != null

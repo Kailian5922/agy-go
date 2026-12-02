@@ -1,6 +1,8 @@
 package io.github.kailian5922.agy_go.phone
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -267,6 +269,39 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
     }
 
+    private val windowManager: Any? by lazy {
+        try {
+            val sm = Class.forName("android.os.ServiceManager")
+            val binder = sm.getMethod("getService", String::class.java).invoke(null, Context.WINDOW_SERVICE) as? IBinder
+                ?: return@lazy null
+            val stub = Class.forName("android.view.IWindowManager\$Stub")
+            stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val setDisplayImePolicyMethod: Method? by lazy {
+        val wm = windowManager ?: return@lazy null
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                wm.javaClass.getMethod(
+                    "setDisplayImePolicy",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                )
+            } else {
+                wm.javaClass.getMethod(
+                    "setShouldShowIme",
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private data class DisplayMetricsInfo(
         val displayId: Int,
         val name: String,
@@ -431,15 +466,38 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
         val targetSurface = surface ?: reader.surface
 
-        // Flag order adapted from iamr0s/Ruto-GLM (which uses flags=0 for shell UID 2000):
-        // Avoid PUBLIC first since Android 12+ enforces CAPTURE_VIDEO_OUTPUT / MediaProjection
-        // on VIRTUAL_DISPLAY_FLAG_PUBLIC for non-root shell contexts.
-        val flagCandidates = intArrayOf(
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or VIRTUAL_DISPLAY_FLAG_TRUSTED,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
-            0,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
-        )
+        // Flag cascade adapted from Genymobile/scrcpy + iamr0s/Ruto-GLM:
+        // - Prefer TRUSTED + OWN_DISPLAY_GROUP + ALWAYS_UNLOCKED (+ OWN_FOCUS on API 34+) so the
+        //   virtual screen owns independent window focus and honors DISPLAY_IME_POLICY_LOCAL
+        //   without popping soft keyboards onto the user's real main screen.
+        // - Avoid VIRTUAL_DISPLAY_FLAG_PUBLIC first since Android 12+ enforces MediaProjection /
+        //   CAPTURE_VIDEO_OUTPUT on PUBLIC for non-root shell contexts.
+        val baseFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+            VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+            VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
+            VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL
+        val trustedApi33 = baseFlags or
+            VIRTUAL_DISPLAY_FLAG_TRUSTED or
+            VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP or
+            VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED or
+            VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED
+        val trustedApi34 = trustedApi33 or
+            VIRTUAL_DISPLAY_FLAG_OWN_FOCUS or
+            VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP
+
+        val flagCandidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                add(trustedApi34)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(trustedApi33)
+            }
+            add(DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or VIRTUAL_DISPLAY_FLAG_TRUSTED)
+            add(DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or VIRTUAL_DISPLAY_FLAG_TRUSTED)
+            add(DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
+            add(0)
+            add(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
+        }
 
         var created: VirtualDisplay? = null
         val errors = ArrayList<String>(4)
@@ -480,6 +538,9 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             activeSurface = targetSurface,
             hasExternalSurface = surface != null,
         )
+        // Confine IME strictly to the virtual display so focusing text fields in the virtual
+        // screen NEVER pops up the soft keyboard on the user's real main screen (display 0).
+        setDisplayImePolicy(id, DISPLAY_IME_POLICY_LOCAL)
         return id
     }
 
@@ -863,6 +924,89 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         return execExitZero(listOf("cmd", "statusbar", sub), timeoutSec = 3)
     }
 
+    override fun setDisplayImePolicy(displayId: Int, imePolicy: Int): Boolean {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false
+        val wm = windowManager ?: return false
+        val method = setDisplayImePolicyMethod ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                method.invoke(wm, displayId, imePolicy)
+            } else {
+                if (imePolicy == DISPLAY_IME_POLICY_HIDE) return false
+                method.invoke(wm, displayId, imePolicy == DISPLAY_IME_POLICY_LOCAL)
+            }
+            true
+        } catch (t: Throwable) {
+            val cause = t.cause ?: t
+            lastError = "setDisplayImePolicy($displayId,$imePolicy): ${cause.javaClass.simpleName}: ${cause.message}"
+            false
+        }
+    }
+
+    override fun pasteTextViaClipboard(text: String?, clearFirst: Boolean, displayId: Int): Boolean {
+        val safeText = text.orEmpty()
+        val ctx = uidContext ?: serviceContext ?: return false
+
+        val latch = CountDownLatch(1)
+        val clipSet = java.util.concurrent.atomic.AtomicBoolean(false)
+        val previousClip = java.util.concurrent.atomic.AtomicReference<ClipData?>(null)
+        pixelCopyHandler.post {
+            try {
+                val cm = ctx.getSystemService(ClipboardManager::class.java)
+                if (cm != null) {
+                    try {
+                        previousClip.set(cm.primaryClip)
+                    } catch (_: Throwable) {}
+                    cm.setPrimaryClip(ClipData.newPlainText("agy_input", safeText))
+                    clipSet.set(true)
+                }
+            } catch (_: Throwable) {
+                clipSet.set(false)
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        if (!clipSet.get()) return false
+
+        return try {
+            if (clearFirst) {
+                // Select all (Ctrl+A) and delete before pasting.
+                val now = SystemClock.uptimeMillis()
+                val ctrlMeta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+                val selDown = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, ctrlMeta).apply {
+                    source = InputDevice.SOURCE_KEYBOARD
+                }
+                val selUp = KeyEvent(now, now + 30L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, ctrlMeta).apply {
+                    source = InputDevice.SOURCE_KEYBOARD
+                }
+                if (injectEvent(selDown, displayId)) {
+                    SystemClock.sleep(30L)
+                    injectEvent(selUp, displayId)
+                    SystemClock.sleep(40L)
+                    pressKey(KeyEvent.KEYCODE_DEL, displayId)
+                    SystemClock.sleep(40L)
+                }
+            }
+            if (safeText.isEmpty()) {
+                true
+            } else {
+                val pasted = pressKey(KeyEvent.KEYCODE_PASTE, displayId)
+                SystemClock.sleep(120L)
+                pasted
+            }
+        } finally {
+            val prev = previousClip.get()
+            if (prev != null) {
+                pixelCopyHandler.postDelayed({
+                    try {
+                        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(prev)
+                    } catch (_: Throwable) {}
+                }, 250L)
+            }
+        }
+    }
+
     // ── Subprocess helpers ───────────────────────────────────────────────────────────
 
     private fun buildInputCmd(displayId: Int, vararg args: String): List<String> = buildList {
@@ -919,6 +1063,18 @@ class RutoShizukuUserService : IRutoControlService.Stub {
 
     companion object {
         private const val INJECT_MODE_WAIT_FOR_FINISH = 2
+        private const val VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH = 1 shl 6
+        private const val VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT = 1 shl 7
+        private const val VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
         private const val VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 shl 10
+        private const val VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP = 1 shl 11
+        private const val VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 shl 12
+        private const val VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
+        private const val VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 shl 14
+        private const val VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 shl 15
+
+        const val DISPLAY_IME_POLICY_LOCAL = 0
+        const val DISPLAY_IME_POLICY_FALLBACK_DISPLAY = 1
+        const val DISPLAY_IME_POLICY_HIDE = 2
     }
 }

@@ -53,6 +53,7 @@ class PhoneMcpServer(
     private val onClientActivity: ((clientName: String?) -> Unit)? = null,
     private val shizuku: ShizukuPhoneBridge? = null,
     private val backendModeProvider: () -> PhoneBackendMode = { PhoneBackendMode.AUTO },
+    private val onToolActivity: ((busy: Boolean) -> Unit)? = null,
 ) {
     @Volatile var authToken: String = generateToken()
         private set
@@ -447,7 +448,12 @@ class PhoneMcpServer(
                 clientInitialized = true
                 lastClientSeenAtMs = System.currentTimeMillis()
                 onClientActivity?.invoke(lastClientName)
-                rpcResult(id, executeToolCall(params))
+                onToolActivity?.invoke(true)
+                try {
+                    rpcResult(id, executeToolCall(params))
+                } finally {
+                    onToolActivity?.invoke(false)
+                }
             }
             else -> rpcError(id, -32601, "Method not found: $method")
         }
@@ -635,7 +641,7 @@ class PhoneMcpServer(
             rawTapY
         }
 
-        val screenSnippet = buildString {
+        val (rawTargetSnippet, ambientSnippet) = run {
             val skipSnippet = toolName in setOf(
                 "phone_list_apps",
                 "phone_list_displays",
@@ -644,11 +650,18 @@ class PhoneMcpServer(
             )
             if (!skipSnippet) {
                 if (displayId == 0 && initialA11y != null) {
-                    append(initialA11y.readSafetySnippet(resolvedTapX, resolvedTapY))
+                    initialA11y.readSafetySnippets(resolvedTapX, resolvedTapY)
                 } else if (backend == ActiveBackend.SHIZUKU && isMutating) {
-                    append(shizuku?.readSafetySnippet(displayId, resolvedTapX, resolvedTapY).orEmpty())
+                    shizuku?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY) ?: ("" to "")
+                } else {
+                    "" to ""
                 }
+            } else {
+                "" to ""
             }
+        }
+        val targetSnippet = buildString {
+            if (rawTargetSnippet.isNotEmpty()) append(rawTargetSnippet)
             if (rawInputText.isNotEmpty()) {
                 if (isNotEmpty()) append(' ')
                 append(rawInputText)
@@ -664,8 +677,9 @@ class PhoneMcpServer(
             isMutating = isMutating,
             summary = summary,
             foregroundPackage = fgPkg,
-            screenSnippet = screenSnippet,
+            screenSnippet = ambientSnippet,
             targetPackage = targetPkg,
+            targetSnippet = targetSnippet,
         )
         if (!decision.allowed) {
             onAudit(toolName, "$summary (${decision.reason})", "denied")
@@ -865,7 +879,7 @@ class PhoneMcpServer(
                 }
                 "phone_clear_text" -> {
                     val ok = if (backend == ActiveBackend.SHIZUKU) {
-                        shizuku!!.clearText() || (displayId == 0 && svc?.inputText("") == true)
+                        shizuku!!.clearText(displayId) || (displayId == 0 && svc?.inputText("") == true)
                     } else {
                         svc!!.inputText("")
                     }

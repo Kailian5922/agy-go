@@ -36,6 +36,9 @@ class HostConnection {
 }
 
 class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
+  int _localAutoReconnectAttempts = 0;
+  int? _lastLocalPort;
+
   @override
   Future<HostConnection?> build() async {
     // Watch ONLY the active host's connection-defining fields so editing
@@ -83,7 +86,15 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
       }),
     );
     final (port, token, workspacePath) = endpoint;
-    if (port == null || token == null) return null;
+    if (port == null || token == null) {
+      _localAutoReconnectAttempts = 0;
+      _lastLocalPort = null;
+      return null;
+    }
+    if (_lastLocalPort != port) {
+      _lastLocalPort = port;
+      _localAutoReconnectAttempts = 0;
+    }
 
     final transport = await LoopbackAcpTransport.connect(
       port: port,
@@ -92,6 +103,7 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
     final client = AcpClient(transport);
     try {
       final init = await client.initialize();
+      _localAutoReconnectAttempts = 0;
       final conn = HostConnection(
         host: const HostRef.local(),
         label: '本机引擎',
@@ -105,7 +117,25 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
         unawaited(conn.close());
       });
       unawaited(
-        client.done.then((_) {
+        client.done.then((_) async {
+          if (disposed || !ref.mounted) return;
+          if (!identical(state.value, conn)) return;
+          // If the local `agy acp` process is still alive (e.g. Android briefly froze the
+          // loopback socket while backgrounded over another app), transparently reattach
+          // before surfacing a disconnect error to the UI.
+          final runtimeStatus = ref.read(localRuntimeProvider).status;
+          if (runtimeStatus.isRunning &&
+              runtimeStatus.port == port &&
+              _localAutoReconnectAttempts < 3) {
+            final attempt = ++_localAutoReconnectAttempts;
+            await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+            if (disposed || !ref.mounted) return;
+            if (identical(state.value, conn) &&
+                ref.read(localRuntimeProvider).status.isRunning) {
+              ref.invalidateSelf();
+              return;
+            }
+          }
           if (disposed || !ref.mounted) return;
           if (identical(state.value, conn)) {
             state = AsyncError(

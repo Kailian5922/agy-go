@@ -486,12 +486,34 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         tapX: Float? = null,
         tapY: Float? = null,
     ): String {
-        val svc = ensureService() ?: return ""
+        val (target, ambient) = readSafetySnippets(displayId, tapX, tapY)
+        return when {
+            target.isNotEmpty() && ambient.isNotEmpty() -> "$target $ambient".take(2048)
+            target.isNotEmpty() -> target
+            else -> ambient
+        }
+    }
+
+    fun readSafetySnippets(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        tapX: Float? = null,
+        tapY: Float? = null,
+    ): Pair<String, String> {
+        val svc = ensureService() ?: return "" to ""
         return try {
             val xml = svc.dumpUiHierarchyXml(displayId).orEmpty()
-            RutoUiXmlParser.extractSafetySnippetFromXml(xml, tapX?.toInt(), tapY?.toInt())
+            RutoUiXmlParser.extractSafetySnippetsFromXml(xml, tapX?.toInt(), tapY?.toInt())
         } catch (_: Throwable) {
-            ""
+            "" to ""
+        }
+    }
+
+    fun setDisplayImePolicy(displayId: Int, policy: Int): Boolean {
+        val svc = ensureService() ?: return false
+        return try {
+            svc.setDisplayImePolicy(displayId, policy)
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -580,36 +602,61 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         displayId: Int = Display.DEFAULT_DISPLAY,
     ): Boolean {
         val svc = ensureService() ?: return false
-        val committed = runWithAuxiliaryIme(svc) { ime ->
+        if (displayId > Display.DEFAULT_DISPLAY) {
+            try {
+                svc.setDisplayImePolicy(displayId, RutoShizukuUserService.DISPLAY_IME_POLICY_LOCAL)
+            } catch (_: Throwable) {}
+        }
+        val committed = runWithAuxiliaryIme(svc, displayId) { ime ->
             if (clearFirst) ime.clearText()
             if (text.isEmpty()) true else ime.commitText(text)
         }
         if (committed) return true
 
-        // Fallback for pure printable ASCII when target input did not bind IME.
+        // Fallback 1: Pure printable ASCII via `input -d <displayId> text`.
         if (!clearFirst && text.all { it.code in 0x20..0x7E }) {
-            return try {
+            val asciiOk = try {
                 svc.inputAsciiText(text, displayId)
             } catch (_: Throwable) {
                 false
             }
+            if (asciiOk) return true
         }
-        return false
+
+        // Fallback 2: Shell-privileged clipboard + display-targeted KEYCODE_PASTE (supports
+        // full Chinese/Unicode/emoji on virtual displays and custom editors when IME didn't bind).
+        return try {
+            svc.pasteTextViaClipboard(text, clearFirst, displayId)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
-    fun clearText(): Boolean {
+    fun clearText(displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
         val svc = ensureService() ?: return false
-        return runWithAuxiliaryIme(svc) { ime -> ime.clearText() }
+        val cleared = runWithAuxiliaryIme(svc, displayId) { ime -> ime.clearText() }
+        if (cleared) return true
+        return try {
+            svc.pasteTextViaClipboard("", true, displayId)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun normalizeImeId(raw: String?): String? {
+        val clean = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        return ComponentName.unflattenFromString(clean)?.flattenToShortString() ?: clean
     }
 
     private fun runWithAuxiliaryIme(
         svc: IRutoControlService,
+        displayId: Int,
         action: (AgyPhoneInputMethodService) -> Boolean,
     ): Boolean = synchronized(imeLock) {
         val myImeId = ComponentName(appContext, AgyPhoneInputMethodService::class.java)
             .flattenToShortString()
         val originalImeId = try {
-            svc.defaultIme
+            normalizeImeId(svc.defaultIme)
         } catch (_: Throwable) {
             null
         }
@@ -623,16 +670,26 @@ class ShizukuPhoneBridge(private val appContext: Context) {
             for (i in 0 until 50) {
                 val inst = AgyPhoneInputMethodService.instance
                 if (inst != null && inst.hasActiveInputConnection()) {
-                    readyIme = inst
-                    break
+                    // Guard against accidentally typing into the main screen (display 0) when
+                    // targeting a background virtual display (displayId > 0).
+                    val boundDisplay = inst.currentDisplayId()
+                    if (displayId <= Display.DEFAULT_DISPLAY || boundDisplay != Display.DEFAULT_DISPLAY) {
+                        readyIme = inst
+                        break
+                    }
                 }
                 Thread.sleep(50L)
             }
-            val target = readyIme ?: AgyPhoneInputMethodService.instance ?: return@synchronized false
+            val target = readyIme ?: return@synchronized false
             action(target)
         } catch (_: Throwable) {
             false
         } finally {
+            if (displayId > Display.DEFAULT_DISPLAY) {
+                try {
+                    svc.setDisplayImePolicy(displayId, RutoShizukuUserService.DISPLAY_IME_POLICY_LOCAL)
+                } catch (_: Throwable) {}
+            }
             if (needSwitch) {
                 try {
                     if (!originalImeId.isNullOrBlank()) {
@@ -716,6 +773,6 @@ class ShizukuPhoneBridge(private val appContext: Context) {
     companion object {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val REQ_SHIZUKU_PERMISSION = 49201
-        private const val USER_SERVICE_VERSION = 2
+        private const val USER_SERVICE_VERSION = 3
     }
 }

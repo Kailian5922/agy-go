@@ -39,6 +39,7 @@ class AgyService : Service() {
                 synchronized(lockGuard) {
                     runtimeRunning = false
                     turnActive = false
+                    phoneControlActive = false
                     releaseActiveTurnLocksLocked()
                 }
                 RuntimeController.get(applicationContext).stop()
@@ -50,7 +51,13 @@ class AgyService : Service() {
                 ensureChannel()
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: DEFAULT_RUNTIME_TEXT
                 val notification = buildNotification(text)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
                         NOTIFICATION_ID,
                         notification,
@@ -59,7 +66,7 @@ class AgyService : Service() {
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
-                return START_NOT_STICKY
+                return START_STICKY
             }
         }
     }
@@ -67,6 +74,7 @@ class AgyService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         synchronized(lockGuard) {
             turnActive = false
+            phoneControlActive = false
             releaseActiveTurnLocksLocked()
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -141,11 +149,13 @@ class AgyService : Service() {
         private const val EXTRA_TEXT = "text"
         private const val DEFAULT_RUNTIME_TEXT = "On-device Antigravity CLI is active"
         private const val TURN_ONLY_TEXT = "模型任务后台运行中…"
+        private const val PHONE_ACTIVE_TEXT = "手机操控 / 虚拟屏后台运行中…"
         private const val WAKE_LOCK_TIMEOUT_MS = 45L * 60L * 1000L
 
         private val lockGuard = Any()
         @Volatile private var runtimeRunning: Boolean = false
         @Volatile private var turnActive: Boolean = false
+        @Volatile private var phoneControlActive: Boolean = false
         @Volatile private var runtimeNotificationText: String = DEFAULT_RUNTIME_TEXT
         private var wakeLock: PowerManager.WakeLock? = null
         private var wifiLock: WifiManager.WifiLock? = null
@@ -159,12 +169,16 @@ class AgyService : Service() {
         }
 
         fun stopService(context: Context) {
-            val keepForActiveTurn = synchronized(lockGuard) {
+            val notifText: String? = synchronized(lockGuard) {
                 runtimeRunning = false
-                turnActive
+                when {
+                    phoneControlActive -> PHONE_ACTIVE_TEXT
+                    turnActive -> TURN_ONLY_TEXT
+                    else -> null
+                }
             }
-            if (keepForActiveTurn) {
-                launchOrUpdateService(context, TURN_ONLY_TEXT)
+            if (notifText != null) {
+                launchOrUpdateService(context, notifText)
                 return
             }
             releaseActiveTurnLocks()
@@ -179,20 +193,44 @@ class AgyService : Service() {
          * Android background throttling from dropping HTTP/2 / gRPC or SSH streams and causing retries.
          */
         fun setTurnActive(context: Context, active: Boolean) {
+            updateLockState(context, nextTurnActive = active)
+        }
+
+        /**
+         * Holds ForegroundService + CPU/Wi-Fi locks while MCP phone control tools or background
+         * virtual displays are active so switching the main screen to another app (e.g. Bilibili)
+         * does not freeze AGY Go's loopback bridge or drop network streams.
+         */
+        fun setPhoneControlActive(context: Context, active: Boolean) {
+            updateLockState(context, nextPhoneActive = active)
+        }
+
+        private fun updateLockState(
+            context: Context,
+            nextTurnActive: Boolean? = null,
+            nextPhoneActive: Boolean? = null,
+        ) {
             val appCtx = context.applicationContext ?: context
+            val holdLocks: Boolean
             val shouldKeepService: Boolean
             val notifText: String
             synchronized(lockGuard) {
-                turnActive = active
-                shouldKeepService = runtimeRunning || active
-                notifText = if (runtimeRunning) runtimeNotificationText else TURN_ONLY_TEXT
-                if (active) {
+                if (nextTurnActive != null) turnActive = nextTurnActive
+                if (nextPhoneActive != null) phoneControlActive = nextPhoneActive
+                holdLocks = turnActive || phoneControlActive
+                shouldKeepService = runtimeRunning || holdLocks
+                notifText = when {
+                    phoneControlActive -> PHONE_ACTIVE_TEXT
+                    runtimeRunning -> runtimeNotificationText
+                    else -> TURN_ONLY_TEXT
+                }
+                if (holdLocks) {
                     acquireActiveTurnLocksLocked(appCtx)
                 } else {
                     releaseActiveTurnLocksLocked()
                 }
             }
-            if (active) {
+            if (shouldKeepService && (nextTurnActive == true || nextPhoneActive == true)) {
                 launchOrUpdateService(appCtx, notifText)
             } else if (!shouldKeepService) {
                 runCatching {

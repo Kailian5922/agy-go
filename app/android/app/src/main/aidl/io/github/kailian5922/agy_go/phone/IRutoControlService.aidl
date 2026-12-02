@@ -35,4 +35,6 @@ interface IRutoControlService {
     boolean inputAsciiText(String text, int displayId) = 20;
     boolean expandStatusBar(boolean quickSettings) = 21;
     String getLastError() = 22;
+    boolean setDisplayImePolicy(int displayId, int imePolicy) = 23;
+    boolean pasteTextViaClipboard(String text, boolean clearFirst, int displayId) = 24;
 }

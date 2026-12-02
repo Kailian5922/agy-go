@@ -1,16 +1,27 @@
 package io.github.kailian5922.agy_go.phone
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import io.github.kailian5922.agy_go.MainActivity
+import io.github.kailian5922.agy_go.R
+import io.github.kailian5922.agy_go.pet.PetOverlayService
 import io.github.kailian5922.agy_go.runtime.AgyAuthHelper
 import io.github.kailian5922.agy_go.runtime.AgyInstaller
+import io.github.kailian5922.agy_go.runtime.AgyService
 import io.github.kailian5922.agy_go.runtime.RuntimeController
 import org.json.JSONObject
 import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Process-wide singleton owning Android Phone Control state, SafetyGate, and the local
@@ -32,6 +43,13 @@ class PhoneController private constructor(private val appContext: Context) {
     }
     private val listeners = CopyOnWriteArraySet<(Map<String, Any?>) -> Unit>()
     private val auditLog = ArrayDeque<Map<String, Any?>>(120)
+    private val activeToolCalls = AtomicInteger(0)
+    private val approvalNotifIds = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val releaseKeepAliveRunnable = Runnable {
+        if (activeToolCalls.get() <= 0 && !hasActiveVirtualDisplays()) {
+            AgyService.setPhoneControlActive(appContext, false)
+        }
+    }
 
     @Volatile var enabled: Boolean = prefs.getBoolean(KEY_ENABLED, false)
         private set
@@ -43,6 +61,7 @@ class PhoneController private constructor(private val appContext: Context) {
     val shizuku = ShizukuPhoneBridge(appContext)
 
     val safetyGate = SafetyGate { prompt ->
+        postApprovalNotification(prompt)
         emit(mapOf("type" to "approvalRequest", "request" to prompt.toMap()))
         emitStatus()
     }.apply {
@@ -71,6 +90,21 @@ class PhoneController private constructor(private val appContext: Context) {
         },
         shizuku = shizuku,
         backendModeProvider = { backendMode },
+        onToolActivity = { busy ->
+            if (busy) {
+                activeToolCalls.incrementAndGet()
+                mainHandler.removeCallbacks(releaseKeepAliveRunnable)
+                AgyService.setPhoneControlActive(appContext, true)
+            } else {
+                val left = activeToolCalls.decrementAndGet().coerceAtLeast(0)
+                if (left == 0 && !hasActiveVirtualDisplays()) {
+                    // Keep wake/Wi-Fi locks alive for 25s between consecutive MCP tool steps
+                    // while the LLM plans the next action in background.
+                    mainHandler.removeCallbacks(releaseKeepAliveRunnable)
+                    mainHandler.postDelayed(releaseKeepAliveRunnable, 25_000L)
+                }
+            }
+        },
     )
 
     init {
@@ -78,6 +112,7 @@ class PhoneController private constructor(private val appContext: Context) {
             emitStatus()
         }
         shizuku.addStateListener {
+            syncVirtualDisplayKeepAlive()
             emitStatus()
         }
         // Restore live server + config on background worker to avoid main-thread disk/socket I/O.
@@ -91,6 +126,110 @@ class PhoneController private constructor(private val appContext: Context) {
                 writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
             }
             emitStatus()
+        }
+    }
+
+    private fun hasActiveVirtualDisplays(): Boolean =
+        enabled && shizuku.cachedManagedDisplays().isNotEmpty()
+
+    private fun syncVirtualDisplayKeepAlive() {
+        if (hasActiveVirtualDisplays()) {
+            mainHandler.removeCallbacks(releaseKeepAliveRunnable)
+            AgyService.setPhoneControlActive(appContext, true)
+        } else if (activeToolCalls.get() <= 0) {
+            mainHandler.removeCallbacks(releaseKeepAliveRunnable)
+            mainHandler.postDelayed(releaseKeepAliveRunnable, 5_000L)
+        }
+    }
+
+    private fun postApprovalNotification(prompt: SafetyGate.ApprovalPrompt) {
+        // When AGY Go is already in the foreground, the in-app approval banner is directly visible.
+        if (PetOverlayService.appInForeground) return
+        runCatching {
+            val nm = appContext.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    APPROVAL_CHANNEL_ID,
+                    "手机操控安全确认",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "后台操控手机需要人工确认时弹出，可直接点按允许或拒绝而不切离当前应用。"
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val notifId = APPROVAL_NOTIF_BASE + (prompt.id.hashCode() and 0x0FFF)
+            approvalNotifIds[prompt.id] = notifId
+
+            val approveIntent = Intent(appContext, PhoneApprovalActionReceiver::class.java).apply {
+                action = PhoneApprovalActionReceiver.ACTION_APPROVE
+                putExtra(PhoneApprovalActionReceiver.EXTRA_APPROVAL_ID, prompt.id)
+                putExtra(PhoneApprovalActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+            }
+            val approvePi = PendingIntent.getBroadcast(
+                appContext,
+                notifId * 2,
+                approveIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val denyIntent = Intent(appContext, PhoneApprovalActionReceiver::class.java).apply {
+                action = PhoneApprovalActionReceiver.ACTION_DENY
+                putExtra(PhoneApprovalActionReceiver.EXTRA_APPROVAL_ID, prompt.id)
+                putExtra(PhoneApprovalActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
+            }
+            val denyPi = PendingIntent.getBroadcast(
+                appContext,
+                notifId * 2 + 1,
+                denyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val openIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val openPi = PendingIntent.getActivity(
+                appContext,
+                notifId,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(appContext, APPROVAL_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(appContext).setPriority(Notification.PRIORITY_HIGH)
+            }
+            val title = if (prompt.riskLevel == "protected" || prompt.riskLevel == "sensitive") {
+                "高风险操控确认 · AGY Go"
+            } else {
+                "手机操控确认 · AGY Go"
+            }
+            val body = "${prompt.summary}（${prompt.reason}）"
+            val notif = builder
+                .setSmallIcon(R.drawable.ic_stat_agy)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .addAction(Notification.Action.Builder(null, "允许", approvePi).build())
+                .addAction(Notification.Action.Builder(null, "拒绝", denyPi).build())
+                .build()
+            nm.notify(notifId, notif)
+        }
+    }
+
+    private fun cancelApprovalNotification(id: String) {
+        val notifId = approvalNotifIds.remove(id) ?: return
+        runCatching {
+            appContext.getSystemService(NotificationManager::class.java)?.cancel(notifId)
+        }
+    }
+
+    private fun cancelAllApprovalNotifications() {
+        val ids = approvalNotifIds.keys.toList()
+        for (id in ids) {
+            cancelApprovalNotification(id)
         }
     }
 
@@ -141,6 +280,9 @@ class PhoneController private constructor(private val appContext: Context) {
                 }
             } else {
                 safetyGate.emergencyStop()
+                cancelAllApprovalNotifications()
+                mainHandler.removeCallbacks(releaseKeepAliveRunnable)
+                AgyService.setPhoneControlActive(appContext, false)
                 mcpServer.stop()
                 shizuku.disconnectService()
                 writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
@@ -273,6 +415,7 @@ class PhoneController private constructor(private val appContext: Context) {
     }
 
     fun resolveApproval(id: String, approved: Boolean): Boolean {
+        cancelApprovalNotification(id)
         val ok = safetyGate.resolve(id, approved)
         emitStatus()
         return ok
@@ -281,6 +424,9 @@ class PhoneController private constructor(private val appContext: Context) {
     fun emergencyStop() {
         synchronized(this) {
             safetyGate.emergencyStop()
+            cancelAllApprovalNotifications()
+            mainHandler.removeCallbacks(releaseKeepAliveRunnable)
+            AgyService.setPhoneControlActive(appContext, false)
             enabled = false
             prefs.edit().putBoolean(KEY_ENABLED, false).apply()
             mcpServer.stop()
@@ -457,6 +603,8 @@ class PhoneController private constructor(private val appContext: Context) {
         private const val KEY_ENABLED = "enabled"
         private const val KEY_SAFETY_MODE = "safety_mode"
         private const val KEY_BACKEND_MODE = "backend_mode"
+        private const val APPROVAL_CHANNEL_ID = "agy_phone_approval"
+        private const val APPROVAL_NOTIF_BASE = 42000
 
         @Volatile private var instance: PhoneController? = null
 

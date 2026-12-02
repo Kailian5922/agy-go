@@ -233,32 +233,62 @@ object RutoUiXmlParser {
 
     /** Extracts a compact safety text snippet from parsed UI XML for SafetyGate keyword checks. */
     fun extractSafetySnippetFromXml(xml: String, tapX: Int? = null, tapY: Int? = null): String {
-        if (xml.isBlank()) return ""
-        val parts = ArrayList<String>(48)
+        val (target, ambient) = extractSafetySnippetsFromXml(xml, tapX, tapY)
+        return when {
+            target.isNotEmpty() && ambient.isNotEmpty() -> "$target $ambient".take(2048)
+            target.isNotEmpty() -> target
+            else -> ambient
+        }
+    }
+
+    /**
+     * Extracts `(targetSnippet, ambientSnippet)` from UI XML so SafetyGate can apply strict
+     * keyword matching on the directly targeted/focused element while applying high-severity
+     * confirmation matching to unrelated elements elsewhere on the screen.
+     */
+    fun extractSafetySnippetsFromXml(
+        xml: String,
+        tapX: Int? = null,
+        tapY: Int? = null,
+    ): Pair<String, String> {
+        if (xml.isBlank()) return "" to ""
+        val targetParts = ArrayList<String>(12)
+        val ambientParts = ArrayList<String>(48)
         try {
             for (el in parseNodeElements(xml)) {
-                if (parts.size >= 48) break
-                if (el.getAttribute("password") == "true") {
-                    parts.add("password")
-                } else {
-                    val text = el.getAttribute("text").orEmpty().trim()
-                    val desc = el.getAttribute("content-desc").orEmpty().trim()
-                    if (text.isNotEmpty() || desc.isNotEmpty()) {
-                        val combined = if (text.isNotEmpty() && desc.isNotEmpty() && text != desc) {
-                            "$text $desc"
-                        } else {
-                            text.ifEmpty { desc }
-                        }.take(80)
-                        val boundsStr = el.getAttribute("bounds").orEmpty()
-                        val m = if (tapX != null && tapY != null) BOUNDS_REGEX.find(boundsStr) else null
-                        val hit = m != null &&
-                            tapX!! >= m.groupValues[1].toInt() && tapX <= m.groupValues[3].toInt() &&
-                            tapY!! >= m.groupValues[2].toInt() && tapY <= m.groupValues[4].toInt()
-                        if (hit) parts.add(0, combined) else parts.add(combined)
+                if (ambientParts.size >= 48 && targetParts.size >= 12) break
+                val isPwd = el.getAttribute("password") == "true"
+                val isFocused = el.getAttribute("focused") == "true"
+                val boundsStr = el.getAttribute("bounds").orEmpty()
+                val m = if (tapX != null && tapY != null) BOUNDS_REGEX.find(boundsStr) else null
+                val hit = m != null &&
+                    tapX!! >= m.groupValues[1].toInt() && tapX <= m.groupValues[3].toInt() &&
+                    tapY!! >= m.groupValues[2].toInt() && tapY <= m.groupValues[4].toInt()
+
+                if (isPwd) {
+                    if (hit || isFocused) {
+                        targetParts.add("password")
+                    } else if (ambientParts.size < 48) {
+                        ambientParts.add("password")
+                    }
+                    continue
+                }
+                val text = el.getAttribute("text").orEmpty().trim()
+                val desc = el.getAttribute("content-desc").orEmpty().trim()
+                if (text.isNotEmpty() || desc.isNotEmpty()) {
+                    val combined = if (text.isNotEmpty() && desc.isNotEmpty() && text != desc) {
+                        "$text $desc"
+                    } else {
+                        text.ifEmpty { desc }
+                    }.take(80)
+                    if (hit || (tapX == null && isFocused)) {
+                        if (targetParts.size < 12) targetParts.add(combined)
+                    } else if (ambientParts.size < 48) {
+                        ambientParts.add(combined)
                     }
                 }
             }
         } catch (_: Throwable) {}
-        return parts.joinToString(" ").take(2048)
+        return targetParts.joinToString(" ").take(512) to ambientParts.joinToString(" ").take(2048)
     }
 }

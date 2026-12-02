@@ -691,4 +691,83 @@ class CliToolsAndMcpTest {
             server.stop()
         }
     }
+
+    @Test
+    fun safetyGateTargetedVsAmbientKeywordsAvoidBilibiliFalsePositives() {
+        val bilibiliSearchXml = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+            <hierarchy rotation="0">
+              <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="tv.danmaku.bili" content-desc="" clickable="false" scrollable="false" focused="false" password="false" bounds="[0,0][1080,2400]">
+                <node index="0" text="搜索视频、番剧" resource-id="tv.danmaku.bili:id/search_input" class="android.widget.EditText" package="tv.danmaku.bili" content-desc="" clickable="true" scrollable="false" focused="true" password="false" bounds="[80,120][860,210]" />
+                <node index="1" text="" resource-id="tv.danmaku.bili:id/clear_history" class="android.widget.ImageView" package="tv.danmaku.bili" content-desc="删除" clickable="true" scrollable="false" focused="false" password="false" bounds="[920,300][1020,380]" />
+                <node index="2" text="大会员充值" resource-id="tv.danmaku.bili:id/vip" class="android.widget.TextView" package="tv.danmaku.bili" content-desc="" clickable="true" scrollable="false" focused="false" password="false" bounds="[40,500][300,560]" />
+              </node>
+            </hierarchy>
+        """.trimIndent()
+
+        // 1. Tapping the search input extracts search box as target and leaves unrelated "删除"/"充值" in ambient.
+        val (searchTarget, searchAmbient) = RutoUiXmlParser.extractSafetySnippetsFromXml(
+            bilibiliSearchXml,
+            tapX = 400,
+            tapY = 160,
+        )
+        assertTrue(searchTarget.contains("搜索视频"))
+        assertFalse(searchTarget.contains("删除"))
+        assertTrue(searchAmbient.contains("删除"))
+        assertTrue(searchAmbient.contains("大会员充值"))
+
+        var prompted = false
+        lateinit var gate: SafetyGate
+        gate = SafetyGate { req ->
+            prompted = true
+            gate.resolve(req.id, approved = false, reason = "test denied")
+        }
+        gate.mode = SafetyGate.Mode.AUTO_NON_FINANCIAL
+
+        // Tapping search input in Bilibili MUST auto-allow without false-triggering on ambient "删除"/"充值".
+        val tapSearchDecision = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "点击 (400, 160)",
+            foregroundPackage = "tv.danmaku.bili",
+            screenSnippet = searchAmbient,
+            targetSnippet = searchTarget,
+            timeoutSeconds = 2,
+        )
+        assertTrue(tapSearchDecision.allowed)
+        assertFalse(prompted)
+
+        // 2. Tapping directly ON the "删除" trash icon MUST still trigger SafetyGate!
+        val (delTarget, delAmbient) = RutoUiXmlParser.extractSafetySnippetsFromXml(
+            bilibiliSearchXml,
+            tapX = 960,
+            tapY = 340,
+        )
+        assertTrue(delTarget.contains("删除"))
+        val tapDeleteDecision = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "点击 (960, 340)",
+            foregroundPackage = "tv.danmaku.bili",
+            screenSnippet = delAmbient,
+            targetSnippet = delTarget,
+            timeoutSeconds = 2,
+        )
+        assertFalse(tapDeleteDecision.allowed)
+        assertTrue(prompted)
+
+        // 3. High-severity ambient checkout screen ("确认付款") MUST still trigger SafetyGate!
+        prompted = false
+        val checkoutDecision = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "点击 (500, 1000)",
+            foregroundPackage = "tv.danmaku.bili",
+            screenSnippet = "订单总额 ¥25 确认付款",
+            targetSnippet = "确定",
+            timeoutSeconds = 2,
+        )
+        assertFalse(checkoutDecision.allowed)
+        assertTrue(prompted)
+    }
 }
