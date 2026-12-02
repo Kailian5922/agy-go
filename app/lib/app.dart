@@ -120,6 +120,8 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     );
   }
 
+  bool _animateThemeChange = true;
+
   void _ensureThemes({
     required AppAccent accent,
     required GlassMaterialStyle glassStyle,
@@ -138,6 +140,11 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
         fluid == _fluid) {
       return;
     }
+    // Continuous slider tweaks (transparency / intensity) should apply immediately
+    // in 1 frame instead of restarting a 240ms full-app ThemeData.lerp rebuild storm.
+    final discreteChanged =
+        _accent == null || accent != _accent || glassStyle != _glassStyle;
+    _animateThemeChange = discreteChanged;
     _accent = accent;
     _glassStyle = glassStyle;
     _glassTransparency = glassTransparency;
@@ -208,7 +215,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       theme: _light,
       darkTheme: _dark,
       themeMode: settings.themeMode,
-      themeAnimationStyle: _settled && !reduced
+      themeAnimationStyle: _settled && !reduced && _animateThemeChange
           ? const AnimationStyle(
               duration: AppMotion.standard,
               curve: AppMotion.std,

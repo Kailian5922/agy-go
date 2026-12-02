@@ -66,7 +66,7 @@ class SegmentedPill<T> extends StatefulWidget {
 }
 
 class _SegmentedPillState<T> extends State<SegmentedPill<T>>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   late LiquidDragPhysics _physics;
   bool _dragging = false;
   double _dragIndex = 0.0;
@@ -100,10 +100,13 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
   void didUpdateWidget(SegmentedPill<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.segments.length != widget.segments.length) {
-      _physics.dispose();
       _dragIndex = _index.toDouble();
       _lastTickIndex = _index;
-      _physics = _createPhysics(_index, widget.segments.length);
+      _physics.reconfigureBounds(
+        minValue: 0.0,
+        maxValue: math.max(1, widget.segments.length - 1).toDouble(),
+        value: _dragIndex,
+      );
       return;
     }
     if (!_dragging && oldWidget.selected != widget.selected) {
@@ -190,61 +193,64 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
       final segment = (width - 2 * SegmentedPill.inset) / n;
       final thumbHeight = height - 2 * SegmentedPill.inset;
 
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: enabled
-            ? (d) {
-                _dragging = true;
-                final localX = isRtl ? width - d.localPosition.dx : d.localPosition.dx;
-                final idx = ((localX - SegmentedPill.inset) / segment - 0.5)
-                    .clamp(0.0, (n - 1).toDouble());
-                _dragIndex = idx;
-                _lastTickIndex = idx.round().clamp(0, n - 1);
-                if (liquid && allowMotion) {
-                  _physics.press();
+      return RepaintBoundary(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: enabled
+              ? (d) {
+                  _dragging = true;
+                  final localX = isRtl
+                      ? width - d.localPosition.dx
+                      : d.localPosition.dx;
+                  final idx = ((localX - SegmentedPill.inset) / segment - 0.5)
+                      .clamp(0.0, (n - 1).toDouble());
+                  _dragIndex = idx;
+                  _lastTickIndex = idx.round().clamp(0, n - 1);
+                  if (liquid && allowMotion) {
+                    _physics.press();
+                  }
+                  _physics.dragTo(_dragIndex);
                 }
-                _physics.dragTo(_dragIndex);
-              }
-            : null,
-        onHorizontalDragUpdate: enabled
-            ? (d) {
-                if (!_dragging) return;
-                final dx = isRtl ? -d.delta.dx : d.delta.dx;
-                _dragIndex = (_dragIndex + dx / segment).clamp(
-                  0.0,
-                  (n - 1).toDouble(),
-                );
-                final under = _dragIndex.round().clamp(0, n - 1);
-                if (allowMotion && under != _lastTickIndex) {
-                  _lastTickIndex = under;
-                  HapticFeedback.selectionClick();
+              : null,
+          onHorizontalDragUpdate: enabled
+              ? (d) {
+                  if (!_dragging) return;
+                  final dx = isRtl ? -d.delta.dx : d.delta.dx;
+                  _dragIndex = (_dragIndex + dx / segment).clamp(
+                    0.0,
+                    (n - 1).toDouble(),
+                  );
+                  final under = _dragIndex.round().clamp(0, n - 1);
+                  if (allowMotion && under != _lastTickIndex) {
+                    _lastTickIndex = under;
+                    HapticFeedback.selectionClick();
+                  }
+                  _physics.dragTo(_dragIndex);
                 }
-                _physics.dragTo(_dragIndex);
-              }
-            : null,
-        onHorizontalDragEnd: enabled
-            ? (_) {
-                if (!_dragging) return;
-                _dragging = false;
-                final target = _dragIndex.round().clamp(0, n - 1);
-                _pick(target, tick: false, animateDroplet: true);
-                if (!liquid || !allowMotion) {
-                  _physics.release();
+              : null,
+          onHorizontalDragEnd: enabled
+              ? (_) {
+                  if (!_dragging) return;
+                  _dragging = false;
+                  final target = _dragIndex.round().clamp(0, n - 1);
+                  _pick(target, tick: false, animateDroplet: true);
+                  if (!liquid || !allowMotion) {
+                    _physics.release();
+                  }
                 }
-              }
-            : null,
-        onHorizontalDragCancel: () {
-          if (!_dragging) return;
-          _dragging = false;
-          _dragIndex = _index.toDouble();
-          _physics.animateToValue(_dragIndex, withDroplet: false);
-          _physics.release();
-        },
-        child: Opacity(
-          opacity: enabled ? 1 : 0.5,
-          child: AnimatedBuilder(
-            animation: _physics.listenable,
-            builder: (context, labelsChild) {
+              : null,
+          onHorizontalDragCancel: () {
+            if (!_dragging) return;
+            _dragging = false;
+            _dragIndex = _index.toDouble();
+            _physics.animateToValue(_dragIndex, withDroplet: false);
+            _physics.release();
+          },
+          child: Opacity(
+            opacity: enabled ? 1 : 0.5,
+            child: AnimatedBuilder(
+              animation: _physics,
+              builder: (context, _) {
               final rawPos = _physics.value.clamp(0.0, (n - 1).toDouble());
               final visualPos = isRtl ? (n - 1) - rawPos : rawPos;
               final left = SegmentedPill.inset + visualPos * segment;
@@ -262,82 +268,81 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // 1. Resting solid/sheen capsule BEHIND labels (dissolves as
-                    //    the magnifying crystal glass droplet rises on top).
+                    // 1. Resting solid/sheen capsule BEHIND labels (dissolves via
+                    //    direct alpha scaling without pushing an Opacity saveLayer).
                     if (restOpacity > 0.01)
                       Positioned(
                         left: left,
                         top: SegmentedPill.inset,
                         width: segment,
                         height: thumbHeight,
-                        child: Opacity(
-                          opacity: restOpacity,
-                          child: DecoratedBox(
-                            decoration: liquid
-                                ? ShapeDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: dark
-                                          ? [
-                                              Colors.white.withValues(
-                                                alpha: 0.28,
-                                              ),
-                                              Colors.white.withValues(
-                                                alpha: 0.14,
-                                              ),
-                                            ]
-                                          : [
-                                              Colors.white.withValues(
-                                                alpha: 0.96,
-                                              ),
-                                              Colors.white.withValues(
-                                                alpha: 0.80,
-                                              ),
-                                            ],
-                                    ),
-                                    shape: StadiumBorder(
-                                      side: BorderSide(
-                                        color: dark
-                                            ? Colors.white.withValues(
-                                                alpha: 0.34,
-                                              )
-                                            : Colors.white.withValues(
-                                                alpha: 0.96,
-                                              ),
-                                        width: 0.8,
-                                      ),
-                                    ),
-                                    shadows: [
-                                      BoxShadow(
-                                        color: dark
-                                            ? Colors.black.withValues(
-                                                alpha: 0.30,
-                                              )
-                                            : Colors.black.withValues(
-                                                alpha: 0.10,
-                                              ),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ],
-                                  )
-                                : ShapeDecoration(
-                                    color: restThumb,
-                                    shape: const StadiumBorder(),
-                                    shadows: dark
-                                        ? null
+                        child: DecoratedBox(
+                          decoration: liquid
+                              ? ShapeDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: dark
+                                        ? [
+                                            Colors.white.withValues(
+                                              alpha: 0.28 * restOpacity,
+                                            ),
+                                            Colors.white.withValues(
+                                              alpha: 0.14 * restOpacity,
+                                            ),
+                                          ]
                                         : [
-                                            BoxShadow(
-                                              color: Colors.black.withValues(
-                                                alpha: 0.08,
-                                              ),
-                                              blurRadius: 6,
-                                              offset: const Offset(0, 1),
+                                            Colors.white.withValues(
+                                              alpha: 0.96 * restOpacity,
+                                            ),
+                                            Colors.white.withValues(
+                                              alpha: 0.80 * restOpacity,
                                             ),
                                           ],
                                   ),
-                          ),
+                                  shape: StadiumBorder(
+                                    side: BorderSide(
+                                      color: dark
+                                          ? Colors.white.withValues(
+                                              alpha: 0.34 * restOpacity,
+                                            )
+                                          : Colors.white.withValues(
+                                              alpha: 0.96 * restOpacity,
+                                            ),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  shadows: restOpacity > 0.15
+                                      ? [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha:
+                                                  (dark ? 0.30 : 0.10) *
+                                                  restOpacity,
+                                            ),
+                                            blurRadius: 8,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ]
+                                      : null,
+                                )
+                              : ShapeDecoration(
+                                  color: restThumb.withValues(
+                                    alpha: restThumb.a * restOpacity,
+                                  ),
+                                  shape: const StadiumBorder(),
+                                  shadows: dark || restOpacity <= 0.15
+                                      ? null
+                                      : [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.08 * restOpacity,
+                                            ),
+                                            blurRadius: 6,
+                                            offset: const Offset(0, 1),
+                                          ),
+                                        ],
+                                ),
                         ),
                       ),
                     // 2. Interactive segment labels
@@ -363,11 +368,10 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
                                     ),
                                     child: FittedBox(
                                       fit: BoxFit.scaleDown,
-                                      child: AnimatedDefaultTextStyle(
-                                        duration: AppMotion.of(
-                                          context,
-                                          AppMotion.quick,
-                                        ),
+                                      child: Text(
+                                        widget.segments[i].label,
+                                        maxLines: 1,
+                                        softWrap: false,
                                         style: style.copyWith(
                                           fontWeight: i == current
                                               ? FontWeight.w600
@@ -377,11 +381,6 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
                                                     ? colors.primary
                                                     : colors.onSurface)
                                               : colors.onSurfaceVariant,
-                                        ),
-                                        child: Text(
-                                          widget.segments[i].label,
-                                          maxLines: 1,
-                                          softWrap: false,
                                         ),
                                       ),
                                     ),
@@ -408,7 +407,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
                             pressProgress: p,
                             scaleX: _physics.effectiveScaleX,
                             scaleY: _physics.effectiveScaleY,
-                            repaint: _physics.listenable,
+                            repaint: _physics,
                             refractionHeight: 8.5,
                             refractionAmount: 16.0,
                             depthEffect: 0.92,
@@ -422,6 +421,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
               );
             },
           ),
+        ),
         ),
       );
     }

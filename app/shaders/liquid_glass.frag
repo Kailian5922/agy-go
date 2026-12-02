@@ -70,45 +70,35 @@ vec4 sampleBackdrop(vec2 pxCoord, vec2 safeSize) {
     return texture(uTexture, uv);
 }
 
-// Smooth 17-tap two-ring Gaussian-weighted optical blur (clean on mobile GPUs).
-vec4 sampleBlurred(vec2 pxCoord, float radiusPx, vec2 safeSize) {
-    vec4 center = sampleBackdrop(pxCoord, safeSize);
+// Fast 9-tap two-ring Gaussian-weighted optical blur (reuses pre-sampled center).
+vec4 sampleBlurred(vec4 center, vec2 pxCoord, float radiusPx, vec2 safeSize) {
     if (radiusPx < 0.5) {
         return center;
     }
 
-    vec4 acc = center * 0.16;
-    float r1 = radiusPx * 0.48;
+    vec4 acc = center * 0.20;
+    float r1 = radiusPx * 0.52;
     float r2 = radiusPx;
 
-    // Inner ring (8 taps, total weight 0.48)
+    // Inner diagonal ring (4 taps, total weight 0.48)
     const float d45 = 0.70710678;
-    acc += sampleBackdrop(pxCoord + vec2( 1.0,  0.0) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2(-1.0,  0.0) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2( 0.0,  1.0) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2( 0.0, -1.0) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2( d45,  d45) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2(-d45,  d45) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2( d45, -d45) * r1, safeSize) * 0.06;
-    acc += sampleBackdrop(pxCoord + vec2(-d45, -d45) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2( d45,  d45) * r1, safeSize) * 0.12;
+    acc += sampleBackdrop(pxCoord + vec2(-d45,  d45) * r1, safeSize) * 0.12;
+    acc += sampleBackdrop(pxCoord + vec2( d45, -d45) * r1, safeSize) * 0.12;
+    acc += sampleBackdrop(pxCoord + vec2(-d45, -d45) * r1, safeSize) * 0.12;
 
-    // Outer ring (8 rotated taps, total weight 0.36)
-    const float c22 = 0.92387953;
-    const float s22 = 0.38268343;
-    acc += sampleBackdrop(pxCoord + vec2( c22,  s22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2( s22,  c22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2(-s22,  c22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2(-c22,  s22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2(-c22, -s22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2(-s22, -c22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2( s22, -c22) * r2, safeSize) * 0.045;
-    acc += sampleBackdrop(pxCoord + vec2( c22, -s22) * r2, safeSize) * 0.045;
+    // Outer cardinal ring (4 taps, total weight 0.32)
+    acc += sampleBackdrop(pxCoord + vec2( 1.0,  0.0) * r2, safeSize) * 0.08;
+    acc += sampleBackdrop(pxCoord + vec2(-1.0,  0.0) * r2, safeSize) * 0.08;
+    acc += sampleBackdrop(pxCoord + vec2( 0.0,  1.0) * r2, safeSize) * 0.08;
+    acc += sampleBackdrop(pxCoord + vec2( 0.0, -1.0) * r2, safeSize) * 0.08;
 
     return acc;
 }
 
-// 7-band prismatic spectral dispersion ported from Kyant0/AndroidLiquidGlass.
-vec4 sampleDispersed(vec2 refractedCoord, vec2 dispersedCoord, vec2 safeSize) {
+// 7-band prismatic spectral dispersion ported from Kyant0/AndroidLiquidGlass
+// (reuses pre-sampled center texel as the green band to save 1 fetch).
+vec4 sampleDispersed(vec4 green, vec2 refractedCoord, vec2 dispersedCoord, vec2 safeSize) {
     vec4 color = vec4(0.0);
 
     vec4 red = sampleBackdrop(refractedCoord + dispersedCoord, safeSize);
@@ -125,7 +115,6 @@ vec4 sampleDispersed(vec2 refractedCoord, vec2 dispersedCoord, vec2 safeSize) {
     color.g += yellow.g / 3.5;
     color.a += yellow.a / 7.0;
 
-    vec4 green = sampleBackdrop(refractedCoord, safeSize);
     color.g += green.g / 3.5;
     color.a += green.a / 7.0;
 
@@ -189,21 +178,22 @@ void main() {
     }
 
     float blurPx = uSurface.x;
-    vec4 bg = sampleBlurred(refractedPx, blurPx, safeSize);
-
-    // Inject prismatic spectral dispersion along curved bevel corners while
-    // preserving the smooth frost blur in the interior. For crystal-clear
-    // interactive droplets (blurPx == 0), use Kyant's pure 7-band dispersion
-    // directly for vivid rainbow meniscus refraction.
-    if (chromatic > 0.01 && dot(dispersedPx, dispersedPx) > 0.12) {
-        if (blurPx < 0.5) {
-            vec4 dispersed = sampleDispersed(refractedPx, dispersedPx, safeSize);
-            if (dispersed.a >= 0.5) {
-                bg = dispersed;
+    vec4 sharpCenter = sampleBackdrop(refractedPx, safeSize);
+    vec4 bg;
+    bool hasDispersion = chromatic > 0.01 && dot(dispersedPx, dispersedPx) > 0.12;
+    if (blurPx < 0.5) {
+        if (hasDispersion) {
+            bg = sampleDispersed(sharpCenter, refractedPx, dispersedPx, safeSize);
+            if (bg.a < 0.5) {
+                bg = sharpCenter;
             }
         } else {
-            vec4 sharpCenter = sampleBackdrop(refractedPx, safeSize);
-            vec4 dispersed = sampleDispersed(refractedPx, dispersedPx, safeSize);
+            bg = sharpCenter;
+        }
+    } else {
+        bg = sampleBlurred(sharpCenter, refractedPx, blurPx, safeSize);
+        if (hasDispersion) {
+            vec4 dispersed = sampleDispersed(sharpCenter, refractedPx, dispersedPx, safeSize);
             if (dispersed.a >= 0.5 && sharpCenter.a >= 0.5) {
                 bg.rgb = clamp(bg.rgb + (dispersed.rgb - sharpCenter.rgb) * 0.9, 0.0, 1.0);
             }

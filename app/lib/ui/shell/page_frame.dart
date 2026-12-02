@@ -156,40 +156,42 @@ class _AppPageState extends State<AppPage> {
           backgroundColor: Colors.transparent,
           body: Stack(
             children: [
-              CustomScrollView(
-                controller: _controller,
-                physics: AppMotion.scrollPhysics(context),
-                slivers: [
-                  SliverToBoxAdapter(child: SizedBox(height: top)),
-                  if (header != null)
-                    SliverPadding(
-                      padding: side,
-                      sliver: SliverToBoxAdapter(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _offset,
-                          builder: (context, offset, child) => Opacity(
-                            opacity: _headerOpacity(offset),
-                            alwaysIncludeSemantics: true,
-                            child: TickerMode(
-                              enabled: _headerOpacity(offset) > 0,
-                              child: Transform.scale(
-                                scale: 1 + (-offset / 900).clamp(0.0, 0.1),
-                                alignment: AlignmentDirectional.topStart,
-                                child: child,
+              RepaintBoundary(
+                child: CustomScrollView(
+                  controller: _controller,
+                  physics: AppMotion.scrollPhysics(context),
+                  slivers: [
+                    SliverToBoxAdapter(child: SizedBox(height: top)),
+                    if (header != null)
+                      SliverPadding(
+                        padding: side,
+                        sliver: SliverToBoxAdapter(
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: _offset,
+                            builder: (context, offset, child) => Opacity(
+                              opacity: _headerOpacity(offset),
+                              alwaysIncludeSemantics: true,
+                              child: TickerMode(
+                                enabled: _headerOpacity(offset) > 0,
+                                child: Transform.scale(
+                                  scale: 1 + (-offset / 900).clamp(0.0, 0.1),
+                                  alignment: AlignmentDirectional.topStart,
+                                  child: child,
+                                ),
                               ),
                             ),
+                            child: KeyedSubtree(key: _headerKey, child: header),
                           ),
-                          child: KeyedSubtree(key: _headerKey, child: header),
                         ),
                       ),
-                    ),
-                  for (final sliver in widget.slivers)
-                    SliverPadding(padding: side, sliver: sliver),
-                  if (widget.padBottom)
-                    SliverToBoxAdapter(
-                      child: SizedBox(height: padding.bottom + 32),
-                    ),
-                ],
+                    for (final sliver in widget.slivers)
+                      SliverPadding(padding: side, sliver: sliver),
+                    if (widget.padBottom)
+                      SliverToBoxAdapter(
+                        child: SizedBox(height: padding.bottom + 32),
+                      ),
+                  ],
+                ),
               ),
               Positioned(
                 left: 0,

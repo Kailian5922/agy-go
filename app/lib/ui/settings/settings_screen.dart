@@ -707,8 +707,12 @@ class AppearancePage extends ConsumerWidget {
                             min: 0.0,
                             max: 1.0,
                             divisions: 20,
-                            onChanged: (v) =>
-                                unawaited(notifier.setGlassTransparency(v)),
+                            onChanged: (v) => unawaited(
+                              notifier.setGlassTransparency(v, persist: false),
+                            ),
+                            onChangeEnd: (v) => unawaited(
+                              notifier.setGlassTransparency(v, persist: true),
+                            ),
                           ),
                         ),
                         Text(
@@ -748,8 +752,12 @@ class AppearancePage extends ConsumerWidget {
                         min: 0.4,
                         max: 1.6,
                         divisions: 12,
-                        onChanged: (v) =>
-                            unawaited(notifier.setLiquidIntensity(v)),
+                        onChanged: (v) => unawaited(
+                          notifier.setLiquidIntensity(v, persist: false),
+                        ),
+                        onChangeEnd: (v) => unawaited(
+                          notifier.setLiquidIntensity(v, persist: true),
+                        ),
                       ),
                     ),
                     Text(
@@ -844,8 +852,13 @@ class AppearancePage extends ConsumerWidget {
                         value: settings.wallpaperOpacity,
                         min: 0.08,
                         max: 0.55,
-                        onChanged: (v) =>
-                            unawaited(notifier.setWallpaperOpacity(v)),
+                        divisions: 24,
+                        onChanged: (v) => unawaited(
+                          notifier.setWallpaperOpacity(v, persist: false),
+                        ),
+                        onChangeEnd: (v) => unawaited(
+                          notifier.setWallpaperOpacity(v, persist: true),
+                        ),
                       ),
                     ),
                     Text(
@@ -925,57 +938,69 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
     final dark = theme.brightness == Brightness.dark;
     final accent = surfaces.accent;
 
-    return ClipRSuperellipse(
-      borderRadius: AppShape.radiusXl,
-      child: SizedBox(
-        key: const ValueKey('liquid-glass-preview'),
-        height: 168,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxDx = (constraints.maxWidth * 0.24).clamp(24.0, 96.0);
-            const maxDy = 34.0;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // Rich optical backdrop with high-contrast lines & color orbs so
-                // curved lens refraction and RGB dispersion are immediately clear.
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: dark
-                          ? [
-                              accent.containerDark,
-                              surfaces.backdropTop,
-                              accent.hazeDark,
-                            ]
-                          : [
-                              accent.glow,
-                              surfaces.backdropTop,
-                              accent.haze,
-                            ],
+    return RepaintBoundary(
+      child: ClipRSuperellipse(
+        borderRadius: AppShape.radiusXl,
+        child: SizedBox(
+          key: const ValueKey('liquid-glass-preview'),
+          height: 168,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxDx = (constraints.maxWidth * 0.24).clamp(24.0, 96.0);
+              const maxDy = 34.0;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Rich optical backdrop isolated in its own RepaintBoundary so
+                  // dragging the preview capsule never re-rasterizes the pattern.
+                  RepaintBoundary(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: dark
+                                  ? [
+                                      accent.containerDark,
+                                      surfaces.backdropTop,
+                                      accent.hazeDark,
+                                    ]
+                                  : [
+                                      accent.glow,
+                                      surfaces.backdropTop,
+                                      accent.haze,
+                                    ],
+                            ),
+                          ),
+                        ),
+                        if (hasWallpaper)
+                          Image.file(
+                            File(wallpaperPath),
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            cacheWidth: (constraints.maxWidth *
+                                    MediaQuery.devicePixelRatioOf(context))
+                                .round()
+                                .clamp(240, 1280),
+                            opacity: AlwaysStoppedAnimation(
+                              (wallpaper!.opacity * 1.15).clamp(0.18, 0.65),
+                            ),
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        CustomPaint(
+                          painter: _PreviewPatternPainter(
+                            primary: accent.seedFor(theme.brightness),
+                            secondary: dark ? accent.hazeDark : accent.haze,
+                            ink: scheme.onSurface,
+                            dark: dark,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                if (hasWallpaper)
-                  Image.file(
-                    File(wallpaperPath),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    opacity: AlwaysStoppedAnimation(
-                      (wallpaper!.opacity * 1.15).clamp(0.18, 0.65),
-                    ),
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
-                CustomPaint(
-                  painter: _PreviewPatternPainter(
-                    primary: accent.seedFor(theme.brightness),
-                    secondary: dark ? accent.hazeDark : accent.haze,
-                    ink: scheme.onSurface,
-                    dark: dark,
-                  ),
-                ),
                 // Draggable floating Liquid Glass lens capsule + companion droplet.
                 ValueListenableBuilder<Offset>(
                   valueListenable: _offset,
@@ -1068,6 +1093,7 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
             );
           },
         ),
+      ),
       ),
     );
   }

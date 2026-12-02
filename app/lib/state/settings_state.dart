@@ -549,9 +549,15 @@ class SettingsController extends Notifier<AppSettings> {
     await setGlassStyle(nextStyle);
   }
 
-  Future<void> setGlassTransparency(double transparency) async {
+  Future<void> setGlassTransparency(
+    double transparency, {
+    bool persist = true,
+  }) async {
     final clamped = transparency.clamp(0.0, 1.0);
-    state = state.copyWith(glassTransparency: clamped);
+    if ((state.glassTransparency - clamped).abs() > 1e-6) {
+      state = state.copyWith(glassTransparency: clamped);
+    }
+    if (!persist) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_kGlassTransparency, clamped);
   }
@@ -562,9 +568,15 @@ class SettingsController extends Notifier<AppSettings> {
     await prefs.setBool(_kLiquidDispersion, enabled);
   }
 
-  Future<void> setLiquidIntensity(double intensity) async {
+  Future<void> setLiquidIntensity(
+    double intensity, {
+    bool persist = true,
+  }) async {
     final clamped = intensity.clamp(0.4, 1.6);
-    state = state.copyWith(liquidIntensity: clamped);
+    if ((state.liquidIntensity - clamped).abs() > 1e-6) {
+      state = state.copyWith(liquidIntensity: clamped);
+    }
+    if (!persist) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_kLiquidIntensity, clamped);
   }
@@ -700,9 +712,13 @@ class SettingsController extends Notifier<AppSettings> {
     }
   }
 
-  Future<void> setWallpaperOpacity(double opacity) async {
+  Future<void> setWallpaperOpacity(
+    double opacity, {
+    bool persist = true,
+  }) async {
     final clamped = opacity.clamp(0.08, 0.55);
     state = state.copyWith(wallpaperOpacity: clamped);
+    if (!persist) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_kWallpaperOpacity, clamped);
   }
