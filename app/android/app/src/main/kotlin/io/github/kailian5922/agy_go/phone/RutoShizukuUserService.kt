@@ -61,21 +61,29 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     )
 
     private val serviceContext: Context?
+    private val uidContext: Context?
     private val managedDisplays = ConcurrentHashMap<Int, ManagedDisplay>()
     private val pixelCopyThread = HandlerThread("agy-ruto-pixelcopy").apply { start() }
     private val pixelCopyHandler = Handler(pixelCopyThread.looper)
+
+    @Volatile private var lastError: String? = null
 
     @Keep
     constructor(context: Context) : super() {
         initHiddenApiBypass()
         serviceContext = context
+        uidContext = resolveUidContext(context)
     }
 
     @Keep
     constructor() : super() {
         initHiddenApiBypass()
-        serviceContext = resolveFallbackContext()
+        val fallback = resolveSystemContext()
+        serviceContext = fallback
+        uidContext = resolveUidContext(fallback)
     }
+
+    override fun getLastError(): String? = lastError
 
     private fun initHiddenApiBypass() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -85,14 +93,119 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
     }
 
-    private fun resolveFallbackContext(): Context? {
+    private fun resolveActivityThread(): Any? {
         return try {
             val atClass = Class.forName("android.app.ActivityThread")
-            val current = atClass.getMethod("currentActivityThread").invoke(null)
+            atClass.getMethod("currentActivityThread").invoke(null)
                 ?: atClass.getMethod("systemMain").invoke(null)
-            (atClass.getMethod("getSystemContext").invoke(current) as? Context)
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun resolveSystemContext(): Context? {
+        return try {
+            val at = resolveActivityThread() ?: return null
+            at.javaClass.getMethod("getSystemContext").invoke(at) as? Context
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Resolves a Context whose `packageName` / `opPackageName` matches [Process.myUid]
+     * (e.g. `com.android.shell` for Shizuku ADB UID 2000), ported from iamr0s/Ruto-GLM
+     * (`NewProcess.getUIDContext`). Without this, `DisplayManager.createVirtualDisplay`
+     * fails Android's `AppOpsManager.checkPackage(uid=2000, appPackage)` SecurityException.
+     */
+    private fun resolveUidContext(rawContext: Context?): Context? {
+        val at = resolveActivityThread()
+        val sysCtx = (try {
+            at?.javaClass?.getMethod("getSystemContext")?.invoke(at) as? Context
+        } catch (_: Throwable) {
+            null
+        }) ?: rawContext ?: return null
+
+        val uid = Process.myUid()
+        val uidPackages = try {
+            sysCtx.packageManager?.getPackagesForUid(uid)?.toList().orEmpty()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val targetPkg = uidPackages.firstOrNull()
+            ?: (if (uid == Process.SHELL_UID) "com.android.shell" else null)
+            ?: return sysCtx
+
+        if (rawContext != null &&
+            rawContext.packageName == targetPkg &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || rawContext.opPackageName == targetPkg)
+        ) {
+            return rawContext
+        }
+
+        // Strategy 1: Exact Ruto-GLM / AndroidAppProcess ContextImpl.createAppContext(at, loadedApk)
+        // which initializes both opPackageName and Android 12+ AttributionSource for com.android.shell.
+        try {
+            val pkgCtx = sysCtx.createPackageContext(
+                targetPkg,
+                Context.CONTEXT_IGNORE_SECURITY or Context.CONTEXT_INCLUDE_CODE,
+            )
+            var impl: Context = pkgCtx
+            while (impl is android.content.ContextWrapper) {
+                impl = impl.baseContext ?: break
+            }
+            if (at != null) {
+                val loadedApk = (try {
+                    at.javaClass.getMethod(
+                        "peekPackageInfo",
+                        String::class.java,
+                        Boolean::class.javaPrimitiveType,
+                    ).invoke(at, targetPkg, true)
+                } catch (_: Throwable) {
+                    null
+                }) ?: (try {
+                    impl.javaClass.getDeclaredField("mPackageInfo").apply { isAccessible = true }.get(impl)
+                } catch (_: Throwable) {
+                    null
+                })
+                if (loadedApk != null) {
+                    val createAppCtx = impl.javaClass.getDeclaredMethod(
+                        "createAppContext",
+                        at.javaClass,
+                        loadedApk.javaClass,
+                    ).apply { isAccessible = true }
+                    val appCtx = createAppCtx.invoke(null, at, loadedApk) as? Context
+                    if (appCtx != null) return appCtx
+                }
+            }
+            // Strategy 2: PackageContext directly (patch mOpPackageName/mBasePackageName if needed).
+            patchContextPackageFields(impl, targetPkg)
+            return pkgCtx
+        } catch (t: Throwable) {
+            lastError = "resolveUidContext($targetPkg) failed: ${t.javaClass.simpleName}: ${t.message}"
+        }
+
+        // Strategy 3: Patch opPackageName directly on a cloned package context if possible.
+        return try {
+            val pkgCtx = sysCtx.createPackageContext(targetPkg, Context.CONTEXT_IGNORE_SECURITY)
+            patchContextPackageFields(pkgCtx, targetPkg)
+            pkgCtx
+        } catch (_: Throwable) {
+            sysCtx
+        }
+    }
+
+    private fun patchContextPackageFields(ctx: Context, targetPkg: String) {
+        var impl: Context = ctx
+        while (impl is android.content.ContextWrapper) {
+            impl = impl.baseContext ?: break
+        }
+        for (fieldName in arrayOf("mBasePackageName", "mOpPackageName")) {
+            try {
+                val f = impl.javaClass.getDeclaredField(fieldName)
+                f.isAccessible = true
+                f.set(impl, targetPkg)
+            } catch (_: Throwable) {}
         }
     }
 
@@ -190,7 +303,7 @@ class RutoShizukuUserService : IRutoControlService.Stub {
 
         // Fallback via public DisplayManager if DisplayManagerGlobal reflection fails.
         try {
-            val dm = serviceContext?.getSystemService(DisplayManager::class.java)
+            val dm = (uidContext ?: serviceContext)?.getSystemService(DisplayManager::class.java)
             val d = dm?.getDisplay(displayId)
             if (d != null) {
                 val mode = d.mode
@@ -259,7 +372,7 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             }
         } catch (_: Throwable) {
             try {
-                val dm = serviceContext?.getSystemService(DisplayManager::class.java)
+                val dm = (uidContext ?: serviceContext)?.getSystemService(DisplayManager::class.java)
                 dm?.displays?.forEach { ids.add(it.displayId) }
             } catch (_: Throwable) {}
         }
@@ -290,40 +403,68 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         densityDpi: Int,
         surface: Surface?,
     ): Int {
-        val dm = serviceContext?.getSystemService(DisplayManager::class.java) ?: return -1
+        lastError = null
+        val contexts = buildList {
+            uidContext?.let { add(it) }
+            if (serviceContext != null && serviceContext !== uidContext) {
+                add(serviceContext)
+            }
+        }
+        if (contexts.isEmpty()) {
+            lastError = "No Context available in Shizuku UserService (uid=${Process.myUid()})"
+            return -1
+        }
         val base = queryDisplayInfo(Display.DEFAULT_DISPLAY)
-        val w = (if (width > 0) width else (base?.width ?: 1080)).coerceIn(360, 2560)
-        val h = (if (height > 0) height else (base?.height ?: 2400)).coerceIn(360, 3200)
+        val rawW = (if (width > 0) width else (base?.width ?: 1080)).coerceIn(360, 2560)
+        val rawH = (if (height > 0) height else (base?.height ?: 2400)).coerceIn(360, 3200)
+        val w = rawW and 1.inv()
+        val h = rawH and 1.inv()
         val dpi = (if (densityDpi > 0) densityDpi else (base?.densityDpi ?: 420)).coerceIn(120, 640)
         val displayName = name?.trim()?.takeIf { it.isNotEmpty() }
             ?: "agy-virtual-${System.currentTimeMillis() % 100000}"
 
-        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        val reader = try {
+            ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        } catch (t: Throwable) {
+            lastError = "ImageReader(${w}x$h) failed: ${t.javaClass.simpleName}: ${t.message}"
+            return -1
+        }
         val targetSurface = surface ?: reader.surface
 
-        // Prefer PUBLIC + OWN_CONTENT_ONLY + TRUSTED so apps on the virtual display accept
-        // injected touch/key events and IME focus cleanly across Android 11–16; fall back
-        // gracefully to simpler flags on stricter OEM ROMs (matching Ruto-GLM).
+        // Flag order adapted from iamr0s/Ruto-GLM (which uses flags=0 for shell UID 2000):
+        // Avoid PUBLIC first since Android 12+ enforces CAPTURE_VIDEO_OUTPUT / MediaProjection
+        // on VIRTUAL_DISPLAY_FLAG_PUBLIC for non-root shell contexts.
         val flagCandidates = intArrayOf(
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                VIRTUAL_DISPLAY_FLAG_TRUSTED,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or VIRTUAL_DISPLAY_FLAG_TRUSTED,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
             0,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
         )
 
         var created: VirtualDisplay? = null
-        for (flags in flagCandidates) {
-            try {
-                created = dm.createVirtualDisplay(displayName, w, h, dpi, targetSurface, flags)
-                if (created != null) break
-            } catch (_: Throwable) {}
+        val errors = ArrayList<String>(4)
+        outer@ for (ctx in contexts) {
+            val dm = try {
+                ctx.getSystemService(DisplayManager::class.java)
+            } catch (t: Throwable) {
+                errors.add("getDisplayManager(${ctx.packageName}): ${t.message}")
+                null
+            } ?: continue
+            for (flags in flagCandidates) {
+                try {
+                    created = dm.createVirtualDisplay(displayName, w, h, dpi, targetSurface, flags)
+                    if (created != null) break@outer
+                } catch (t: Throwable) {
+                    val cause = t.cause ?: t
+                    errors.add("pkg=${ctx.packageName},f=$flags:${cause.javaClass.simpleName}:${cause.message}")
+                }
+            }
         }
         if (created == null) {
             try {
                 reader.close()
             } catch (_: Throwable) {}
+            lastError = "uid=${Process.myUid()} " + errors.distinct().take(3).joinToString(" | ")
             return -1
         }
 

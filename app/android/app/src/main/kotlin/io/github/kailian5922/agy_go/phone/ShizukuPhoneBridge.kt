@@ -69,6 +69,8 @@ class ShizukuPhoneBridge(private val appContext: Context) {
     @Volatile private var activeConnection: ServiceConnection? = null
     @Volatile private var activeServiceArgs: Shizuku.UserServiceArgs? = null
     @Volatile private var cachedDisplays: List<DisplayInfoModel> = emptyList()
+    @Volatile var lastErrorMessage: String? = null
+        private set
     private val pendingBindLatch = AtomicReference<CountDownLatch?>(null)
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
@@ -220,9 +222,16 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         }
     }
 
-    fun ensureService(timeoutMs: Long = 5_000L): IRutoControlService? {
+    fun ensureService(timeoutMs: Long = 6_000L): IRutoControlService? {
         if (isServiceAlive()) return boundService
-        if (!isBinderAlive() || !hasPermission()) return null
+        if (!isBinderAlive()) {
+            lastErrorMessage = "Shizuku Binder 未连接（请先在 Shizuku 应用中启动服务）"
+            return null
+        }
+        if (!hasPermission()) {
+            lastErrorMessage = "尚未获得 Shizuku 授权（请先点击「请求 Shizuku 授权」）"
+            return null
+        }
 
         val latch: CountDownLatch
         val shouldInitiateBind: Boolean
@@ -242,16 +251,22 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         if (shouldInitiateBind) {
             try {
                 val component = ComponentName(appContext.packageName, RutoShizukuUserService::class.java.name)
+                val isDebuggable = try {
+                    (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                } catch (_: Throwable) {
+                    false
+                }
                 val args = Shizuku.UserServiceArgs(component)
                     .daemon(false)
                     .processNameSuffix("ruto_ctrl")
-                    .debuggable(false)
+                    .debuggable(isDebuggable)
                     .version(USER_SERVICE_VERSION)
 
                 val conn = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                         if (service != null && service.pingBinder()) {
                             boundService = IRutoControlService.Stub.asInterface(service)
+                            lastErrorMessage = null
                         }
                         pendingBindLatch.getAndSet(null)?.countDown()
                         notifyStateChanged()
@@ -265,7 +280,8 @@ class ShizukuPhoneBridge(private val appContext: Context) {
                 activeServiceArgs = args
                 activeConnection = conn
                 Shizuku.bindUserService(args, conn)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                lastErrorMessage = "bindUserService 失败: ${t.javaClass.simpleName}: ${t.message}"
                 clearBoundService()
                 pendingBindLatch.getAndSet(null)?.countDown()
                 return null
@@ -273,7 +289,10 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         }
 
         try {
-            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            val completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!completed) {
+                lastErrorMessage = "绑定 Shizuku UserService 超时（请确认 Shizuku 版本 ≥ v11 且允许后台拉起）"
+            }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -359,15 +378,24 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         densityDpi: Int = 0,
         surface: Surface? = null,
     ): Int {
+        lastErrorMessage = null
         val svc = ensureService() ?: return -1
         return try {
             val id = svc.createVirtualDisplay(name, width, height, densityDpi, surface)
             if (id > 0) {
+                lastErrorMessage = null
                 listDisplays(includeForeground = false)
                 notifyStateChanged()
+            } else {
+                lastErrorMessage = try {
+                    svc.lastError?.takeIf { it.isNotBlank() }
+                } catch (_: Throwable) {
+                    null
+                } ?: "UserService 返回 displayId=$id"
             }
             id
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            lastErrorMessage = "${t.javaClass.simpleName}: ${t.message}"
             -1
         }
     }
@@ -688,6 +716,6 @@ class ShizukuPhoneBridge(private val appContext: Context) {
     companion object {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val REQ_SHIZUKU_PERMISSION = 49201
-        private const val USER_SERVICE_VERSION = 1
+        private const val USER_SERVICE_VERSION = 2
     }
 }

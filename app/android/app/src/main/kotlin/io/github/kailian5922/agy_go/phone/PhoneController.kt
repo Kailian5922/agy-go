@@ -214,7 +214,11 @@ class PhoneController private constructor(private val appContext: Context) {
                     "display" to (created?.toMap() ?: mapOf("displayId" to id, "name" to (name ?: "虚拟屏 #$id"))),
                 )
             } else {
-                mapOf("ok" to false, "error" to "创建虚拟屏失败，请确认 Shizuku 已运行并授权")
+                val detail = shizuku.lastErrorMessage?.takeIf { it.isNotBlank() }
+                mapOf(
+                    "ok" to false,
+                    "error" to (if (detail != null) "创建虚拟屏失败：$detail" else "创建虚拟屏失败，请确认 Shizuku 已运行并授权"),
+                )
             }
             mainHandler.post { callback(result) }
         }

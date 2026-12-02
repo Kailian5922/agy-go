@@ -471,12 +471,15 @@ class PhoneControlController extends Notifier<PhoneControlState> {
     }
   }
 
+  String? lastDisplayError;
+
   Future<PhoneVirtualDisplay?> createVirtualDisplay({
     String? name,
     int width = 0,
     int height = 0,
     int densityDpi = 0,
   }) async {
+    lastDisplayError = null;
     state = state.copyWith(isCreatingDisplay: true);
     try {
       final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
@@ -497,12 +500,15 @@ class PhoneControlController extends Notifier<PhoneControlState> {
           return PhoneVirtualDisplay.fromMap(dispRaw);
         }
       }
+      lastDisplayError = raw?['error'] as String?;
       return null;
     } on MissingPluginException {
       if (ref.mounted) state = state.copyWith(isCreatingDisplay: false);
+      lastDisplayError = '当前平台不支持 Android 虚拟屏';
       return null;
-    } catch (_) {
+    } catch (e) {
       if (ref.mounted) state = state.copyWith(isCreatingDisplay: false);
+      lastDisplayError = '$e';
       return null;
     }
   }

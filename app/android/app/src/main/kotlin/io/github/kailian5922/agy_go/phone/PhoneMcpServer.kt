@@ -964,7 +964,12 @@ class PhoneMcpServer(
                     val dpi = args.optInt("densityDpi", 0)
                     val createdId = shizuku!!.createVirtualDisplay(name = name, width = w, height = h, densityDpi = dpi)
                     if (createdId <= 0) {
-                        toolText("Failed to create virtual display via Shizuku.", isError = true)
+                        val detail = shizuku.lastErrorMessage?.takeIf { it.isNotBlank() }
+                        toolText(
+                            if (detail != null) "Failed to create virtual display via Shizuku: $detail"
+                            else "Failed to create virtual display via Shizuku.",
+                            isError = true,
+                        )
                     } else {
                         val createdInfo = shizuku.listDisplays().firstOrNull { it.displayId == createdId }
                         val json = JSONObject()

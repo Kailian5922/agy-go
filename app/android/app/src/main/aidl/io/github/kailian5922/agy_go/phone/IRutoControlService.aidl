@@ -34,4 +34,5 @@ interface IRutoControlService {
     boolean switchIme(String imeId) = 19;
     boolean inputAsciiText(String text, int displayId) = 20;
     boolean expandStatusBar(boolean quickSettings) = 21;
+    String getLastError() = 22;
 }

@@ -424,7 +424,13 @@ class PhoneControlScreen extends ConsumerWidget {
                           ),
                         );
                       } else {
-                        showBriefNotice(context, '创建虚拟屏失败，请检查 Shizuku 状态');
+                        final err = ref
+                            .read(phoneControlProvider.notifier)
+                            .lastDisplayError;
+                        showBriefNotice(
+                          context,
+                          err ?? '创建虚拟屏失败，请检查 Shizuku 状态',
+                        );
                       }
                     },
             ),
