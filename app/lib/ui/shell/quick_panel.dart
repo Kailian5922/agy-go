@@ -15,6 +15,7 @@ import '../../state/workspaces_state.dart';
 import '../chat/diff_and_output_page.dart';
 import '../chat/permission_controls.dart';
 import '../common/status_dot.dart';
+import '../features/agy_customizations_pages.dart';
 import '../features/agy_extensions_pages.dart';
 import '../theme/theme.dart';
 import 'drawer_destination.dart';
@@ -243,6 +244,33 @@ class QuickPanel extends ConsumerWidget {
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const SkillsAndRulesPage(),
+                      ),
+                    ),
+                  ),
+                  _CustomQuickRow(
+                    icon: AppIcons.subagents,
+                    label: '自定义 Agents',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const CustomAgentsPage(),
+                      ),
+                    ),
+                  ),
+                  _CustomQuickRow(
+                    icon: AppIcons.workflow,
+                    label: '生命周期 Hooks',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const HooksPage(),
+                      ),
+                    ),
+                  ),
+                  _CustomQuickRow(
+                    icon: AppIcons.artifacts,
+                    label: 'Plugins 插件管理',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PluginsPage(),
                       ),
                     ),
                   ),

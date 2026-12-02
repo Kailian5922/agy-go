@@ -36,6 +36,30 @@ enum LocalAuthMode {
       raw == 'gemini_api_key' ? LocalAuthMode.geminiApiKey : LocalAuthMode.oauth;
 }
 
+/// On-device Android execution mode: lightweight Native Bionic vs full PRoot Ubuntu Linux.
+enum LocalRuntimeMode {
+  nativeBionic,
+  proot;
+
+  String get wireValue =>
+      this == LocalRuntimeMode.proot ? 'proot' : 'native_bionic';
+
+  String get label =>
+      this == LocalRuntimeMode.proot ? 'PRoot Ubuntu' : '原生运行';
+
+  String get shortLabel =>
+      this == LocalRuntimeMode.proot ? 'PRoot Linux' : '原生 Bionic';
+
+  String get description => this == LocalRuntimeMode.proot
+      ? 'Ubuntu 24.04 容器，自带 GNU bash 与 apt，可安装 git/python3/node/npx'
+      : 'Android 原生 Bionic 直跑官方 agy，启动最快、最省电、路径直通';
+
+  static LocalRuntimeMode parse(String? raw) =>
+      raw?.trim().toLowerCase() == 'proot'
+          ? LocalRuntimeMode.proot
+          : LocalRuntimeMode.nativeBionic;
+}
+
 /// Official Antigravity CLI (`agy`) execution modes (`agentMode` in settings.json).
 enum AgyAgentMode {
   standard,
@@ -168,6 +192,8 @@ class AppSettings {
     this.apiKey = '',
     this.customBaseUrl = '',
     this.autoStartLocalEngine = true,
+    this.localRuntimeMode = LocalRuntimeMode.nativeBionic,
+    this.runtimeModeChosen = false,
     this.phoneStorage = false,
     this.agentMode = AgyAgentMode.standard,
     this.toolPermission = AgyToolPermission.requestReview,
@@ -198,6 +224,8 @@ class AppSettings {
   final String apiKey;
   final String customBaseUrl;
   final bool autoStartLocalEngine;
+  final LocalRuntimeMode localRuntimeMode;
+  final bool runtimeModeChosen;
   final bool phoneStorage;
   final AgyAgentMode agentMode;
   final AgyToolPermission toolPermission;
@@ -240,6 +268,8 @@ class AppSettings {
     String? apiKey,
     String? customBaseUrl,
     bool? autoStartLocalEngine,
+    LocalRuntimeMode? localRuntimeMode,
+    bool? runtimeModeChosen,
     bool? phoneStorage,
     AgyAgentMode? agentMode,
     AgyToolPermission? toolPermission,
@@ -269,6 +299,8 @@ class AppSettings {
     apiKey: apiKey ?? this.apiKey,
     customBaseUrl: customBaseUrl ?? this.customBaseUrl,
     autoStartLocalEngine: autoStartLocalEngine ?? this.autoStartLocalEngine,
+    localRuntimeMode: localRuntimeMode ?? this.localRuntimeMode,
+    runtimeModeChosen: runtimeModeChosen ?? this.runtimeModeChosen,
     phoneStorage: phoneStorage ?? this.phoneStorage,
     agentMode: agentMode ?? this.agentMode,
     toolPermission: toolPermission ?? this.toolPermission,
@@ -309,6 +341,8 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kAuthMode = 'agy.authMode';
   static const _kBaseUrl = 'agy.customBaseUrl';
   static const _kAutoStart = 'agy.autoStartLocal';
+  static const _kLocalRuntimeMode = 'agy.localRuntimeMode';
+  static const _kRuntimeModeChosen = 'agy.runtimeModeChosen';
   static const _kPhoneStorage = 'agy.phoneStorage';
   static const _kAutoApproveLegacy = 'agy.autoApproveCommands';
   static const _kAgentMode = 'agy.agentMode';
@@ -371,6 +405,10 @@ class SettingsController extends Notifier<AppSettings> {
         apiKey: apiKey,
         customBaseUrl: prefs.getString(_kBaseUrl) ?? '',
         autoStartLocalEngine: prefs.getBool(_kAutoStart) ?? true,
+        localRuntimeMode: LocalRuntimeMode.parse(
+          prefs.getString(_kLocalRuntimeMode),
+        ),
+        runtimeModeChosen: prefs.getBool(_kRuntimeModeChosen) ?? false,
         phoneStorage: prefs.getBool(_kPhoneStorage) ?? false,
         agentMode: AgyAgentMode.parse(prefs.getString(_kAgentMode)),
         toolPermission: toolPermission,
@@ -453,6 +491,28 @@ class SettingsController extends Notifier<AppSettings> {
     state = state.copyWith(autoStartLocalEngine: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kAutoStart, enabled);
+  }
+
+  Future<void> setLocalRuntimeMode(
+    LocalRuntimeMode mode, {
+    bool markChosen = true,
+  }) async {
+    state = state.copyWith(
+      localRuntimeMode: mode,
+      runtimeModeChosen: markChosen ? true : state.runtimeModeChosen,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kLocalRuntimeMode, mode.wireValue);
+    if (markChosen) {
+      await prefs.setBool(_kRuntimeModeChosen, true);
+    }
+  }
+
+  Future<void> markRuntimeModeChosen() async {
+    if (state.runtimeModeChosen) return;
+    state = state.copyWith(runtimeModeChosen: true);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kRuntimeModeChosen, true);
   }
 
   Future<void> setPhoneStorage(bool enabled) async {

@@ -23,6 +23,7 @@ import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
+import '../common/segmented_pill.dart';
 import '../common/streaming_cursor.dart';
 import '../share/share_screen.dart';
 import '../shell/sessions_drawer.dart';
@@ -88,18 +89,49 @@ class ChatList extends ConsumerWidget {
       final st = runtime.status;
 
       ChatIdleAction? idle;
+      Widget? modeSelector;
+      final wantProot = settings.localRuntimeMode == LocalRuntimeMode.proot;
       if (!connected && hosts.active.isLocal) {
         if (st.phase == RuntimePhase.notInstalled ||
             (st.phase == RuntimePhase.error && st.installedVersion == null)) {
-          idle = ChatIdleAction(
-            message: '本机 Antigravity CLI 尚未安装（免 Root、官方 arm64）',
-            label: '一键安装官方 agy',
-            onTap: () =>
-                ref.read(localRuntimeProvider.notifier).installOrUpdate(),
+          modeSelector = SizedBox(
+            width: 248,
+            child: SegmentedPill<LocalRuntimeMode>(
+              selected: settings.localRuntimeMode,
+              onChanged: (mode) => unawaited(
+                ref.read(localRuntimeProvider.notifier).switchRuntimeMode(
+                      mode,
+                      autoInstall: false,
+                      autoStartIfInstalled: true,
+                    ),
+              ),
+              segments: const [
+                PillSegment(LocalRuntimeMode.nativeBionic, '原生运行'),
+                PillSegment(LocalRuntimeMode.proot, 'PRoot Ubuntu'),
+              ],
+            ),
           );
+          idle = wantProot
+              ? ChatIdleAction(
+                  message:
+                      'PRoot Ubuntu 24.04 + Linux 版 agy 尚未安装（免 Root，含完整 bash/apt）',
+                  label: '一键安装 PRoot Ubuntu + agy',
+                  onTap: () => ref
+                      .read(localRuntimeProvider.notifier)
+                      .installOrUpdate(mode: LocalRuntimeMode.proot),
+                )
+              : ChatIdleAction(
+                  message: '本机 Antigravity CLI 尚未安装（免 Root、官方 arm64）',
+                  label: '一键安装官方 agy',
+                  onTap: () => ref
+                      .read(localRuntimeProvider.notifier)
+                      .installOrUpdate(mode: LocalRuntimeMode.nativeBionic),
+                );
         } else if (st.phase == RuntimePhase.installing) {
           idle = ChatIdleAction(
-            message: '正在下载并校验 Google 官方 Antigravity CLI…',
+            message: wantProot
+                ? '正在下载并配置 PRoot Ubuntu 24.04 与 Linux 版 agy…'
+                : '正在下载并校验 Google 官方 Antigravity CLI…',
             label: '安装中…',
             onTap: null,
             progress: runtime.progress?.fraction,
@@ -108,7 +140,8 @@ class ChatList extends ConsumerWidget {
         } else if (st.phase == RuntimePhase.installed ||
             st.phase == RuntimePhase.error) {
           idle = ChatIdleAction(
-            message: st.error ?? '本机引擎已就绪（${st.installedVersion ?? ''}）',
+            message: st.error ??
+                '本机引擎已就绪（${wantProot ? 'PRoot Ubuntu' : '原生'} · ${st.installedVersion ?? ''}）',
             label: '启动本机引擎',
             onTap: () => ref.read(localRuntimeProvider.notifier).start(),
           );
@@ -124,6 +157,7 @@ class ChatList extends ConsumerWidget {
           connecting: connAsync.isLoading,
           starting: st.phase == RuntimePhase.starting,
           idle: idle,
+          modeSelector: modeSelector,
           onReconnect: !connected && connAsync.hasError
               ? () => ref.read(activeConnectionProvider.notifier).reconnect()
               : null,

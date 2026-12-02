@@ -37,7 +37,9 @@ object GuestWorkspaceSetup {
         }
 
         val toolEnvBlock = if (useProot) {
-            ""
+            """
+            |- 当前处于 Ubuntu 24.04 PRoot Linux 容器中，具备完整 GNU `bash` 与 `apt` 包管理（已预置 `APT::Sandbox::User "root"` 与系统 CA 证书），可按需安装 `git`、`python3`、`nodejs`/`npm`、`curl`、`ripgrep` 等工具。
+            """.trimMargin()
         } else {
             """
             |- 本机原生 Bionic 环境的终端命令通过 `PATH` 中的 `bash` 兼容垫片转交给 `/system/bin/sh`（Android mksh + toybox，支持 `ls`/`cat`/`cp`/`mv`/`rm`/`mkdir`/`find`/`grep`/`sed`/`head`/`tail`/`wc`/`tar`/`gzip`/`chmod`/`stat`/`sha256sum` 等标准 POSIX 命令），未预装 `git`/`python3`/`node`/`jq`/`rg`/`curl`；请使用标准 POSIX sh 语法。

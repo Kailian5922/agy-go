@@ -28,6 +28,7 @@ import '../common/list_page_row.dart';
 import '../common/pressable.dart';
 import '../common/sheet_navigator.dart';
 import '../common/smooth_size.dart';
+import '../features/agy_customizations_pages.dart';
 import '../features/agy_extensions_pages.dart';
 import '../shell/drawer_destination.dart';
 import '../shell/session_search_page.dart';
@@ -281,6 +282,21 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
           MaterialPageRoute<void>(
             builder: (_) => const SkillsAndRulesPage(initialTab: 0),
           ),
+        );
+      case 'agents' || 'agent' || 'subagents':
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const CustomAgentsPage()),
+        );
+      case 'hooks' || 'hook':
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const HooksPage()),
+        );
+      case 'plugins' || 'plugin':
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const PluginsPage()),
         );
       case 'memory' || 'rules':
         if (!mounted) return;

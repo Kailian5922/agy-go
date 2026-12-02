@@ -2,7 +2,7 @@ name: CI & Test APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -79,6 +79,12 @@ jobs:
             echo "- SHA-256: \`$SHA\`"
             echo "- PRoot Ubuntu bundled: \`${{ inputs.include_proot == true }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Android Kotlin unit tests
+        run: |
+          set -euo pipefail
+          if [ -x app/android/gradlew ]; then
+            (cd app/android && ./gradlew :app:testDebugUnitTest --no-daemon)
+          fi
       - name: Upload test APK artifact
         uses: actions/upload-artifact@v4
         with:

@@ -30,6 +30,8 @@ import '../common/search_capsule.dart';
 import '../common/settings_widgets.dart';
 import '../common/status_chip.dart';
 import '../engine/engine_screen.dart';
+import '../engine/runtime_mode_sheet.dart';
+import '../features/agy_customizations_pages.dart';
 import '../features/agy_extensions_pages.dart';
 import '../pet/starling_pet.dart';
 import '../phone/phone_control_screen.dart';
@@ -162,6 +164,27 @@ class SettingsScreen extends ConsumerWidget {
               title: 'Skills 与记忆规则',
               value: Text('${agyConfig.skills.length} 个技能'),
               onTap: () => _push(context, const SkillsAndRulesPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.subagents,
+              tint: SettingsHues.ai,
+              title: '自定义 Agents',
+              value: Text('${agyConfig.customAgents.length} 个 Agent'),
+              onTap: () => _push(context, const CustomAgentsPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.workflow,
+              tint: SettingsHues.ai,
+              title: '生命周期 Hooks',
+              value: Text('${agyConfig.hooks.length} 个钩子'),
+              onTap: () => _push(context, const HooksPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.artifacts,
+              tint: SettingsHues.ai,
+              title: 'Plugins 插件管理',
+              value: Text('${agyConfig.plugins.length} 个插件'),
+              onTap: () => _push(context, const PluginsPage()),
             ),
             SettingsTile(
               icon: AppIcons.configure,
@@ -332,6 +355,14 @@ class SettingsScreen extends ConsumerWidget {
               title: '本机引擎',
               value: StatusChip(tone: engineTone, label: engineLabel),
               onTap: () => _push(context, const EngineScreen()),
+            ),
+            SettingsTile(
+              icon: AppIcons.terminal,
+              tint: SettingsHues.hosts,
+              title: '本机运行模式',
+              subtitle: settings.localRuntimeMode.description,
+              value: Text(settings.localRuntimeMode.shortLabel),
+              onTap: () => unawaited(showRuntimeModePickerSheet(context, ref)),
             ),
             SettingsTile(
               icon: AppIcons.remoteHosts,

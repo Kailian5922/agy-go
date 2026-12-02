@@ -72,17 +72,30 @@ class RuntimeController private constructor(private val context: Context) {
 
     fun statusSnapshot(): Map<String, Any?> = synchronized(lock) {
         val storageGranted = PhoneStorage.isGranted(context)
+        val nativeInfo = installer.installedInfo(forProot = false)
+        val prootInfo = installer.installedInfo(forProot = true)
         mapOf(
             "phase" to phase,
             "abi" to installer.primaryAbi(),
             "nativeSupported" to (installer.nativePlatformForDevice() != null),
-            "prootAvailable" to installer.isProotAvailable(),
+            "nativeInstalled" to (nativeInfo != null),
+            "nativeVersion" to nativeInfo?.version,
+            "prootSupported" to installer.isProotSupportedOnDevice(),
+            "prootBundled" to installer.isProotBundledInApk(),
+            "prootInstalled" to (prootInfo != null),
+            "prootAvailable" to (prootInfo != null),
+            "prootVersion" to prootInfo?.version,
             "preferProot" to preferProot,
             "executionMode" to executionMode,
             "installedVersion" to installedVersion,
             "workspacePath" to installer.workspaceDir.absolutePath,
             "homePath" to installer.homeDir.absolutePath,
             "binPath" to installer.binDir.absolutePath,
+            "prootBinPath" to installer.resolveProotExecutable()?.absolutePath,
+            "prootLoaderPath" to installer.resolveProotLoader()?.absolutePath,
+            "prootLoader32Path" to installer.resolveProotLoader32()?.absolutePath,
+            "prootLibPath" to installer.prootLibDir.absolutePath,
+            "prootRootfsPath" to installer.prootRootfsDir.absolutePath,
             "phoneStorageEnabled" to phoneStorageEnabled,
             "phoneStorageGranted" to storageGranted,
             "phoneStorageMounted" to (phoneStorageEnabled && storageGranted),
@@ -132,9 +145,37 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     fun setPreferProot(enabled: Boolean) {
+        var wasRunning = false
         synchronized(lock) {
+            if (preferProot == enabled) {
+                emitStatus()
+                return
+            }
+            if (phase == "installing") {
+                preferProot = enabled
+                prefs.edit().putBoolean(K_PREFER_PROOT, enabled).apply()
+                emitStatus()
+                return
+            }
+            if (process?.isAlive() == true || phase == "running" || phase == "starting") {
+                wasRunning = true
+                stopLocked()
+            }
             preferProot = enabled
             prefs.edit().putBoolean(K_PREFER_PROOT, enabled).apply()
+            lastError = null
+            refreshInstalledStateLocked()
+            val mounted = phoneStorageEnabled && PhoneStorage.isGranted(context)
+            GuestWorkspaceSetup.writeInstructions(
+                homeDir = installer.homeDir,
+                workspaceDir = installer.workspaceDir,
+                useProot = preferProot && installer.isProotInstalled(),
+                phoneStorageMounted = mounted,
+                phoneControlEnabled = phoneControlEnabled,
+            )
+        }
+        if (wasRunning) {
+            AgyService.stopService(context)
         }
         emitStatus()
     }
@@ -176,13 +217,20 @@ class RuntimeController private constructor(private val context: Context) {
         }
     }
 
-    fun installOrUpdate() {
+    fun installOrUpdate(forProot: Boolean? = null) {
         worker.execute {
+            val targetProot: Boolean
             synchronized(lock) {
                 if (phase == "installing") return@execute
                 if (phase == "running" || phase == "starting") {
                     stopLocked()
                 }
+                if (forProot != null) {
+                    preferProot = forProot
+                    prefs.edit().putBoolean(K_PREFER_PROOT, forProot).apply()
+                }
+                targetProot = preferProot
+                executionMode = if (targetProot) "proot" else "native_bionic"
                 phase = "installing"
                 lastError = null
             }
@@ -206,8 +254,10 @@ class RuntimeController private constructor(private val context: Context) {
                             appendLog(line, "installer")
                         }
                     },
+                    forProot = targetProot,
                 )
                 synchronized(lock) {
+                    executionMode = if (targetProot) "proot" else "native_bionic"
                     installedVersion = info.version
                     phase = "installed"
                     lastError = null
@@ -228,7 +278,11 @@ class RuntimeController private constructor(private val context: Context) {
     fun checkLatestVersion(callback: (Result<Map<String, Any?>>) -> Unit) {
         worker.execute {
             try {
-                val platform = installer.nativePlatformForDevice() ?: "linux_arm64"
+                val platform = if (preferProot) {
+                    installer.prootPlatformForDevice() ?: "linux_arm64"
+                } else {
+                    installer.nativePlatformForDevice() ?: "android_arm64"
+                }
                 val manifest = installer.fetchManifest(platform)
                 callback(
                     Result.success(
@@ -276,8 +330,12 @@ class RuntimeController private constructor(private val context: Context) {
                 }
                 if (phase == "installing" || phase == "starting") return@execute
                 refreshInstalledStateLocked()
-                if (installedVersion == null && !(preferProot && installer.isProotAvailable())) {
-                    lastError = "Antigravity CLI is not installed yet."
+                if (installedVersion == null) {
+                    lastError = if (preferProot) {
+                        "PRoot Ubuntu 环境尚未安装，请先点击安装。"
+                    } else {
+                        "Antigravity CLI 尚未安装。"
+                    }
                     phase = "notInstalled"
                     emitStatus()
                     return@execute
@@ -286,7 +344,7 @@ class RuntimeController private constructor(private val context: Context) {
                 lastError = null
                 port = null
                 token = null
-                useProot = preferProot && installer.isProotAvailable()
+                useProot = preferProot && installer.isProotInstalled()
                 currentAuth = authConfig
                 currentPolicy = executionPolicy
                 mountStorage = phoneStorageEnabled && PhoneStorage.isGranted(context)
@@ -404,19 +462,33 @@ class RuntimeController private constructor(private val context: Context) {
      */
     fun startOAuthLogin() {
         worker.execute {
+            val useProot = synchronized(lock) { preferProot && installer.isProotInstalled() }
             val binary = installer.agyBinary
-            if (!binary.exists() || !binary.canExecute()) {
+            if (!useProot && (!binary.exists() || !binary.canExecute())) {
                 appendLog("[auth] cannot login: agy binary not installed", "error")
                 return@execute
             }
             stopLoginProcess()
             try {
-                val pb = ProcessBuilder(binary.absolutePath, "acp", "--login").apply {
+                val cmd = if (useProot) {
+                    AgyProcess.buildProotCommand(
+                        installer = installer,
+                        guestWorkDir = "/root/workspace",
+                        guestEnv = listOf(
+                            "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
+                            "NO_BROWSER=1",
+                        ),
+                        guestArgs = listOf(installer.resolveProotAgyGuestPath(), "acp", "--login"),
+                    )
+                } else {
+                    listOf(binary.absolutePath, "acp", "--login")
+                }
+                val pb = ProcessBuilder(cmd).apply {
                     directory(installer.workspaceDir)
                     redirectErrorStream(true)
                     val env = environment()
                     env["HOME"] = installer.homeDir.absolutePath
-                    env["SHELL"] = "/system/bin/sh"
+                    env["SHELL"] = if (useProot) "/bin/sh" else "/system/bin/sh"
                     env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
                     env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
@@ -424,6 +496,9 @@ class RuntimeController private constructor(private val context: Context) {
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
                     env["SSH_CONNECTION"] = "127.0.0.1 0 127.0.0.1 22"
                     env["NO_BROWSER"] = "1"
+                    if (useProot) {
+                        AgyProcess.applyProotHostEnvironment(context, installer, env)
+                    }
                 }
                 val proc = pb.start()
                 loginProcess = proc
@@ -509,25 +584,15 @@ class RuntimeController private constructor(private val context: Context) {
             try {
                 installer.ensureDirectories()
                 val cmd = if (useProot) {
-                    val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so").absolutePath
-                    listOf(
-                        proot,
-                        "-r", installer.prootRootfsDir.absolutePath,
-                        "-0",
-                        "-w", "/root/workspace",
-                        "-b", "/dev",
-                        "-b", "/proc",
-                        "-b", "/sys",
-                        "-b", "${installer.homeDir.absolutePath}:/root",
-                        "/usr/bin/env",
-                        "HOME=/root",
-                        "SHELL=/bin/sh",
-                        "AGY_CLI_DISABLE_AUTO_UPDATE=true",
-                        "NO_BROWSER=1",
-                        "PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin",
-                        "/root/.local/bin/agy",
-                        "-p", "/usage",
-                        "--output-format", "json",
+                    AgyProcess.buildProotCommand(
+                        installer = installer,
+                        guestWorkDir = "/root/workspace",
+                        guestEnv = listOf("NO_BROWSER=1"),
+                        guestArgs = listOf(
+                            installer.resolveProotAgyGuestPath(),
+                            "-p", "/usage",
+                            "--output-format", "json",
+                        ),
                     )
                 } else {
                     listOf(
@@ -552,8 +617,7 @@ class RuntimeController private constructor(private val context: Context) {
                     val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                     env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
                     if (useProot) {
-                        env["PROOT_TMP_DIR"] = File(context.cacheDir, "proot-tmp").apply { mkdirs() }.absolutePath
-                        env["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir
+                        AgyProcess.applyProotHostEnvironment(context, installer, env)
                     }
                     for ((k, v) in AgyAuthHelper.environmentOverrides(currentAuth)) {
                         env[k] = v
@@ -663,7 +727,8 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     private fun refreshInstalledStateLocked() {
-        val info = installer.installedInfo()
+        val info = installer.installedInfo(forProot = preferProot)
+        executionMode = if (preferProot) "proot" else "native_bionic"
         installedVersion = info?.version
         phase = if (info != null) "installed" else "notInstalled"
     }
