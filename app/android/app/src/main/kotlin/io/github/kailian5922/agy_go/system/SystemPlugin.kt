@@ -27,6 +27,7 @@ import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.R
 import io.github.kailian5922.agy_go.notify.LiveActivity
 import io.github.kailian5922.agy_go.notify.LiveContent
+import io.github.kailian5922.agy_go.runtime.AgyService
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -78,6 +79,11 @@ class SystemPlugin(
             "setKeepScreenOn" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: false
                 mainHandler.post { onSetKeepScreenOn?.invoke(enabled) }
+                result.success(true)
+            }
+            "setBackgroundKeepAlive" -> {
+                val active = call.argument<Boolean>("active") ?: false
+                AgyService.setTurnActive(context, active)
                 result.success(true)
             }
             "pickImage" -> launchDocumentPicker("image/*", REQ_PICK_IMAGE, result)
@@ -711,6 +717,7 @@ class SystemPlugin(
     }
 
     fun dispose() {
+        AgyService.setTurnActive(context, false)
         channel.setMethodCallHandler(null)
         pendingPickerResult?.success(null)
         pendingPickerResult = null

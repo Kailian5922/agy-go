@@ -283,6 +283,7 @@ class AgyProcess(
             }
             try {
                 socket.tcpNoDelay = true
+                socket.keepAlive = true
                 socket.soTimeout = AUTH_READ_TIMEOUT_MS
                 val input = BufferedInputStream(socket.getInputStream())
                 val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))

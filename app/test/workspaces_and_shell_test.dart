@@ -533,11 +533,16 @@ void main() {
       'keepScreenOnWhileRunning persists, renders in SettingsScreen & KeepAliveScreen, and dispatches native channel',
       (tester) async {
         final keepScreenCalls = <bool>[];
+        final bgKeepAliveCalls = <bool>[];
         const channel = MethodChannel('agy/system');
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, (call) async {
               if (call.method == 'setKeepScreenOn') {
                 keepScreenCalls.add((call.arguments as Map)['enabled'] == true);
+                return true;
+              }
+              if (call.method == 'setBackgroundKeepAlive') {
+                bgKeepAliveCalls.add((call.arguments as Map)['active'] == true);
                 return true;
               }
               return null;
@@ -577,8 +582,9 @@ void main() {
         );
         expect(find.text('模型运行时保持屏幕常亮'), findsOneWidget);
 
-        // Idle app sends keepScreenOn=false on boot.
+        // Idle app sends keepScreenOn=false & backgroundKeepAlive=false on boot.
         expect(keepScreenCalls, contains(false));
+        expect(bgKeepAliveCalls, contains(false));
 
         await tester.pumpWidget(
           UncontrolledProviderScope(

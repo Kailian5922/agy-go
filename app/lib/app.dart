@@ -35,6 +35,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
   bool? _fluid;
   bool? _hideStatusBar;
   bool? _keepScreenOn;
+  bool? _bgKeepAlive;
   late ThemeData _light;
   late ThemeData _dark;
   bool _settled = false;
@@ -52,6 +53,13 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       unawaited(
         _systemChannel
             .invokeMethod<bool>('setKeepScreenOn', {'enabled': false})
+            .catchError((_) => false),
+      );
+    }
+    if (_bgKeepAlive == true) {
+      unawaited(
+        _systemChannel
+            .invokeMethod<bool>('setBackgroundKeepAlive', {'active': false})
             .catchError((_) => false),
       );
     }
@@ -95,6 +103,16 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     unawaited(
       _systemChannel
           .invokeMethod<bool>('setKeepScreenOn', {'enabled': enabled})
+          .catchError((_) => false),
+    );
+  }
+
+  void _syncBackgroundKeepAlive(bool active) {
+    if (_bgKeepAlive == active) return;
+    _bgKeepAlive = active;
+    unawaited(
+      _systemChannel
+          .invokeMethod<bool>('setBackgroundKeepAlive', {'active': active})
           .catchError((_) => false),
     );
   }
@@ -151,6 +169,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _syncKeepScreenOn(
       settings.keepScreenOnWhileRunning && foreground && chatBusy,
     );
+    _syncBackgroundKeepAlive(chatBusy);
     _ensureThemes(
       accent: AppAccent.fromId(settings.accent),
       glassBlur: settings.glassBlur,

@@ -146,18 +146,18 @@ class KeepAliveScreen extends ConsumerWidget {
   String _vendorHint(String manufacturer) {
     final m = manufacturer.toLowerCase();
     if (m.contains('xiaomi') || m.contains('redmi') || m.contains('poco')) {
-      return '小米 / HyperOS 建议：开启「自启动」，省电策略选「无限制」，并在多任务界面下拉加锁。';
+      return '小米 / HyperOS 建议：开启「自启动」，省电策略选「无限制」，并在多任务界面下拉加锁。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并设为电池无限制以防切后台断流重试。';
     }
     if (m.contains('huawei') || m.contains('honor')) {
-      return '华为 / 荣耀建议：在「应用启动管理」关闭自动管理，手动允许自启动、关联启动与后台活动。';
+      return '华为 / 荣耀建议：在「应用启动管理」关闭自动管理，手动允许自启动、关联启动与后台活动。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并设为手动管理以防切后台断流重试。';
     }
     if (m.contains('oppo') || m.contains('oneplus') || m.contains('realme')) {
-      return 'OPPO / 一加 / ColorOS 建议：允许「自启动」并开启「允许完全后台行为」，在多任务界面加锁。';
+      return 'OPPO / 一加 / ColorOS 建议：允许「自启动」并开启「允许完全后台行为」，在多任务界面加锁。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并设为电池无限制。';
     }
     if (m.contains('vivo') || m.contains('iqoo')) {
-      return 'vivo / iQOO 建议：在「后台耗电管理」设为「允许后台高耗电」，并开启应用自启动。';
+      return 'vivo / iQOO 建议：在「后台耗电管理」设为「允许后台高耗电」，并开启应用自启动。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并放行后台高耗电。';
     }
-    return '建议在系统电池设置中将 AGY Go 设为「不受限制」，避免切后台时中断正在运行的本机 agy 任务。';
+    return '建议在系统电池设置中将 AGY Go（及代理软件）设为「不受限制」。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁，结束后立即释放，避免切后台时断流触发模型重试。';
   }
 }
 

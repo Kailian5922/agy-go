@@ -8,14 +8,20 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.R
 
 /**
- * ForegroundService keeping the on-device `agy acp` engine alive when the user switches apps
- * or turns off the screen during a long agent turn.
+ * ForegroundService keeping the on-device `agy acp` engine (and active SSH turns) alive when
+ * the user switches apps or turns off the screen during a long agent turn.
+ *
+ * Acquires a non-reference-counted `PARTIAL_WAKE_LOCK` + low-latency `WifiLock` strictly while
+ * at least one model turn is actively running, and releases both immediately once idle so standby
+ * battery consumption stays minimal.
  */
 class AgyService : Service() {
 
@@ -24,11 +30,17 @@ class AgyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
             // Do not keep a zombie foreground notification after OS process kill/restart.
+            releaseActiveTurnLocks()
             stopSelf()
             return START_NOT_STICKY
         }
         when (intent.action) {
             ACTION_STOP -> {
+                synchronized(lockGuard) {
+                    runtimeRunning = false
+                    turnActive = false
+                    releaseActiveTurnLocksLocked()
+                }
                 RuntimeController.get(applicationContext).stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -36,7 +48,7 @@ class AgyService : Service() {
             }
             else -> {
                 ensureChannel()
-                val text = intent.getStringExtra(EXTRA_TEXT) ?: "On-device Antigravity CLI is active"
+                val text = intent.getStringExtra(EXTRA_TEXT) ?: DEFAULT_RUNTIME_TEXT
                 val notification = buildNotification(text)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
@@ -53,11 +65,16 @@ class AgyService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        synchronized(lockGuard) {
+            turnActive = false
+            releaseActiveTurnLocksLocked()
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        releaseActiveTurnLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -122,8 +139,119 @@ class AgyService : Service() {
         private const val ACTION_START = "io.github.kailian5922.agy_go.ACTION_START_RUNTIME"
         private const val ACTION_STOP = "io.github.kailian5922.agy_go.ACTION_STOP_RUNTIME"
         private const val EXTRA_TEXT = "text"
+        private const val DEFAULT_RUNTIME_TEXT = "On-device Antigravity CLI is active"
+        private const val TURN_ONLY_TEXT = "模型任务后台运行中…"
+        private const val WAKE_LOCK_TIMEOUT_MS = 45L * 60L * 1000L
+
+        private val lockGuard = Any()
+        @Volatile private var runtimeRunning: Boolean = false
+        @Volatile private var turnActive: Boolean = false
+        @Volatile private var runtimeNotificationText: String = DEFAULT_RUNTIME_TEXT
+        private var wakeLock: PowerManager.WakeLock? = null
+        private var wifiLock: WifiManager.WifiLock? = null
 
         fun startForegroundService(context: Context, text: String) {
+            synchronized(lockGuard) {
+                runtimeRunning = true
+                runtimeNotificationText = text
+            }
+            launchOrUpdateService(context, text)
+        }
+
+        fun stopService(context: Context) {
+            val keepForActiveTurn = synchronized(lockGuard) {
+                runtimeRunning = false
+                turnActive
+            }
+            if (keepForActiveTurn) {
+                launchOrUpdateService(context, TURN_ONLY_TEXT)
+                return
+            }
+            releaseActiveTurnLocks()
+            runCatching {
+                context.stopService(Intent(context, AgyService::class.java))
+            }
+        }
+
+        /**
+         * Holds a CPU `PARTIAL_WAKE_LOCK` + low-latency `WifiLock` (and ForegroundService for SSH
+         * sessions) strictly while at least one model turn is actively streaming/working, preventing
+         * Android background throttling from dropping HTTP/2 / gRPC or SSH streams and causing retries.
+         */
+        fun setTurnActive(context: Context, active: Boolean) {
+            val appCtx = context.applicationContext ?: context
+            val shouldKeepService: Boolean
+            val notifText: String
+            synchronized(lockGuard) {
+                turnActive = active
+                shouldKeepService = runtimeRunning || active
+                notifText = if (runtimeRunning) runtimeNotificationText else TURN_ONLY_TEXT
+                if (active) {
+                    acquireActiveTurnLocksLocked(appCtx)
+                } else {
+                    releaseActiveTurnLocksLocked()
+                }
+            }
+            if (active) {
+                launchOrUpdateService(appCtx, notifText)
+            } else if (!shouldKeepService) {
+                runCatching {
+                    appCtx.stopService(Intent(appCtx, AgyService::class.java))
+                }
+            }
+        }
+
+        internal fun releaseActiveTurnLocks() {
+            synchronized(lockGuard) {
+                releaseActiveTurnLocksLocked()
+            }
+        }
+
+        private fun acquireActiveTurnLocksLocked(appCtx: Context) {
+            runCatching {
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null) {
+                    val wl = wakeLock ?: pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "agy-go:active-turn",
+                    ).apply {
+                        setReferenceCounted(false)
+                        wakeLock = this
+                    }
+                    wl.acquire(WAKE_LOCK_TIMEOUT_MS)
+                }
+            }
+            runCatching {
+                val wm = (appCtx.applicationContext ?: appCtx)
+                    .getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                if (wm != null) {
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    val lock = wifiLock ?: wm.createWifiLock(mode, "agy-go:active-turn-wifi").apply {
+                        setReferenceCounted(false)
+                        wifiLock = this
+                    }
+                    if (!lock.isHeld) {
+                        lock.acquire()
+                    }
+                }
+            }
+        }
+
+        private fun releaseActiveTurnLocksLocked() {
+            runCatching {
+                wakeLock?.let { if (it.isHeld) it.release() }
+            }
+            runCatching {
+                wifiLock?.let { if (it.isHeld) it.release() }
+            }
+        }
+
+        private fun launchOrUpdateService(context: Context, text: String) {
             val intent = Intent(context, AgyService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TEXT, text)
@@ -134,12 +262,6 @@ class AgyService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            }
-        }
-
-        fun stopService(context: Context) {
-            runCatching {
-                context.stopService(Intent(context, AgyService::class.java))
             }
         }
     }
