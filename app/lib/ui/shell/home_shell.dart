@@ -58,6 +58,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     duration: AppMotion.emphasized,
   );
 
+  late final Listenable _sideMotion = Listenable.merge([_drawer, _quickPanel]);
+
   late bool _open = widget.initiallyOpen;
   bool _quickPanelOpen = false;
   bool _runtimePickerPrompted = false;
@@ -291,10 +293,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
                 ExcludeSemantics(
                   excluding: _open || _quickPanelOpen,
                   child: _SideParallax(
+                    motion: _sideMotion,
                     drawer: _drawer,
                     drawerWidth: width,
                     quickPanel: _quickPanel,
                     quickPanelWidth: _quickPanelWidth(context),
+                    overlayOpen: _open || _quickPanelOpen,
                     child: RawGestureDetector(
                       behavior: HitTestBehavior.translucent,
                       gestures: {
@@ -350,17 +354,21 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
 class _SideParallax extends StatelessWidget {
   const _SideParallax({
+    required this.motion,
     required this.drawer,
     required this.drawerWidth,
     required this.quickPanel,
     required this.quickPanelWidth,
+    required this.overlayOpen,
     required this.child,
   });
 
+  final Listenable motion;
   final Animation<double> drawer;
   final double drawerWidth;
   final Animation<double> quickPanel;
   final double quickPanelWidth;
+  final bool overlayOpen;
   final Widget child;
 
   static const _share = 0.14;
@@ -368,19 +376,23 @@ class _SideParallax extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fluid = AppMotion.fluid(context);
-    return AnimatedBuilder(
-      animation: Listenable.merge([drawer, quickPanel]),
-      child: child,
-      builder: (context, child) => Transform.translate(
-        offset: Offset(
-          fluid
-              ? _share *
-                    (drawer.value * drawerWidth -
-                        quickPanel.value * quickPanelWidth)
-              : 0,
-          0,
-        ),
+    return LiquidGlassMotionScope(
+      repaint: motion,
+      suspendShader: overlayOpen,
+      child: AnimatedBuilder(
+        animation: motion,
         child: child,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(
+            fluid
+                ? _share *
+                      (drawer.value * drawerWidth -
+                          quickPanel.value * quickPanelWidth)
+                : 0,
+            0,
+          ),
+          child: child,
+        ),
       ),
     );
   }

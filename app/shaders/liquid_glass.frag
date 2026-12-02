@@ -70,35 +70,39 @@ vec4 sampleBackdrop(vec2 pxCoord, vec2 safeSize) {
     return texture(uTexture, uv);
 }
 
-// Fast 13-tap two-ring weighted optical blur (zero banding on mobile GPUs).
+// Smooth 17-tap two-ring Gaussian-weighted optical blur (clean on mobile GPUs).
 vec4 sampleBlurred(vec2 pxCoord, float radiusPx, vec2 safeSize) {
     vec4 center = sampleBackdrop(pxCoord, safeSize);
     if (radiusPx < 0.5) {
         return center;
     }
 
-    vec4 acc = center * 0.20;
-    float r1 = radiusPx * 0.45;
+    vec4 acc = center * 0.16;
+    float r1 = radiusPx * 0.48;
     float r2 = radiusPx;
 
-    // Inner ring (4 diagonal taps, total weight 0.40)
+    // Inner ring (8 taps, total weight 0.48)
     const float d45 = 0.70710678;
-    acc += sampleBackdrop(pxCoord + vec2( d45,  d45) * r1, safeSize) * 0.10;
-    acc += sampleBackdrop(pxCoord + vec2(-d45,  d45) * r1, safeSize) * 0.10;
-    acc += sampleBackdrop(pxCoord + vec2( d45, -d45) * r1, safeSize) * 0.10;
-    acc += sampleBackdrop(pxCoord + vec2(-d45, -d45) * r1, safeSize) * 0.10;
+    acc += sampleBackdrop(pxCoord + vec2( 1.0,  0.0) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2(-1.0,  0.0) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2( 0.0,  1.0) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2( 0.0, -1.0) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2( d45,  d45) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2(-d45,  d45) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2( d45, -d45) * r1, safeSize) * 0.06;
+    acc += sampleBackdrop(pxCoord + vec2(-d45, -d45) * r1, safeSize) * 0.06;
 
-    // Outer ring (8 rotated taps, total weight 0.40)
+    // Outer ring (8 rotated taps, total weight 0.36)
     const float c22 = 0.92387953;
     const float s22 = 0.38268343;
-    acc += sampleBackdrop(pxCoord + vec2( c22,  s22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2( s22,  c22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2(-s22,  c22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2(-c22,  s22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2(-c22, -s22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2(-s22, -c22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2( s22, -c22) * r2, safeSize) * 0.05;
-    acc += sampleBackdrop(pxCoord + vec2( c22, -s22) * r2, safeSize) * 0.05;
+    acc += sampleBackdrop(pxCoord + vec2( c22,  s22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2( s22,  c22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2(-s22,  c22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2(-c22,  s22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2(-c22, -s22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2(-s22, -c22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2( s22, -c22) * r2, safeSize) * 0.045;
+    acc += sampleBackdrop(pxCoord + vec2( c22, -s22) * r2, safeSize) * 0.045;
 
     return acc;
 }

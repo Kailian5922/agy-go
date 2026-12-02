@@ -397,7 +397,9 @@ class _UserBubble extends ConsumerWidget {
                     borderRadius: AppShape.radiusLg,
                     style: surfaces.card.copyWith(
                       fill: surfaces.userBubble.withValues(
-                        alpha: dark ? 0.76 : 0.82,
+                        alpha: dark
+                            ? 0.92 - 0.38 * surfaces.glassTransparency
+                            : 0.94 - 0.36 * surfaces.glassTransparency,
                       ),
                       fallbackFill: surfaces.userBubble,
                     ),

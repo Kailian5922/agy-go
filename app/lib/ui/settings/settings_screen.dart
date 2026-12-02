@@ -669,6 +669,59 @@ class AppearancePage extends ConsumerWidget {
               selected: settings.glassStyle,
               onChanged: (style) => unawaited(notifier.setGlassStyle(style)),
             ),
+            if (settings.glassStyle != GlassMaterialStyle.solid)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '玻璃通透度',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${(settings.glassTransparency * 100).round()}% · ${settings.glassTransparency >= 0.78 ? '极透水晶' : settings.glassTransparency <= 0.25 ? '浓雾遮盖' : '均衡通透'}',
+                          style: AppType.monoLabel(
+                            color: DshColors.of(context).textTertiary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        Text(
+                          '浓雾',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: DshColors.of(context).textTertiary,
+                              ),
+                        ),
+                        Expanded(
+                          child: Slider.adaptive(
+                            key: const ValueKey('glass-transparency-slider'),
+                            value: settings.glassTransparency,
+                            min: 0.0,
+                            max: 1.0,
+                            divisions: 20,
+                            onChanged: (v) =>
+                                unawaited(notifier.setGlassTransparency(v)),
+                          ),
+                        ),
+                        Text(
+                          '极透',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: DshColors.of(context).textTertiary,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             if (settings.glassStyle == GlassMaterialStyle.liquid) ...[
               SettingsSwitchTile(
                 icon: AppIcons.theme,
@@ -689,6 +742,7 @@ class AppearancePage extends ConsumerWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Slider.adaptive(
+                        key: const ValueKey('liquid-intensity-slider'),
                         value: settings.liquidIntensity,
                         min: 0.4,
                         max: 1.6,
@@ -951,7 +1005,7 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            surfaces.glassStyle.label,
+                                            '${surfaces.glassStyle.label} · 通透 ${(surfaces.glassTransparency * 100).round()}%',
                                             style: theme.textTheme.titleSmall
                                                 ?.copyWith(
                                                   fontWeight: FontWeight.w600,

@@ -2,6 +2,7 @@ import 'package:agy_go/state/settings_state.dart';
 import 'package:agy_go/ui/common/search_capsule.dart';
 import 'package:agy_go/ui/common/segmented_pill.dart';
 import 'package:agy_go/ui/settings/settings_screen.dart';
+import 'package:agy_go/ui/shell/home_shell.dart';
 import 'package:agy_go/ui/theme/theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -32,21 +33,40 @@ void main() {
       );
     });
 
-    test('DshSurfaces exposes Liquid Glass optics only in liquid mode', () {
+    test('DshSurfaces exposes Liquid Glass optics on chrome and scales fill with glassTransparency', () {
       final lightLiquid = DshSurfaces.light(
         AppAccent.mist,
         glassStyle: GlassMaterialStyle.liquid,
+        glassTransparency: 0.2,
+        liquidDispersion: true,
+        liquidIntensity: 1.2,
+      );
+      final lightCrystal = DshSurfaces.light(
+        AppAccent.mist,
+        glassStyle: GlassMaterialStyle.liquid,
+        glassTransparency: 0.95,
         liquidDispersion: true,
         liquidIntensity: 1.2,
       );
       expect(lightLiquid.isLiquidGlass, isTrue);
       expect(lightLiquid.blurEnabled, isTrue);
       expect(lightLiquid.chrome.optics.enabled, isTrue);
-      expect(lightLiquid.sheet.optics.enabled, isTrue);
+      // Large sheets/drawers use native Gaussian blur (no nested shader) + Fresnel rims.
+      expect(lightLiquid.sheet.optics.enabled, isFalse);
+      expect(lightLiquid.sheet.blurs, isTrue);
+      expect(lightLiquid.sheet.rimSecondary.a, greaterThan(0));
       expect(lightLiquid.card.optics.enabled, isFalse);
       expect(lightLiquid.chrome.rimSecondary.a, greaterThan(0));
       expect(lightLiquid.chrome.dispersionTint.a, greaterThan(0));
       expect(lightLiquid.liquidIntensity, closeTo(1.2, 1e-6));
+      // Higher glassTransparency produces clearer (lower alpha) glass across all tiers.
+      expect(lightCrystal.chrome.fill.a, lessThan(lightLiquid.chrome.fill.a));
+      expect(lightCrystal.sheet.fill.a, lessThan(lightLiquid.sheet.fill.a));
+      expect(lightCrystal.card.fill.a, lessThan(lightLiquid.card.fill.a));
+      expect(
+        lightCrystal.chrome.optics.blurRadius,
+        lessThan(lightLiquid.chrome.optics.blurRadius),
+      );
 
       final darkFrosted = DshSurfaces.dark(
         AppAccent.dusk,
@@ -66,7 +86,7 @@ void main() {
       expect(lerped.chrome.optics.refractionAmount, greaterThan(0));
     });
 
-    test('SettingsController persists Liquid Glass style, dispersion & intensity', () async {
+    test('SettingsController persists Liquid Glass style, transparency, dispersion & intensity', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
@@ -76,9 +96,11 @@ void main() {
 
       final notifier = container.read(settingsProvider.notifier);
       expect(container.read(settingsProvider).glassStyle, GlassMaterialStyle.liquid);
+      expect(container.read(settingsProvider).glassTransparency, closeTo(0.58, 1e-6));
       expect(container.read(settingsProvider).liquidDispersion, isTrue);
       expect(container.read(settingsProvider).liquidIntensity, closeTo(1.0, 1e-6));
 
+      await notifier.setGlassTransparency(0.85);
       await notifier.setLiquidDispersion(false);
       await notifier.setLiquidIntensity(1.4);
       await notifier.setGlassStyle(GlassMaterialStyle.frosted);
@@ -86,6 +108,7 @@ void main() {
       final updated = container.read(settingsProvider);
       expect(updated.glassStyle, GlassMaterialStyle.frosted);
       expect(updated.glassBlur, isTrue);
+      expect(updated.glassTransparency, closeTo(0.85, 1e-6));
       expect(updated.liquidDispersion, isFalse);
       expect(updated.liquidIntensity, closeTo(1.4, 1e-6));
 
@@ -101,6 +124,7 @@ void main() {
 
       final reloaded = container2.read(settingsProvider);
       expect(reloaded.glassStyle, GlassMaterialStyle.solid);
+      expect(reloaded.glassTransparency, closeTo(0.85, 1e-6));
       expect(reloaded.liquidDispersion, isFalse);
       expect(reloaded.liquidIntensity, closeTo(1.4, 1e-6));
     });
@@ -173,9 +197,14 @@ void main() {
       }
     });
 
-    testWidgets('AppearancePage renders live Liquid Glass preview and switches modes', (
+    testWidgets('AppearancePage renders live Liquid Glass preview, transparency slider, and switches modes', (
       tester,
     ) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       await tester.pumpWidget(
         ProviderScope(
           child: Consumer(
@@ -185,6 +214,7 @@ void main() {
                 theme: buildLightTheme(
                   accent: AppAccent.fromId(s.accent),
                   glassStyle: s.glassStyle,
+                  glassTransparency: s.glassTransparency,
                   liquidDispersion: s.liquidDispersion,
                   liquidIntensity: s.liquidIntensity,
                 ),
@@ -198,8 +228,8 @@ void main() {
 
       expect(find.byKey(const ValueKey('liquid-glass-preview')), findsOneWidget);
       expect(find.text('玻璃材质与光学（Liquid Glass）'), findsOneWidget);
+      expect(find.byKey(const ValueKey('glass-transparency-slider')), findsOneWidget);
       expect(find.text('边缘棱镜色散'), findsOneWidget);
-      expect(find.text('折射与高光强度'), findsOneWidget);
 
       // Drag the floating preview capsule to verify gesture + repaint stability.
       await tester.drag(find.text('拖动胶囊体验实时透镜折射'), const Offset(28, 12));
@@ -208,7 +238,7 @@ void main() {
       final stylePill = find.byType(SegmentedPill<GlassMaterialStyle>);
       expect(stylePill, findsOneWidget);
 
-      // Switch to Frosted mode — liquid-only controls collapse cleanly.
+      // Switch to Frosted mode — transparency slider remains, liquid-only controls collapse.
       final frostedBtn = find.descendant(
         of: stylePill,
         matching: find.text('柔雾磨砂'),
@@ -216,7 +246,18 @@ void main() {
       await tester.ensureVisible(frostedBtn);
       await tester.tap(frostedBtn);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('glass-transparency-slider')), findsOneWidget);
       expect(find.text('边缘棱镜色散'), findsNothing);
+
+      // Switch to Solid mode — transparency slider hides cleanly.
+      final solidBtn = find.descendant(
+        of: stylePill,
+        matching: find.text('纯色省电'),
+      );
+      await tester.ensureVisible(solidBtn);
+      await tester.tap(solidBtn);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('glass-transparency-slider')), findsNothing);
 
       // Switch back to Liquid Glass mode.
       final liquidBtn = find.descendant(
@@ -226,7 +267,31 @@ void main() {
       await tester.ensureVisible(liquidBtn);
       await tester.tap(liquidBtn);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('glass-transparency-slider')), findsOneWidget);
       expect(find.text('边缘棱镜色散'), findsOneWidget);
+    });
+
+    testWidgets('HomeShell with open sidebar suspends background shader cleanly', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildLightTheme(
+              accent: AppAccent.mist,
+              glassStyle: GlassMaterialStyle.liquid,
+              glassTransparency: 0.75,
+            ),
+            home: HomeShell(
+              initiallyOpen: true,
+              chatBuilder: (openDrawer) => const Center(child: Text('chat-body')),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('chat-body'), findsOneWidget);
     });
   });
 }

@@ -218,6 +218,7 @@ class AppSettings {
     this.themeMode = ThemeMode.system,
     this.accent = AppAccentId.mist,
     this.glassStyle = GlassMaterialStyle.liquid,
+    this.glassTransparency = 0.58,
     this.liquidDispersion = true,
     this.liquidIntensity = 1.0,
     this.fluidMotion = true,
@@ -252,6 +253,7 @@ class AppSettings {
   final ThemeMode themeMode;
   final AppAccentId accent;
   final GlassMaterialStyle glassStyle;
+  final double glassTransparency; // 0.0 (milky frosted) .. 1.0 (crystal clear)
   final bool liquidDispersion;
   final double liquidIntensity;
   final bool fluidMotion;
@@ -302,6 +304,7 @@ class AppSettings {
     AppAccentId? accent,
     GlassMaterialStyle? glassStyle,
     bool? glassBlur,
+    double? glassTransparency,
     bool? liquidDispersion,
     double? liquidIntensity,
     bool? fluidMotion,
@@ -342,6 +345,7 @@ class AppSettings {
                         ? GlassMaterialStyle.liquid
                         : this.glassStyle)
                   : GlassMaterialStyle.solid)),
+    glassTransparency: glassTransparency ?? this.glassTransparency,
     liquidDispersion: liquidDispersion ?? this.liquidDispersion,
     liquidIntensity: liquidIntensity ?? this.liquidIntensity,
     fluidMotion: fluidMotion ?? this.fluidMotion,
@@ -388,6 +392,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kAccent = 'agy.accent';
   static const _kGlassBlur = 'agy.glassBlur';
   static const _kGlassStyle = 'agy.glassStyle';
+  static const _kGlassTransparency = 'agy.glassTransparency';
   static const _kLiquidDispersion = 'agy.liquidDispersion';
   static const _kLiquidIntensity = 'agy.liquidIntensity';
   static const _kFluidMotion = 'agy.fluidMotion';
@@ -459,6 +464,10 @@ class SettingsController extends Notifier<AppSettings> {
         themeMode: themeMode,
         accent: AppAccentId.parse(prefs.getString(_kAccent)),
         glassStyle: glassStyle,
+        glassTransparency: (prefs.getDouble(_kGlassTransparency) ?? 0.58).clamp(
+          0.0,
+          1.0,
+        ),
         liquidDispersion: prefs.getBool(_kLiquidDispersion) ?? true,
         liquidIntensity: (prefs.getDouble(_kLiquidIntensity) ?? 1.0).clamp(
           0.4,
@@ -538,6 +547,13 @@ class SettingsController extends Notifier<AppSettings> {
               : state.glassStyle)
         : GlassMaterialStyle.solid;
     await setGlassStyle(nextStyle);
+  }
+
+  Future<void> setGlassTransparency(double transparency) async {
+    final clamped = transparency.clamp(0.0, 1.0);
+    state = state.copyWith(glassTransparency: clamped);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kGlassTransparency, clamped);
   }
 
   Future<void> setLiquidDispersion(bool enabled) async {

@@ -146,6 +146,36 @@ abstract final class LiquidGlassShader {
   }
 }
 
+/// Propagates ancestor translation/parallax animations (such as side-drawer
+/// parallax) to descendant [LiquidGlassBackdrop] instances so their GPU scene
+/// rects stay frame-accurate, and optionally suspends nested GPU shader layers
+/// while an overlaid modal/sidebar is open.
+class LiquidGlassMotionScope extends InheritedWidget {
+  const LiquidGlassMotionScope({
+    super.key,
+    required this.repaint,
+    this.suspendShader = false,
+    required super.child,
+  });
+
+  final Listenable repaint;
+  final bool suspendShader;
+
+  static Listenable? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LiquidGlassMotionScope>()?.repaint;
+
+  static bool isShaderSuspendedOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<LiquidGlassMotionScope>()
+          ?.suspendShader ??
+      false;
+
+  @override
+  bool updateShouldNotify(LiquidGlassMotionScope oldWidget) =>
+      !identical(oldWidget.repaint, repaint) ||
+      oldWidget.suspendShader != suspendShader;
+}
+
 /// Applies the GPU Liquid Glass refraction + dispersion fragment shader to the
 /// live backdrop beneath [child] via a composited [BackdropFilterLayer].
 class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
@@ -189,6 +219,17 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     return Listenable.merge(animations);
   }
 
+  Listenable? _collectRepaintSources(BuildContext context) {
+    final sources = <Listenable>[];
+    if (repaint case final custom?) sources.add(custom);
+    if (LiquidGlassMotionScope.maybeOf(context) case final scope?) {
+      sources.add(scope);
+    }
+    if (sources.isEmpty) return null;
+    if (sources.length == 1) return sources.first;
+    return Listenable.merge(sources);
+  }
+
   @override
   RenderLiquidGlassBackdrop createRenderObject(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -209,7 +250,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
       devicePixelRatio: dpr,
       scrollPosition: scroll,
       routeAnimations: route,
-      extraRepaint: repaint,
+      extraRepaint: _collectRepaintSources(context),
     );
   }
 
@@ -233,7 +274,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
       ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context)
       ..scrollPosition = Scrollable.maybeOf(context)?.position
       ..routeAnimations = _collectRouteAnimations(context)
-      ..extraRepaint = repaint;
+      ..extraRepaint = _collectRepaintSources(context);
   }
 
   @override

@@ -85,12 +85,12 @@ class GlassSurface extends StatelessWidget {
     final isLiquid = surfaces.isLiquidGlass && !reduce;
     final intensity = surfaces.liquidIntensity;
 
-    final effectiveOptics = s.optics.enabled
-        ? s.optics
-        : (useBlur && isLiquid ? surfaces.chrome.optics : LiquidGlassOptics.none);
+    final effectiveOptics = s.optics;
+    final shaderSuspended = LiquidGlassMotionScope.isShaderSuspendedOf(context);
     final canRunShader =
         useBlur &&
         isLiquid &&
+        !shaderSuspended &&
         effectiveOptics.enabled &&
         LiquidGlassShader.isSupported;
 

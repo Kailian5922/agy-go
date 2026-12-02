@@ -31,6 +31,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
 
   AppAccent? _accent;
   GlassMaterialStyle? _glassStyle;
+  double? _glassTransparency;
   bool? _liquidDispersion;
   double? _liquidIntensity;
   bool? _instantPages;
@@ -122,6 +123,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
   void _ensureThemes({
     required AppAccent accent,
     required GlassMaterialStyle glassStyle,
+    required double glassTransparency,
     required bool liquidDispersion,
     required double liquidIntensity,
     required bool instantPages,
@@ -129,6 +131,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
   }) {
     if (accent == _accent &&
         glassStyle == _glassStyle &&
+        glassTransparency == _glassTransparency &&
         liquidDispersion == _liquidDispersion &&
         liquidIntensity == _liquidIntensity &&
         instantPages == _instantPages &&
@@ -137,6 +140,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     }
     _accent = accent;
     _glassStyle = glassStyle;
+    _glassTransparency = glassTransparency;
     _liquidDispersion = liquidDispersion;
     _liquidIntensity = liquidIntensity;
     _instantPages = instantPages;
@@ -144,6 +148,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _light = buildLightTheme(
       accent: accent,
       glassStyle: glassStyle,
+      glassTransparency: glassTransparency,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
       glyphLocale: const Locale('zh', 'CN'),
@@ -153,6 +158,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _dark = buildDarkTheme(
       accent: accent,
       glassStyle: glassStyle,
+      glassTransparency: glassTransparency,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
       glyphLocale: const Locale('zh', 'CN'),
@@ -185,6 +191,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _ensureThemes(
       accent: AppAccent.fromId(settings.accent),
       glassStyle: settings.glassStyle,
+      glassTransparency: settings.glassTransparency,
       liquidDispersion: settings.liquidDispersion,
       liquidIntensity: settings.liquidIntensity,
       instantPages: reduced,

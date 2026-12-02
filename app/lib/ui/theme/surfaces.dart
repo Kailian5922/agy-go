@@ -149,6 +149,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     required this.pill,
     this.accent = AppAccent.mist,
     this.glassStyle = GlassMaterialStyle.liquid,
+    this.glassTransparency = 0.58,
     this.liquidDispersion = true,
     this.liquidIntensity = 1.0,
   });
@@ -181,6 +182,9 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
   /// 当前玻璃材质模式：液态玻璃 / 柔雾磨砂 / 纯色省电。
   final GlassMaterialStyle glassStyle;
 
+  /// 玻璃通透度（0.0 = 偏实浓雾，1.0 = 极透水晶玻璃，默认 0.58）。
+  final double glassTransparency;
+
   /// 液态玻璃下是否启用边缘 7 段棱镜色散。
   final bool liquidDispersion;
 
@@ -208,6 +212,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     AppAccent accent, {
     bool blurEnabled = true,
     GlassMaterialStyle? glassStyle,
+    double glassTransparency = 0.58,
     bool liquidDispersion = true,
     double liquidIntensity = 1.0,
   }) {
@@ -215,12 +220,28 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
         glassStyle ??
         (blurEnabled ? GlassMaterialStyle.liquid : GlassMaterialStyle.solid);
     final liquid = style == GlassMaterialStyle.liquid;
+    final t = glassTransparency.clamp(0.0, 1.0);
     final n = NeutralTones.forAccent(accent);
     final ink = n.shadowInk;
     const white = Color(0xFFFFFFFF);
     final disp = liquid && liquidDispersion
         ? accent.seed.withValues(alpha: 0.16)
         : Colors.transparent;
+
+    final chromeAlpha = liquid
+        ? lerpDouble(0.76, 0.12, t)!
+        : lerpDouble(0.88, 0.28, t)!;
+    final sheetAlpha = liquid
+        ? lerpDouble(0.92, 0.40, t)!
+        : lerpDouble(0.94, 0.46, t)!;
+    final cardAlpha = liquid
+        ? lerpDouble(0.84, 0.22, t)!
+        : lerpDouble(0.86, 0.30, t)!;
+    final pillAlpha = liquid
+        ? lerpDouble(0.78, 0.18, t)!
+        : lerpDouble(0.82, 0.26, t)!;
+    final chromeBlurPx = lerpDouble(6.2, 2.2, t)!;
+    final sheetBlurSigma = lerpDouble(26.0, 14.0, t)!;
 
     return DshSurfaces(
       backdropTop: n.mistTop,
@@ -232,11 +253,12 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       scrim: n.scrim.withValues(alpha: 0.32),
       accent: accent,
       glassStyle: style,
+      glassTransparency: t,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
       chrome: liquid
           ? GlassStyle(
-              fill: white.withValues(alpha: 0.40),
+              fill: white.withValues(alpha: chromeAlpha),
               fallbackFill: n.mistLowest.withValues(alpha: 0.96),
               hairline: ink.withValues(alpha: 0.08),
               hairlineWidth: 0.7,
@@ -245,14 +267,14 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               innerGlow: white.withValues(alpha: 0.46),
               innerShadow: ink.withValues(alpha: 0.045),
               dispersionTint: disp,
-              blurSigma: 14,
+              blurSigma: lerpDouble(20.0, 9.0, t)!,
               saturation: 1.48,
-              optics: const LiquidGlassOptics(
+              optics: LiquidGlassOptics(
                 refractionHeight: 13,
                 refractionAmount: 22,
                 depthEffect: 0.42,
                 chromaticAberration: 0.95,
-                blurRadius: 5.0,
+                blurRadius: chromeBlurPx,
                 vibrancyBrightness: 0.035,
                 causticStrength: 0.44,
               ),
@@ -270,11 +292,11 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: white.withValues(alpha: 0.70),
+              fill: white.withValues(alpha: chromeAlpha),
               fallbackFill: n.mistLowest.withValues(alpha: 0.96),
               hairline: ink.withValues(alpha: 0.08),
               rim: white.withValues(alpha: 0.85),
-              blurSigma: 18,
+              blurSigma: lerpDouble(22.0, 11.0, t)!,
               saturation: 1.3,
               shadows: [
                 BoxShadow(
@@ -289,9 +311,11 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
                 ),
               ],
             ),
+      // Large sheets/drawers use native hardware separable Gaussian blur +
+      // Liquid Glass Fresnel rims (zero sparse-ring ghosting or nested-shader artifacts).
       sheet: liquid
           ? GlassStyle(
-              fill: n.mistLow.withValues(alpha: 0.64),
+              fill: n.mistLow.withValues(alpha: sheetAlpha),
               fallbackFill: n.mistLow,
               hairline: ink.withValues(alpha: 0.075),
               hairlineWidth: 0.7,
@@ -302,17 +326,8 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               dispersionTint: liquidDispersion
                   ? accent.seed.withValues(alpha: 0.12)
                   : Colors.transparent,
-              blurSigma: 22,
+              blurSigma: sheetBlurSigma,
               saturation: 1.45,
-              optics: const LiquidGlassOptics(
-                refractionHeight: 22,
-                refractionAmount: 26,
-                depthEffect: 0.25,
-                chromaticAberration: 0.68,
-                blurRadius: 11.5,
-                vibrancyBrightness: 0.025,
-                causticStrength: 0.34,
-              ),
               shadows: [
                 BoxShadow(
                   color: ink.withValues(alpha: 0.12),
@@ -322,11 +337,11 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: n.mistLow.withValues(alpha: 0.82),
+              fill: n.mistLow.withValues(alpha: sheetAlpha),
               fallbackFill: n.mistLow,
               hairline: ink.withValues(alpha: 0.07),
               rim: white.withValues(alpha: 0.90),
-              blurSigma: 24,
+              blurSigma: sheetBlurSigma,
               saturation: 1.4,
               shadows: [
                 BoxShadow(
@@ -338,7 +353,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
             ),
       card: liquid
           ? GlassStyle(
-              fill: white.withValues(alpha: 0.56),
+              fill: white.withValues(alpha: cardAlpha),
               fallbackFill: white.withValues(alpha: 0.78),
               hairline: ink.withValues(alpha: 0.065),
               hairlineWidth: 0.65,
@@ -358,14 +373,14 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: white.withValues(alpha: 0.62),
+              fill: white.withValues(alpha: cardAlpha),
               fallbackFill: white.withValues(alpha: 0.72),
               hairline: ink.withValues(alpha: 0.06),
               rim: white.withValues(alpha: 0.70),
             ),
       pill: liquid
           ? GlassStyle(
-              fill: white.withValues(alpha: 0.50),
+              fill: white.withValues(alpha: pillAlpha),
               fallbackFill: white.withValues(alpha: 0.72),
               hairline: ink.withValues(alpha: 0.075),
               hairlineWidth: 0.65,
@@ -384,7 +399,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: white.withValues(alpha: 0.55),
+              fill: white.withValues(alpha: pillAlpha),
               fallbackFill: white.withValues(alpha: 0.66),
               hairline: ink.withValues(alpha: 0.07),
               rim: white.withValues(alpha: 0.75),
@@ -397,6 +412,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     AppAccent accent, {
     bool blurEnabled = true,
     GlassMaterialStyle? glassStyle,
+    double glassTransparency = 0.58,
     bool liquidDispersion = true,
     double liquidIntensity = 1.0,
   }) {
@@ -404,6 +420,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
         glassStyle ??
         (blurEnabled ? GlassMaterialStyle.liquid : GlassMaterialStyle.solid);
     final liquid = style == GlassMaterialStyle.liquid;
+    final t = glassTransparency.clamp(0.0, 1.0);
     final n = NeutralTones.forAccent(accent);
     const white = Color(0xFFFFFFFF);
     const black = Color(0xFF000000);
@@ -411,6 +428,21 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     final disp = liquid && liquidDispersion
         ? accent.seedDark.withValues(alpha: 0.22)
         : Colors.transparent;
+
+    final chromeAlpha = liquid
+        ? lerpDouble(0.80, 0.16, t)!
+        : lerpDouble(0.90, 0.32, t)!;
+    final sheetAlpha = liquid
+        ? lerpDouble(0.94, 0.44, t)!
+        : lerpDouble(0.95, 0.52, t)!;
+    final cardAlpha = liquid
+        ? lerpDouble(0.16, 0.035, t)!
+        : lerpDouble(0.14, 0.03, t)!;
+    final pillAlpha = liquid
+        ? lerpDouble(0.20, 0.045, t)!
+        : lerpDouble(0.16, 0.035, t)!;
+    final chromeBlurPx = lerpDouble(6.5, 2.4, t)!;
+    final sheetBlurSigma = lerpDouble(26.0, 14.0, t)!;
 
     return DshSurfaces(
       backdropTop: n.nightTop,
@@ -422,11 +454,12 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       scrim: black.withValues(alpha: 0.48),
       accent: accent,
       glassStyle: style,
+      glassTransparency: t,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
       chrome: liquid
           ? GlassStyle(
-              fill: smoke.withValues(alpha: 0.46),
+              fill: smoke.withValues(alpha: chromeAlpha),
               fallbackFill: smoke.withValues(alpha: 0.97),
               hairline: white.withValues(alpha: 0.12),
               hairlineWidth: 0.7,
@@ -435,14 +468,14 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               innerGlow: white.withValues(alpha: 0.14),
               innerShadow: black.withValues(alpha: 0.24),
               dispersionTint: disp,
-              blurSigma: 14,
+              blurSigma: lerpDouble(20.0, 9.0, t)!,
               saturation: 1.34,
-              optics: const LiquidGlassOptics(
+              optics: LiquidGlassOptics(
                 refractionHeight: 13,
                 refractionAmount: 22,
                 depthEffect: 0.42,
                 chromaticAberration: 0.95,
-                blurRadius: 5.5,
+                blurRadius: chromeBlurPx,
                 vibrancyBrightness: 0.028,
                 causticStrength: 0.26,
               ),
@@ -460,11 +493,11 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: smoke.withValues(alpha: 0.72),
+              fill: smoke.withValues(alpha: chromeAlpha),
               fallbackFill: smoke.withValues(alpha: 0.97),
               hairline: white.withValues(alpha: 0.09),
               rim: white.withValues(alpha: 0.12),
-              blurSigma: 18,
+              blurSigma: lerpDouble(22.0, 11.0, t)!,
               saturation: 1.2,
               shadows: [
                 BoxShadow(
@@ -481,7 +514,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
             ),
       sheet: liquid
           ? GlassStyle(
-              fill: n.sheetDark.withValues(alpha: 0.70),
+              fill: n.sheetDark.withValues(alpha: sheetAlpha),
               fallbackFill: n.sheetDark,
               hairline: white.withValues(alpha: 0.11),
               hairlineWidth: 0.7,
@@ -492,17 +525,8 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               dispersionTint: liquidDispersion
                   ? accent.seedDark.withValues(alpha: 0.16)
                   : Colors.transparent,
-              blurSigma: 22,
+              blurSigma: sheetBlurSigma,
               saturation: 1.28,
-              optics: const LiquidGlassOptics(
-                refractionHeight: 22,
-                refractionAmount: 26,
-                depthEffect: 0.25,
-                chromaticAberration: 0.68,
-                blurRadius: 11.5,
-                vibrancyBrightness: 0.02,
-                causticStrength: 0.20,
-              ),
               shadows: [
                 BoxShadow(
                   color: black.withValues(alpha: 0.44),
@@ -512,11 +536,11 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: n.sheetDark.withValues(alpha: 0.86),
+              fill: n.sheetDark.withValues(alpha: sheetAlpha),
               fallbackFill: n.sheetDark,
               hairline: white.withValues(alpha: 0.08),
               rim: white.withValues(alpha: 0.10),
-              blurSigma: 24,
+              blurSigma: sheetBlurSigma,
               saturation: 1.2,
               shadows: [
                 BoxShadow(
@@ -528,7 +552,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
             ),
       card: liquid
           ? GlassStyle(
-              fill: white.withValues(alpha: 0.075),
+              fill: white.withValues(alpha: cardAlpha),
               fallbackFill: white.withValues(alpha: 0.08),
               hairline: white.withValues(alpha: 0.10),
               hairlineWidth: 0.65,
@@ -548,14 +572,14 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: white.withValues(alpha: 0.05),
+              fill: white.withValues(alpha: cardAlpha),
               fallbackFill: white.withValues(alpha: 0.06),
               hairline: white.withValues(alpha: 0.07),
               rim: white.withValues(alpha: 0.06),
             ),
       pill: liquid
           ? GlassStyle(
-              fill: white.withValues(alpha: 0.09),
+              fill: white.withValues(alpha: pillAlpha),
               fallbackFill: white.withValues(alpha: 0.09),
               hairline: white.withValues(alpha: 0.12),
               hairlineWidth: 0.65,
@@ -574,7 +598,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
               ],
             )
           : GlassStyle(
-              fill: white.withValues(alpha: 0.06),
+              fill: white.withValues(alpha: pillAlpha),
               fallbackFill: white.withValues(alpha: 0.07),
               hairline: white.withValues(alpha: 0.08),
               rim: white.withValues(alpha: 0.08),
@@ -598,6 +622,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     AppAccent? accent,
     bool? blurEnabled,
     GlassMaterialStyle? glassStyle,
+    double? glassTransparency,
     bool? liquidDispersion,
     double? liquidIntensity,
   }) {
@@ -624,6 +649,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       pill: pill ?? this.pill,
       accent: accent ?? this.accent,
       glassStyle: resolvedStyle,
+      glassTransparency: glassTransparency ?? this.glassTransparency,
       liquidDispersion: liquidDispersion ?? this.liquidDispersion,
       liquidIntensity: liquidIntensity ?? this.liquidIntensity,
     );
@@ -647,6 +673,11 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       pill: GlassStyle.lerp(pill, other.pill, t),
       accent: t < 0.5 ? accent : other.accent,
       glassStyle: t < 0.5 ? glassStyle : other.glassStyle,
+      glassTransparency: lerpDouble(
+        glassTransparency,
+        other.glassTransparency,
+        t,
+      )!,
       liquidDispersion: t < 0.5 ? liquidDispersion : other.liquidDispersion,
       liquidIntensity: lerpDouble(liquidIntensity, other.liquidIntensity, t)!,
     );
