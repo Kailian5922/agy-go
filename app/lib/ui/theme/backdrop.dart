@@ -44,8 +44,7 @@ class AppBackdrop extends StatelessWidget {
     this.wallpaperPath,
     this.wallpaperOpacity,
     this.prismAurora = false,
-    this.prismIntensity = 1.0,
-    this.prismDotOpacity = 1.0,
+    this.prismMode = PrismAuroraMode.welcome,
   });
 
   final Widget child;
@@ -53,21 +52,27 @@ class AppBackdrop extends StatelessWidget {
   final String? wallpaperPath;
   final double? wallpaperOpacity;
 
-  /// Enables the flowing bottom prism aurora & micro-dot wave field when no
-  /// custom wallpaper is active (used on the homepage).
+  /// Enables the bottom-anchored volumetric fBm horizon aurora & curved
+  /// perspective halftone dot-matrix wave when no custom wallpaper is active.
   final bool prismAurora;
-  final double prismIntensity;
-  final double prismDotOpacity;
+  final PrismAuroraMode prismMode;
 
   @override
   Widget build(BuildContext context) {
     final s = DshSurfaces.of(context);
     final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
     final scope = AppWallpaperScope.maybeOf(context);
     final resolvedPath = wallpaperPath ?? scope?.path;
     final resolvedOpacity = wallpaperOpacity ?? scope?.opacity ?? 0.22;
     final hasWallpaper = resolvedPath != null && resolvedPath.isNotEmpty;
     final showPrismAurora = prismAurora && !hasWallpaper;
+    final topColor = showPrismAurora && isDark
+        ? Color.lerp(s.backdropTop, const Color(0xFF12131A), 0.55)!
+        : s.backdropTop;
+    final bottomColor = showPrismAurora && isDark
+        ? Color.lerp(s.backdropBottom, const Color(0xFF0E0E12), 0.72)!
+        : s.backdropBottom;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -76,9 +81,9 @@ class AppBackdrop extends StatelessWidget {
             child: RepaintBoundary(
               child: CustomPaint(
                 painter: _BackdropPainter(
-                  top: s.backdropTop,
-                  bottom: s.backdropBottom,
-                  glowPrimary: glow ? s.glowPrimary : null,
+                  top: topColor,
+                  bottom: bottomColor,
+                  glowPrimary: glow && !showPrismAurora ? s.glowPrimary : null,
                   glowSecondary:
                       glow && !showPrismAurora ? s.glowSecondary : null,
                   liquidAura: glow && s.isLiquidGlass && !showPrismAurora,
@@ -90,10 +95,8 @@ class AppBackdrop extends StatelessWidget {
         if (showPrismAurora)
           Positioned.fill(
             child: PrismAuroraLayer(
-              accent: s.accent,
               brightness: brightness,
-              intensity: prismIntensity,
-              dotOpacity: prismDotOpacity,
+              mode: prismMode,
             ),
           ),
         if (hasWallpaper)

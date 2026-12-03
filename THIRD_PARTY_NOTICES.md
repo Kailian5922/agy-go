@@ -45,3 +45,10 @@ This file lists third-party source code, fonts, and icons adapted or bundled in 
 - **Project**: Ruto-GLM — https://github.com/iamr0s/Ruto-GLM (Apache License 2.0)
 - **Libraries**: Rikka Shizuku API (`dev.rikka.shizuku:api`, `provider` — Apache-2.0) & LSPosed AndroidHiddenApiBypass (`org.lsposed.hiddenapibypass:hiddenapibypass` — Apache-2.0)
 - **Usage**: Shizuku privileged `UserService` multi-display architecture, `VirtualDisplay` lifecycle & `PixelCopy`/`screencap` capture, `IInputManager` multi-display gesture/key injection with cubic swipe easing, fuzzy app-label launcher, built-in auxiliary `InputMethodService` switching, and live virtual-display `SurfaceView` preview adapted into AGY Go's MCP phone-control backend (`app/android/.../phone/RutoShizukuUserService.kt`, `ShizukuPhoneBridge.kt`, `AgyPhoneInputMethodService.kt`, `RutoUiXmlParser.kt`, `VirtualDisplayPlatformView.kt`, `app/lib/ui/phone/virtual_display_preview_page.dart`).
+
+## 7. Obsidian Prism (GPL-3.0) & agy-claude-style (MIT)
+
+- **Projects**:
+  - Obsidian Prism — https://github.com/RMvdesi/obsidian-prism (GNU General Public License v3.0)
+  - agy-claude-style — https://github.com/0DNANCY/agy-claude-style (MIT License)
+- **Usage**: Bottom-anchored volumetric fBm horizon aurora, curved perspective halftone dot-matrix wave, color loops, and IGN anti-banding dithering shader ported to Flutter Impeller GLSL (`app/shaders/prism_aurora.frag`, `app/lib/ui/theme/prism_aurora.dart`) for AGY Go's no-wallpaper homepage backdrop.

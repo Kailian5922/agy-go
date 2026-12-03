@@ -992,11 +992,9 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
                           )
                         else
                           PrismAuroraLayer(
-                            accent: accent,
                             brightness: theme.brightness,
-                            heightFactor: 1.0,
-                            intensity: 0.92,
-                            dotOpacity: 0.85,
+                            mode: PrismAuroraMode.welcome,
+                            reachOverride: 0.72,
                             animate: false,
                           ),
                         CustomPaint(

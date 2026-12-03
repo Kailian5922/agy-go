@@ -282,8 +282,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
         value: dshSystemOverlay(Theme.of(context).brightness),
         child: AppBackdrop(
           prismAurora: true,
-          prismIntensity: hasMessages ? 0.56 : 1.0,
-          prismDotOpacity: hasMessages ? 0.42 : 1.0,
+          prismMode: hasMessages
+              ? PrismAuroraMode.conversation
+              : PrismAuroraMode.welcome,
           child: Scaffold(
             backgroundColor: Colors.transparent,
             resizeToAvoidBottomInset: false,

@@ -609,14 +609,19 @@ void main() {
   });
 
   group('Homepage flowing Prism Aurora (no-wallpaper mode)', () {
-    test('PrismAuroraPalette provides harmonized dark & light palettes for all accents', () {
-      for (final accent in AppAccent.presets) {
-        final light = PrismAuroraPalette.forAccent(accent, Brightness.light);
-        final dark = PrismAuroraPalette.forAccent(accent, Brightness.dark);
-        expect(light.primary.a, equals(1.0));
-        expect(dark.primary.a, equals(1.0));
-        expect(light, isNot(equals(dark)));
-      }
+    test('PrismAuroraMode exposes welcome and calmer conversation reach/presence presets', () {
+      expect(PrismAuroraMode.welcome.presence, closeTo(1.0, 1e-6));
+      expect(PrismAuroraMode.welcome.reach, closeTo(0.47, 1e-6));
+      expect(PrismAuroraMode.conversation.presence, closeTo(0.56, 1e-6));
+      expect(PrismAuroraMode.conversation.reach, closeTo(0.34, 1e-6));
+      expect(
+        PrismAuroraMode.conversation.presence,
+        lessThan(PrismAuroraMode.welcome.presence),
+      );
+      expect(
+        PrismAuroraMode.conversation.reach,
+        lessThan(PrismAuroraMode.welcome.reach),
+      );
     });
 
     testWidgets(
