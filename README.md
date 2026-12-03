@@ -29,7 +29,7 @@ Google [Antigravity CLI (`agy`)](https://github.com/google-antigravity/antigravi
   - **App 内底部胶囊吸附（Perch）**：默认站在聊天页底部最上方可见胶囊（输入框 / 思考与权限条 / 排队条 / 虚拟屏条 / 告警与审批卡）的上沿靠左 1/4 处，随键盘同帧平滑抬升、跨条抛物线小跳、自动避让「回到底部」按钮、打开 `/` 或 `@` 面板时自动淡出让位，并为消息流底部预留高度不遮正文。
   - **Android 应用外桌面悬浮窗与「问一句」悬浮输入**：支持标准悬浮窗权限与无障碍免额外权限双通道；默认右侧 62% 处停靠、甩手左右贴边吸附、拖拽至底部中央「×」快速隐藏、空闲 10 秒原地淡化至 60% 省电；单击弹出「问一句」悬浮输入条（支持发往当前对话/并发新对话与停止），长按打开快捷菜单，并同步弹出手机操控审批气泡与后台回复提醒。
 - **液态玻璃视觉、语音、分享回放与后台保活**
-  - **Liquid Glass 光学与极光背景**：适配 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）三栏雾面/液态玻璃架构、6 套 OKLCH 配色、Impeller GLSL 折射色散滤镜与 60–120fps 水滴放大镜交互控件（`LiquidToggle` / `LiquidSlider` / `SegmentedPill`）；无壁纸主页内置 `Prism Aurora` 流动地平线体积极光与半调点阵波浪背景。
+  - **Liquid Glass 光学与极光背景**：适配 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）三栏雾面/液态玻璃架构、6 套 OKLCH 配色、Impeller GLSL 折射色散滤镜与 60–120fps 水滴放大镜交互控件（`LiquidToggle` / `LiquidSlider` / `SegmentedPill`）；无壁纸主页内置 `Prism Aurora` 流动地平线体积极光与半调点阵波浪背景（着色器移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT））。
   - **多工作区与手机存储挂载**：支持多工作区注册、置顶、分组、两步目录选择器，以及 Android 手机共享存储挂载（`PhoneStorage` + 原生 `~/手机存储` 软链 + PRoot `/sdcard` 绑定 + ACP `session/new` `cwd` 精确绑定）。
   - **语音、分享卡与对话回放**：原生 Android `SpeechRecognizer` 语音转文字 + `TextToSpeech` 朗读；自动脱敏密钥/Token 的高分辨率 PNG 分享卡、Markdown 导出、JSON 回放包与内置回放器。
   - **后台保活与自更新**：Shizuku 深度保活 + 小米/华为/荣耀/OPPO/vivo/三星省电豁免与厂商自启动引导 + GitHub Releases APK 自更新。
@@ -71,5 +71,5 @@ bash runtime/build-rootfs.sh arm64-v8a
 ## 致谢与许可
 
 - 本项目以 [GNU AGPL-3.0](LICENSE) 协议开源。
-- 雾面/液态玻璃 UI 架构、主题参考并适配自 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）、[Ruto-GLM](https://github.com/iamr0s/Ruto-GLM)（Apache-2.0）等开源项目，详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。所有 DSH Go 保留所有权利的品牌与吉祥物素材均未引入。桌宠「极其喵」（形象、像素图集、动作与交互）为作者原创，与 DSH Go 无关。
+- 雾面/液态玻璃 UI 架构、主题参考并适配自 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）、[Ruto-GLM](https://github.com/iamr0s/Ruto-GLM)（Apache-2.0）等开源项目；无壁纸主页极光与点阵波浪背景移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT），详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。所有 DSH Go 保留所有权利的品牌与吉祥物素材均未引入。桌宠「极其喵」（形象、像素图集、动作与交互）为作者原创，与 DSH Go 无关。
 - AGY Go 是非官方社区客户端，严格运行未经修改的 Google 官方 Antigravity CLI 二进制，并通过官方支持的 ACP 协议、无头 CLI（`agy -p`）与标准扩展机制（MCP / Skills / Custom Agents / Hooks / Plugins / `GEMINI.md`）交互，不提供裸模型反向代理、不提取或共享用户凭据，与 Google 无隶属关系。
