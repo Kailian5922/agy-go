@@ -15,7 +15,7 @@ import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 import 'gemini_pet_sprite.dart';
 
-/// Original animated dual-form pixel-art companion ("极其喵")
+/// Animated dual-form pixel-art companion ("极其喵")
 /// backed by the v13 nearest-neighbor sprite atlases.
 class StarlingAvatar extends StatelessWidget {
   const StarlingAvatar({
