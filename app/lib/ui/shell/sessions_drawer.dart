@@ -104,8 +104,8 @@ class SessionsDrawer extends ConsumerWidget {
     final selecting = ref.watch(
       drawerSelectionProvider.select((s) => s != null),
     );
-    final rcPhase = ref.watch(
-      remoteControlProvider.select((s) => s.phase),
+    final rc = ref.watch(
+      remoteControlProvider.select((s) => (phase: s.phase, confirmed: s.confirmed)),
     );
     // Keep unread tracking active while the drawer stays mounted with the shell.
     ref.listen(unreadSessionIdsProvider, (_, _) {});
@@ -154,7 +154,8 @@ class SessionsDrawer extends ConsumerWidget {
                       ),
                       const SizedBox(width: 8),
                       WebModeButton(
-                        phase: rcPhase,
+                        phase: rc.phase,
+                        confirmed: rc.confirmed,
                         onTap: openWebMode,
                         onLongPress: manageWebMode,
                       ),
@@ -302,11 +303,13 @@ class WebModeButton extends StatelessWidget {
   const WebModeButton({
     super.key,
     required this.phase,
+    this.confirmed = true,
     required this.onTap,
     this.onLongPress,
   });
 
   final RemoteControlPhase phase;
+  final bool confirmed;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -314,15 +317,18 @@ class WebModeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isRunning = phase == RemoteControlPhase.running;
+    final isConfirmedRunning = phase == RemoteControlPhase.running && confirmed;
     final statusTone = switch (phase) {
-      RemoteControlPhase.running => StatusTone.ok,
+      RemoteControlPhase.running =>
+        confirmed ? StatusTone.ok : StatusTone.busy,
       RemoteControlPhase.starting => StatusTone.busy,
       RemoteControlPhase.error => StatusTone.error,
       RemoteControlPhase.stopped => null,
     };
     final tooltip = switch (phase) {
-      RemoteControlPhase.running => '切换到官方网页版（隧道运行中，长按管理）',
+      RemoteControlPhase.running => confirmed
+          ? '切换到官方网页版（隧道已连接，长按管理）'
+          : '官方网页版进程已启动，等待云端注册（点击查看日志）',
       RemoteControlPhase.starting => '官方网页版隧道启动中…',
       RemoteControlPhase.error => '官方网页版未就绪（点击查看原因）',
       RemoteControlPhase.stopped => '切换到官方网页版（长按管理隧道）',
@@ -341,12 +347,12 @@ class WebModeButton extends StatelessWidget {
             key: const ValueKey('drawer-web-mode-btn'),
             dimension: 36,
             child: Material(
-              color: isRunning
+              color: isConfirmedRunning
                   ? scheme.primary.withValues(alpha: 0.14)
                   : scheme.surfaceContainerHighest.withValues(alpha: 0.72),
               shape: CircleBorder(
                 side: BorderSide(
-                  color: isRunning
+                  color: isConfirmedRunning
                       ? scheme.primary.withValues(alpha: 0.42)
                       : scheme.outlineVariant.withValues(alpha: 0.6),
                 ),
@@ -361,7 +367,7 @@ class WebModeButton extends StatelessWidget {
                     Icon(
                       AppIcons.webConsole,
                       size: 19,
-                      color: isRunning
+                      color: isConfirmedRunning
                           ? theme.colorScheme.primary
                           : theme.colorScheme.onSurface,
                     ),

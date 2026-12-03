@@ -36,6 +36,8 @@ class _FakeRuntimeChannel extends RuntimeChannel {
   int startRemoteControlCalls = 0;
   int stopRemoteControlCalls = 0;
   String? nextReadyUrl;
+  bool nextConfirmed = true;
+  String? nextDeviceName = 'AGY-Go-Test';
   String? nextError;
 
   @override
@@ -102,6 +104,8 @@ class _FakeRuntimeChannel extends RuntimeChannel {
         nativeInstalled: _status.nativeInstalled,
         installedVersion: _status.installedVersion,
         remoteControlPhase: RemoteControlPhase.running,
+        remoteControlConfirmed: nextConfirmed,
+        remoteControlDeviceName: nextDeviceName,
         remoteControlUrl: nextReadyUrl ?? kAntigravityWebUrl,
       ),
     );
@@ -116,6 +120,7 @@ class _FakeRuntimeChannel extends RuntimeChannel {
         nativeInstalled: _status.nativeInstalled,
         installedVersion: _status.installedVersion,
         remoteControlPhase: RemoteControlPhase.stopped,
+        remoteControlDeviceName: _status.remoteControlDeviceName,
       ),
     );
   }
@@ -171,6 +176,16 @@ void main() {
       expect(detectRemoteControlCliError('Service started'), isNull);
     });
 
+    test('extractRemoteControlDeviceName parses instance name and ignores localhost', () {
+      expect(
+        extractRemoteControlDeviceName(
+          'Instance name: AGY-Go-Pixel-9 (find it at https://antigravity.google.com)',
+        ),
+        'AGY-Go-Pixel-9',
+      );
+      expect(extractRemoteControlDeviceName('Hostname: localhost'), isNull);
+    });
+
     test('parseSshRemoteControlRunning handles systemd & fallback daemon markers', () {
       expect(
         parseSshRemoteControlRunning(
@@ -210,6 +225,8 @@ void main() {
         'nativeInstalled': true,
         'oauthLoggedIn': true,
         'remoteControlPhase': 'running',
+        'remoteControlConfirmed': true,
+        'remoteControlDeviceName': 'AGY-Go-Pixel-9',
         'remoteControlUrl': 'https://antigravity.google.com/r/inst-1',
         'remoteControlWarning': 'netlinkrib warning',
         'remoteControlLogs': ['[rc-log] line1', '[rc-log] line2'],
@@ -217,6 +234,9 @@ void main() {
       expect(st.oauthLoggedIn, isTrue);
       expect(st.remoteControlPhase, RemoteControlPhase.running);
       expect(st.isRemoteControlRunning, isTrue);
+      expect(st.remoteControlConfirmed, isTrue);
+      expect(st.isRemoteControlConfirmed, isTrue);
+      expect(st.remoteControlDeviceName, 'AGY-Go-Pixel-9');
       expect(st.remoteControlUrl, 'https://antigravity.google.com/r/inst-1');
       expect(st.remoteControlWarning, 'netlinkrib warning');
       expect(st.remoteControlLogs, ['[rc-log] line1', '[rc-log] line2']);
@@ -424,13 +444,15 @@ void main() {
   });
 
   group('Remote Control, EngineScreen & KeepAliveScreen UI widgets', () {
-    testWidgets('SessionsDrawer renders WebModeButton without overflow on narrow width and taps straight into Custom Tabs when running', (tester) async {
+    testWidgets('SessionsDrawer renders WebModeButton without overflow on narrow width and taps straight into Custom Tabs when confirmed running', (tester) async {
       final fake = _FakeRuntimeChannel(
         initial: const RuntimeStatus(
           phase: RuntimePhase.running,
           nativeInstalled: true,
           installedVersion: '1.5.20',
           remoteControlPhase: RemoteControlPhase.running,
+          remoteControlConfirmed: true,
+          remoteControlDeviceName: 'AGY-Go-Pixel-9',
           remoteControlUrl: 'https://antigravity.google.com/r/live-phone',
         ),
       );
@@ -475,11 +497,71 @@ void main() {
       expect(launched.single.$1.toString(), 'https://antigravity.google.com/r/live-phone');
       expect(launched.single.$2, isFalse);
 
-      // Long press opens the Remote Control management sheet.
+      // Long press opens the Remote Control management sheet with device name & restart row.
       await tester.longPress(btn);
       await tester.pumpAndSettle();
       expect(find.text('官方网页版'), findsOneWidget);
+      expect(find.text('网页端机器名：AGY-Go-Pixel-9'), findsOneWidget);
+      expect(find.text('重启 Remote Control 隧道'), findsOneWidget);
       expect(find.text('停止 Remote Control 隧道'), findsOneWidget);
+    });
+
+    testWidgets('SessionsDrawer opens diagnostic sheet with live logs when running is unconfirmed instead of jumping blindly to browser', (tester) async {
+      final fake = _FakeRuntimeChannel(
+        initial: const RuntimeStatus(
+          phase: RuntimePhase.running,
+          nativeInstalled: true,
+          installedVersion: '1.5.22',
+          remoteControlPhase: RemoteControlPhase.running,
+          remoteControlConfirmed: false,
+          remoteControlDeviceName: 'AGY-Go-Xiaomi-14',
+          remoteControlUrl: 'https://antigravity.google.com',
+          remoteControlLogs: [
+            '[rc-log] composite_token_storage.go:172] Using file-based token storage',
+            '[rc-log] remote_control_v2.go:2184] Reconnection attempt 1 failed',
+          ],
+        ),
+      );
+      addTearDown(fake.dispose);
+
+      final launched = <(Uri, bool)>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            webUrlLauncherProvider.overrideWithValue((uri, {external = false}) async {
+              launched.add((uri, external));
+              return true;
+            }),
+          ],
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 280,
+                child: SessionsDrawer(
+                  onClose: () {},
+                  onOpen: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final btn = find.byKey(const ValueKey('drawer-web-mode-btn'));
+      await tester.tap(btn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Must NOT blindly jump to browser when cloud registration is unconfirmed.
+      expect(launched, isEmpty);
+      expect(find.text('进程已启动，等待云端注册…'), findsOneWidget);
+      expect(find.text('网页端机器名：AGY-Go-Xiaomi-14'), findsOneWidget);
+      expect(find.text('仍然打开官方网页版'), findsOneWidget);
+      expect(find.text('隧道日志'), findsOneWidget);
     });
 
     testWidgets('AllFeaturesPage displays 官方网页版 card', (tester) async {

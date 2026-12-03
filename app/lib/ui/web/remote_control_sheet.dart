@@ -33,7 +33,7 @@ Future<void> openOfficialWebUiFlow(
   final rc = ref.read(remoteControlProvider);
   final busy = ref.read(chatProvider).isBusy;
 
-  if (rc.isRunning && !busy) {
+  if (rc.isConfirmedConnected && !busy) {
     onBeforeOpen?.call();
     final opened = await ref.read(remoteControlProvider.notifier).openWebUi();
     if (!opened && context.mounted) {
@@ -145,22 +145,30 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.autoStartAndOpen) {
-        unawaited(_startAndOpen(external: false));
+        unawaited(_startAndOpen(external: false, allowUnconfirmedOpen: false));
       } else {
         unawaited(ref.read(remoteControlProvider.notifier).refreshStatus());
       }
     });
   }
 
-  Future<void> _startAndOpen({required bool external}) async {
+  Future<void> _startAndOpen({
+    required bool external,
+    bool allowUnconfirmedOpen = true,
+  }) async {
     if (_launching) return;
     setState(() => _launching = true);
     try {
       final ctrl = ref.read(remoteControlProvider.notifier);
+      final wasRunning = ref.read(remoteControlProvider).isRunning;
       final res = await ctrl.ensureStarted();
       if (!mounted) return;
       if (!res.ok) {
         showBriefNotice(context, res.error ?? '启动 Remote Control 失败');
+        return;
+      }
+      if (!res.confirmed && !wasRunning && !allowUnconfirmedOpen) {
+        showBriefNotice(context, '进程已启动但尚未收到云端注册确认，请先查看下方日志');
         return;
       }
       final opened = await ctrl.openWebUi(
@@ -174,6 +182,24 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
       }
       if (widget.inSheet) {
         Navigator.of(context).maybePop();
+      }
+    } finally {
+      if (mounted) setState(() => _launching = false);
+    }
+  }
+
+  Future<void> _restartTunnel() async {
+    if (_launching) return;
+    setState(() => _launching = true);
+    try {
+      final res = await ref.read(remoteControlProvider.notifier).restart();
+      if (!mounted) return;
+      if (!res.ok) {
+        showBriefNotice(context, res.error ?? '重启 Remote Control 失败');
+      } else if (res.confirmed) {
+        showBriefNotice(context, '远程隧道已重新注册上线，可在网页端切换查看本机');
+      } else {
+        showBriefNotice(context, '隧道已重启，但暂未收到云端注册确认，请查看下方日志');
       }
     } finally {
       if (mounted) setState(() => _launching = false);
@@ -223,9 +249,12 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
       settingsProvider.select((s) => s.authMode == LocalAuthMode.geminiApiKey),
     );
     final busy = _launching || rc.isStarting;
+    final unconfirmedRunning = rc.isRunning && !rc.confirmed;
 
     final (tone, statusHeadline) = switch (rc.phase) {
-      RemoteControlPhase.running => (StatusTone.ok, '远程隧道已连接'),
+      RemoteControlPhase.running => rc.confirmed
+          ? (StatusTone.ok, '远程隧道已连接')
+          : (StatusTone.busy, '进程已启动，等待云端注册…'),
       RemoteControlPhase.starting => (StatusTone.busy, '正在建立云端隧道…'),
       RemoteControlPhase.error => (StatusTone.error, '远程隧道未就绪'),
       RemoteControlPhase.stopped => (StatusTone.idle, '远程隧道未启动'),
@@ -237,9 +266,13 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         ? '${rc.hostLabel} · 后台 serve 托管模式'
         : '${rc.hostLabel} · 远端守护服务';
 
+    final deviceNameLabel = rc.deviceName;
     final urlLabel = rc.effectiveUrl.replaceFirst(RegExp(r'^https://'), '');
     final logsExpanded =
-        _showLogs || rc.error != null || rc.warning != null;
+        _showLogs || rc.error != null || rc.warning != null || unconfirmedRunning;
+    final visibleLogs = rc.logs.length > 20
+        ? rc.logs.sublist(rc.logs.length - 20)
+        : rc.logs;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -248,7 +281,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           margin: const EdgeInsets.symmetric(horizontal: 16),
           leading: OverviewGlyph(
             AppIcons.webConsole,
-            tint: rc.isRunning ? 2 : 0,
+            tint: rc.isConfirmedConnected ? 2 : 0,
           ),
           title: Row(
             children: [
@@ -267,6 +300,18 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(hostModeDesc),
+              if (deviceNameLabel != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  '网页端机器名：$deviceNameLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
               const SizedBox(height: 2),
               Text(
                 urlLabel,
@@ -322,8 +367,24 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               icon: AppIcons.warning,
               iconColor: colors.warning,
               message: warn,
-              actionLabel: rc.isLocal ? '前往本机引擎检查更新/登录' : null,
-              onAction: rc.isLocal ? _openEngineSettings : null,
+              actionLabel: rc.isRunning ? '重启隧道' : (rc.isLocal ? '前往本机引擎检查更新/登录' : null),
+              onAction: rc.isRunning
+                  ? () => unawaited(_restartTunnel())
+                  : (rc.isLocal ? _openEngineSettings : null),
+            ),
+          ),
+        ] else if (unconfirmedRunning) ...[
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _NoticeBanner(
+              icon: AppIcons.warning,
+              iconColor: colors.warning,
+              message: deviceNameLabel != null
+                  ? '尚未收到云端注册确认。请确认浏览器与 AGY Go 登录了同一个 Google 账号，并在网页左上角设备列表查找「$deviceNameLabel」，或查看下方隧道日志。'
+                  : '尚未收到云端注册确认。请确认浏览器与 AGY Go 登录了同一个 Google 账号，或查看下方隧道日志排查网络/认证状态。',
+              actionLabel: '重启隧道',
+              onAction: () => unawaited(_restartTunnel()),
             ),
           ),
         ],
@@ -332,7 +393,14 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: FilledButton.icon(
             key: const ValueKey('remote-control-primary-btn'),
-            onPressed: busy ? null : () => unawaited(_startAndOpen(external: false)),
+            onPressed: busy
+                ? null
+                : () => unawaited(
+                    _startAndOpen(
+                      external: false,
+                      allowUnconfirmedOpen: rc.isRunning,
+                    ),
+                  ),
             icon: busy
                 ? const SizedBox.square(
                     dimension: 16,
@@ -344,7 +412,9 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
                   ),
             label: Text(
               busy
-                  ? '正在启动远程隧道…'
+                  ? '正在建立云端隧道…'
+                  : unconfirmedRunning
+                  ? '仍然打开官方网页版'
                   : rc.isRunning
                   ? '打开官方网页版（应用内浏览器）'
                   : '启动隧道并打开官方网页版',
@@ -358,7 +428,14 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               icon: AppIcons.openExternal,
               title: '在外部浏览器打开',
               subtitle: '使用系统 Chrome / 浏览器打开，支持添加到主屏幕 PWA',
-              onTap: busy ? null : () => unawaited(_startAndOpen(external: true)),
+              onTap: busy
+                  ? null
+                  : () => unawaited(
+                      _startAndOpen(
+                        external: true,
+                        allowUnconfirmedOpen: true,
+                      ),
+                    ),
             ),
             ListPageRow(
               icon: AppIcons.copy,
@@ -383,6 +460,13 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
                       ref.read(remoteControlProvider.notifier).refreshStatus(),
                     ),
             ),
+            if (rc.isRunning)
+              ListPageRow(
+                icon: AppIcons.restart,
+                title: '重启 Remote Control 隧道',
+                subtitle: '重新向 Google 云端注册本机（网页未看到机器或令牌刷新断连时使用）',
+                onTap: busy ? null : () => unawaited(_restartTunnel()),
+              ),
             if (rc.logs.isNotEmpty)
               ListPageRow(
                 icon: AppIcons.terminal,
@@ -439,9 +523,14 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
                       color: colors.codeWellBg,
                       borderRadius: AppShape.radiusSm,
                     ),
-                    child: SelectableText(
-                      rc.logs.skip(rc.logs.length > 10 ? rc.logs.length - 10 : 0).join('\n'),
-                      style: AppType.monoLabel(color: colors.codeWellFg),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          visibleLogs.join('\n'),
+                          style: AppType.monoLabel(color: colors.codeWellFg),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -453,7 +542,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Text(
-            '说明：官方网页版通过 Chrome Custom Tabs 复用手机 Chrome 的 Google 登录态，点左上角 × 返回 AGY Go 时会自动刷新历史会话列表。若切后台断流，可在「保活与更新」开启 Shizuku 深度保活。',
+            '说明：官方网页版需在浏览器登录与本机 agy 相同的 Google 账号；打开后点击左上角设备列表选择「${deviceNameLabel ?? '本机设备'}」（如未刷新可点右上角刷新按钮）。切后台易断流时可在「保活与更新」开启 Shizuku 深度保活。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.textTertiary,
             ),

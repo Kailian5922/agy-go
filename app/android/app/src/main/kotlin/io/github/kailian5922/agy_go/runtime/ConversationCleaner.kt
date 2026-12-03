@@ -315,7 +315,6 @@ object ConversationCleaner {
                 guestWorkDir = "/root/workspace",
                 guestEnv = listOf(
                     "NO_BROWSER=1",
-                    "GEMINI_FORCE_FILE_STORAGE=true",
                 ),
                 guestArgs = buildList {
                     add(installer.resolveProotAgyGuestPath())
@@ -350,7 +349,6 @@ object ConversationCleaner {
                 env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                 env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
                 env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
-                env["GEMINI_FORCE_FILE_STORAGE"] = "true"
                 env["NO_BROWSER"] = "1"
                 val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                 env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"

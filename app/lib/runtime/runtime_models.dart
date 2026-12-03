@@ -135,6 +135,8 @@ class RuntimeStatus {
     this.authMode = 'oauth',
     this.oauthLoggedIn = false,
     this.remoteControlPhase = RemoteControlPhase.stopped,
+    this.remoteControlConfirmed = false,
+    this.remoteControlDeviceName,
     this.remoteControlUrl,
     this.remoteControlError,
     this.remoteControlWarning,
@@ -151,6 +153,7 @@ class RuntimeStatus {
     final rcLogs = rcLogsRaw is List
         ? rcLogsRaw.whereType<String>().toList()
         : const <String>[];
+    final rcDeviceRaw = (raw['remoteControlDeviceName'] as String?)?.trim();
     return RuntimeStatus(
       phase: RuntimePhase.parse(raw['phase']),
       abi: raw['abi'] as String? ?? 'unknown',
@@ -184,6 +187,9 @@ class RuntimeStatus {
       authMode: raw['authMode'] as String? ?? 'oauth',
       oauthLoggedIn: raw['oauthLoggedIn'] == true,
       remoteControlPhase: RemoteControlPhase.parse(raw['remoteControlPhase']),
+      remoteControlConfirmed: raw['remoteControlConfirmed'] == true,
+      remoteControlDeviceName:
+          (rcDeviceRaw != null && rcDeviceRaw.isNotEmpty) ? rcDeviceRaw : null,
       remoteControlUrl: raw['remoteControlUrl'] as String?,
       remoteControlError: raw['remoteControlError'] as String?,
       remoteControlWarning: raw['remoteControlWarning'] as String?,
@@ -222,6 +228,8 @@ class RuntimeStatus {
   final String authMode;
   final bool oauthLoggedIn;
   final RemoteControlPhase remoteControlPhase;
+  final bool remoteControlConfirmed;
+  final String? remoteControlDeviceName;
   final String? remoteControlUrl;
   final String? remoteControlError;
   final String? remoteControlWarning;
@@ -232,6 +240,9 @@ class RuntimeStatus {
 
   bool get isRemoteControlRunning =>
       remoteControlPhase == RemoteControlPhase.running;
+
+  bool get isRemoteControlConfirmed =>
+      isRemoteControlRunning && remoteControlConfirmed;
 }
 
 class RuntimeUpdateCheck {

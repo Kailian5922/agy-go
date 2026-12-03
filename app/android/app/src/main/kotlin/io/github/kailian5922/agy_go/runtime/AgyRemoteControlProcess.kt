@@ -1,6 +1,8 @@
 package io.github.kailian5922.agy_go.runtime
 
 import android.content.Context
+import android.os.Build
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -15,16 +17,19 @@ import kotlin.concurrent.thread
  * Android's foreground service (`AgyService`), bypassing `systemd` which does not exist on
  * Android (neither in Native Bionic nor in PRoot Ubuntu).
  *
- * Important stability invariants:
- *  - Never terminates a live `agy remote-control serve` process based on heuristic log lines.
- *    Antigravity CLI's reactive `Subscription callback` commonly emits
- *    `RemoteControlEnabled value: false` / `Staying disconnected` during initial startup
- *    before experiment flags hydrate, and flips to `true` moments later.
- *  - Snapshots pre-existing filenames in `~/.gemini/antigravity-cli/log/` before spawning so
- *    a co-running `agy acp` process's log file is never mistakenly tailed as the daemon's log.
- *  - Only treats an actual process exit (`onExit`) as tunnel termination; non-fatal issues
- *    (such as Android `netlinkrib: permission denied` on `agy < 1.5.21`) are surfaced via
- *    [Listener.onWarning] while keeping the tunnel process alive.
+ * Important stability & truthfulness invariants:
+ *  - Uses the exact same OAuth credential environment as [AgyProcess] (no `GEMINI_FORCE_FILE_STORAGE`
+ *    override that could diverge from `agy acp` or trigger UTC+8 `FileKeychain` expiry skew).
+ *  - Seeds `cliRemoteControlHostname` in `~/.gemini/config/config.json` (when unset or generic
+ *    `localhost`) so the device appears with a clear recognizable name on `antigravity.google.com`.
+ *  - Snapshots pre-spawn byte offsets across `~/.gemini/antigravity-cli/log/`, `logs/`, and `cli.log`
+ *    so neither newly created `cli-*.log` files nor appended pre-existing log files are ever missed.
+ *  - Distinguishes true cloud registration confirmation (e.g. `remote_control_v2.go`
+ *    `Connection status: Connected` or direct `/r/...` handoff link) from an alive-but-unconfirmed
+ *    process, and detects post-connection drops / zombie auth wipes (`Remote control disabled,
+ *    stopping connection`, `Connection loop exited: context canceled`, `Connection status: Disconnected`).
+ *  - Never terminates a live daemon process solely on transient startup policy lines; surfaces
+ *    diagnostics via [Listener.onWarning] and [Listener.onConnectionChanged] instead.
  */
 class AgyRemoteControlProcess(
     private val context: Context,
@@ -38,8 +43,8 @@ class AgyRemoteControlProcess(
 ) {
     interface Listener {
         fun onLog(line: String, stream: String)
-        fun onReady(url: String)
-        fun onUrlUpdated(url: String)
+        fun onReady(url: String, confirmed: Boolean, deviceName: String?)
+        fun onConnectionChanged(confirmed: Boolean, url: String?, deviceName: String?)
         fun onWarning(message: String?)
         fun onExit(code: Int, expected: Boolean, lastError: String?)
     }
@@ -47,10 +52,12 @@ class AgyRemoteControlProcess(
     @Volatile private var process: Process? = null
     @Volatile private var stopping = false
     @Volatile private var detectedUrl: String? = null
+    @Volatile private var resolvedDeviceName: String? = null
     @Volatile private var lastErrorDetail: String? = null
     @Volatile private var lastStdOutputLine: String? = null
     @Volatile private var confirmedConnected = false
     @Volatile private var pendingPolicyWarning: String? = null
+    @Volatile private var lastImmediateWarning: String? = null
     private val readyEmitted = AtomicBoolean(false)
 
     var executionMode: String = if (useProot) "proot" else "native_bionic"
@@ -58,11 +65,15 @@ class AgyRemoteControlProcess(
 
     fun start() {
         installer.ensureDirectories()
-        val logDir = File(installer.homeDir, CLI_LOG_DIR_REL_PATH)
-        // Snapshot existing log files BEFORE spawning `serve` so we never tail a co-running
-        // `agy acp` process's already-open `cli-*.log` file.
-        val preExistingLogs = logDir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
-        val launchTimeMs = System.currentTimeMillis()
+        // Keep settings.json aligned with current authConfig (e.g., clear stale modelProvider).
+        runCatching { AgyAuthHelper.applySettings(installer.homeDir, authConfig) }
+        val deviceName = runCatching {
+            ensureRemoteControlHostname(installer.homeDir, Build.MODEL ?: "")
+        }.getOrNull() ?: readRemoteControlHostname(installer.homeDir)
+        resolvedDeviceName = deviceName
+
+        val logLocations = candidateLogLocations(installer.homeDir)
+        val preExistingOffsets = snapshotLogFileOffsets(logLocations)
         val requestedDir = initialWorkingDir?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
         val startDir = if (requestedDir != null && requestedDir.isDirectory) {
             requestedDir
@@ -87,7 +98,6 @@ class AgyRemoteControlProcess(
             env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
             env["TERM"] = "xterm-256color"
             env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
-            env["GEMINI_FORCE_FILE_STORAGE"] = "true"
             env["NO_BROWSER"] = "1"
             val loopbackBypass = AgyProcess.mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
             env["NO_PROXY"] = loopbackBypass
@@ -106,8 +116,9 @@ class AgyRemoteControlProcess(
             }
         }
 
+        val nameLabel = deviceName?.let { ", device=$it" } ?: ""
         listener.onLog(
-            "[remote-control] launching ($executionMode, cwd=${startDir.absolutePath}): agy remote-control serve",
+            "[remote-control] launching ($executionMode$nameLabel, cwd=${startDir.absolutePath}): agy remote-control serve",
             "system",
         )
         val proc = pb.start()
@@ -123,7 +134,7 @@ class AgyRemoteControlProcess(
             pumpStream(proc.errorStream, "rc-stderr")
         }
         thread(name = "agy-rc-log-tailer", isDaemon = true) {
-            tailDaemonLogDir(logDir, preExistingLogs, launchTimeMs, proc)
+            tailDaemonLogLocations(logLocations, preExistingOffsets, proc)
         }
         thread(name = "agy-rc-ready-timer", isDaemon = true) {
             try {
@@ -132,17 +143,15 @@ class AgyRemoteControlProcess(
                 return@thread
             }
             if (!stopping && proc.isAlive) {
-                emitReadyOnce()
-            }
-            // Wait for Mendel flags / auth hydration before surfacing a startup-only
-            // "staying disconnected" policy warning, so transient startup lines never false-alarm.
-            try {
-                Thread.sleep(POLICY_WARNING_DEBOUNCE_MS)
-            } catch (_: InterruptedException) {
-                return@thread
-            }
-            if (!stopping && proc.isAlive && !confirmedConnected) {
-                pendingPolicyWarning?.let { listener.onWarning(it) }
+                if (!confirmedConnected) {
+                    emitReadyOnce(confirmed = false)
+                    val warningToShow = lastImmediateWarning
+                        ?: pendingPolicyWarning
+                        ?: UNCONFIRMED_GRACE_WARNING
+                    listener.onWarning(warningToShow)
+                } else {
+                    emitReadyOnce(confirmed = true)
+                }
             }
         }
         thread(name = "agy-rc-waiter", isDaemon = true) {
@@ -178,7 +187,6 @@ class AgyRemoteControlProcess(
             )
             val extraGuestEnv = buildList {
                 add("NO_BROWSER=1")
-                add("GEMINI_FORCE_FILE_STORAGE=true")
                 for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
                     add("$k=$v")
                 }
@@ -209,7 +217,7 @@ class AgyRemoteControlProcess(
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
-                    handleLine(line, label, fromStdio = true)
+                    handleLine(line, label, fromStdio = true, daemonLineIndex = 0)
                 }
             }
         } catch (_: Exception) {
@@ -217,36 +225,25 @@ class AgyRemoteControlProcess(
         }
     }
 
-    private fun tailDaemonLogDir(
-        logDir: File,
-        preExistingLogs: Set<String>,
-        launchTimeMs: Long,
+    private fun tailDaemonLogLocations(
+        logLocations: List<File>,
+        preExistingOffsets: Map<String, Long>,
         proc: Process,
     ) {
-        var activeFile: File? = null
-        var offset = 0L
+        val trackedOffsets = preExistingOffsets.toMutableMap()
         val lineBuf = ByteArrayOutputStream(512)
         val readBuf = ByteArray(16384)
+        var activeFile: File? = null
+        var activeIsPreExisting = false
         var lineTruncated = false
-
-        fun pickDaemonLog(): File? {
-            if (!logDir.isDirectory) return null
-            val files = logDir.listFiles() ?: return null
-            return files
-                .filter { f ->
-                    f.isFile &&
-                        f.name.endsWith(".log") &&
-                        f.name !in preExistingLogs &&
-                        !f.name.contains("acp", ignoreCase = true) &&
-                        f.lastModified() >= launchTimeMs - 1000L
-                }
-                .maxByOrNull { it.lastModified() }
-        }
+        var daemonLinesSeen = 0
 
         fun drainFile(file: File): Boolean {
             var readAny = false
+            val path = file.absolutePath
             try {
                 if (!file.exists()) return false
+                var offset = trackedOffsets[path] ?: 0L
                 val fileLen = file.length()
                 if (fileLen < offset) {
                     offset = 0L
@@ -270,7 +267,13 @@ class AgyRemoteControlProcess(
                                     val raw = String(lineBuf.toByteArray(), Charsets.UTF_8).trimEnd('\r')
                                     lineBuf.reset()
                                     lineTruncated = false
-                                    handleLine(raw, "rc-log", fromStdio = false)
+                                    daemonLinesSeen++
+                                    handleLine(
+                                        rawLine = raw,
+                                        stream = "rc-log",
+                                        fromStdio = false,
+                                        daemonLineIndex = daemonLinesSeen,
+                                    )
                                 } else if (!lineTruncated) {
                                     if (lineBuf.size() < MAX_LOG_LINE_BYTES) {
                                         lineBuf.write(b.toInt())
@@ -281,6 +284,7 @@ class AgyRemoteControlProcess(
                             }
                         }
                     }
+                    trackedOffsets[path] = offset
                 }
             } catch (_: Exception) {
                 // Ignore transient rotation / read errors.
@@ -290,12 +294,22 @@ class AgyRemoteControlProcess(
 
         var idleTicks = 0
         while (!stopping && proc.isAlive) {
-            val candidate = pickDaemonLog()
-            if (candidate != null && candidate.absolutePath != activeFile?.absolutePath) {
-                activeFile = candidate
-                offset = 0L
-                lineBuf.reset()
-                lineTruncated = false
+            val candidates = discoverTailableLogFiles(logLocations, preExistingOffsets, trackedOffsets)
+            val best = candidates.firstOrNull()
+            if (best != null) {
+                val bestIsNew = best.absolutePath !in preExistingOffsets
+                val shouldSwitch = activeFile == null ||
+                    (!activeFile.exists()) ||
+                    (activeIsPreExisting && bestIsNew)
+                if (shouldSwitch && best.absolutePath != activeFile?.absolutePath) {
+                    activeFile = best
+                    activeIsPreExisting = !bestIsNew
+                    if (bestIsNew && best.absolutePath !in trackedOffsets) {
+                        trackedOffsets[best.absolutePath] = 0L
+                    }
+                    lineBuf.reset()
+                    lineTruncated = false
+                }
             }
             val readAny = activeFile?.let(::drainFile) ?: false
             idleTicks = if (readAny) 0 else (idleTicks + 1).coerceAtMost(6)
@@ -313,61 +327,111 @@ class AgyRemoteControlProcess(
         activeFile?.let(::drainFile)
         if (lineBuf.size() > 0) {
             val tail = String(lineBuf.toByteArray(), Charsets.UTF_8).trimEnd('\r')
-            handleLine(tail, "rc-log", fromStdio = false)
+            daemonLinesSeen++
+            handleLine(tail, "rc-log", fromStdio = false, daemonLineIndex = daemonLinesSeen)
         }
     }
 
-    private fun handleLine(rawLine: String, stream: String, fromStdio: Boolean) {
+    private fun handleLine(
+        rawLine: String,
+        stream: String,
+        fromStdio: Boolean,
+        daemonLineIndex: Int,
+    ) {
         val trimmed = rawLine.trim()
         if (trimmed.isEmpty()) return
         val redacted = AgyAuthHelper.redactLine(trimmed, authConfig.apiKey)
         if (fromStdio) {
             lastStdOutputLine = redacted
         }
-        if (fromStdio || shouldForwardDaemonLog(trimmed)) {
+        val forwardStartupLine = !fromStdio && daemonLineIndex in 1..INITIAL_DAEMON_LOG_LINES
+        if (fromStdio || forwardStartupLine || shouldForwardDaemonLog(trimmed)) {
             listener.onLog(redacted, stream)
+        }
+
+        val parsedHost = extractRemoteControlHostname(trimmed)
+        if (parsedHost != null && parsedHost != resolvedDeviceName) {
+            resolvedDeviceName = parsedHost
+            if (readyEmitted.get()) {
+                listener.onConnectionChanged(confirmedConnected, detectedUrl, parsedHost)
+            }
+        }
+
+        val disconnectMsg = detectRemoteControlDisconnected(trimmed)
+        if (disconnectMsg != null) {
+            lastErrorDetail = disconnectMsg
+            lastImmediateWarning = disconnectMsg
+            val wasConfirmed = confirmedConnected
+            confirmedConnected = false
+            if (wasConfirmed || readyEmitted.get()) {
+                listener.onConnectionChanged(false, detectedUrl, resolvedDeviceName)
+            }
+            listener.onWarning(disconnectMsg)
+            return
         }
 
         val url = extractRemoteControlUrl(trimmed)
         if (url != null) {
-            confirmedConnected = true
-            pendingPolicyWarning = null
-            listener.onWarning(null)
             val prev = detectedUrl
-            if (prev == null || (isDirectSessionUrl(url) && !isDirectSessionUrl(prev))) {
+            val urlImproved = prev == null || (isDirectSessionUrl(url) && !isDirectSessionUrl(prev))
+            if (urlImproved) {
                 detectedUrl = url
-                if (readyEmitted.get()) {
-                    listener.onUrlUpdated(url)
-                } else {
-                    emitReadyOnce()
+            }
+            val lowerLine = trimmed.lowercase()
+            val directConfirmed = isDirectSessionUrl(url) &&
+                !lowerLine.contains("error") &&
+                !lowerLine.contains("failed")
+            if (directConfirmed) {
+                val wasConfirmed = confirmedConnected
+                confirmedConnected = true
+                pendingPolicyWarning = null
+                lastImmediateWarning = null
+                listener.onWarning(null)
+                if (!readyEmitted.get()) {
+                    emitReadyOnce(confirmed = true)
+                } else if (!wasConfirmed || urlImproved) {
+                    listener.onConnectionChanged(true, detectedUrl ?: DEFAULT_WEB_URL, resolvedDeviceName)
                 }
+            } else if (urlImproved && readyEmitted.get()) {
+                listener.onConnectionChanged(confirmedConnected, detectedUrl ?: DEFAULT_WEB_URL, resolvedDeviceName)
             }
         }
 
         if (detectRemoteControlReady(trimmed)) {
+            val wasConfirmed = confirmedConnected
             confirmedConnected = true
             pendingPolicyWarning = null
+            lastImmediateWarning = null
             listener.onWarning(null)
-            emitReadyOnce()
+            if (!readyEmitted.get()) {
+                emitReadyOnce(confirmed = true)
+            } else if (!wasConfirmed) {
+                listener.onConnectionChanged(true, detectedUrl ?: DEFAULT_WEB_URL, resolvedDeviceName)
+            }
             return
         }
 
-        val diagnostic = detectRemoteControlWarning(trimmed)
+        val diagnostic = detectRemoteControlWarning(trimmed, executionMode)
         if (diagnostic != null) {
             lastErrorDetail = diagnostic.message
             if (diagnostic.debounceOnStartup && !confirmedConnected) {
-                // Hold transient startup policy warnings until hydration debounce expires.
+                // Hold transient startup policy warnings until grace window expires.
                 pendingPolicyWarning = diagnostic.message
             } else {
+                lastImmediateWarning = diagnostic.message
                 // Surface non-fatal warning in UI while keeping the daemon process alive.
                 listener.onWarning(diagnostic.message)
             }
         }
     }
 
-    private fun emitReadyOnce() {
+    private fun emitReadyOnce(confirmed: Boolean) {
         if (readyEmitted.compareAndSet(false, true)) {
-            listener.onReady(detectedUrl ?: DEFAULT_WEB_URL)
+            listener.onReady(
+                url = detectedUrl ?: DEFAULT_WEB_URL,
+                confirmed = confirmed,
+                deviceName = resolvedDeviceName,
+            )
         }
     }
 
@@ -399,14 +463,164 @@ class AgyRemoteControlProcess(
 
     companion object {
         const val DEFAULT_WEB_URL = "https://antigravity.google.com"
+        private const val CLI_CONFIG_REL_PATH = ".gemini/config/config.json"
         private const val CLI_LOG_DIR_REL_PATH = ".gemini/antigravity-cli/log"
-        private const val READY_GRACE_MS = 2200L
-        private const val POLICY_WARNING_DEBOUNCE_MS = 6000L
+        private const val CLI_LOGS_ALT_DIR_REL_PATH = ".gemini/antigravity-cli/logs"
+        private const val CLI_ROOT_DIR_REL_PATH = ".gemini/antigravity-cli"
+        private const val READY_GRACE_MS = 9000L
+        private const val INITIAL_DAEMON_LOG_LINES = 15
         private const val MAX_LOG_LINE_BYTES = 16384
+        private const val UNCONFIRMED_GRACE_WARNING =
+            "隧道进程已运行，但 9 秒内尚未收到云端注册确认。请展开下方「隧道日志」检查登录或网络状态，或点击「重启隧道」重试。"
 
         private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
         private val DIRECT_RC_URL_REGEX = Regex("https://antigravity\\.google\\.com/r/[^\\s\"'<>`]+")
         private val ANY_RC_URL_REGEX = Regex("https://antigravity\\.google\\.com(?:/[^\\s\"'<>`]*)?")
+        private val HOSTNAME_LOG_REGEX = Regex(
+            "(?:hostname|instance\\s+name)\\s*[:=]\\s*\"?([A-Za-z0-9][A-Za-z0-9._-]{1,62})\"?",
+            RegexOption.IGNORE_CASE,
+        )
+        private val GLOG_WARN_ERR_PREFIX = Regex("^[EWF]\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}")
+
+        internal fun configFile(homeDir: File): File = File(homeDir, CLI_CONFIG_REL_PATH)
+
+        internal fun sanitizeHostnameSuffix(rawModel: String): String {
+            val collapsed = rawModel.trim()
+                .replace(Regex("[^A-Za-z0-9]+"), "-")
+                .trim('-')
+            return collapsed.take(22).trimEnd('-')
+        }
+
+        internal fun readRemoteControlHostname(homeDir: File): String? {
+            val file = configFile(homeDir)
+            if (!file.isFile) return null
+            return try {
+                val value = JSONObject(file.readText()).optString("cliRemoteControlHostname", "").trim()
+                value.takeIf { it.isNotEmpty() }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * Ensures `~/.gemini/config/config.json` has a recognizable `cliRemoteControlHostname`
+         * instead of Android's generic `localhost` (which renders truncated as `loc...` in the
+         * official web UI). Preserves all existing keys and user-customized hostnames.
+         */
+        internal fun ensureRemoteControlHostname(homeDir: File, deviceModel: String): String {
+            val file = configFile(homeDir)
+            val json = if (file.isFile) {
+                try {
+                    JSONObject(file.readText())
+                } catch (_: Exception) {
+                    // Never clobber a corrupted/non-JSON config file; fall back without writing.
+                    return buildDefaultHostname(deviceModel)
+                }
+            } else {
+                JSONObject()
+            }
+
+            val existing = json.optString("cliRemoteControlHostname", "").trim()
+            if (existing.isNotEmpty() &&
+                !existing.equals("localhost", ignoreCase = true) &&
+                !existing.equals("localhost.localdomain", ignoreCase = true)
+            ) {
+                return existing
+            }
+
+            val generated = buildDefaultHostname(deviceModel)
+            json.put("cliRemoteControlHostname", generated)
+            writeJsonAtomic(file, json)
+            return generated
+        }
+
+        private fun buildDefaultHostname(deviceModel: String): String {
+            val suffix = sanitizeHostnameSuffix(deviceModel)
+            return if (suffix.isNotEmpty()) "AGY-Go-$suffix" else "AGY-Go-Android"
+        }
+
+        private fun writeJsonAtomic(file: File, json: JSONObject) {
+            val parent = file.parentFile ?: return
+            parent.mkdirs()
+            val tmp = File.createTempFile(".config.", ".tmp", parent)
+            try {
+                tmp.writeText(json.toString(2))
+                tmp.setReadable(false, false)
+                tmp.setReadable(true, true)
+                tmp.setWritable(false, false)
+                tmp.setWritable(true, true)
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    file.setReadable(false, false)
+                    file.setReadable(true, true)
+                    file.setWritable(false, false)
+                    file.setWritable(true, true)
+                    tmp.delete()
+                }
+            } catch (t: Throwable) {
+                tmp.delete()
+                throw t
+            }
+        }
+
+        internal fun candidateLogLocations(homeDir: File): List<File> = listOf(
+            File(homeDir, CLI_LOG_DIR_REL_PATH),
+            File(homeDir, CLI_LOGS_ALT_DIR_REL_PATH),
+            File(homeDir, CLI_ROOT_DIR_REL_PATH),
+        )
+
+        private fun isCandidateDaemonLogFile(file: File): Boolean =
+            file.isFile &&
+                file.name.endsWith(".log", ignoreCase = true) &&
+                !file.name.contains("acp", ignoreCase = true)
+
+        internal fun snapshotLogFileOffsets(logLocations: List<File>): Map<String, Long> {
+            val snapshot = LinkedHashMap<String, Long>()
+            for (dir in logLocations) {
+                if (!dir.isDirectory) continue
+                val files = dir.listFiles() ?: continue
+                for (f in files) {
+                    if (isCandidateDaemonLogFile(f)) {
+                        snapshot[f.absolutePath] = f.length()
+                    }
+                }
+            }
+            return snapshot
+        }
+
+        /**
+         * Returns non-ACP `.log` files that were either created after launch (preferred) OR
+         * existed before launch and have grown past their tracked byte offset.
+         */
+        internal fun discoverTailableLogFiles(
+            logLocations: List<File>,
+            preExistingOffsets: Map<String, Long>,
+            trackedOffsets: Map<String, Long>,
+        ): List<File> {
+            val newFiles = ArrayList<File>()
+            val grownFiles = ArrayList<File>()
+            val seen = HashSet<String>()
+            for (dir in logLocations) {
+                if (!dir.isDirectory) continue
+                val files = dir.listFiles() ?: continue
+                for (f in files) {
+                    if (!isCandidateDaemonLogFile(f)) continue
+                    val path = f.absolutePath
+                    if (!seen.add(path)) continue
+                    if (path !in preExistingOffsets) {
+                        newFiles.add(f)
+                    } else {
+                        val baseOffset = trackedOffsets[path] ?: preExistingOffsets[path] ?: Long.MAX_VALUE
+                        if (f.length() > baseOffset) {
+                            grownFiles.add(f)
+                        }
+                    }
+                }
+            }
+            newFiles.sortByDescending { it.lastModified() }
+            grownFiles.sortByDescending { it.lastModified() }
+            return newFiles + grownFiles
+        }
 
         internal fun isDirectSessionUrl(url: String): Boolean =
             url.startsWith("https://antigravity.google.com/r/")
@@ -421,7 +635,49 @@ class AgyRemoteControlProcess(
             return generic?.takeIf { it.isNotEmpty() }
         }
 
-        internal fun detectRemoteControlWarning(rawLine: String): DiagnosticWarning? {
+        internal fun extractRemoteControlHostname(rawLine: String): String? {
+            val cleaned = ANSI_ESCAPE_REGEX.replace(rawLine, "")
+            val match = HOSTNAME_LOG_REGEX.find(cleaned) ?: return null
+            val candidate = match.groupValues[1].trim()
+            if (candidate.equals("localhost", ignoreCase = true) ||
+                candidate.equals("unknown", ignoreCase = true) ||
+                candidate.equals("none", ignoreCase = true)
+            ) {
+                return null
+            }
+            return candidate
+        }
+
+        internal fun detectRemoteControlDisconnected(rawLine: String): String? {
+            val lower = ANSI_ESCAPE_REGEX.replace(rawLine, "").lowercase()
+            if (lower.contains("session toggle is off") ||
+                lower.contains("cli launched without --remote-control")
+            ) {
+                return null
+            }
+            return when {
+                lower.contains("remote control disabled, stopping connection") ||
+                    lower.contains("connection loop exited: context canceled") ->
+                    "远程隧道连接已停止（CLI 进入离线状态，可能因令牌刷新或网络切换导致），请点击「重启隧道」重新上线。"
+
+                lower.contains("connection status: disconnected") ->
+                    "远程隧道已与云端断开，正在等待重连（如网页仍未看到本机，请点击「重启隧道」）。"
+
+                lower.contains("reconnection attempt") && lower.contains("failed") ->
+                    "远程隧道重连 Google 云端失败，请检查网络连接或代理后点击「重启隧道」。"
+
+                lower.contains("auth mode is unspecified") ||
+                    (lower.contains("singleflight refresh failed") && lower.contains("not logged")) ->
+                    "OAuth 登录态刷新异常导致隧道离线，请点击「重启隧道」或前往「本机引擎」重新登录 Google 账号。"
+
+                else -> null
+            }
+        }
+
+        internal fun detectRemoteControlWarning(
+            rawLine: String,
+            executionMode: String = "native_bionic",
+        ): DiagnosticWarning? {
             val lower = ANSI_ESCAPE_REGEX.replace(rawLine, "").lowercase()
             // Ignore lines from ordinary non-RC CLI invocations if ever seen.
             if (lower.contains("session toggle is off") ||
@@ -430,11 +686,17 @@ class AgyRemoteControlProcess(
                 return null
             }
             return when {
-                lower.contains("netlinkrib") && lower.contains("permission denied") ->
+                lower.contains("netlinkrib") && lower.contains("permission denied") -> {
+                    val prootHint = if (executionMode == "proot") {
+                        "（当前为 PRoot 模式，建议在「本机引擎」切换为原生 Android 模式 v1.5.21+）"
+                    } else {
+                        "（已在 v1.5.21 修复，请在「本机引擎」升级 CLI）"
+                    }
                     DiagnosticWarning(
-                        message = "检测到当前 agy CLI 在 Android 上触发 netlinkrib 断连（上游问题 #2041，已在 v1.5.21 修复），请在「本机引擎」点击检查更新升级 CLI。",
+                        message = "检测到当前 agy CLI 触发 Android netlinkrib 断连（上游问题 #2041）$prootHint。",
                         debounceOnStartup = false,
                     )
+                }
 
                 lower.contains("not signed in") ||
                     lower.contains("not logged into antigravity") ||
@@ -442,6 +704,33 @@ class AgyRemoteControlProcess(
                     lower.contains("no oauth token") ->
                     DiagnosticWarning(
                         message = "本机 agy 尚未登录 Google 账号，请先在「本机引擎」完成 Google 登录。",
+                        debounceOnStartup = false,
+                    )
+
+                lower.contains("unauthenticated") ||
+                    lower.contains("invalid authentication credentials") ||
+                    (lower.contains("http") && lower.contains("401")) ->
+                    DiagnosticWarning(
+                        message = "本机 Google OAuth 认证已失效（HTTP 401），请点击「重启隧道」或前往「本机引擎」重新登录。",
+                        debounceOnStartup = false,
+                    )
+
+                lower.contains("dial tcp") &&
+                    (
+                        lower.contains("no such host") ||
+                            lower.contains("connection refused") ||
+                            lower.contains("i/o timeout") ||
+                            lower.contains("network is unreachable")
+                        ) ->
+                    DiagnosticWarning(
+                        message = "本机 agy 无法连接 Google 云端服务（DNS/网络异常），请检查网络或代理设置后点击「重启隧道」。",
+                        debounceOnStartup = false,
+                    )
+
+                (lower.contains("x509:") || lower.contains("certificate")) &&
+                    (lower.contains("unknown authority") || lower.contains("failed to verify")) ->
+                    DiagnosticWarning(
+                        message = "TLS 证书校验失败，请检查系统时间或代理证书配置。",
                         debounceOnStartup = false,
                     )
 
@@ -475,13 +764,26 @@ class AgyRemoteControlProcess(
 
         internal fun detectRemoteControlReady(rawLine: String): Boolean {
             val lower = ANSI_ESCAPE_REGEX.replace(rawLine, "").lowercase()
-            if (lower.contains("disconnected") || lower.contains("false") || lower.contains("failed")) {
+            if (lower.contains("disconnected") ||
+                lower.contains("not connected") ||
+                lower.contains("false") ||
+                lower.contains("failed") ||
+                lower.contains("stopping connection") ||
+                lower.contains("loop exited") ||
+                lower.contains("reconnection attempt")
+            ) {
                 return false
             }
-            if (lower.contains("upgraded to authenticated webrtc datachannel")) {
+            if (lower.contains("connection status: connected") ||
+                lower.contains("upgraded to authenticated webrtc datachannel") ||
+                lower.contains("remote control on for this session")
+            ) {
                 return true
             }
-            return lower.contains("[remotecontrol]") &&
+            val isRemoteControlTag = lower.contains("[remotecontrol]") ||
+                lower.contains("[remote-control") ||
+                lower.contains("remote_control_v2")
+            return isRemoteControlTag &&
                 (
                     lower.contains("connected") ||
                         lower.contains("registered") ||
@@ -492,18 +794,42 @@ class AgyRemoteControlProcess(
         }
 
         internal fun shouldForwardDaemonLog(rawLine: String): Boolean {
-            val lower = rawLine.lowercase()
+            val trimmed = rawLine.trim()
+            if (GLOG_WARN_ERR_PREFIX.containsMatchIn(trimmed)) {
+                return true
+            }
+            val lower = trimmed.lowercase()
             return lower.contains("remotecontrol") ||
                 lower.contains("remote-control") ||
+                lower.contains("remote_control") ||
+                lower.contains("connection status:") ||
+                lower.contains("connection loop") ||
+                lower.contains("reconnection attempt") ||
                 lower.contains("antigravity.google.com") ||
                 lower.contains("headless auth") ||
+                lower.contains("auth-status") ||
+                lower.contains("authprovider") ||
+                lower.contains("composite_token_storage") ||
+                lower.contains("keyring") ||
+                lower.contains("token refreshed") ||
+                lower.contains("loadcodeassist") ||
+                lower.contains("mesh_routing") ||
+                lower.contains("webchannel") ||
                 lower.contains("netlinkrib") ||
                 lower.contains("handleincominghandshake") ||
                 lower.contains("webrtc datachannel") ||
+                lower.contains("hostname") ||
+                lower.contains("instance name") ||
                 lower.contains("not signed in") ||
                 lower.contains("not logged") ||
+                lower.contains("unauthenticated") ||
+                lower.contains("dial tcp") ||
+                lower.contains("no such host") ||
+                lower.contains("x509:") ||
                 lower.contains("error") ||
+                lower.contains("warn") ||
                 lower.contains("fatal")
         }
     }
 }
+

@@ -111,9 +111,28 @@ bool parseSshRemoteControlRunning(SshCommandOutput out) {
   return false;
 }
 
+/// Parses `Instance name: <name>` or `Hostname: <name>` from `agy remote-control status` output.
+String? extractRemoteControlDeviceName(String raw) {
+  if (raw.isEmpty) return null;
+  final cleaned = raw.replaceAll(RegExp(r'\x1B\[[;\d]*[ -/]*[@-~]'), '');
+  final match = RegExp(
+    r'(?:instance\s+name|hostname)\s*[:=]\s*"?([A-Za-z0-9][A-Za-z0-9._-]{1,62})"?',
+    caseSensitive: false,
+  ).firstMatch(cleaned);
+  final candidate = match?.group(1)?.trim();
+  if (candidate == null ||
+      candidate.isEmpty ||
+      candidate.toLowerCase() == 'localhost') {
+    return null;
+  }
+  return candidate;
+}
+
 class RemoteControlState {
   const RemoteControlState({
     this.phase = RemoteControlPhase.stopped,
+    this.confirmed = false,
+    this.deviceName,
     this.url,
     this.error,
     this.warning,
@@ -125,6 +144,8 @@ class RemoteControlState {
   });
 
   final RemoteControlPhase phase;
+  final bool confirmed;
+  final String? deviceName;
   final String? url;
   final String? error;
   final String? warning;
@@ -135,12 +156,16 @@ class RemoteControlState {
   final bool checking;
 
   bool get isRunning => phase == RemoteControlPhase.running;
+  bool get isConfirmedConnected => isRunning && confirmed;
   bool get isStarting => phase == RemoteControlPhase.starting;
   String get effectiveUrl =>
       (url != null && url!.isNotEmpty) ? url! : kAntigravityWebUrl;
 
   RemoteControlState copyWith({
     RemoteControlPhase? phase,
+    bool? confirmed,
+    String? deviceName,
+    bool clearDeviceName = false,
     String? url,
     bool clearUrl = false,
     String? error,
@@ -154,6 +179,8 @@ class RemoteControlState {
     bool? checking,
   }) => RemoteControlState(
     phase: phase ?? this.phase,
+    confirmed: confirmed ?? this.confirmed,
+    deviceName: clearDeviceName ? null : (deviceName ?? this.deviceName),
     url: clearUrl ? null : (url ?? this.url),
     error: clearError ? null : (error ?? this.error),
     warning: clearWarning ? null : (warning ?? this.warning),
@@ -168,20 +195,27 @@ class RemoteControlState {
 class RemoteControlStartResult {
   const RemoteControlStartResult({
     required this.ok,
+    this.confirmed = true,
     this.url,
     this.error,
     this.needsEngineSetup = false,
   });
 
-  const RemoteControlStartResult.ok(String url)
-    : this(ok: true, url: url);
+  const RemoteControlStartResult.ok(String url, {bool confirmed = true})
+    : this(ok: true, confirmed: confirmed, url: url);
 
   const RemoteControlStartResult.fail(
     String error, {
     bool needsEngineSetup = false,
-  }) : this(ok: false, error: error, needsEngineSetup: needsEngineSetup);
+  }) : this(
+         ok: false,
+         confirmed: false,
+         error: error,
+         needsEngineSetup: needsEngineSetup,
+       );
 
   final bool ok;
+  final bool confirmed;
   final String? url;
   final String? error;
   final bool needsEngineSetup;
@@ -200,6 +234,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
         localRuntimeProvider.select(
           (s) => (
             phase: s.status.remoteControlPhase,
+            confirmed: s.status.remoteControlConfirmed,
+            deviceName: s.status.remoteControlDeviceName,
             url: s.status.remoteControlUrl,
             error: s.status.remoteControlError,
             warning: s.status.remoteControlWarning,
@@ -209,6 +245,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       );
       return RemoteControlState(
         phase: rc.phase,
+        confirmed: rc.confirmed,
+        deviceName: rc.deviceName,
         url: rc.url,
         error: rc.error,
         warning: rc.warning,
@@ -237,6 +275,18 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     return _ensureSshStarted(activeHost, timeout: timeout);
   }
 
+  /// Stops and freshly restarts the Remote Control tunnel (recovers from OAuth token
+  /// refresh / zombie disconnects or network switches).
+  Future<RemoteControlStartResult> restart({
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    await stop();
+    if (!ref.mounted) {
+      return const RemoteControlStartResult.fail('已取消');
+    }
+    return ensureStarted(timeout: timeout);
+  }
+
   Future<RemoteControlStartResult> _ensureLocalStarted({
     required Duration timeout,
   }) async {
@@ -244,7 +294,11 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     if (settings.authMode == LocalAuthMode.geminiApiKey) {
       const msg =
           'Remote Control 仅支持 Google 账号登录，请先在「本机引擎」切换为 Google 账号认证。';
-      state = state.copyWith(phase: RemoteControlPhase.error, error: msg);
+      state = state.copyWith(
+        phase: RemoteControlPhase.error,
+        confirmed: false,
+        error: msg,
+      );
       return const RemoteControlStartResult.fail(msg, needsEngineSetup: true);
     }
 
@@ -253,13 +307,18 @@ class RemoteControlController extends Notifier<RemoteControlState> {
         (status.preferProot ? status.prootInstalled : status.nativeInstalled);
     if (!hasInstalled) {
       const msg = '本机 Antigravity CLI 尚未安装，请先在「本机引擎」完成安装与 Google 登录。';
-      state = state.copyWith(phase: RemoteControlPhase.error, error: msg);
+      state = state.copyWith(
+        phase: RemoteControlPhase.error,
+        confirmed: false,
+        error: msg,
+      );
       return const RemoteControlStartResult.fail(msg, needsEngineSetup: true);
     }
 
     if (status.remoteControlPhase == RemoteControlPhase.running) {
       return RemoteControlStartResult.ok(
         status.remoteControlUrl ?? kAntigravityWebUrl,
+        confirmed: status.remoteControlConfirmed,
       );
     }
 
@@ -273,6 +332,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
             completer.complete(
               RemoteControlStartResult.ok(
                 next.remoteControlUrl ?? kAntigravityWebUrl,
+                confirmed: next.remoteControlConfirmed,
               ),
             );
           case RemoteControlPhase.error:
@@ -292,6 +352,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     try {
       state = state.copyWith(
         phase: RemoteControlPhase.starting,
+        confirmed: false,
         clearError: true,
       );
       await ref.read(runtimeChannelProvider).startRemoteControl();
@@ -304,6 +365,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       if (current.remoteControlPhase == RemoteControlPhase.running) {
         return RemoteControlStartResult.ok(
           current.remoteControlUrl ?? kAntigravityWebUrl,
+          confirmed: current.remoteControlConfirmed,
         );
       }
       if (current.remoteControlPhase == RemoteControlPhase.error) {
@@ -320,6 +382,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
           if (latest.remoteControlPhase == RemoteControlPhase.running) {
             return RemoteControlStartResult.ok(
               latest.remoteControlUrl ?? kAntigravityWebUrl,
+              confirmed: latest.remoteControlConfirmed,
             );
           }
           const msg = '启动本机 Remote Control 超时，请检查网络连接或在「本机引擎」日志中查看详情。';
@@ -339,16 +402,24 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     final ssh = conn?.sshConnection;
     if (conn == null || conn.host != expectedHost || ssh == null) {
       const msg = 'SSH 主机尚未连接，请先等待连接就绪后再切换网页版。';
-      state = state.copyWith(phase: RemoteControlPhase.error, error: msg);
+      state = state.copyWith(
+        phase: RemoteControlPhase.error,
+        confirmed: false,
+        error: msg,
+      );
       return const RemoteControlStartResult.fail(msg);
     }
     if (state.phase == RemoteControlPhase.running) {
-      return RemoteControlStartResult.ok(state.effectiveUrl);
+      return RemoteControlStartResult.ok(
+        state.effectiveUrl,
+        confirmed: state.confirmed,
+      );
     }
 
     final op = ++_sshOpSeq;
     state = state.copyWith(
       phase: RemoteControlPhase.starting,
+      confirmed: false,
       clearError: true,
     );
     try {
@@ -363,6 +434,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       if (knownErr != null) {
         state = state.copyWith(
           phase: RemoteControlPhase.error,
+          confirmed: false,
           clearUrl: true,
           error: knownErr,
         );
@@ -374,17 +446,21 @@ class RemoteControlController extends Notifier<RemoteControlState> {
             : combined.split('\n').last.trim();
         state = state.copyWith(
           phase: RemoteControlPhase.error,
+          confirmed: false,
           clearUrl: true,
           error: detail,
         );
         return RemoteControlStartResult.fail(detail);
       }
       final url = extractAntigravityWebUrl(combined) ?? kAntigravityWebUrl;
+      final devName = extractRemoteControlDeviceName(combined);
       final fallback =
           combined.contains('AGY_GO_RC_FALLBACK_STARTED') ||
           combined.contains('AGY_GO_RC_FALLBACK_RUNNING');
       state = state.copyWith(
         phase: RemoteControlPhase.running,
+        confirmed: true,
+        deviceName: devName,
         url: url,
         clearError: true,
         usedFallbackDaemon: fallback,
@@ -397,6 +473,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       final msg = '启动远端 Remote Control 失败：$e';
       state = state.copyWith(
         phase: RemoteControlPhase.error,
+        confirmed: false,
         clearUrl: true,
         error: msg,
       );
@@ -412,6 +489,9 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       if (!ref.mounted || !ref.read(hostsProvider).active.isLocal) return;
       state = state.copyWith(
         phase: status.remoteControlPhase,
+        confirmed: status.remoteControlConfirmed,
+        deviceName: status.remoteControlDeviceName,
+        clearDeviceName: status.remoteControlDeviceName == null,
         url: status.remoteControlUrl,
         clearUrl: status.remoteControlUrl == null,
         error: status.remoteControlError,
@@ -441,9 +521,12 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       final combined = '${out.stdout}\n${out.stderr}';
       final running = parseSshRemoteControlRunning(out);
       final url = extractAntigravityWebUrl(combined);
+      final devName = extractRemoteControlDeviceName(combined);
       state = state.copyWith(
         checking: false,
         phase: running ? RemoteControlPhase.running : RemoteControlPhase.stopped,
+        confirmed: running,
+        deviceName: devName ?? state.deviceName,
         url: running ? (url ?? state.url ?? kAntigravityWebUrl) : null,
         clearUrl: !running,
         clearError: running,
@@ -464,8 +547,10 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       if (!ref.mounted) return;
       state = state.copyWith(
         phase: RemoteControlPhase.stopped,
+        confirmed: false,
         clearUrl: true,
         clearError: true,
+        clearWarning: true,
       );
       return;
     }
@@ -484,8 +569,10 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     if (!ref.mounted || op != _sshOpSeq) return;
     state = state.copyWith(
       phase: RemoteControlPhase.stopped,
+      confirmed: false,
       clearUrl: true,
       clearError: true,
+      clearWarning: true,
       usedFallbackDaemon: false,
     );
   }
