@@ -59,7 +59,65 @@ Future<void> openDrawerViewOptions(
       );
     case DrawerViewAction.select:
       ref.read(drawerSelectionProvider.notifier).start();
+    case DrawerViewAction.cleanEmpty:
+      await cleanEmptySessionsFlow(context, ref);
   }
+}
+
+/// Finds and permanently cleans all empty `Untitled Conversation` sessions (0 messages)
+/// across both AGY Go's list and on-disk `agy` / official Web UI storage.
+Future<int> cleanEmptySessionsFlow(BuildContext context, WidgetRef ref) async {
+  final chat = ref.read(chatProvider);
+  final busyIds = {
+    ...chat.runningSessionIds,
+    if (chat.draftSessionId != null) chat.draftSessionId!,
+  };
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final candidateIds = await ref
+      .read(sessionsProvider.notifier)
+      .discoverEmptyConversationIds(busyIds: busyIds);
+  if (!context.mounted) return 0;
+  if (candidateIds.isEmpty) {
+    _toast(messenger, '没有发现未发消息的空对话');
+    return 0;
+  }
+  final confirmed = await showAppDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text('清理 ${candidateIds.length} 个空对话？'),
+      content: Text(
+        '已扫描应用列表与本机 agy / 官方网页版磁盘记录，共发现 ${candidateIds.length} 个未发消息的空会话（Untitled Conversation）。有实际对话内容、置顶或正在运行的会话会被自动跳过保护。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(d, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(d, true),
+          child: const Text('立即清理'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return 0;
+
+  final res = await ref
+      .read(sessionsProvider.notifier)
+      .cleanEmptySessions(busyIds: busyIds, candidateIds: candidateIds);
+  if (!context.mounted) return res.cleanedCount;
+  if (res.cleanedCount > 0) {
+    final skipNote = res.skippedNonEmpty > 0
+        ? '（已自动跳过 ${res.skippedNonEmpty} 个含历史记录的对话）'
+        : '';
+    final rcNote = res.restartedRemoteControl ? '，已自动刷新网页版隧道' : '';
+    _toast(messenger, '已清理 ${res.cleanedCount} 个空对话$skipNote$rcNote');
+  } else if (res.skippedNonEmpty > 0) {
+    _toast(messenger, '检测到这些会话包含实际历史记录，已全部保留');
+  } else {
+    _toast(messenger, '没有可清理的空对话');
+  }
+  return res.cleanedCount;
 }
 
 /// 新建文件夹, filing [sessionIds] into it. Returns the new folder's id.

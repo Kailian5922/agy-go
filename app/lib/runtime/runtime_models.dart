@@ -17,6 +17,23 @@ enum RuntimePhase {
       this == installing || this == starting || this == stopping;
 }
 
+/// Lifecycle of the headless Antigravity Remote Control web tunnel.
+enum RemoteControlPhase {
+  stopped,
+  starting,
+  running,
+  error;
+
+  static RemoteControlPhase parse(Object? raw) =>
+      RemoteControlPhase.values.firstWhere(
+        (p) => p.name == raw,
+        orElse: () => RemoteControlPhase.stopped,
+      );
+
+  bool get isBusy => this == starting;
+  bool get isRunning => this == running;
+}
+
 class RuntimeProgress {
   const RuntimeProgress({
     required this.stage,
@@ -116,6 +133,14 @@ class RuntimeStatus {
     this.token,
     this.error,
     this.authMode = 'oauth',
+    this.oauthLoggedIn = false,
+    this.remoteControlPhase = RemoteControlPhase.stopped,
+    this.remoteControlConfirmed = false,
+    this.remoteControlDeviceName,
+    this.remoteControlUrl,
+    this.remoteControlError,
+    this.remoteControlWarning,
+    this.remoteControlLogs = const [],
   });
 
   const RuntimeStatus.initial() : this(phase: RuntimePhase.notInstalled);
@@ -124,6 +149,11 @@ class RuntimeStatus {
     final prootInst =
         raw['prootInstalled'] == true || raw['prootAvailable'] == true;
     final nativeInst = raw['nativeInstalled'] == true;
+    final rcLogsRaw = raw['remoteControlLogs'];
+    final rcLogs = rcLogsRaw is List
+        ? rcLogsRaw.whereType<String>().toList()
+        : const <String>[];
+    final rcDeviceRaw = (raw['remoteControlDeviceName'] as String?)?.trim();
     return RuntimeStatus(
       phase: RuntimePhase.parse(raw['phase']),
       abi: raw['abi'] as String? ?? 'unknown',
@@ -155,6 +185,15 @@ class RuntimeStatus {
       token: raw['token'] as String?,
       error: raw['error'] as String?,
       authMode: raw['authMode'] as String? ?? 'oauth',
+      oauthLoggedIn: raw['oauthLoggedIn'] == true,
+      remoteControlPhase: RemoteControlPhase.parse(raw['remoteControlPhase']),
+      remoteControlConfirmed: raw['remoteControlConfirmed'] == true,
+      remoteControlDeviceName:
+          (rcDeviceRaw != null && rcDeviceRaw.isNotEmpty) ? rcDeviceRaw : null,
+      remoteControlUrl: raw['remoteControlUrl'] as String?,
+      remoteControlError: raw['remoteControlError'] as String?,
+      remoteControlWarning: raw['remoteControlWarning'] as String?,
+      remoteControlLogs: rcLogs,
     );
   }
 
@@ -187,9 +226,23 @@ class RuntimeStatus {
   final String? token;
   final String? error;
   final String authMode;
+  final bool oauthLoggedIn;
+  final RemoteControlPhase remoteControlPhase;
+  final bool remoteControlConfirmed;
+  final String? remoteControlDeviceName;
+  final String? remoteControlUrl;
+  final String? remoteControlError;
+  final String? remoteControlWarning;
+  final List<String> remoteControlLogs;
 
   bool get isRunning =>
       phase == RuntimePhase.running && port != null && token != null;
+
+  bool get isRemoteControlRunning =>
+      remoteControlPhase == RemoteControlPhase.running;
+
+  bool get isRemoteControlConfirmed =>
+      isRemoteControlRunning && remoteControlConfirmed;
 }
 
 class RuntimeUpdateCheck {

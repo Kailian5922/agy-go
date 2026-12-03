@@ -6,10 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'runtime/runtime_models.dart';
 import 'state/chat_state.dart';
+import 'state/connection_state.dart';
 import 'state/live_activity_state.dart';
 import 'state/pet_state.dart';
 import 'state/phone_state.dart';
+import 'state/runtime_state.dart';
 import 'state/settings_state.dart';
 import 'ui/common/side_insets.dart';
 import 'ui/shell/home_shell.dart';
@@ -78,6 +81,16 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       ref.invalidate(liveActivityStatusProvider);
       unawaited(ref.read(phoneControlProvider.notifier).refresh());
       unawaited(ref.read(petSettingsProvider.notifier).refreshPermission());
+      // Recover cleanly if Android froze the loopback socket or killed the runtime while backgrounded.
+      final rt = ref.read(localRuntimeProvider);
+      final conn = ref.read(activeConnectionProvider);
+      if (rt.status.isRunning && (conn.hasError || (!conn.isLoading && conn.value == null))) {
+        ref.read(activeConnectionProvider.notifier).reconnect();
+      } else if (rt.hydrated &&
+          rt.status.phase == RuntimePhase.error &&
+          ref.read(settingsProvider).autoStartLocalEngine) {
+        unawaited(ref.read(localRuntimeProvider.notifier).start());
+      }
     }
   }
 
@@ -120,6 +133,8 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     );
   }
 
+  bool _animateThemeChange = true;
+
   void _ensureThemes({
     required AppAccent accent,
     required GlassMaterialStyle glassStyle,
@@ -138,6 +153,11 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
         fluid == _fluid) {
       return;
     }
+    // Continuous slider tweaks (transparency / intensity) should apply immediately
+    // in 1 frame instead of restarting a 240ms full-app ThemeData.lerp rebuild storm.
+    final discreteChanged =
+        _accent == null || accent != _accent || glassStyle != _glassStyle;
+    _animateThemeChange = discreteChanged;
     _accent = accent;
     _glassStyle = glassStyle;
     _glassTransparency = glassTransparency;
@@ -176,6 +196,11 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     final chatBusy = ref.watch(
       chatProvider.select((c) => c.hasAnyRunningSession),
     );
+    final virtualDisplayActive = ref.watch(
+      phoneControlProvider.select(
+        (p) => p.enabled && p.virtualDisplays.isNotEmpty,
+      ),
+    );
     final reduced = WidgetsBinding
         .instance
         .platformDispatcher
@@ -187,7 +212,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _syncKeepScreenOn(
       settings.keepScreenOnWhileRunning && foreground && chatBusy,
     );
-    _syncBackgroundKeepAlive(chatBusy);
+    _syncBackgroundKeepAlive(chatBusy || virtualDisplayActive);
     _ensureThemes(
       accent: AppAccent.fromId(settings.accent),
       glassStyle: settings.glassStyle,
@@ -208,7 +233,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       theme: _light,
       darkTheme: _dark,
       themeMode: settings.themeMode,
-      themeAnimationStyle: _settled && !reduced
+      themeAnimationStyle: _settled && !reduced && _animateThemeChange
           ? const AnimationStyle(
               duration: AppMotion.standard,
               curve: AppMotion.std,

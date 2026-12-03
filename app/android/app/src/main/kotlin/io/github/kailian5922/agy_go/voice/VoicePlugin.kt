@@ -43,6 +43,8 @@ class VoicePlugin(
     @Volatile private var ttsReady = false
     @Volatile private var ttsInitializing = false
     @Volatile private var isListening = false
+    @Volatile private var activeUtteranceId: String? = null
+    private var ttsRetryAttempted = false
     private var pendingSpeak: Pair<String, String?>? = null
     private var lastRmsEmitAtMs: Long = 0L
 
@@ -92,7 +94,10 @@ class VoicePlugin(
                 val text = call.argument<String>("text") ?: ""
                 val localeTag = call.argument<String>("locale")
                 mainHandler.post {
-                    if (!disposed) speakInternal(text, localeTag)
+                    if (!disposed) {
+                        ttsRetryAttempted = false
+                        speakInternal(text, localeTag)
+                    }
                 }
                 result.success(null)
             }
@@ -100,6 +105,7 @@ class VoicePlugin(
                 mainHandler.post {
                     if (disposed) return@post
                     pendingSpeak = null
+                    activeUtteranceId = null
                     try {
                         tts?.stop()
                     } catch (_: Throwable) {}
@@ -216,6 +222,29 @@ class VoicePlugin(
         }
     }
 
+    private fun shutdownTts() {
+        val old = tts
+        tts = null
+        ttsReady = false
+        ttsInitializing = false
+        activeUtteranceId = null
+        try {
+            old?.stop()
+        } catch (_: Throwable) {}
+        try {
+            old?.shutdown()
+        } catch (_: Throwable) {}
+    }
+
+    private fun finishUtteranceIfCurrent(utteranceId: String?) {
+        val current = activeUtteranceId
+        if (utteranceId != null && current != null && utteranceId != current) {
+            return
+        }
+        activeUtteranceId = null
+        emit(mapOf("type" to "ttsDone"))
+    }
+
     private fun speakInternal(text: String, localeTag: String?) {
         if (disposed || text.isBlank()) return
         val clean = text
@@ -225,14 +254,29 @@ class VoicePlugin(
 
         fun doSpeak(engine: TextToSpeech, spokenText: String, lang: String?) {
             if (disposed) return
-            if (!lang.isNullOrBlank()) {
-                val res = engine.setLanguage(Locale.forLanguageTag(lang))
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    engine.setLanguage(Locale.getDefault())
+            val speakResult = try {
+                if (!lang.isNullOrBlank()) {
+                    val res = engine.setLanguage(Locale.forLanguageTag(lang))
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        engine.setLanguage(Locale.getDefault())
+                    }
+                }
+                val uid = UUID.randomUUID().toString()
+                activeUtteranceId = uid
+                engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, uid)
+            } catch (_: Throwable) {
+                TextToSpeech.ERROR
+            }
+            if (speakResult == TextToSpeech.ERROR) {
+                // Dead/unbound system TTS service: tear down and re-init once before giving up.
+                shutdownTts()
+                if (!ttsRetryAttempted) {
+                    ttsRetryAttempted = true
+                    speakInternal(spokenText, lang)
+                } else {
+                    emit(mapOf("type" to "ttsDone"))
                 }
             }
-            val uid = UUID.randomUUID().toString()
-            engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, uid)
         }
 
         val existing = tts
@@ -248,58 +292,72 @@ class VoicePlugin(
         ttsInitializing = true
 
         lateinit var createdTts: TextToSpeech
-        createdTts = TextToSpeech(context) { status ->
-            mainHandler.post {
-                ttsInitializing = false
-                if (disposed || tts !== createdTts) {
-                    try {
-                        createdTts.shutdown()
-                    } catch (_: Throwable) {}
-                    return@post
-                }
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                    createdTts.setOnUtteranceProgressListener(
-                        object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {
-                                emit(mapOf("type" to "ttsStart"))
-                            }
-
-                            override fun onDone(utteranceId: String?) {
-                                emit(mapOf("type" to "ttsDone"))
-                            }
-
-                            override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                                emit(mapOf("type" to "ttsDone"))
-                            }
-
-                            override fun onError(utteranceId: String?, errorCode: Int) {
-                                emit(mapOf("type" to "ttsDone"))
-                            }
-
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {
-                                emit(mapOf("type" to "ttsDone"))
-                            }
-                        },
-                    )
-                    val next = pendingSpeak
-                    pendingSpeak = null
-                    if (next != null) {
-                        doSpeak(createdTts, next.first, next.second)
+        try {
+            createdTts = TextToSpeech(context) { status ->
+                mainHandler.post {
+                    ttsInitializing = false
+                    if (disposed || tts !== createdTts) {
+                        try {
+                            createdTts.shutdown()
+                        } catch (_: Throwable) {}
+                        return@post
                     }
-                } else {
-                    ttsReady = false
-                    tts = null
-                    pendingSpeak = null
-                    try {
-                        createdTts.shutdown()
-                    } catch (_: Throwable) {}
-                    emit(mapOf("type" to "ttsDone"))
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        ttsRetryAttempted = false
+                        createdTts.setOnUtteranceProgressListener(
+                            object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) {
+                                    val current = activeUtteranceId
+                                    if (utteranceId == null || current == null || utteranceId == current) {
+                                        emit(mapOf("type" to "ttsStart"))
+                                    }
+                                }
+
+                                override fun onDone(utteranceId: String?) {
+                                    finishUtteranceIfCurrent(utteranceId)
+                                }
+
+                                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                                    finishUtteranceIfCurrent(utteranceId)
+                                }
+
+                                override fun onError(utteranceId: String?, errorCode: Int) {
+                                    finishUtteranceIfCurrent(utteranceId)
+                                }
+
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) {
+                                    finishUtteranceIfCurrent(utteranceId)
+                                }
+                            },
+                        )
+                        val next = pendingSpeak
+                        pendingSpeak = null
+                        if (next != null) {
+                            doSpeak(createdTts, next.first, next.second)
+                        }
+                    } else {
+                        ttsReady = false
+                        tts = null
+                        pendingSpeak = null
+                        activeUtteranceId = null
+                        try {
+                            createdTts.shutdown()
+                        } catch (_: Throwable) {}
+                        emit(mapOf("type" to "ttsDone"))
+                    }
                 }
             }
+            tts = createdTts
+        } catch (_: Throwable) {
+            ttsInitializing = false
+            ttsReady = false
+            tts = null
+            pendingSpeak = null
+            activeUtteranceId = null
+            emit(mapOf("type" to "ttsDone"))
         }
-        tts = createdTts
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {

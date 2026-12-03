@@ -50,7 +50,8 @@ object GuestWorkspaceSetup {
             """
             |
             |## 手机操控（MCP `phone`）
-            |- 当前会话已挂载本机 `phone` MCP 服务，可读取当前屏幕节点与执行点击/滑动/输入等操作；所有敏感动作受本机 SafetyGate 审批保护。
+            |- 当前会话已挂载本机 `phone` MCP 服务（双后端：Shizuku Ruto 引擎优先，无障碍服务自动兜底），支持读屏、截图、点击/双击/长按/平滑滑动、中文输入/清空、按键与按应用名模糊启动；所有敏感动作受本机 SafetyGate 审批保护。
+            |- 后台虚拟屏能力（需 Shizuku 就绪）：需要不打扰用户当前前台操作时，可先调用 `phone_create_display` 创建独立虚拟屏，后续在 `phone_launch_app` / `phone_screenshot` / `phone_tap` / `phone_swipe` / `phone_input_text` 中传入 `displayId`（支持 `normalized: true` 使用 0..1000 归一化坐标），任务完成后调用 `phone_release_display` 释放。
             """.trimMargin()
         } else {
             ""

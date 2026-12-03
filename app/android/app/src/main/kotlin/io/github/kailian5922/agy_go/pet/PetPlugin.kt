@@ -12,7 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * Bidirectional platform channel bridge (`agy/pet`) powering the out-of-app floating Starling orb,
- * DSH Go-style floating ask bar ("问一句"), and floating approval/reply bubbles.
+ * floating ask bar ("问一句"), and floating approval/reply bubbles.
  */
 class PetPlugin(
     private val context: Context,
@@ -84,8 +84,25 @@ class PetPlugin(
             mainHandler.post {
                 if (disposed) return@post
                 try {
-                    channel.invokeMethod("prefillComposer", mapOf("text" to clean))
-                    pendingPrefillText = null
+                    channel.invokeMethod(
+                        "prefillComposer",
+                        mapOf("text" to clean),
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {
+                                if (pendingPrefillText == clean) {
+                                    pendingPrefillText = null
+                                }
+                            }
+
+                            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                                // Keep pendingPrefillText so Flutter can still fetch via takePendingPrefill.
+                            }
+
+                            override fun notImplemented() {
+                                // Engine cold-start: Dart handler not registered yet; keep pendingPrefillText.
+                            }
+                        },
+                    )
                 } catch (_: Throwable) {}
             }
         }
@@ -114,6 +131,8 @@ class PetPlugin(
                 val visible = call.argument<Boolean>("visible") ?: false
                 val mood = call.argument<String>("mood") ?: "idle"
                 val outsideOnly = call.argument<Boolean>("onlyOutsideApp")
+                val isPrism = call.argument<Boolean>("isPrism")
+                val sizeDp = call.argument<Number>("sizeDp")?.toInt()
                 if (outsideOnly != null) {
                     PetOverlayService.setOnlyOutsideApp(context, outsideOnly)
                 }
@@ -126,7 +145,12 @@ class PetPlugin(
                         )
                         return
                     }
-                    PetOverlayService.show(context, mood)
+                    PetOverlayService.show(
+                        context = context,
+                        mood = mood,
+                        isPrism = isPrism,
+                        sizeDp = sizeDp,
+                    )
                 } else {
                     PetOverlayService.hide(context)
                 }
@@ -143,11 +167,20 @@ class PetPlugin(
             }
             "setPetMood" -> {
                 val mood = call.argument<String>("mood") ?: "idle"
-                PetOverlayService.updateMood(context, mood)
+                val isPrism = call.argument<Boolean>("isPrism")
+                val sizeDp = call.argument<Number>("sizeDp")?.toInt()
+                PetOverlayService.updateMood(
+                    context = context,
+                    mood = mood,
+                    isPrism = isPrism,
+                    sizeDp = sizeDp,
+                )
                 result.success(null)
             }
             "pushOverlayState" -> {
                 val mood = call.argument<String>("mood") ?: "idle"
+                val isPrism = call.argument<Boolean>("isPrism")
+                val sizeDp = call.argument<Number>("sizeDp")?.toInt()
                 val approvalMap = call.argument<Map<String, Any?>>("approval")
                 val approval = approvalMap?.let { m ->
                     val id = m["id"] as? String ?: return@let null
@@ -169,7 +202,14 @@ class PetPlugin(
                         body = body,
                     )
                 }
-                PetOverlayService.pushState(context, mood = mood, approval = approval, replyBubble = bubble)
+                PetOverlayService.pushState(
+                    context = context,
+                    mood = mood,
+                    approval = approval,
+                    replyBubble = bubble,
+                    isPrism = isPrism,
+                    sizeDp = sizeDp,
+                )
                 result.success(null)
             }
             "takePendingPrefill" -> {

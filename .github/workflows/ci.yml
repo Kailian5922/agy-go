@@ -41,6 +41,48 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure Google Maven Central mirror for Gradle (avoid HTTP 429)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+          settingsEvaluated { settings ->
+              def pRepos = settings.pluginManagement.repositories
+              if (pRepos.isEmpty()) {
+                  pRepos.gradlePluginPortal()
+              }
+              if (pRepos.findByName("GoogleMavenCentralMirror") == null) {
+                  pRepos.maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = uri(mirrorUrl)
+                  }
+              }
+              def pMirror = pRepos.findByName("GoogleMavenCentralMirror")
+              if (pMirror != null) {
+                  pRepos.remove(pMirror)
+                  pRepos.addFirst(pMirror)
+              }
+          }
+          allprojects {
+              buildscript {
+                  if (repositories.findByName("GoogleMavenCentralMirror") == null) {
+                      repositories {
+                          maven {
+                              name = "GoogleMavenCentralMirror"
+                              url = uri(mirrorUrl)
+                          }
+                      }
+                  }
+                  def bRepos = repositories
+                  def bMirror = bRepos.findByName("GoogleMavenCentralMirror")
+                  if (bMirror != null) {
+                      bRepos.remove(bMirror)
+                      bRepos.addFirst(bMirror)
+                  }
+              }
+          }
+          EOF
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -65,7 +107,17 @@ jobs:
             printf '%s' "$AGY_KEYSTORE_BASE64" | base64 -d > "$AGY_KEYSTORE_PATH"
             SIGNED_MODE="stable-ci-keystore"
           fi
-          bash tooling/build-apk.sh --release --abi arm64
+          for attempt in 1 2 3; do
+            if bash tooling/build-apk.sh --release --abi arm64; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 20))
+            echo "[ci] APK build failed on attempt $attempt; retrying in ${delay}s..." >&2
+            sleep "$delay"
+          done
           cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64.apk
           SHA="$(sha256sum agy-go-arm64.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64.apk | awk '{print $1}')"
@@ -93,6 +145,7 @@ jobs:
           if-no-files-found: error
 
   android-proot-apk:
+    needs: [android-test-apk]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_proot != false }}
     runs-on: ubuntu-latest
     steps:
@@ -101,6 +154,48 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure Google Maven Central mirror for Gradle (avoid HTTP 429)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+          settingsEvaluated { settings ->
+              def pRepos = settings.pluginManagement.repositories
+              if (pRepos.isEmpty()) {
+                  pRepos.gradlePluginPortal()
+              }
+              if (pRepos.findByName("GoogleMavenCentralMirror") == null) {
+                  pRepos.maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = uri(mirrorUrl)
+                  }
+              }
+              def pMirror = pRepos.findByName("GoogleMavenCentralMirror")
+              if (pMirror != null) {
+                  pRepos.remove(pMirror)
+                  pRepos.addFirst(pMirror)
+              }
+          }
+          allprojects {
+              buildscript {
+                  if (repositories.findByName("GoogleMavenCentralMirror") == null) {
+                      repositories {
+                          maven {
+                              name = "GoogleMavenCentralMirror"
+                              url = uri(mirrorUrl)
+                          }
+                      }
+                  }
+                  def bRepos = repositories
+                  def bMirror = bRepos.findByName("GoogleMavenCentralMirror")
+                  if (bMirror != null) {
+                      bRepos.remove(bMirror)
+                      bRepos.addFirst(bMirror)
+                  }
+              }
+          }
+          EOF
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -121,7 +216,17 @@ jobs:
             printf '%s' "$AGY_KEYSTORE_BASE64" | base64 -d > "$AGY_KEYSTORE_PATH"
             SIGNED_MODE="stable-ci-keystore"
           fi
-          bash tooling/build-apk.sh --release --abi arm64
+          for attempt in 1 2 3; do
+            if bash tooling/build-apk.sh --release --abi arm64; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 20))
+            echo "[ci] PRoot APK build failed on attempt $attempt; retrying in ${delay}s..." >&2
+            sleep "$delay"
+          done
           cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64-proot.apk
           SHA="$(sha256sum agy-go-arm64-proot.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64-proot.apk | awk '{print $1}')"

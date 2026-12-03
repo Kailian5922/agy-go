@@ -622,6 +622,21 @@ final liveActivityBridgeProvider = Provider<void>((ref) {
           final effectiveError = (finishedId == currentChat.sessionId)
               ? currentChat.error
               : bgSummary?.error;
+          final AcpStopReason? stopReason;
+          if (finishedId == currentChat.sessionId) {
+            final lastItem = currentChat.transcript.items.isNotEmpty
+                ? currentChat.transcript.items.last
+                : null;
+            stopReason = lastItem is AssistantTranscriptItem
+                ? lastItem.stopReason
+                : null;
+          } else {
+            stopReason = bgSummary?.lastStopReason;
+          }
+          // Do not flash a "已完成" receipt when the user explicitly stopped/cancelled the turn.
+          if (effectiveError == null && stopReason == AcpStopReason.cancelled) {
+            return;
+          }
           String? finishedTitle;
           if (finishedId == currentChat.sessionId) {
             final cur = sessions.currentSession;

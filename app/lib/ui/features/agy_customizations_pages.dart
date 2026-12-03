@@ -60,150 +60,14 @@ class CustomAgentsPage extends ConsumerWidget {
     WidgetRef ref, {
     AgyCustomAgentItem? initial,
   }) async {
-    final nameCtrl = TextEditingController(text: initial?.name ?? '');
-    final descCtrl = TextEditingController(text: initial?.description ?? '');
-    final bodyCtrl = TextEditingController(
-      text: initial?.body ??
-          '# Custom Agent\n\n你是一名专职子智能体，请按以下约束完成任务：\n- \n- ',
-    );
-    var global = initial == null ? true : initial.scope == 'global';
-    var mainAgent = initial?.mainAgent ?? true;
-    var subagent = initial?.subagent ?? true;
-
     final saved = await showAppSheet<bool>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
-          ),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetHeader(
-                    initial == null ? '新建 Custom Agent' : '编辑 ${initial.name}',
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (initial == null) ...[
-                          SegmentedPill<bool>(
-                            selected: global,
-                            onChanged: (v) => setState(() => global = v),
-                            segments: const [
-                              PillSegment(true, '全局 (~/.gemini/config/agents)'),
-                              PillSegment(false, '工作区 (.agents/agents)'),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final preset in _presets)
-                                ChoiceChip(
-                                  label: Text('模板：${preset.label}'),
-                                  selected: nameCtrl.text == preset.name,
-                                  onSelected: (_) {
-                                    setState(() {
-                                      nameCtrl.text = preset.name;
-                                      descCtrl.text = preset.desc;
-                                      bodyCtrl.text = preset.body;
-                                    });
-                                  },
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                        ],
-                        TextField(
-                          controller: nameCtrl,
-                          enabled: initial == null,
-                          style: AppType.mono(size: 13.5),
-                          decoration: const InputDecoration(
-                            labelText: 'Agent 名称（英文/短横线）',
-                            hintText: '例如 code-reviewer 或 db-debugger',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: descCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '职责描述（路由与委派依据）',
-                            hintText: '一句话说明何时应当调用该 Agent',
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('可作为主智能体启动 (mainAgent)'),
-                          subtitle: const Text('允许直接作为主会话角色或 agy --agent 启动'),
-                          value: mainAgent,
-                          onChanged: (v) => setState(() => mainAgent = v),
-                        ),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('可被委派为子智能体 (subagent)'),
-                          subtitle: const Text('允许主 Agent 动态派发子任务给它'),
-                          value: subagent,
-                          onChanged: (v) => setState(() => subagent = v),
-                        ),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: bodyCtrl,
-                          minLines: 5,
-                          maxLines: 12,
-                          style: AppType.mono(size: 12.5),
-                          decoration: const InputDecoration(
-                            labelText: '系统指令正文 (Markdown)',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: () async {
-                            if (nameCtrl.text.trim().isEmpty) {
-                              showBriefNotice(sheet, '请输入 Agent 名称');
-                              return;
-                            }
-                            await ref
-                                .read(agyConfigProvider.notifier)
-                                .saveCustomAgent(
-                                  name: nameCtrl.text,
-                                  description: descCtrl.text,
-                                  body: bodyCtrl.text,
-                                  mainAgent: mainAgent,
-                                  subagent: subagent,
-                                  global: global,
-                                  existingFilePath: initial?.filePath,
-                                );
-                            if (sheet.mounted) Navigator.of(sheet).pop(true);
-                          },
-                          child: Text(
-                            initial == null ? '创建 agent.md' : '保存修改',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      builder: (_) => _CustomAgentEditSheet(
+        initial: initial,
+        presets: _presets,
       ),
     );
-
-    nameCtrl.dispose();
-    descCtrl.dispose();
-    bodyCtrl.dispose();
     if (saved == true && context.mounted) {
       showBriefNotice(context, '已保存 Custom Agent，新会话自动生效');
     }
@@ -357,187 +221,14 @@ class _HooksPageState extends ConsumerState<HooksPage> {
   }
 
   Future<void> _showEditHookSheet({AgyHookEntry? initial}) async {
-    final firstRule = initial?.rules.firstOrNull;
-    final firstHandler = firstRule?.handlers.firstOrNull;
-
-    final nameCtrl = TextEditingController(text: initial?.name ?? '');
-    final matcherCtrl = TextEditingController(
-      text: firstRule?.matcher ?? 'run_command',
-    );
-    final cmdCtrl = TextEditingController(text: firstHandler?.command ?? '');
-    final timeoutCtrl = TextEditingController(
-      text: '${firstHandler?.timeout ?? 30}',
-    );
-    var global = initial == null ? true : initial.scope == 'global';
-    var event = firstRule?.event ?? 'PreToolUse';
-    var enabled = initial?.enabled ?? true;
-
     final saved = await showAppSheet<bool>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setState) {
-          final isTool = AgyHookEntry.toolEvents.contains(event);
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(sheet).bottom,
-            ),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SheetHeader(
-                      initial == null ? '新建 Lifecycle Hook' : '编辑 ${initial.name}',
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (initial == null) ...[
-                            SegmentedPill<bool>(
-                              selected: global,
-                              onChanged: (v) => setState(() => global = v),
-                              segments: const [
-                                PillSegment(true, '全局 (~/.gemini/config)'),
-                                PillSegment(false, '工作区 (.agents)'),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                for (final tpl in _templates)
-                                  ChoiceChip(
-                                    label: Text(tpl.label),
-                                    selected: nameCtrl.text == tpl.name,
-                                    onSelected: (_) {
-                                      setState(() {
-                                        nameCtrl.text = tpl.name;
-                                        event = tpl.event;
-                                        matcherCtrl.text = tpl.matcher;
-                                        cmdCtrl.text = tpl.command;
-                                      });
-                                    },
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          TextField(
-                            controller: nameCtrl,
-                            enabled: initial == null,
-                            style: AppType.mono(size: 13.5),
-                            decoration: const InputDecoration(
-                              labelText: 'Hook 名称（hooks.json 键名）',
-                              hintText: '例如 lint-checker 或 safety-gate',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            '触发生命周期事件',
-                            style: Theme.of(sheet).textTheme.labelLarge,
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final ev in AgyHookEntry.allEvents)
-                                ChoiceChip(
-                                  label: Text(ev),
-                                  selected: event == ev,
-                                  onSelected: (_) => setState(() => event = ev),
-                                ),
-                            ],
-                          ),
-                          if (isTool) ...[
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: matcherCtrl,
-                              style: AppType.mono(size: 13.5),
-                              decoration: const InputDecoration(
-                                labelText: '工具正则匹配器 (matcher)',
-                                hintText: '例如 * 或 run_command|write_file',
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: cmdCtrl,
-                            minLines: 2,
-                            maxLines: 5,
-                            style: AppType.mono(size: 12.5),
-                            decoration: const InputDecoration(
-                              labelText: 'Shell 命令 (type: command)',
-                              hintText: '通过 stdin 接收事件 JSON，stdout 输出结果 JSON',
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: timeoutCtrl,
-                            keyboardType: TextInputType.number,
-                            style: AppType.mono(size: 13.5),
-                            decoration: const InputDecoration(
-                              labelText: '超时秒数 (默认 30)',
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('启用此 Hook'),
-                            value: enabled,
-                            onChanged: (v) => setState(() => enabled = v),
-                          ),
-                          const SizedBox(height: 10),
-                          FilledButton(
-                            onPressed: () async {
-                              if (nameCtrl.text.trim().isEmpty) {
-                                showBriefNotice(sheet, '请输入 Hook 名称');
-                                return;
-                              }
-                              if (cmdCtrl.text.trim().isEmpty) {
-                                showBriefNotice(sheet, '请输入执行命令');
-                                return;
-                              }
-                              final timeout =
-                                  int.tryParse(timeoutCtrl.text.trim()) ?? 30;
-                              await ref
-                                  .read(agyConfigProvider.notifier)
-                                  .upsertHookEntry(
-                                    name: nameCtrl.text,
-                                    event: event,
-                                    command: cmdCtrl.text,
-                                    matcher: isTool ? matcherCtrl.text : null,
-                                    timeout: timeout,
-                                    enabled: enabled,
-                                    global: global,
-                                  );
-                              if (sheet.mounted) Navigator.of(sheet).pop(true);
-                            },
-                            child: const Text('写入 hooks.json'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+      builder: (_) => _EditHookSheet(
+        initial: initial,
+        templates: _templates,
       ),
     );
-
-    nameCtrl.dispose();
-    matcherCtrl.dispose();
-    cmdCtrl.dispose();
-    timeoutCtrl.dispose();
     if (saved == true && mounted) {
       _syncRawEditor(ref.read(agyConfigProvider));
       showBriefNotice(context, '已保存 Hook 到 hooks.json');
@@ -652,7 +343,7 @@ class _HooksPageState extends ConsumerState<HooksPage> {
                         '${entry.scope == 'workspace' ? '工作区' : '全局'} · ${entry.eventLabel}',
                     subtitle: entry.summary,
                     subtitleMaxLines: 2,
-                    trailing: Switch.adaptive(
+                    trailing: LiquidToggle(
                       value: entry.enabled,
                       onChanged: (v) => unawaited(
                         ref
@@ -756,139 +447,11 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   }
 
   Future<void> _showCreatePluginSheet() async {
-    final nameCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final authorCtrl = TextEditingController();
-    var global = true;
-    var includeRules = true;
-    var includeSkill = true;
-    var includeHooks = false;
-    var includeMcp = false;
-    var includeAgent = false;
-
     final created = await showAppSheet<bool>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
-          ),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SheetHeader('创建本地 Plugin 模板'),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SegmentedPill<bool>(
-                          selected: global,
-                          onChanged: (v) => setState(() => global = v),
-                          segments: const [
-                            PillSegment(true, '全局 (~/.gemini/config/plugins)'),
-                            PillSegment(false, '工作区 (.agents/plugins)'),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: nameCtrl,
-                          style: AppType.mono(size: 13.5),
-                          decoration: const InputDecoration(
-                            labelText: '插件名称（目录名）',
-                            hintText: '例如 team-dev-kit',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: descCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '插件简介（可选）',
-                            hintText: '打包团队通用规则、技能与钩子',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: authorCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '作者（可选）',
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('包含 Rules (rules/AGENTS.md)'),
-                          value: includeRules,
-                          onChanged: (v) => setState(() => includeRules = v),
-                        ),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('包含示例 Skill (skills/*/SKILL.md)'),
-                          value: includeSkill,
-                          onChanged: (v) => setState(() => includeSkill = v),
-                        ),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('包含 Custom Agent (agents/*/agent.md)'),
-                          value: includeAgent,
-                          onChanged: (v) => setState(() => includeAgent = v),
-                        ),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('包含 Hooks (hooks.json)'),
-                          value: includeHooks,
-                          onChanged: (v) => setState(() => includeHooks = v),
-                        ),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('包含 MCP 配置 (mcp_config.json)'),
-                          value: includeMcp,
-                          onChanged: (v) => setState(() => includeMcp = v),
-                        ),
-                        const SizedBox(height: 10),
-                        FilledButton(
-                          onPressed: () async {
-                            if (nameCtrl.text.trim().isEmpty) {
-                              showBriefNotice(sheet, '请输入插件名称');
-                              return;
-                            }
-                            await ref
-                                .read(agyConfigProvider.notifier)
-                                .createPluginScaffold(
-                                  name: nameCtrl.text,
-                                  description: descCtrl.text,
-                                  author: authorCtrl.text,
-                                  global: global,
-                                  includeRules: includeRules,
-                                  includeSkill: includeSkill,
-                                  includeHooks: includeHooks,
-                                  includeMcp: includeMcp,
-                                  includeAgent: includeAgent,
-                                );
-                            if (sheet.mounted) Navigator.of(sheet).pop(true);
-                          },
-                          child: const Text('生成插件目录与 plugin.json'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => const _CreatePluginSheet(),
     );
-
-    nameCtrl.dispose();
-    descCtrl.dispose();
-    authorCtrl.dispose();
     if (created == true && mounted) {
       showBriefNotice(context, '已创建插件目录，新会话自动加载');
     }
@@ -1017,7 +580,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                         plugin.dirPath,
                     ].join('\n'),
                     subtitleMaxLines: 2,
-                    trailing: Switch.adaptive(
+                    trailing: LiquidToggle(
                       value: plugin.enabled,
                       onChanged: (v) => unawaited(
                         ref
@@ -1087,6 +650,525 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _CustomAgentEditSheet extends ConsumerStatefulWidget {
+  const _CustomAgentEditSheet({
+    this.initial,
+    required this.presets,
+  });
+
+  final AgyCustomAgentItem? initial;
+  final List<({String name, String label, String desc, String body})> presets;
+
+  @override
+  ConsumerState<_CustomAgentEditSheet> createState() =>
+      _CustomAgentEditSheetState();
+}
+
+class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: widget.initial?.name ?? '',
+  );
+  late final TextEditingController _descCtrl = TextEditingController(
+    text: widget.initial?.description ?? '',
+  );
+  late final TextEditingController _bodyCtrl = TextEditingController(
+    text: widget.initial?.body ??
+        '# Custom Agent\n\n你是一名专职子智能体，请按以下约束完成任务：\n- \n- ',
+  );
+  late bool _global =
+      widget.initial == null ? true : widget.initial!.scope == 'global';
+  late bool _mainAgent = widget.initial?.mainAgent ?? true;
+  late bool _subagent = widget.initial?.subagent ?? true;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _bodyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = widget.initial;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(
+                initial == null ? '新建 Custom Agent' : '编辑 ${initial.name}',
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (initial == null) ...[
+                      SegmentedPill<bool>(
+                        selected: _global,
+                        onChanged: (v) => setState(() => _global = v),
+                        segments: const [
+                          PillSegment(true, '全局 (~/.gemini/config/agents)'),
+                          PillSegment(false, '工作区 (.agents/agents)'),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final preset in widget.presets)
+                            ChoiceChip(
+                              label: Text('模板：${preset.label}'),
+                              selected: _nameCtrl.text == preset.name,
+                              onSelected: (_) {
+                                setState(() {
+                                  _nameCtrl.text = preset.name;
+                                  _descCtrl.text = preset.desc;
+                                  _bodyCtrl.text = preset.body;
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: _nameCtrl,
+                      enabled: initial == null,
+                      style: AppType.mono(size: 13.5),
+                      decoration: const InputDecoration(
+                        labelText: 'Agent 名称（英文/短横线）',
+                        hintText: '例如 code-reviewer 或 db-debugger',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _descCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '职责描述（路由与委派依据）',
+                        hintText: '一句话说明何时应当调用该 Agent',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('可作为主智能体启动 (mainAgent)'),
+                      subtitle: const Text('允许直接作为主会话角色或 agy --agent 启动'),
+                      value: _mainAgent,
+                      onChanged: (v) => setState(() => _mainAgent = v),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('可被委派为子智能体 (subagent)'),
+                      subtitle: const Text('允许主 Agent 动态派发子任务给它'),
+                      value: _subagent,
+                      onChanged: (v) => setState(() => _subagent = v),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _bodyCtrl,
+                      minLines: 5,
+                      maxLines: 12,
+                      style: AppType.mono(size: 12.5),
+                      decoration: const InputDecoration(
+                        labelText: '系统指令正文 (Markdown)',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () async {
+                        if (_nameCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入 Agent 名称');
+                          return;
+                        }
+                        await ref
+                            .read(agyConfigProvider.notifier)
+                            .saveCustomAgent(
+                              name: _nameCtrl.text,
+                              description: _descCtrl.text,
+                              body: _bodyCtrl.text,
+                              mainAgent: _mainAgent,
+                              subagent: _subagent,
+                              global: _global,
+                              existingFilePath: initial?.filePath,
+                            );
+                        if (context.mounted) Navigator.of(context).pop(true);
+                      },
+                      child: Text(initial == null ? '创建 agent.md' : '保存修改'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditHookSheet extends ConsumerStatefulWidget {
+  const _EditHookSheet({
+    this.initial,
+    required this.templates,
+  });
+
+  final AgyHookEntry? initial;
+  final List<({
+    String name,
+    String label,
+    String event,
+    String matcher,
+    String command,
+  })> templates;
+
+  @override
+  ConsumerState<_EditHookSheet> createState() => _EditHookSheetState();
+}
+
+class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _matcherCtrl;
+  late final TextEditingController _cmdCtrl;
+  late final TextEditingController _timeoutCtrl;
+  late bool _global;
+  late String _event;
+  late bool _enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    final firstRule = initial?.rules.firstOrNull;
+    final firstHandler = firstRule?.handlers.firstOrNull;
+    _nameCtrl = TextEditingController(text: initial?.name ?? '');
+    _matcherCtrl = TextEditingController(
+      text: firstRule?.matcher ?? 'run_command',
+    );
+    _cmdCtrl = TextEditingController(text: firstHandler?.command ?? '');
+    _timeoutCtrl = TextEditingController(
+      text: '${firstHandler?.timeout ?? 30}',
+    );
+    _global = initial == null ? true : initial.scope == 'global';
+    _event = firstRule?.event ?? 'PreToolUse';
+    _enabled = initial?.enabled ?? true;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _matcherCtrl.dispose();
+    _cmdCtrl.dispose();
+    _timeoutCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = widget.initial;
+    final isTool = AgyHookEntry.toolEvents.contains(_event);
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(
+                initial == null ? '新建 Lifecycle Hook' : '编辑 ${initial.name}',
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (initial == null) ...[
+                      SegmentedPill<bool>(
+                        selected: _global,
+                        onChanged: (v) => setState(() => _global = v),
+                        segments: const [
+                          PillSegment(true, '全局 (~/.gemini/config)'),
+                          PillSegment(false, '工作区 (.agents)'),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final tpl in widget.templates)
+                            ChoiceChip(
+                              label: Text(tpl.label),
+                              selected: _nameCtrl.text == tpl.name,
+                              onSelected: (_) {
+                                setState(() {
+                                  _nameCtrl.text = tpl.name;
+                                  _event = tpl.event;
+                                  _matcherCtrl.text = tpl.matcher;
+                                  _cmdCtrl.text = tpl.command;
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: _nameCtrl,
+                      enabled: initial == null,
+                      style: AppType.mono(size: 13.5),
+                      decoration: const InputDecoration(
+                        labelText: 'Hook 名称（hooks.json 键名）',
+                        hintText: '例如 lint-checker 或 safety-gate',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '触发生命周期事件',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final ev in AgyHookEntry.allEvents)
+                          ChoiceChip(
+                            label: Text(ev),
+                            selected: _event == ev,
+                            onSelected: (_) => setState(() => _event = ev),
+                          ),
+                      ],
+                    ),
+                    if (isTool) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _matcherCtrl,
+                        style: AppType.mono(size: 13.5),
+                        decoration: const InputDecoration(
+                          labelText: '工具正则匹配器 (matcher)',
+                          hintText: '例如 * 或 run_command|write_file',
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _cmdCtrl,
+                      minLines: 2,
+                      maxLines: 5,
+                      style: AppType.mono(size: 12.5),
+                      decoration: const InputDecoration(
+                        labelText: 'Shell 命令 (type: command)',
+                        hintText: '通过 stdin 接收事件 JSON，stdout 输出结果 JSON',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _timeoutCtrl,
+                      keyboardType: TextInputType.number,
+                      style: AppType.mono(size: 13.5),
+                      decoration: const InputDecoration(
+                        labelText: '超时秒数 (默认 30)',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('启用此 Hook'),
+                      value: _enabled,
+                      onChanged: (v) => setState(() => _enabled = v),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: () async {
+                        if (_nameCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入 Hook 名称');
+                          return;
+                        }
+                        if (_cmdCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入执行命令');
+                          return;
+                        }
+                        final timeout =
+                            int.tryParse(_timeoutCtrl.text.trim()) ?? 30;
+                        await ref
+                            .read(agyConfigProvider.notifier)
+                            .upsertHookEntry(
+                              name: _nameCtrl.text,
+                              event: _event,
+                              command: _cmdCtrl.text,
+                              matcher: isTool ? _matcherCtrl.text : null,
+                              timeout: timeout,
+                              enabled: _enabled,
+                              global: _global,
+                            );
+                        if (context.mounted) Navigator.of(context).pop(true);
+                      },
+                      child: const Text('写入 hooks.json'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CreatePluginSheet extends ConsumerStatefulWidget {
+  const _CreatePluginSheet();
+
+  @override
+  ConsumerState<_CreatePluginSheet> createState() => _CreatePluginSheetState();
+}
+
+class _CreatePluginSheetState extends ConsumerState<_CreatePluginSheet> {
+  final _nameCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  final _authorCtrl = TextEditingController();
+  bool _global = true;
+  bool _includeRules = true;
+  bool _includeSkill = true;
+  bool _includeHooks = false;
+  bool _includeMcp = false;
+  bool _includeAgent = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _authorCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SheetHeader('创建本地 Plugin 模板'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedPill<bool>(
+                      selected: _global,
+                      onChanged: (v) => setState(() => _global = v),
+                      segments: const [
+                        PillSegment(true, '全局 (~/.gemini/config/plugins)'),
+                        PillSegment(false, '工作区 (.agents/plugins)'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameCtrl,
+                      style: AppType.mono(size: 13.5),
+                      decoration: const InputDecoration(
+                        labelText: '插件名称（目录名）',
+                        hintText: '例如 team-dev-kit',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _descCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '插件简介（可选）',
+                        hintText: '打包团队通用规则、技能与钩子',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _authorCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '作者（可选）',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('包含 Rules (rules/AGENTS.md)'),
+                      value: _includeRules,
+                      onChanged: (v) => setState(() => _includeRules = v),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('包含示例 Skill (skills/*/SKILL.md)'),
+                      value: _includeSkill,
+                      onChanged: (v) => setState(() => _includeSkill = v),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('包含 Custom Agent (agents/*/agent.md)'),
+                      value: _includeAgent,
+                      onChanged: (v) => setState(() => _includeAgent = v),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('包含 Hooks (hooks.json)'),
+                      value: _includeHooks,
+                      onChanged: (v) => setState(() => _includeHooks = v),
+                    ),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('包含 MCP 配置 (mcp_config.json)'),
+                      value: _includeMcp,
+                      onChanged: (v) => setState(() => _includeMcp = v),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: () async {
+                        if (_nameCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入插件名称');
+                          return;
+                        }
+                        await ref
+                            .read(agyConfigProvider.notifier)
+                            .createPluginScaffold(
+                              name: _nameCtrl.text,
+                              description: _descCtrl.text,
+                              author: _authorCtrl.text,
+                              global: _global,
+                              includeRules: _includeRules,
+                              includeSkill: _includeSkill,
+                              includeHooks: _includeHooks,
+                              includeMcp: _includeMcp,
+                              includeAgent: _includeAgent,
+                            );
+                        if (context.mounted) Navigator.of(context).pop(true);
+                      },
+                      child: const Text('生成插件目录与 plugin.json'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

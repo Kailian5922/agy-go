@@ -129,17 +129,46 @@ class AgyAccessibilityService : AccessibilityService() {
      * enclosing an optional target coordinate (x, y) and flagging any visible password fields.
      */
     fun readSafetySnippet(tapX: Float? = null, tapY: Float? = null): String {
-        val root = rootInActiveWindow ?: return ""
-        val parts = ArrayList<String>(48)
+        val (target, ambient) = readSafetySnippets(tapX, tapY)
+        return when {
+            target.isNotEmpty() && ambient.isNotEmpty() -> "$target $ambient".take(2048)
+            target.isNotEmpty() -> target
+            else -> ambient
+        }
+    }
+
+    /**
+     * Extracts `(targetSnippet, ambientSnippet)` so SafetyGate checks strict sensitive keywords
+     * against the directly tapped/focused control without false-triggering on unrelated icons
+     * elsewhere on the screen (e.g. a search-history "删除" trash icon in Bilibili).
+     */
+    fun readSafetySnippets(tapX: Float? = null, tapY: Float? = null): Pair<String, String> {
+        val root = rootInActiveWindow ?: return "" to ""
+        val targetPriority = ArrayList<String>(4)
+        val targetParts = ArrayList<String>(12)
+        val ambientPriority = ArrayList<String>(8)
+        val ambientParts = ArrayList<String>(48)
         val visited = IntArray(1)
         val tx = tapX?.toInt()
         val ty = tapY?.toInt()
         try {
-            collectSafetyTexts(root, parts, depth = 0, visited = visited, tapX = tx, tapY = ty)
+            collectSafetyTexts(
+                root,
+                targetPriority,
+                targetParts,
+                ambientPriority,
+                ambientParts,
+                depth = 0,
+                visited = visited,
+                tapX = tx,
+                tapY = ty,
+            )
         } finally {
             safeRecycle(root)
         }
-        return parts.joinToString(" ").take(2048)
+        val targetOut = (targetPriority + targetParts).joinToString(" ").take(512)
+        val ambientOut = (ambientPriority + ambientParts).joinToString(" ").take(2048)
+        return targetOut to ambientOut
     }
 
     fun isFocusedNodePassword(): Boolean {
@@ -156,37 +185,53 @@ class AgyAccessibilityService : AccessibilityService() {
 
     private fun collectSafetyTexts(
         node: AccessibilityNodeInfo,
-        out: MutableList<String>,
+        targetPriority: MutableList<String>,
+        targetOut: MutableList<String>,
+        ambientPriority: MutableList<String>,
+        ambientOut: MutableList<String>,
         depth: Int,
         visited: IntArray,
         tapX: Int?,
         tapY: Int?,
     ) {
-        if (depth > MAX_TREE_DEPTH || visited[0] >= MAX_VISITED_NODES || out.size >= 48) return
+        if (depth > MAX_TREE_DEPTH || visited[0] >= MAX_VISITED_NODES) {
+            return
+        }
         visited[0]++
 
         if (node.isVisibleToUser) {
+            var hit = false
+            if (tapX != null && tapY != null) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                hit = rect.contains(tapX, tapY)
+            }
+            val isTarget = hit || (tapX == null && node.isFocused)
             if (node.isPassword) {
-                out.add("password")
+                if (isTarget) {
+                    if ("password" !in targetPriority) targetPriority.add("password")
+                } else if ("password" !in ambientPriority) {
+                    ambientPriority.add("password")
+                }
             } else {
                 val text = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
                 if (text.isNotEmpty() || desc.isNotEmpty()) {
-                    var prioritize = false
-                    if (tapX != null && tapY != null) {
-                        val rect = Rect()
-                        node.getBoundsInScreen(rect)
-                        prioritize = rect.contains(tapX, tapY)
-                    }
                     val combined = if (text.isNotEmpty() && desc.isNotEmpty() && text != desc) {
                         "$text $desc"
                     } else {
                         text.ifEmpty { desc }
                     }.take(80)
-                    if (prioritize) {
-                        out.add(0, combined)
-                    } else {
-                        out.add(combined)
+                    if (isTarget) {
+                        if (SafetyGate.findSensitiveKeyword(combined) != null && targetPriority.size < 8) {
+                            targetPriority.add(combined)
+                        } else if (targetOut.size < 12) {
+                            targetOut.add(combined)
+                        }
+                    } else if (SafetyGate.findHighSeverityScreenKeyword(combined) != null) {
+                        if (ambientPriority.size < 12) ambientPriority.add(combined)
+                    } else if (ambientOut.size < 48) {
+                        ambientOut.add(combined)
                     }
                 }
             }
@@ -194,10 +239,20 @@ class AgyAccessibilityService : AccessibilityService() {
 
         val count = node.childCount
         for (i in 0 until count) {
-            if (visited[0] >= MAX_VISITED_NODES || out.size >= 48) break
+            if (visited[0] >= MAX_VISITED_NODES) break
             val child = node.getChild(i) ?: continue
             try {
-                collectSafetyTexts(child, out, depth + 1, visited, tapX, tapY)
+                collectSafetyTexts(
+                    child,
+                    targetPriority,
+                    targetOut,
+                    ambientPriority,
+                    ambientOut,
+                    depth + 1,
+                    visited,
+                    tapX,
+                    tapY,
+                )
             } finally {
                 safeRecycle(child)
             }

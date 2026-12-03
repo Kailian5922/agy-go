@@ -63,10 +63,23 @@ class ConversationExport {
 
     for (final item in transcript.items) {
       switch (item) {
-        case UserTranscriptItem(:final text):
+        case UserTranscriptItem(:final text, :final attachments):
           buf.writeln('## 用户');
           buf.writeln();
-          buf.writeln(redactSecrets(text));
+          if (attachments.isNotEmpty) {
+            final labels = attachments.map(
+              (a) => switch (a) {
+                AcpImageBlock(:final mimeType) => '[图片: $mimeType]',
+                AcpResourceLinkBlock(:final title, :final name) =>
+                  '[附件: ${title ?? name}]',
+                AcpTextBlock(:final text) => text,
+              },
+            );
+            buf.writeln(redactSecrets(labels.join(' ')));
+          }
+          if (text.isNotEmpty) {
+            buf.writeln(redactSecrets(text));
+          }
           buf.writeln();
         case AssistantTranscriptItem(:final thought, :final text, :final toolCalls):
           buf.writeln('## Antigravity');
@@ -106,12 +119,31 @@ class ConversationExport {
       'items': [
         for (final item in transcript.items)
           switch (item) {
-            UserTranscriptItem(:final id, :final timestamp, :final text) => {
-              'role': 'user',
-              'id': id,
-              'timestamp': timestamp.toUtc().toIso8601String(),
-              'text': redactSecrets(text),
-            },
+            UserTranscriptItem(
+              :final id,
+              :final timestamp,
+              :final text,
+              :final attachments,
+            ) =>
+              {
+                'role': 'user',
+                'id': id,
+                'timestamp': timestamp.toUtc().toIso8601String(),
+                'text': redactSecrets([
+                  if (attachments.isNotEmpty)
+                    attachments
+                        .map(
+                          (a) => switch (a) {
+                            AcpImageBlock(:final mimeType) => '[图片: $mimeType]',
+                            AcpResourceLinkBlock(:final title, :final name) =>
+                              '[附件: ${title ?? name}]',
+                            AcpTextBlock(:final text) => text,
+                          },
+                        )
+                        .join(' '),
+                  if (text.isNotEmpty) text,
+                ].join('\n')),
+              },
             AssistantTranscriptItem(
               :final id,
               :final timestamp,

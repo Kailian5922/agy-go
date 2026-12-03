@@ -1,8 +1,10 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:acp_client/acp_client.dart';
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -114,7 +116,35 @@ class SelectTextPage extends StatelessWidget {
   }
 }
 
-/// Full-screen monospace output viewer with line-wrap toggle and copy button.
+const int _kMaxViewerLineChars = 2000;
+const int _kIsolateParseThresholdChars = 32 * 1024;
+
+String _capDisplayLine(String raw) {
+  if (raw.isEmpty) return ' ';
+  if (raw.length <= _kMaxViewerLineChars) return raw;
+  return '${raw.substring(0, _kMaxViewerLineChars)}…（该行共 ${raw.length} 字符）';
+}
+
+({List<String> lines, int maxChars}) _splitOutputText(String raw) {
+  final source = raw.isEmpty ? '（无输出内容）' : raw;
+  final normalized = source.contains('\r')
+      ? source.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+      : source;
+  final lines = normalized.split('\n');
+  var maxChars = 0;
+  for (final l in lines) {
+    if (l.length > maxChars) {
+      maxChars = l.length;
+      if (maxChars >= _kMaxViewerLineChars) {
+        maxChars = _kMaxViewerLineChars;
+        break;
+      }
+    }
+  }
+  return (lines: lines, maxChars: maxChars);
+}
+
+/// Full-screen virtualized monospace output viewer with line-wrap toggle and copy button.
 class OutputViewerPage extends StatefulWidget {
   const OutputViewerPage({
     super.key,
@@ -133,21 +163,78 @@ class OutputViewerPage extends StatefulWidget {
 
 class _OutputViewerPageState extends State<OutputViewerPage> {
   bool _wrap = true;
+  List<String>? _lines;
+  int _maxChars = 40;
+  int _parseToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareLines();
+  }
+
+  @override
+  void didUpdateWidget(covariant OutputViewerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.output != widget.output) {
+      _prepareLines();
+    }
+  }
+
+  void _prepareLines() {
+    final token = ++_parseToken;
+    final raw = widget.output;
+    if (!kIsWeb && raw.length > _kIsolateParseThresholdChars) {
+      _lines = null;
+      unawaited(
+        compute(_splitOutputText, raw).then((res) {
+          if (!mounted || token != _parseToken) return;
+          setState(() {
+            _lines = res.lines;
+            _maxChars = res.maxChars;
+          });
+        }),
+      );
+    } else {
+      final res = _splitOutputText(raw);
+      _lines = res.lines;
+      _maxChars = res.maxChars;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final dsh = DshColors.of(context);
-    final code = SelectableText(
-      widget.output.isEmpty ? '（无输出内容）' : widget.output,
-      style: AppType.monoSmall(color: dsh.codeWellFg).copyWith(
-        fontSize: 12.5,
-        height: 1.55,
-      ),
+    final lines = _lines;
+    final lineStyle = AppType.monoSmall(
+      color: dsh.codeWellFg,
+    ).copyWith(fontSize: 12.5, height: 1.55);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final canvasWidth = math.max(
+      viewportWidth - 32,
+      _maxChars.clamp(24, _kMaxViewerLineChars) * 7.8 + 32,
     );
 
-    return AppPage.list(
+    Widget buildRow(int index) {
+      final text = _capDisplayLine(lines![index]);
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 1),
+        child: _wrap
+            ? Text(text, style: lineStyle)
+            : Text(
+                text,
+                softWrap: false,
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: lineStyle,
+              ),
+      );
+    }
+
+    return AppPage(
       title: widget.title,
       subtitle: widget.subtitle != null ? Text(widget.subtitle!) : null,
+      selectableBody: lines != null && _wrap,
       actions: [
         GlassIconButton(
           icon: AppIcons.wrapLines,
@@ -165,39 +252,103 @@ class _OutputViewerPageState extends State<OutputViewerPage> {
                 },
         ),
       ],
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: dsh.codeWellBg,
-              shape: AppShape.outlined(dsh.codeWellBorder, radius: 16),
+      slivers: [
+        if (lines == null)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator.adaptive()),
+          )
+        else if (_wrap)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+            sliver: DecoratedSliver(
+              decoration: ShapeDecoration(
+                color: dsh.codeWellBg,
+                shape: AppShape.outlined(dsh.codeWellBorder, radius: 16),
+              ),
+              sliver: SliverPadding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                sliver: SliverList.builder(
+                  itemCount: lines.length,
+                  itemBuilder: (_, index) => buildRow(index),
+                ),
+              ),
             ),
+          )
+        else
+          SliverFillRemaining(
+            hasScrollBody: true,
             child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: _wrap
-                  ? code
-                  : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: code,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: dsh.codeWellBg,
+                  shape: AppShape.outlined(dsh.codeWellBorder, radius: 16),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: canvasWidth,
+                      child: SelectionArea(
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          itemCount: lines.length,
+                          itemBuilder: (_, index) => buildRow(index),
+                        ),
+                      ),
                     ),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
       ],
     );
   }
 }
 
-/// Counts logical lines in a diff side without double-counting a single trailing newline.
+/// Counts logical lines in a diff side without double-counting a single trailing
+/// newline and without allocating intermediate string arrays.
 int countDiffLines(String? text) {
   if (text == null || text.isEmpty) return 0;
-  final normalized = text.replaceAll('\r\n', '\n');
-  final trimmed = normalized.endsWith('\n')
-      ? normalized.substring(0, normalized.length - 1)
-      : normalized;
-  if (trimmed.isEmpty) return 1;
-  return trimmed.split('\n').length;
+  var end = text.length;
+  if (end > 0 && text.codeUnitAt(end - 1) == 0x0A) {
+    end--;
+    if (end > 0 && text.codeUnitAt(end - 1) == 0x0D) {
+      end--;
+    }
+  }
+  if (end == 0) return 1;
+  var lines = 1;
+  for (var i = 0; i < end; i++) {
+    if (text.codeUnitAt(i) == 0x0A) lines++;
+  }
+  return lines;
+}
+
+/// Returns at most [maxLines] leading lines from [text] without splitting the
+/// whole string (prevents allocating tens of thousands of strings for big diffs).
+List<String> takeFirstLines(String? text, int maxLines) {
+  if (text == null || text.isEmpty || maxLines <= 0) return const <String>[];
+  final out = <String>[];
+  var start = 0;
+  final len = text.length;
+  while (out.length < maxLines && start < len) {
+    final nl = text.indexOf('\n', start);
+    if (nl < 0) {
+      final end = (len > start && text.codeUnitAt(len - 1) == 0x0D)
+          ? len - 1
+          : len;
+      out.add(text.substring(start, end));
+      break;
+    }
+    final end = (nl > start && text.codeUnitAt(nl - 1) == 0x0D) ? nl - 1 : nl;
+    out.add(text.substring(start, end));
+    start = nl + 1;
+  }
+  return out;
 }
 
 /// A collected file diff item shown in [DiffViewerPage].
@@ -266,7 +417,141 @@ List<DiffEntry> collectTranscriptDiffs(
   return out;
 }
 
-/// Full-screen file Diff viewer (`/diff` or per-tool diff expansion).
+sealed class _DiffDisplayRow {
+  const _DiffDisplayRow();
+}
+
+class _DiffHeaderDisplayRow extends _DiffDisplayRow {
+  const _DiffHeaderDisplayRow({
+    required this.entryIndex,
+    required this.path,
+    required this.addedLines,
+    required this.removedLines,
+  });
+
+  final int entryIndex;
+  final String path;
+  final int addedLines;
+  final int removedLines;
+}
+
+class _DiffLineDisplayRow extends _DiffDisplayRow {
+  const _DiffLineDisplayRow({
+    required this.lineNumber,
+    required this.text,
+    required this.isAdded,
+    required this.isLastOfEntry,
+  });
+
+  final int lineNumber;
+  final String text;
+  final bool isAdded;
+  final bool isLastOfEntry;
+}
+
+class _DiffSpacerDisplayRow extends _DiffDisplayRow {
+  const _DiffSpacerDisplayRow();
+}
+
+class _PreparedDiffPayload {
+  const _PreparedDiffPayload({
+    required this.rows,
+    required this.totalAdd,
+    required this.totalDel,
+    required this.maxLineChars,
+    required this.gutterDigits,
+  });
+
+  final List<_DiffDisplayRow> rows;
+  final int totalAdd;
+  final int totalDel;
+  final int maxLineChars;
+  final int gutterDigits;
+}
+
+_PreparedDiffPayload _flattenDiffEntries(
+  List<({String path, String? oldText, String newText})> rawEntries,
+) {
+  final rows = <_DiffDisplayRow>[];
+  var totalAdd = 0;
+  var totalDel = 0;
+  var maxLineChars = 0;
+  var maxLineNumber = 1;
+
+  for (var idx = 0; idx < rawEntries.length; idx++) {
+    final e = rawEntries[idx];
+    final oldRaw = e.oldText ?? '';
+    final oldLines = oldRaw.isEmpty
+        ? const <String>[]
+        : (oldRaw.contains('\r')
+            ? oldRaw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
+            : oldRaw.split('\n'));
+    final newRaw = e.newText;
+    final newLines = newRaw.isEmpty
+        ? const <String>[]
+        : (newRaw.contains('\r')
+            ? newRaw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
+            : newRaw.split('\n'));
+    final addCount = countDiffLines(newRaw);
+    final delCount = countDiffLines(oldRaw);
+    totalAdd += addCount;
+    totalDel += delCount;
+    if (oldLines.length > maxLineNumber) maxLineNumber = oldLines.length;
+    if (newLines.length > maxLineNumber) maxLineNumber = newLines.length;
+
+    if (idx > 0) {
+      rows.add(const _DiffSpacerDisplayRow());
+    }
+    rows.add(
+      _DiffHeaderDisplayRow(
+        entryIndex: idx,
+        path: e.path,
+        addedLines: addCount,
+        removedLines: delCount,
+      ),
+    );
+    for (var i = 0; i < oldLines.length; i++) {
+      final line = oldLines[i];
+      if (line.length > maxLineChars) {
+        maxLineChars = math.min(line.length, _kMaxViewerLineChars);
+      }
+      rows.add(
+        _DiffLineDisplayRow(
+          lineNumber: i + 1,
+          text: line,
+          isAdded: false,
+          isLastOfEntry: newLines.isEmpty && i == oldLines.length - 1,
+        ),
+      );
+    }
+    for (var i = 0; i < newLines.length; i++) {
+      final line = newLines[i];
+      if (line.length > maxLineChars) {
+        maxLineChars = math.min(line.length, _kMaxViewerLineChars);
+      }
+      rows.add(
+        _DiffLineDisplayRow(
+          lineNumber: i + 1,
+          text: line,
+          isAdded: true,
+          isLastOfEntry: i == newLines.length - 1,
+        ),
+      );
+    }
+  }
+
+  return _PreparedDiffPayload(
+    rows: rows,
+    totalAdd: totalAdd,
+    totalDel: totalDel,
+    maxLineChars: maxLineChars,
+    gutterDigits: maxLineNumber.toString().length.clamp(2, 5),
+  );
+}
+
+/// Full-screen virtualized file Diff viewer (`/diff` or per-tool diff expansion).
+/// Flattens entries off the UI isolate for large diffs and renders only the
+/// visible viewport lines so 20k+ line diffs open and scroll without jank.
 class DiffViewerPage extends StatefulWidget {
   const DiffViewerPage({
     super.key,
@@ -325,16 +610,260 @@ class DiffViewerPage extends StatefulWidget {
 }
 
 class _DiffViewerPageState extends State<DiffViewerPage> {
-  bool _wrap = false;
+  bool _wrap = true;
+  _PreparedDiffPayload? _payload;
+  int _parseToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareDiff();
+  }
+
+  @override
+  void didUpdateWidget(covariant DiffViewerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entries != widget.entries) {
+      _prepareDiff();
+    }
+  }
+
+  void _prepareDiff() {
+    final token = ++_parseToken;
+    if (widget.entries.isEmpty) {
+      _payload = const _PreparedDiffPayload(
+        rows: [],
+        totalAdd: 0,
+        totalDel: 0,
+        maxLineChars: 0,
+        gutterDigits: 2,
+      );
+      return;
+    }
+
+    var totalChars = 0;
+    final raw = <({String path, String? oldText, String newText})>[];
+    for (final e in widget.entries) {
+      totalChars += (e.oldText?.length ?? 0) + e.newText.length;
+      raw.add((path: e.path, oldText: e.oldText, newText: e.newText));
+    }
+
+    if (!kIsWeb && totalChars > _kIsolateParseThresholdChars) {
+      _payload = null;
+      unawaited(
+        compute(_flattenDiffEntries, raw).then((res) {
+          if (!mounted || token != _parseToken) return;
+          setState(() => _payload = res);
+        }),
+      );
+    } else {
+      _payload = _flattenDiffEntries(raw);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final dsh = DshColors.of(context);
-    final totalAdd = widget.entries.fold<int>(0, (s, e) => s + e.addedLines);
-    final totalDel = widget.entries.fold<int>(0, (s, e) => s + e.removedLines);
+    final scheme = Theme.of(context).colorScheme;
+    final payload = _payload;
+    final totalAdd =
+        payload?.totalAdd ??
+        widget.entries.fold<int>(0, (s, e) => s + e.addedLines);
+    final totalDel =
+        payload?.totalDel ??
+        widget.entries.fold<int>(0, (s, e) => s + e.removedLines);
 
-    return AppPage.list(
+    final gutterWidth = ((payload?.gutterDigits ?? 3) * 7.5 + 12);
+    final addStyle = AppType.monoSmall(
+      color: dsh.diffAddFg,
+    ).copyWith(fontSize: 12, height: 1.45);
+    final delStyle = AppType.monoSmall(
+      color: dsh.diffDelFg,
+    ).copyWith(fontSize: 12, height: 1.45);
+    final addGutterStyle = AppType.monoSmall(
+      color: dsh.diffAddFg.withValues(alpha: 0.55),
+    ).copyWith(fontSize: 11);
+    final delGutterStyle = AppType.monoSmall(
+      color: dsh.diffDelFg.withValues(alpha: 0.55),
+    ).copyWith(fontSize: 11);
+    final addPrefixStyle = AppType.monoSmall(
+      color: dsh.diffAddFg,
+    ).copyWith(fontSize: 12, fontWeight: FontWeight.w700);
+    final delPrefixStyle = AppType.monoSmall(
+      color: dsh.diffDelFg,
+    ).copyWith(fontSize: 12, fontWeight: FontWeight.w700);
+
+    Widget buildDiffRow(_DiffDisplayRow row) {
+      switch (row) {
+        case _DiffSpacerDisplayRow():
+          return const SizedBox(height: 14);
+        case _DiffHeaderDisplayRow(
+            :final entryIndex,
+            :final path,
+            :final addedLines,
+            :final removedLines,
+          ):
+          return SelectionContainer.disabled(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: dsh.codeWellBg,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(16),
+                ),
+                border: Border(
+                  top: BorderSide(color: dsh.codeWellBorder),
+                  left: BorderSide(color: dsh.codeWellBorder),
+                  right: BorderSide(color: dsh.codeWellBorder),
+                ),
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.onSurface.withValues(alpha: 0.04),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(15),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      AppIcons.diff,
+                      size: 15,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.monoLabel(
+                          color: scheme.onSurface,
+                        ).copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    if (addedLines > 0) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '+$addedLines',
+                        style: AppType.monoLabel(color: dsh.success),
+                      ),
+                    ],
+                    if (removedLines > 0) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '−$removedLines',
+                        style: AppType.monoLabel(color: dsh.danger),
+                      ),
+                    ],
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () {
+                        final entry = widget.entries[entryIndex];
+                        Clipboard.setData(
+                          ClipboardData(text: entry.toUnifiedText()),
+                        );
+                        showBriefNotice(context, '已复制 ${entry.path} 的 Diff');
+                      },
+                      child: Icon(
+                        AppIcons.copy,
+                        size: 15,
+                        color: dsh.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        case _DiffLineDisplayRow(
+            :final lineNumber,
+            :final text,
+            :final isAdded,
+            :final isLastOfEntry,
+          ):
+          final bg = isAdded ? dsh.diffAddBg : dsh.diffDelBg;
+          final borderRadius = isLastOfEntry
+              ? const BorderRadius.vertical(bottom: Radius.circular(16))
+              : BorderRadius.zero;
+          final display = _capDisplayLine(text);
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: dsh.codeWellBg,
+              borderRadius: borderRadius,
+              border: Border(
+                left: BorderSide(color: dsh.codeWellBorder),
+                right: BorderSide(color: dsh.codeWellBorder),
+                bottom: isLastOfEntry
+                    ? BorderSide(color: dsh.codeWellBorder)
+                    : BorderSide.none,
+              ),
+            ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: isLastOfEntry
+                    ? const BorderRadius.vertical(bottom: Radius.circular(15))
+                    : BorderRadius.zero,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectionContainer.disabled(
+                    child: SizedBox(
+                      width: gutterWidth,
+                      child: Text(
+                        '$lineNumber',
+                        textAlign: TextAlign.right,
+                        style: isAdded ? addGutterStyle : delGutterStyle,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SelectionContainer.disabled(
+                    child: Text(
+                      isAdded ? '+' : '-',
+                      style: isAdded ? addPrefixStyle : delPrefixStyle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _wrap
+                        ? Text(
+                            display,
+                            style: isAdded ? addStyle : delStyle,
+                          )
+                        : Text(
+                            display,
+                            softWrap: false,
+                            maxLines: 1,
+                            overflow: TextOverflow.clip,
+                            style: isAdded ? addStyle : delStyle,
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+      }
+    }
+
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final noWrapCanvasWidth = math.max(
+      viewportWidth - 32,
+      gutterWidth +
+          44 +
+          (payload?.maxLineChars ?? 40).clamp(24, _kMaxViewerLineChars) * 7.6 +
+          24,
+    );
+
+    return AppPage(
       title: widget.title,
+      selectableBody: payload != null && payload.rows.isNotEmpty && _wrap,
       subtitle: widget.entries.isEmpty
           ? const Text('当前对话暂未记录文件 Diff')
           : Text(
@@ -361,189 +890,50 @@ class _DiffViewerPageState extends State<DiffViewerPage> {
                 },
         ),
       ],
-      children: [
+      slivers: [
         if (widget.entries.isEmpty)
-          const EmptyView(
-            icon: AppIcons.diff,
-            title: '还没有文件变更',
-            message: '当 Antigravity 修改或创建工作区文件时，所有差异会自动汇总到这里。',
+          const SliverToBoxAdapter(
+            child: EmptyView(
+              icon: AppIcons.diff,
+              title: '还没有文件变更',
+              message: '当 Antigravity 修改或创建工作区文件时，所有差异会自动汇总到这里。',
+            ),
+          )
+        else if (payload == null)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator.adaptive()),
+          )
+        else if (_wrap)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            sliver: SliverList.builder(
+              itemCount: payload.rows.length,
+              itemBuilder: (_, index) => buildDiffRow(payload.rows[index]),
+            ),
           )
         else
-          for (final entry in widget.entries)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-              child: _FullDiffCard(entry: entry, wrap: _wrap),
-            ),
-      ],
-    );
-  }
-}
-
-class _FullDiffCard extends StatelessWidget {
-  const _FullDiffCard({required this.entry, required this.wrap});
-
-  final DiffEntry entry;
-  final bool wrap;
-
-  @override
-  Widget build(BuildContext context) {
-    final dsh = DshColors.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final oldLines = (entry.oldText == null || entry.oldText!.isEmpty)
-        ? const <String>[]
-        : entry.oldText!.split('\n');
-    final newLines = entry.newText.isEmpty
-        ? const <String>[]
-        : entry.newText.split('\n');
-
-    final minWidth = (MediaQuery.sizeOf(context).width - 32).clamp(240.0, 4096.0);
-
-    Widget buildLine({
-      required int lineNumber,
-      required String prefix,
-      required String text,
-      required Color bg,
-      required Color fg,
-    }) {
-      final row = Row(
-        mainAxisSize: wrap ? MainAxisSize.max : MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 34,
-            child: Text(
-              '$lineNumber',
-              textAlign: TextAlign.right,
-              style: AppType.monoSmall(
-                color: fg.withValues(alpha: 0.55),
-              ).copyWith(fontSize: 11),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            prefix,
-            style: AppType.monoSmall(
-              color: fg,
-            ).copyWith(fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(width: 6),
-          if (wrap)
-            Expanded(
-              child: SelectableText(
-                text,
-                style: AppType.monoSmall(
-                  color: fg,
-                ).copyWith(fontSize: 12, height: 1.45),
-              ),
-            )
-          else
-            SelectableText(
-              text,
-              style: AppType.monoSmall(
-                color: fg,
-              ).copyWith(fontSize: 12, height: 1.45),
-            ),
-        ],
-      );
-      return Container(
-        constraints: wrap ? null : BoxConstraints(minWidth: minWidth),
-        color: bg,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-        child: row,
-      );
-    }
-
-    Widget diffLines() => Column(
-      crossAxisAlignment:
-          wrap ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
-      children: [
-        for (final (i, line) in oldLines.indexed)
-          buildLine(
-            lineNumber: i + 1,
-            prefix: '-',
-            text: line,
-            bg: dsh.diffDelBg,
-            fg: dsh.diffDelFg,
-          ),
-        for (final (i, line) in newLines.indexed)
-          buildLine(
-            lineNumber: i + 1,
-            prefix: '+',
-            text: line,
-            bg: dsh.diffAddBg,
-            fg: dsh.diffAddFg,
-          ),
-      ],
-    );
-
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: dsh.codeWellBg,
-        shape: AppShape.outlined(dsh.codeWellBorder, radius: 16),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              color: scheme.onSurface.withValues(alpha: 0.04),
-              child: Row(
-                children: [
-                  Icon(AppIcons.diff, size: 15, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      entry.path,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppType.monoLabel(
-                        color: scheme.onSurface,
-                      ).copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  if (entry.addedLines > 0) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '+${entry.addedLines}',
-                      style: AppType.monoLabel(color: dsh.success),
-                    ),
-                  ],
-                  if (entry.removedLines > 0) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '−${entry.removedLines}',
-                      style: AppType.monoLabel(color: dsh.danger),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () {
-                      Clipboard.setData(
-                        ClipboardData(text: entry.toUnifiedText()),
-                      );
-                      showBriefNotice(context, '已复制 ${entry.path} 的 Diff');
-                    },
-                    child: Icon(
-                      AppIcons.copy,
-                      size: 15,
-                      color: dsh.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (wrap)
-              diffLines()
-            else
-              SingleChildScrollView(
+          SliverFillRemaining(
+            hasScrollBody: true,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: diffLines(),
+                child: SizedBox(
+                  width: noWrapCanvasWidth,
+                  child: SelectionArea(
+                    child: ListView.builder(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      itemCount: payload.rows.length,
+                      itemBuilder: (_, index) =>
+                          buildDiffRow(payload.rows[index]),
+                    ),
+                  ),
+                ),
               ),
-          ],
-        ),
-      ),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:acp_client/acp_client.dart';
+import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../share/conversation_export.dart';
 import '../ui/chat/tool_format.dart';
@@ -75,6 +77,7 @@ class BackgroundSessionSummary {
     this.activeRetrySummary,
     this.turnStartedAt,
     this.error,
+    this.lastStopReason,
   });
 
   final String sessionId;
@@ -89,6 +92,7 @@ class BackgroundSessionSummary {
   final String? activeRetrySummary;
   final DateTime? turnStartedAt;
   final String? error;
+  final AcpStopReason? lastStopReason;
 
   @override
   bool operator ==(Object other) =>
@@ -104,7 +108,8 @@ class BackgroundSessionSummary {
       other.pendingPermissionLabel == pendingPermissionLabel &&
       other.activeRetrySummary == activeRetrySummary &&
       other.turnStartedAt == turnStartedAt &&
-      other.error == error;
+      other.error == error &&
+      other.lastStopReason == lastStopReason;
 
   @override
   int get hashCode => Object.hash(
@@ -120,6 +125,7 @@ class BackgroundSessionSummary {
     activeRetrySummary,
     turnStartedAt,
     error,
+    lastStopReason,
   );
 }
 
@@ -383,9 +389,20 @@ class ChatController extends Notifier<ChatState> {
 
   Future<String?>? _draftFuture;
   String? _draftFutureCwd;
+  int _draftGen = 0;
+
+  /// Holds at most one unused pre-warmed draft session across session/workspace switches
+  /// so tapping「新对话」and switching away without sending NEVER leaks empty sessions.
+  ({
+    String sessionId,
+    String cwd,
+    List<String> additionalDirs,
+    String mcpSignature,
+  })? _reusableDraft;
 
   AcpSessionModeState? _cachedModes;
   List<AcpConfigOption> _cachedConfigOptions = const [];
+  final Map<String, AcpConfigOption> _cachedThoughtByModel = {};
 
   final Set<String> _allowAllSessions = {};
   final Map<String, AgyAgentMode> _sessionModes = {};
@@ -486,6 +503,7 @@ class ChatController extends Notifier<ChatState> {
       activeRetrySummary: snap.activeRetry?.summary,
       turnStartedAt: snap.turnStartedAt,
       error: snap.error,
+      lastStopReason: assistant?.stopReason,
     );
   }
 
@@ -547,13 +565,24 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
+  void _updateSessionOrDraftState(
+    String sid,
+    ChatState Function(ChatState current) transform,
+  ) {
+    if (!ref.mounted) return;
+    if (state.activeRpcSessionId == sid) {
+      state = transform(state);
+      return;
+    }
+    _updateSessionState(sid, transform);
+  }
+
   void _parkActiveSession() {
     final sid = state.sessionId;
     if (sid == null || sid.isEmpty) return;
-    // Never park an unloaded shell unless it has active streaming/messages.
-    if (state.isLoadingSession &&
-        !state.isBusy &&
-        state.transcript.items.isEmpty) {
+    // Never park a session that is still mid-replay (`isLoadingSession`), even if
+    // partial chunks already arrived, or reopening it would stick on loading forever.
+    if (state.isLoadingSession && !state.isBusy) {
       return;
     }
     _parkedSessions[sid] = _ParkedSession(
@@ -689,8 +718,11 @@ class ChatController extends Notifier<ChatState> {
     _clearAllParkedSessions();
     _draftFuture = null;
     _draftFutureCwd = null;
+    _reusableDraft = null;
+    _draftGen++;
     _cachedModes = null;
     _cachedConfigOptions = const [];
+    _cachedThoughtByModel.clear();
     _loadGeneration++;
 
     ref.onDispose(() {
@@ -736,8 +768,9 @@ class ChatController extends Notifier<ChatState> {
         final c = _activeConn;
         if (c == null || !c.isLocal) return;
         if (state.sessionId == null && !state.isSending) {
-          _discardDraftSession(c);
-          unawaited(prepareDraftSession(forceRefresh: true));
+          // Do NOT eagerly spawn another empty `session/new` on MCP toggle;
+          // park/clear draft so the next real send creates one with updated MCPs.
+          _parkDraftForReuse();
         }
       },
     );
@@ -774,11 +807,16 @@ class ChatController extends Notifier<ChatState> {
       _onProcessLogLine(line);
     });
 
-    final selectedId = ref.read(sessionsProvider).currentSessionId;
+    final sessionsState = ref.read(sessionsProvider);
+    final selectedId = sessionsState.currentSessionId;
     if (selectedId != null && selectedId.isNotEmpty) {
-      final sessionInfo = ref.read(sessionsProvider).currentSession;
-      final String cwd =
-          sessionInfo?.cwd ?? ref.read(effectiveWorkingDirProvider);
+      final sessionInfo = sessionsState.currentSession;
+      final resolvedCwd = sessionInfo != null
+          ? sessionsState.effectiveCwdOf(sessionInfo)
+          : (sessionsState.sessionWorkspaces[selectedId]?.trim() ?? '');
+      final String cwd = resolvedCwd.isNotEmpty
+          ? resolvedCwd
+          : ref.read(effectiveWorkingDirProvider);
       _ownedSessionId = selectedId;
       final gen = ++_loadGeneration;
       unawaited(_loadExistingSession(conn, selectedId, cwd, gen));
@@ -792,17 +830,193 @@ class ChatController extends Notifier<ChatState> {
       );
     }
 
-    // Fresh home screen: pre-warm a silent draft ACP session in the background so
-    // live models & thinking effort options are selectable BEFORE message #1.
+    // Fresh home screen: prefer persisted model catalog (zero `session/new` RPCs, zero empty
+    // `Untitled Conversation` rows on disk); fall back to a single pre-warm draft only on a
+    // brand-new host that has never cached models before.
     Future.microtask(() {
       if (ref.mounted &&
           _activeConn == conn &&
           state.sessionId == null &&
           !state.isSending) {
-        unawaited(prepareDraftSession());
+        unawaited(_hydrateOrPrewarmModels(conn));
       }
     });
     return const ChatState(isPreparingModels: true);
+  }
+
+  String _modelCatalogPrefsKey(HostRef host) =>
+      'agy.modelCatalog.${host.kind.name}.${host.id}';
+
+  Map<String, Object?> _encodeConfigOption(AcpConfigOption opt) => {
+    'id': opt.id,
+    'name': opt.name,
+    'type': opt.type,
+    'currentValue': opt.currentValue,
+    'description': ?opt.description,
+    'category': ?opt.category,
+    'options': [
+      for (final v in opt.options)
+        {
+          'value': v.value,
+          'name': v.name,
+          'description': ?v.description,
+          'group': ?v.group,
+        },
+    ],
+  };
+
+  void _recordAndPersistCatalog(
+    HostConnection conn,
+    List<AcpConfigOption> configs,
+  ) {
+    if (configs.isEmpty) return;
+    _cachedConfigOptions = configs;
+    final modelVal = configs
+        .where((c) => c.isModelOption)
+        .firstOrNull
+        ?.currentValue;
+    final thoughtOpt = configs
+        .where((c) => c.isThoughtLevelOption)
+        .firstOrNull;
+    if (modelVal is String && modelVal.isNotEmpty && thoughtOpt != null) {
+      _cachedThoughtByModel[modelVal] = thoughtOpt;
+    }
+    final key = _modelCatalogPrefsKey(conn.host);
+    final payload = jsonEncode({
+      'configOptions': [for (final opt in configs) _encodeConfigOption(opt)],
+      'thoughtByModel': {
+        for (final e in _cachedThoughtByModel.entries)
+          e.key: _encodeConfigOption(e.value),
+      },
+    });
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((prefs) => prefs.setString(key, payload))
+          .catchError((_) => false),
+    );
+  }
+
+  List<AcpConfigOption> _applyLocalPreferencesToCatalog(
+    List<AcpConfigOption> base,
+  ) {
+    if (base.isEmpty) return base;
+    final settings = ref.read(settingsProvider);
+    final prefModel = settings.preferredModelId;
+    final prefThought = settings.preferredThoughtLevel;
+    final selectedModel = prefModel != null &&
+            base.any(
+              (c) =>
+                  c.isModelOption &&
+                  c.options.any((o) => o.value == prefModel),
+            )
+        ? prefModel
+        : (base.where((c) => c.isModelOption).firstOrNull?.currentValue
+              as String?);
+    final modelThoughtTemplate = selectedModel != null
+        ? _cachedThoughtByModel[selectedModel]
+        : null;
+
+    return [
+      for (final opt in base)
+        if (opt.isModelOption && selectedModel != null)
+          opt.copyWith(currentValue: selectedModel)
+        else if (opt.isThoughtLevelOption)
+          () {
+            final source = modelThoughtTemplate ?? opt;
+            final nextVal =
+                prefThought != null &&
+                    source.options.any((o) => o.value == prefThought)
+                ? prefThought
+                : source.currentValue;
+            return source.copyWith(currentValue: nextVal);
+          }()
+        else
+          opt,
+    ];
+  }
+
+  Future<void> _hydrateOrPrewarmModels(HostConnection conn) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted || _activeConn != conn) return;
+      final raw = prefs.getString(_modelCatalogPrefsKey(conn.host));
+      if (raw != null && raw.isNotEmpty) {
+        final map = jsonDecode(raw);
+        if (map is Map) {
+          final rawOpts = map['configOptions'];
+          final parsed = <AcpConfigOption>[
+            if (rawOpts is List)
+              for (final item in rawOpts)
+                if (item is Map)
+                  AcpConfigOption.fromJson(Map<String, Object?>.from(item)),
+          ];
+          final rawByModel = map['thoughtByModel'];
+          if (rawByModel is Map) {
+            for (final entry in rawByModel.entries) {
+              if (entry.key is String && entry.value is Map) {
+                _cachedThoughtByModel[entry.key as String] =
+                    AcpConfigOption.fromJson(
+                      Map<String, Object?>.from(entry.value as Map),
+                    );
+              }
+            }
+          }
+          if (parsed.isNotEmpty) {
+            final adjusted = _applyLocalPreferencesToCatalog(parsed);
+            _cachedConfigOptions = adjusted;
+            if (state.sessionId == null && !state.isSending) {
+              state = state.copyWith(
+                transcript: state.transcript.copyWith(configOptions: adjusted),
+                isPreparingModels: false,
+                clearModelError: true,
+              );
+            }
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (!ref.mounted ||
+        _activeConn != conn ||
+        state.sessionId != null ||
+        state.isSending) {
+      return;
+    }
+    await prepareDraftSession();
+  }
+
+  void _parkDraftForReuse() {
+    final draftId = state.draftSessionId;
+    final draftCwd = state.draftSessionCwd;
+    if (draftId != null && draftId.isNotEmpty && draftCwd != null) {
+      _reusableDraft = (
+        sessionId: draftId,
+        cwd: draftCwd,
+        additionalDirs: List<String>.from(state.draftAdditionalDirs),
+        mcpSignature: _draftMcpSignature,
+      );
+      state = state.copyWith(clearDraftSession: true);
+    }
+  }
+
+  void _restoreMatchingReusableDraft(HostConnection conn) {
+    final parked = _reusableDraft;
+    if (parked == null) return;
+    final cwd = ref.read(effectiveWorkingDirProvider);
+    final extraDirs = state.additionalDirectories;
+    final mcpSig = _mcpSignature(_sessionMcpServers(conn));
+    if (parked.cwd == cwd &&
+        parked.mcpSignature == mcpSig &&
+        _sameStringList(parked.additionalDirs, extraDirs)) {
+      _reusableDraft = null;
+      _draftMcpSignature = parked.mcpSignature;
+      state = state.copyWith(
+        draftSessionId: parked.sessionId,
+        draftSessionCwd: parked.cwd,
+        draftAdditionalDirs: parked.additionalDirs,
+      );
+    }
   }
 
   void _onSelectedSessionChanged(String? previous, String? next) {
@@ -821,16 +1035,20 @@ class ChatController extends Notifier<ChatState> {
     if (next == null || next.isEmpty) {
       _ownedSessionId = null;
       _loadGeneration++;
+      final cached = _applyLocalPreferencesToCatalog(_cachedConfigOptions);
       state = ChatState(
         transcript: ChatTranscript(
           modes: _cachedModes,
-          configOptions: _cachedConfigOptions,
+          configOptions: cached,
         ),
-        isPreparingModels: _cachedConfigOptions.isEmpty,
+        isPreparingModels: cached.isEmpty,
         backgroundRunningIds: _computeBackgroundRunningIds(),
         backgroundSummaries: _computeBackgroundSummaries(),
       );
-      unawaited(prepareDraftSession());
+      _restoreMatchingReusableDraft(conn);
+      if (cached.isEmpty && state.draftSessionId == null) {
+        unawaited(prepareDraftSession());
+      }
       return;
     }
 
@@ -839,7 +1057,7 @@ class ChatController extends Notifier<ChatState> {
     // `session/load`, preserving live streaming chunks, speed metrics, and state.
     final parked = _parkedSessions.remove(next);
     if (parked != null) {
-      _discardDraftSession(conn);
+      _parkDraftForReuse();
       _ownedSessionId = next;
       _loadGeneration++;
       final liveTps = parked.snapshot.isSending
@@ -855,13 +1073,17 @@ class ChatController extends Notifier<ChatState> {
     }
 
     // User selected a different history session from drawer or search.
-    _discardDraftSession(conn);
+    // Park any unused draft instead of leaking it and recreating another later.
+    _parkDraftForReuse();
     _ownedSessionId = next;
     final gen = ++_loadGeneration;
-    final sessionInfo = ref.read(sessionsProvider).currentSession;
-    final rawCwd = sessionInfo?.cwd.trim() ?? '';
-    final String cwd = rawCwd.isNotEmpty
-        ? rawCwd
+    final sessionsState = ref.read(sessionsProvider);
+    final sessionInfo = sessionsState.currentSession;
+    final resolvedCwd = sessionInfo != null
+        ? sessionsState.effectiveCwdOf(sessionInfo)
+        : (sessionsState.sessionWorkspaces[next]?.trim() ?? '');
+    final String cwd = resolvedCwd.isNotEmpty
+        ? resolvedCwd
         : ref.read(effectiveWorkingDirProvider);
     state = ChatState(
       sessionId: next,
@@ -885,12 +1107,13 @@ class ChatController extends Notifier<ChatState> {
     if (conn == null) return;
     if (previous == next) return;
 
-    // Only rotate the silent draft session when on the fresh idle home screen.
+    // Never eagerly spawn a new empty `session/new` just because the user browsed
+    // workspaces on the home screen; park any existing draft and create lazily on send.
     if (state.sessionId == null &&
         !state.isSending &&
         state.draftSessionCwd != next) {
-      _discardDraftSession(conn);
-      unawaited(prepareDraftSession(forceRefresh: true));
+      _parkDraftForReuse();
+      _restoreMatchingReusableDraft(conn);
     }
   }
 
@@ -918,12 +1141,18 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void _discardDraftSession(HostConnection conn) {
-    final oldDraft = state.draftSessionId;
+    final oldDraft = state.draftSessionId ?? _reusableDraft?.sessionId;
+    _draftGen++;
     _draftFuture = null;
     _draftFutureCwd = null;
-    if (oldDraft != null && oldDraft.isNotEmpty) {
+    _reusableDraft = null;
+    if (state.draftSessionId != null) {
       state = state.copyWith(clearDraftSession: true);
-      if (conn.initResult.capabilities.canCloseSession) {
+    }
+    if (oldDraft != null && oldDraft.isNotEmpty) {
+      if (conn.initResult.capabilities.canDeleteSession) {
+        unawaited(conn.client.deleteSession(oldDraft).catchError((_) {}));
+      } else if (conn.initResult.capabilities.canCloseSession) {
         unawaited(conn.client.closeSession(oldDraft).catchError((_) {}));
       }
     }
@@ -944,19 +1173,31 @@ class ChatController extends Notifier<ChatState> {
 
     final String cwd = ref.read(effectiveWorkingDirProvider);
     final extraDirs = List<String>.from(state.additionalDirectories);
+    final mcpSig = _mcpSignature(_sessionMcpServers(conn));
 
     if (!forceRefresh &&
         state.draftSessionId != null &&
         state.draftSessionCwd == cwd &&
+        _draftMcpSignature == mcpSig &&
         _sameStringList(state.draftAdditionalDirs, extraDirs)) {
       return state.draftSessionId;
+    }
+
+    if (!forceRefresh) {
+      _restoreMatchingReusableDraft(conn);
+      if (state.draftSessionId != null &&
+          state.draftSessionCwd == cwd &&
+          _draftMcpSignature == mcpSig &&
+          _sameStringList(state.draftAdditionalDirs, extraDirs)) {
+        return state.draftSessionId;
+      }
     }
 
     if (!forceRefresh && _draftFuture != null && _draftFutureCwd == cwd) {
       return _draftFuture;
     }
 
-    if (forceRefresh && state.draftSessionId != null) {
+    if (forceRefresh && (state.draftSessionId != null || _reusableDraft != null)) {
       _discardDraftSession(conn);
     }
 
@@ -981,6 +1222,7 @@ class ChatController extends Notifier<ChatState> {
     if (!ref.mounted || _activeConn != conn || state.sessionId != null) {
       return state.sessionId;
     }
+    final myDraftGen = ++_draftGen;
     state = state.copyWith(isPreparingModels: true, clearModelError: true);
     try {
       final mcpServers = _sessionMcpServers(conn);
@@ -990,15 +1232,27 @@ class ChatController extends Notifier<ChatState> {
         mcpServers: mcpServers,
         additionalDirectories: extraDirs,
       );
-      if (!ref.mounted || _activeConn != conn) return null;
-      if (state.sessionId != null) {
-        // User opened/started a real session while draft was loading.
-        if (conn.initResult.capabilities.canCloseSession) {
+      if (!ref.mounted ||
+          _activeConn != conn ||
+          _draftGen != myDraftGen ||
+          state.sessionId != null) {
+        if (ref.mounted && _activeConn == conn) {
+          _reusableDraft = (
+            sessionId: handle.sessionId,
+            cwd: cwd,
+            additionalDirs: extraDirs,
+            mcpSignature: mcpSig,
+          );
+        } else if (conn.initResult.capabilities.canDeleteSession) {
+          unawaited(
+            conn.client.deleteSession(handle.sessionId).catchError((_) {}),
+          );
+        } else if (conn.initResult.capabilities.canCloseSession) {
           unawaited(
             conn.client.closeSession(handle.sessionId).catchError((_) {}),
           );
         }
-        return state.sessionId;
+        return ref.mounted ? state.sessionId : null;
       }
 
       var configs = handle.configOptions;
@@ -1011,19 +1265,32 @@ class ChatController extends Notifier<ChatState> {
         handle.sessionId,
         configs,
       );
-      if (!ref.mounted || _activeConn != conn) return null;
-      if (state.sessionId != null) {
-        if (conn.initResult.capabilities.canCloseSession) {
+      if (!ref.mounted ||
+          _activeConn != conn ||
+          _draftGen != myDraftGen ||
+          state.sessionId != null) {
+        if (ref.mounted && _activeConn == conn) {
+          _reusableDraft = (
+            sessionId: handle.sessionId,
+            cwd: cwd,
+            additionalDirs: extraDirs,
+            mcpSignature: mcpSig,
+          );
+        } else if (conn.initResult.capabilities.canDeleteSession) {
+          unawaited(
+            conn.client.deleteSession(handle.sessionId).catchError((_) {}),
+          );
+        } else if (conn.initResult.capabilities.canCloseSession) {
           unawaited(
             conn.client.closeSession(handle.sessionId).catchError((_) {}),
           );
         }
-        return state.sessionId;
+        return ref.mounted ? state.sessionId : null;
       }
       if (applied.isNotEmpty) {
         configs = applied;
       }
-      if (configs.isNotEmpty) _cachedConfigOptions = configs;
+      _recordAndPersistCatalog(conn, configs);
       _draftMcpSignature = mcpSig;
 
       state = state.copyWith(
@@ -1042,7 +1309,9 @@ class ChatController extends Notifier<ChatState> {
       );
       return handle.sessionId;
     } on AcpRpcException catch (e) {
-      if (!ref.mounted || _activeConn != conn) return null;
+      if (!ref.mounted || _activeConn != conn || _draftGen != myDraftGen) {
+        return null;
+      }
       state = state.copyWith(
         isPreparingModels: false,
         authRequired: e.isAuthRequired,
@@ -1052,7 +1321,9 @@ class ChatController extends Notifier<ChatState> {
       );
       return null;
     } catch (e) {
-      if (!ref.mounted || _activeConn != conn) return null;
+      if (!ref.mounted || _activeConn != conn || _draftGen != myDraftGen) {
+        return null;
+      }
       state = state.copyWith(
         isPreparingModels: false,
         modelError: e.toString(),
@@ -1143,7 +1414,7 @@ class ChatController extends Notifier<ChatState> {
       if (!ref.mounted || _loadGeneration != gen) return;
       if (handle.modes != null) _cachedModes = handle.modes;
       if (handle.configOptions.isNotEmpty) {
-        _cachedConfigOptions = handle.configOptions;
+        _recordAndPersistCatalog(conn, handle.configOptions);
       }
       state = state.copyWith(
         sessionId: handle.sessionId,
@@ -1179,26 +1450,34 @@ class ChatController extends Notifier<ChatState> {
 
   void startNewChat() {
     final conn = _activeConn;
+    // Already on an idle welcome/new-chat screen: keep existing state/draft
+    // instead of discarding & spawning another empty `Untitled Conversation`!
+    if (state.sessionId == null && !state.isSending) {
+      ref.read(sessionsProvider.notifier).selectSession(null);
+      return;
+    }
     _stopSpeedDecayTimer();
     _parkActiveSession();
     _pendingNewSessionKey = null;
     _ownedSessionId = null;
     _loadGeneration++;
-    if (conn != null) {
-      _discardDraftSession(conn);
-    }
     ref.read(sessionsProvider.notifier).selectSession(null);
+    final cached = _applyLocalPreferencesToCatalog(_cachedConfigOptions);
     state = ChatState(
       transcript: ChatTranscript(
         modes: _cachedModes,
-        configOptions: _cachedConfigOptions,
+        configOptions: cached,
       ),
-      isPreparingModels: conn != null && _cachedConfigOptions.isEmpty,
+      isPreparingModels: conn != null && cached.isEmpty,
       backgroundRunningIds: _computeBackgroundRunningIds(),
       backgroundSummaries: _computeBackgroundSummaries(),
     );
     if (conn != null) {
-      unawaited(prepareDraftSession());
+      _restoreMatchingReusableDraft(conn);
+      // Only create a draft eagerly if we have NEVER discovered the model list yet.
+      if (cached.isEmpty && state.draftSessionId == null) {
+        unawaited(prepareDraftSession());
+      }
     }
   }
 
@@ -1304,19 +1583,49 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  /// Selects a model (works both BEFORE message #1 via the draft session and mid-chat).
-  /// Updates `thought_level` options dynamically from `agy acp`'s response.
+  /// Selects a model (works both BEFORE message #1 and mid-chat).
+  /// Updates `thought_level` options dynamically from `agy acp` or cached per-model options.
   Future<bool> selectModel(String modelValue) async {
     final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
     if (conn == null) return false;
 
+    // On a virtual new chat (no live ACP session yet), if we already know this model's
+    // thinking depth options from cache, apply locally without creating an empty session!
+    if (state.activeRpcSessionId == null &&
+        _cachedConfigOptions.isNotEmpty &&
+        _cachedThoughtByModel.containsKey(modelValue)) {
+      await ref.read(settingsProvider.notifier).setPreferredModelId(modelValue);
+      if (!ref.mounted || _activeConn != conn) return false;
+      final nextConfigs = _applyLocalPreferencesToCatalog(_cachedConfigOptions);
+      _recordAndPersistCatalog(conn, nextConfigs);
+      state = state.copyWith(
+        transcript: state.transcript.copyWith(configOptions: nextConfigs),
+        clearModelError: true,
+      );
+      final newThought = nextConfigs
+          .where((c) => c.isThoughtLevelOption)
+          .firstOrNull
+          ?.currentValue;
+      if (newThought is String && newThought.isNotEmpty) {
+        unawaited(
+          ref
+              .read(settingsProvider.notifier)
+              .setPreferredThoughtLevel(newThought),
+        );
+      }
+      return true;
+    }
+
     final sid = state.activeRpcSessionId ?? await prepareDraftSession();
-    if (sid == null) return false;
+    if (!ref.mounted || _activeConn != conn || sid == null) return false;
 
     final modelOpt = state.modelConfigOption;
     final configId = modelOpt?.id ?? 'model';
 
-    state = state.copyWith(isUpdatingModel: true, clearModelError: true);
+    _updateSessionOrDraftState(
+      sid,
+      (cur) => cur.copyWith(isUpdatingModel: true, clearModelError: true),
+    );
     try {
       List<AcpConfigOption> updated = const [];
       try {
@@ -1334,26 +1643,35 @@ class ChatController extends Notifier<ChatState> {
       }
       if (!ref.mounted || _activeConn != conn) return false;
 
-      final nextConfigs = updated.isNotEmpty
-          ? updated
-          : [
-              for (final opt in state.transcript.configOptions)
-                if (opt.id == configId)
-                  opt.copyWith(currentValue: modelValue)
-                else
-                  opt,
-            ];
-      _cachedConfigOptions = nextConfigs;
-      state = state.copyWith(
-        transcript: state.transcript.copyWith(configOptions: nextConfigs),
-        isUpdatingModel: false,
-        clearModelError: true,
-      );
+      List<AcpConfigOption> resolvedConfigs = updated;
+      _updateSessionOrDraftState(sid, (cur) {
+        final nextConfigs = updated.isNotEmpty
+            ? updated
+            : [
+                for (final opt in cur.transcript.configOptions)
+                  if (opt.id == configId)
+                    opt.copyWith(currentValue: modelValue)
+                  else
+                    opt,
+              ];
+        resolvedConfigs = nextConfigs;
+        return cur.copyWith(
+          transcript: cur.transcript.copyWith(configOptions: nextConfigs),
+          isUpdatingModel: false,
+          clearModelError: true,
+        );
+      });
+      if (resolvedConfigs.isNotEmpty) {
+        _recordAndPersistCatalog(conn, resolvedConfigs);
+      }
       unawaited(
         ref.read(settingsProvider.notifier).setPreferredModelId(modelValue),
       );
       // Persist the resulting thought level for this model if advertised.
-      final newThought = state.thoughtLevelOption?.currentValue;
+      final newThought = resolvedConfigs
+          .where((c) => c.isThoughtLevelOption)
+          .firstOrNull
+          ?.currentValue;
       if (newThought is String && newThought.isNotEmpty) {
         unawaited(
           ref
@@ -1363,10 +1681,13 @@ class ChatController extends Notifier<ChatState> {
       }
       return true;
     } catch (e) {
-      if (!ref.mounted) return false;
-      state = state.copyWith(
-        isUpdatingModel: false,
-        modelError: '切换模型失败：$e',
+      if (!ref.mounted || _activeConn != conn) return false;
+      _updateSessionOrDraftState(
+        sid,
+        (cur) => cur.copyWith(
+          isUpdatingModel: false,
+          modelError: '切换模型失败：$e',
+        ),
       );
       return false;
     }
@@ -1377,13 +1698,33 @@ class ChatController extends Notifier<ChatState> {
     final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
     if (conn == null) return false;
 
-    final sid = state.activeRpcSessionId ?? await prepareDraftSession();
-    if (sid == null) return false;
-
     final thoughtOpt = state.thoughtLevelOption;
-    if (thoughtOpt == null) return false;
+    if (state.activeRpcSessionId == null && thoughtOpt != null) {
+      await ref
+          .read(settingsProvider.notifier)
+          .setPreferredThoughtLevel(levelValue);
+      if (!ref.mounted || _activeConn != conn) return false;
+      final nextConfigs = _applyLocalPreferencesToCatalog(
+        state.transcript.configOptions.isNotEmpty
+            ? state.transcript.configOptions
+            : _cachedConfigOptions,
+      );
+      _recordAndPersistCatalog(conn, nextConfigs);
+      state = state.copyWith(
+        transcript: state.transcript.copyWith(configOptions: nextConfigs),
+        clearModelError: true,
+      );
+      return true;
+    }
 
-    final ok = await setConfigOption(thoughtOpt.id, levelValue);
+    final sid = state.activeRpcSessionId ?? await prepareDraftSession();
+    if (!ref.mounted || _activeConn != conn || sid == null) return false;
+
+    final activeThoughtOpt = state.thoughtLevelOption;
+    if (activeThoughtOpt == null) return false;
+
+    final ok = await setConfigOption(activeThoughtOpt.id, levelValue);
+    if (!ref.mounted || _activeConn != conn) return false;
     if (ok) {
       unawaited(
         ref
@@ -1394,9 +1735,15 @@ class ChatController extends Notifier<ChatState> {
     return ok;
   }
 
-  Future<void> send(String rawText, {bool forceImmediate = false}) async {
+  Future<void> send(
+    String rawText, {
+    bool forceImmediate = false,
+    bool includeComposerExtras = true,
+  }) async {
     final cleanBody = rawText.trim();
-    final stagedAttachments = List<ChatAttachment>.from(state.attachments);
+    final stagedAttachments = includeComposerExtras
+        ? List<ChatAttachment>.from(state.attachments)
+        : const <ChatAttachment>[];
     if (cleanBody.isEmpty && stagedAttachments.isEmpty) return;
 
     // Handle mid-turn message submission (Steer / Immediate vs Queue).
@@ -1410,10 +1757,17 @@ class ChatController extends Notifier<ChatState> {
         }
         return;
       }
+      final targetConn = _activeConn;
+      final targetSid = state.sessionId;
       await cancel();
+      if (!ref.mounted ||
+          _activeConn != targetConn ||
+          state.sessionId != targetSid) {
+        return;
+      }
     }
 
-    final quote = state.quotedText;
+    final quote = includeComposerExtras ? state.quotedText : null;
     final desiredAgentMode = effectiveAgentMode();
     final bodyWithPlan =
         desiredAgentMode == AgyAgentMode.plan &&
@@ -1453,16 +1807,13 @@ class ChatController extends Notifier<ChatState> {
       TurnActivityLogEntry(timestamp: turnNow, label: '已发送请求，等待模型响应'),
     ];
 
-    final displayPrompt = [
-      if (stagedAttachments.isNotEmpty)
-        stagedAttachments
-            .map((a) => a.isImage ? '[图片: ${a.name}]' : '[附件: ${a.name}]')
-            .join(' '),
-      if (text.isNotEmpty) text,
-    ].join('\n');
+    final attachmentBlocks = <AcpContentBlock>[
+      for (final a in stagedAttachments) a.toAcpBlock(),
+    ];
+    final displayPrompt = text;
 
     final blocks = <AcpContentBlock>[
-      for (final a in stagedAttachments) a.toAcpBlock(),
+      ...attachmentBlocks,
       if (text.isNotEmpty) AcpTextBlock(text),
     ];
 
@@ -1470,7 +1821,11 @@ class ChatController extends Notifier<ChatState> {
     // before awaiting `session/new` / model setup RPCs so the UI leaves the empty
     // welcome state on frame 0 instead of hiding the submitted prompt.
     final initialTranscript = isFirstTurn
-        ? state.transcript.appendUserPrompt(displayPrompt, now: turnNow)
+        ? state.transcript.appendUserPrompt(
+            displayPrompt,
+            now: turnNow,
+            attachments: attachmentBlocks,
+          )
         : state.transcript;
 
     state = state.copyWith(
@@ -1490,9 +1845,9 @@ class ChatController extends Notifier<ChatState> {
       retryCount: 0,
       turnEvents: initialEvents,
       turnLogs: const [],
-      attachments: const [],
+      attachments: includeComposerExtras ? const [] : null,
       clearError: true,
-      clearQuotedText: true,
+      clearQuotedText: includeComposerExtras,
       authRequired: false,
     );
 
@@ -1510,6 +1865,7 @@ class ChatController extends Notifier<ChatState> {
         }
 
         final currentMcpServers = _sessionMcpServers(conn);
+        final currentMcpSig = _mcpSignature(currentMcpServers);
         final stillOwningForegroundBeforeCreate =
             _ownedSessionId == null && _pendingNewSessionKey == pendingKey;
         final canReuseDraft =
@@ -1517,8 +1873,15 @@ class ChatController extends Notifier<ChatState> {
             state.draftSessionId != null &&
             state.draftSessionId!.isNotEmpty &&
             state.draftSessionCwd == cwd &&
-            _draftMcpSignature == _mcpSignature(currentMcpServers) &&
+            _draftMcpSignature == currentMcpSig &&
             _sameStringList(state.draftAdditionalDirs, capturedAdditionalDirs);
+        final parkedDraft = _reusableDraft;
+        final canReuseParkedDraft =
+            !canReuseDraft &&
+            parkedDraft != null &&
+            parkedDraft.cwd == cwd &&
+            parkedDraft.mcpSignature == currentMcpSig &&
+            _sameStringList(parkedDraft.additionalDirs, capturedAdditionalDirs);
 
         AcpSessionModeState? modes = stillOwningForegroundBeforeCreate
             ? state.transcript.modes
@@ -1529,9 +1892,26 @@ class ChatController extends Notifier<ChatState> {
 
         if (canReuseDraft) {
           sid = state.draftSessionId!;
+        } else if (canReuseParkedDraft) {
+          sid = parkedDraft.sessionId;
+          _reusableDraft = null;
+          final applied = await _applyPreferredModelAndThought(
+            conn,
+            sid,
+            configs,
+          );
+          if (!ref.mounted ||
+              _activeConn != conn ||
+              _turnGenOf(pendingKey!) != pendingGen) {
+            return;
+          }
+          if (applied.isNotEmpty) {
+            configs = applied;
+            _recordAndPersistCatalog(conn, applied);
+          }
         } else {
-          if (stillOwningForegroundBeforeCreate) {
-            _discardDraftSession(conn);
+          if (stillOwningForegroundBeforeCreate && state.draftSessionId != null) {
+            _parkDraftForReuse();
           }
           final handle = await conn.client.newSession(
             cwd: cwd,
@@ -1549,7 +1929,7 @@ class ChatController extends Notifier<ChatState> {
               ? handle.configOptions
               : configs;
           if (modes != null) _cachedModes = modes;
-          if (configs.isNotEmpty) _cachedConfigOptions = configs;
+          if (configs.isNotEmpty) _recordAndPersistCatalog(conn, configs);
 
           // Ensure user's pre-selected model & thinking effort are applied BEFORE message #1!
           final applied = await _applyPreferredModelAndThought(
@@ -1564,7 +1944,7 @@ class ChatController extends Notifier<ChatState> {
           }
           if (applied.isNotEmpty) {
             configs = applied;
-            _cachedConfigOptions = applied;
+            _recordAndPersistCatalog(conn, applied);
           }
         }
 
@@ -1603,7 +1983,11 @@ class ChatController extends Notifier<ChatState> {
           final promotedTranscript = state.transcript.items.isEmpty
               ? state.transcript
                     .copyWith(modes: modes, configOptions: configs)
-                    .appendUserPrompt(displayPrompt, now: turnNow)
+                    .appendUserPrompt(
+                      displayPrompt,
+                      now: turnNow,
+                      attachments: attachmentBlocks,
+                    )
               : state.transcript.copyWith(modes: modes, configOptions: configs);
           state = state.copyWith(
             sessionId: sid,
@@ -1625,7 +2009,10 @@ class ChatController extends Notifier<ChatState> {
               transcript: ChatTranscript(
                 modes: modes,
                 configOptions: configs,
-              ).appendUserPrompt(displayPrompt),
+              ).appendUserPrompt(
+                displayPrompt,
+                attachments: attachmentBlocks,
+              ),
               sessionAgentMode: capturedAgentMode,
               sessionToolPermission: capturedToolPerm,
               allowAllForSession: capturedAllowAll,
@@ -1688,7 +2075,10 @@ class ChatController extends Notifier<ChatState> {
         _updateSessionState(
           sid,
           (cur) => cur.copyWith(
-            transcript: cur.transcript.appendUserPrompt(displayPrompt),
+            transcript: cur.transcript.appendUserPrompt(
+              displayPrompt,
+              attachments: attachmentBlocks,
+            ),
           ),
         );
       }
@@ -1814,7 +2204,7 @@ class ChatController extends Notifier<ChatState> {
           (cur) => cur.copyWith(queuedMessages: cur.queuedMessages.sublist(1)),
         );
         if (state.sessionId == sid) {
-          unawaited(send(nextMsg));
+          unawaited(send(nextMsg, includeComposerExtras: false));
         } else {
           final nextGen = _bumpTurnGen(sid);
           final nextNow = DateTime.now();
@@ -2027,7 +2417,7 @@ class ChatController extends Notifier<ChatState> {
     final msg = state.queuedMessages[index];
     final next = List<String>.from(state.queuedMessages)..removeAt(index);
     state = state.copyWith(queuedMessages: next);
-    await send(msg, forceImmediate: true);
+    await send(msg, forceImmediate: true, includeComposerExtras: false);
   }
 
   /// Re-sends the most recent user prompt to regenerate a fresh answer.
@@ -2036,7 +2426,11 @@ class ChatController extends Notifier<ChatState> {
         .whereType<UserTranscriptItem>()
         .lastOrNull;
     if (lastUser == null) return;
-    await send(lastUser.text, forceImmediate: forceImmediate);
+    await send(
+      lastUser.text,
+      forceImmediate: forceImmediate,
+      includeComposerExtras: false,
+    );
   }
 
   /// Forks into a brand-new conversation seeded with a quote/context summary.
@@ -2086,6 +2480,7 @@ class ChatController extends Notifier<ChatState> {
     if (conn == null) return false;
     try {
       await conn.client.logout();
+      if (!ref.mounted || _activeConn != conn) return false;
       _cachedModes = null;
       _cachedConfigOptions = const [];
       _clearAllParkedSessions();
@@ -2093,6 +2488,7 @@ class ChatController extends Notifier<ChatState> {
       startNewChat();
       return true;
     } catch (e) {
+      if (!ref.mounted || _activeConn != conn) return false;
       state = state.copyWith(error: '退出登录失败：$e');
       return false;
     }
@@ -2103,8 +2499,9 @@ class ChatController extends Notifier<ChatState> {
     String? optionId, {
     bool allowAllForChat = false,
   }) {
-    if (allowAllForChat) {
-      allowAllForCurrentSession(true);
+    final reqSid = pending.request.sessionId;
+    if (allowAllForChat && reqSid.isNotEmpty) {
+      _allowAllSessions.add(reqSid);
     }
     final now = DateTime.now();
     final selectedOpt = optionId == null
@@ -2120,105 +2517,127 @@ class ChatController extends Notifier<ChatState> {
       pending.select(optionId);
     }
 
-    var nextTranscript = state.transcript.setToolCallStatus(
-      pending.request.toolCall.toolCallId,
-      approved ? AcpToolStatus.inProgress : AcpToolStatus.cancelled,
-    );
-    final remaining = <PendingPermission>[];
-    for (final other in state.pendingPermissions) {
-      if (other.id == pending.id) continue;
-      if (allowAllForChat) {
-        final allow = other.request.options
-            .where((o) => o.kind.isAllow)
-            .firstOrNull;
-        if (allow != null) {
-          other.select(allow.optionId);
-          nextTranscript = nextTranscript.setToolCallStatus(
-            other.request.toolCall.toolCallId,
-            AcpToolStatus.inProgress,
-          );
-          continue;
+    _updateSessionState(reqSid, (cur) {
+      var nextTranscript = cur.transcript.setToolCallStatus(
+        pending.request.toolCall.toolCallId,
+        approved ? AcpToolStatus.inProgress : AcpToolStatus.cancelled,
+      );
+      final remaining = <PendingPermission>[];
+      for (final other in cur.pendingPermissions) {
+        if (other.id == pending.id) continue;
+        if (allowAllForChat) {
+          final allow = other.request.options
+              .where((o) => o.kind.isAllow)
+              .firstOrNull;
+          if (allow != null) {
+            other.select(allow.optionId);
+            nextTranscript = nextTranscript.setToolCallStatus(
+              other.request.toolCall.toolCallId,
+              AcpToolStatus.inProgress,
+            );
+            continue;
+          }
         }
+        remaining.add(other);
       }
-      remaining.add(other);
-    }
 
-    final toolLabel = formatNativeToolLiveStatus(
-      pending.request.toolCall,
-      workspaceCwd: state.sessionCwd,
-    );
-    final nextEvents = state.isSending
-        ? _appendTurnEvent(
-            state.turnEvents,
-            TurnActivityLogEntry(
-              timestamp: now,
-              label: approved ? '已允许：$toolLabel' : '已拒绝：$toolLabel',
-            ),
-          )
-        : state.turnEvents;
+      final toolLabel = formatNativeToolLiveStatus(
+        pending.request.toolCall,
+        workspaceCwd: cur.sessionCwd,
+      );
+      final nextEvents = cur.isSending
+          ? _appendTurnEvent(
+              cur.turnEvents,
+              TurnActivityLogEntry(
+                timestamp: now,
+                label: approved ? '已允许：$toolLabel' : '已拒绝：$toolLabel',
+              ),
+            )
+          : cur.turnEvents;
 
-    state = state.copyWith(
-      transcript: nextTranscript,
-      pendingPermissions: remaining,
-      lastActivityAt: state.isSending ? () => now : null,
-      livePhase: state.isSending && approved
-          ? TurnLivePhase.working
-          : state.livePhase,
-      turnEvents: nextEvents,
-    );
+      return cur.copyWith(
+        transcript: nextTranscript,
+        pendingPermissions: remaining,
+        allowAllForSession: allowAllForChat ? true : cur.allowAllForSession,
+        lastActivityAt: cur.isSending ? () => now : null,
+        livePhase: cur.isSending && approved
+            ? TurnLivePhase.working
+            : cur.livePhase,
+        turnEvents: nextEvents,
+      );
+    }, syncBackground: true);
   }
 
   Future<void> setMode(String modeId) async {
     final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
+    if (conn == null) return;
     final sid = state.activeRpcSessionId ?? await prepareDraftSession();
-    if (conn == null || sid == null) return;
+    if (!ref.mounted || _activeConn != conn || sid == null) return;
     try {
       await conn.client.setMode(sid, modeId);
-      if (!ref.mounted) return;
-      final nextTranscript = state.transcript.applyUpdate(
-        CurrentModeUpdate(modeId),
-      );
-      if (nextTranscript.modes != null) _cachedModes = nextTranscript.modes;
-      state = state.copyWith(transcript: nextTranscript);
+      if (!ref.mounted || _activeConn != conn) return;
+      _updateSessionOrDraftState(sid, (cur) {
+        final nextTranscript = cur.transcript.applyUpdate(
+          CurrentModeUpdate(modeId),
+        );
+        if (nextTranscript.modes != null) _cachedModes = nextTranscript.modes;
+        return cur.copyWith(transcript: nextTranscript);
+      });
     } catch (e) {
-      if (!ref.mounted) return;
-      state = state.copyWith(modelError: '切换模式失败: $e');
+      if (!ref.mounted || _activeConn != conn) return;
+      _updateSessionOrDraftState(
+        sid,
+        (cur) => cur.copyWith(modelError: '切换模式失败: $e'),
+      );
     }
   }
 
   Future<bool> setConfigOption(String configId, Object value) async {
     final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
+    if (conn == null) return false;
     final sid = state.activeRpcSessionId ?? await prepareDraftSession();
-    if (conn == null || sid == null) return false;
-    state = state.copyWith(isUpdatingModel: true, clearModelError: true);
+    if (!ref.mounted || _activeConn != conn || sid == null) return false;
+    _updateSessionOrDraftState(
+      sid,
+      (cur) => cur.copyWith(isUpdatingModel: true, clearModelError: true),
+    );
     try {
       final updated = await conn.client.setConfigOption(
         sid,
         configId: configId,
         value: value,
       );
-      if (!ref.mounted) return false;
-      final nextConfigs = updated.isNotEmpty
-          ? updated
-          : [
-              for (final opt in state.transcript.configOptions)
-                if (opt.id == configId)
-                  opt.copyWith(currentValue: value)
-                else
-                  opt,
-            ];
-      _cachedConfigOptions = nextConfigs;
-      state = state.copyWith(
-        transcript: state.transcript.copyWith(configOptions: nextConfigs),
-        isUpdatingModel: false,
-        clearModelError: true,
-      );
+      if (!ref.mounted || _activeConn != conn) return false;
+      List<AcpConfigOption> resolvedConfigs = updated;
+      _updateSessionOrDraftState(sid, (cur) {
+        final nextConfigs = updated.isNotEmpty
+            ? updated
+            : [
+                for (final opt in cur.transcript.configOptions)
+                  if (opt.id == configId)
+                    opt.copyWith(currentValue: value)
+                  else
+                    opt,
+              ];
+        resolvedConfigs = nextConfigs;
+        return cur.copyWith(
+          transcript: cur.transcript.copyWith(configOptions: nextConfigs),
+          isUpdatingModel: false,
+          clearModelError: true,
+        );
+      });
+      if (resolvedConfigs.isNotEmpty) {
+        _cachedConfigOptions = resolvedConfigs;
+      }
       return true;
     } catch (e) {
-      if (!ref.mounted) return false;
-      state = state.copyWith(
-        isUpdatingModel: false,
-        modelError: '更新会话选项失败: $e',
+      if (!ref.mounted || _activeConn != conn) return false;
+      _updateSessionOrDraftState(
+        sid,
+        (cur) => cur.copyWith(
+          isUpdatingModel: false,
+          modelError: '更新会话选项失败: $e',
+        ),
       );
       return false;
     }
@@ -2752,7 +3171,7 @@ class ChatController extends Notifier<ChatState> {
         if (settings.allowNonWorkspaceAccess) {
           shouldAutoAllow = true;
         } else {
-          shouldAutoAllow = _isToolWithinWorkspace(
+          shouldAutoAllow = isToolWithinWorkspace(
             pending.request.toolCall,
             target.sessionCwd,
             target.additionalDirectories,
@@ -2814,14 +3233,17 @@ class ChatController extends Notifier<ChatState> {
       );
     }
   }
-  static bool _isToolWithinWorkspace(
+
+  static bool isToolWithinWorkspace(
     AcpToolCall tc,
     String? workspaceCwd,
     List<String> additionalDirs,
   ) {
+    final normCwd = (workspaceCwd != null && workspaceCwd.trim().isNotEmpty)
+        ? normalizeWorkspacePath(workspaceCwd)
+        : null;
     final roots = <String>[
-      if (workspaceCwd != null && workspaceCwd.trim().isNotEmpty)
-        normalizeWorkspacePath(workspaceCwd),
+      ?normCwd,
       for (final d in additionalDirs)
         if (d.trim().isNotEmpty) normalizeWorkspacePath(d),
     ];
@@ -2832,12 +3254,31 @@ class ChatController extends Notifier<ChatState> {
       for (final diff in tc.effectiveDiffs)
         if (diff.path.trim().isNotEmpty) diff.path.trim(),
     ];
-    if (paths.isEmpty) return true;
+    // Fail closed when an edit tool supplies no concrete target paths.
+    if (paths.isEmpty) return false;
     for (final raw in paths) {
-      if (!raw.startsWith('/')) continue;
-      final norm = normalizeWorkspacePath(raw);
+      if (raw.contains('\u0000')) return false;
+      final clean = raw.replaceAll('\\', '/');
+      if (clean.startsWith('~')) return false;
+      final rawSegments = clean.split('/');
+      if (rawSegments.any((seg) => seg == '..')) return false;
+
+      final String candidate;
+      if (clean.startsWith('/')) {
+        candidate = clean;
+      } else {
+        if (normCwd == null || !normCwd.startsWith('/')) return false;
+        candidate = normCwd == '/' ? '/$clean' : '$normCwd/$clean';
+      }
+      final collapsedSegments = <String>[
+        for (final seg in candidate.split('/'))
+          if (seg.isNotEmpty && seg != '.') seg,
+      ];
+      final norm = normalizeWorkspacePath('/${collapsedSegments.join('/')}');
       if (norm.split('/').any((seg) => seg == '..')) return false;
-      final inside = roots.any((r) => norm == r || norm.startsWith('$r/'));
+      final inside = roots.any(
+        (r) => r == '/' ? norm.startsWith('/') : (norm == r || norm.startsWith('$r/')),
+      );
       if (!inside) return false;
     }
     return true;

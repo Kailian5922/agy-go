@@ -55,6 +55,8 @@ class AgyProcess(
     @Volatile private var activeClient: Socket? = null
     @Volatile private var activeClientWriter: BufferedWriter? = null
     @Volatile private var processStdin: BufferedWriter? = null
+    @Volatile private var stdoutThread: Thread? = null
+    @Volatile private var stderrThread: Thread? = null
     @Volatile private var stopping = false
 
     val sessionToken: String = generateToken()
@@ -127,8 +129,18 @@ class AgyProcess(
                 }
             }
 
+            val redactedCmd = cmd.joinToString(" ") { arg ->
+                if (arg.startsWith("GEMINI_API_KEY=") || arg.startsWith("GOOGLE_API_KEY=")) {
+                    "${arg.substringBefore('=')}=***"
+                } else {
+                    arg
+                }
+            }
             listener.onLog(
-                "[runtime] launching ($executionMode, cwd=${startDir.absolutePath}, storage=${if (phoneStorageMounted) "mounted" else "isolated"}, policy=${executionPolicy.toolPermission}): ${cmd.joinToString(" ")}",
+                AgyAuthHelper.redactLine(
+                    "[runtime] launching ($executionMode, cwd=${startDir.absolutePath}, storage=${if (phoneStorageMounted) "mounted" else "isolated"}, policy=${executionPolicy.toolPermission}): $redactedCmd",
+                    authConfig.apiKey,
+                ),
                 "system",
             )
             val proc = pb.start()
@@ -136,7 +148,7 @@ class AgyProcess(
             processStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
 
             // Pump agy acp stdout (JSON-RPC frames) -> currently attached Flutter loopback client.
-            thread(name = "agy-stdout", isDaemon = true) {
+            val outThread = thread(name = "agy-stdout", isDaemon = true) {
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                         while (true) {
@@ -157,9 +169,10 @@ class AgyProcess(
                     }
                 }
             }
+            stdoutThread = outThread
 
             // Pump agy acp stderr -> redacted logs + OAuth URL detection.
-            thread(name = "agy-stderr", isDaemon = true) {
+            val errThread = thread(name = "agy-stderr", isDaemon = true) {
                 try {
                     BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { reader ->
                         while (true) {
@@ -174,6 +187,7 @@ class AgyProcess(
                     }
                 }
             }
+            stderrThread = errThread
 
             // Tail `agy acp --log-file`: `agy acp` redirects its internal diagnostic logs
             // away from stderr so retries (429/503/network reset), compaction, and trajectory
@@ -208,6 +222,10 @@ class AgyProcess(
                     -1
                 }
                 val expected = stopping
+                // Give stdout/stderr pumps a brief window to flush final frames & crash diagnostics
+                // before tearing down sockets and pipes.
+                runCatching { outThread.join(500) }
+                runCatching { errThread.join(500) }
                 cleanupResources()
                 listener.onExit(code, expected)
             }
@@ -538,17 +556,27 @@ class AgyProcess(
         } catch (_: Exception) {}
 
         val proc = process
-        if (proc != null && proc.isAlive) {
-            proc.destroy()
-            try {
-                if (!proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                    proc.destroyForcibly()
-                }
-            } catch (_: Exception) {
-                proc.destroyForcibly()
-            }
-        }
         process = null
+        if (proc != null) {
+            if (proc.isAlive) {
+                proc.destroy()
+                try {
+                    if (!proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                        proc.destroyForcibly()
+                        runCatching { proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    }
+                } catch (_: Exception) {
+                    proc.destroyForcibly()
+                    runCatching { proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                }
+            }
+            // Close stdout/stderr pipes so reader threads cannot stay blocked forever if a
+            // detached grandchild inherited the pipe file descriptors.
+            runCatching { proc.inputStream.close() }
+            runCatching { proc.errorStream.close() }
+        }
+        stdoutThread = null
+        stderrThread = null
     }
 
     companion object {

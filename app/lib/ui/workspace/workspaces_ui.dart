@@ -20,6 +20,7 @@ import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
+import '../common/liquid_controls.dart';
 import '../common/row_marks.dart';
 import '../common/sheet_navigator.dart';
 import '../shell/page_frame.dart';
@@ -36,67 +37,107 @@ Future<String?> showTextPromptDialog(
   String confirmLabel = '确定',
   bool mono = false,
   String? Function(String)? validate,
-}) async {
-  final ctrl = TextEditingController(text: initial);
-  String? error;
-  final result = await showAppDialog<String>(
+}) {
+  return showAppDialog<String>(
     context: context,
-    builder: (dialog) => StatefulBuilder(
-      builder: (dialog, setState) => AlertDialog(
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (caption != null) ...[
-              Text(
-                caption,
-                style: Theme.of(dialog).textTheme.bodySmall?.copyWith(
-                  color: DshColors.of(dialog).textTertiary,
-                ),
+    builder: (_) => _TextPromptDialog(
+      title: title,
+      caption: caption,
+      initial: initial,
+      hint: hint,
+      confirmLabel: confirmLabel,
+      mono: mono,
+      validate: validate,
+    ),
+  );
+}
+
+class _TextPromptDialog extends StatefulWidget {
+  const _TextPromptDialog({
+    required this.title,
+    this.caption,
+    required this.initial,
+    this.hint,
+    required this.confirmLabel,
+    required this.mono,
+    this.validate,
+  });
+
+  final String title;
+  final String? caption;
+  final String initial;
+  final String? hint;
+  final String confirmLabel;
+  final bool mono;
+  final String? Function(String)? validate;
+
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initial,
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final v = _ctrl.text.trim();
+    final err = widget.validate?.call(v);
+    if (err != null) {
+      setState(() => _error = err);
+      return;
+    }
+    Navigator.pop(context, v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.caption != null) ...[
+            Text(
+              widget.caption!,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: DshColors.of(context).textTertiary,
               ),
-              const SizedBox(height: 10),
-            ],
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              style: mono ? AppType.mono(size: 13.5) : null,
-              decoration: InputDecoration(hintText: hint, errorText: error),
-              onSubmitted: (_) {
-                final v = ctrl.text.trim();
-                final err = validate?.call(v);
-                if (err != null) {
-                  setState(() => error = err);
-                  return;
-                }
-                Navigator.pop(dialog, v);
-              },
             ),
+            const SizedBox(height: 10),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final v = ctrl.text.trim();
-              final err = validate?.call(v);
-              if (err != null) {
-                setState(() => error = err);
-                return;
-              }
-              Navigator.pop(dialog, v);
-            },
-            child: Text(confirmLabel),
+          TextField(
+            controller: _ctrl,
+            autofocus: true,
+            style: widget.mono ? AppType.mono(size: 13.5) : null,
+            decoration: InputDecoration(
+              hintText: widget.hint,
+              errorText: _error,
+            ),
+            onSubmitted: (_) => _submit(),
           ),
         ],
       ),
-    ),
-  );
-  ctrl.dispose();
-  return result;
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(widget.confirmLabel),
+        ),
+      ],
+    );
+  }
 }
 
 IconData _iconForStoragePreset(PhoneStoragePreset preset) => switch (preset.id) {
@@ -412,6 +453,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
   Object? _error;
   bool _loading = true;
   bool _showHidden = false;
+  int _loadGen = 0;
   final List<String> _history = [];
 
   @override
@@ -421,6 +463,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
   }
 
   Future<void> _load(String path, {bool recordHistory = true}) async {
+    final gen = ++_loadGen;
     setState(() {
       _loading = true;
       _error = null;
@@ -429,7 +472,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
       final list = await ref
           .read(workspaceProvider.notifier)
           .listSubdirectories(path);
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         if (recordHistory && _currentPath != path) _history.add(_currentPath);
         _currentPath = path;
@@ -438,7 +481,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
         _showHidden = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -1015,7 +1058,7 @@ class _WorkspaceGroupPicker extends ConsumerWidget {
 
     Future<void> pick(String? name) async {
       await ref.read(workspacesProvider.notifier).setGroup(workspaceId, name);
-      sheet.pop();
+      if (sheet.mounted) sheet.pop();
     }
 
     return SafeArea(
@@ -1320,7 +1363,7 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                       ? '系统权限已就绪，开启即可挂载手机存储'
                       : '点击授权并挂载手机存储',
                   chevron: false,
-                  trailing: Switch.adaptive(
+                  trailing: LiquidToggle(
                     value: storageMounted,
                     onChanged: (v) => unawaited(_togglePhoneStorage(v)),
                   ),

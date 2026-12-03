@@ -6,6 +6,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'chat_state.dart';
 import 'runtime_state.dart';
 
+enum PhoneBackendMode {
+  auto('auto', '自动优先', '优先使用 Shizuku 特权引擎（支持后台虚拟屏与辅助输入法），未授权时回退无障碍'),
+  shizuku('shizuku', '仅 Shizuku', '系统级输入注入、稳定截屏、辅助中文输入法与后台虚拟屏（免开系统无障碍）'),
+  accessibility('accessibility', '仅无障碍', '免 Shizuku 模式，仅通过系统无障碍服务操控主屏幕');
+
+  const PhoneBackendMode(this.wire, this.label, this.description);
+
+  final String wire;
+  final String label;
+  final String description;
+
+  static PhoneBackendMode parse(Object? raw) => PhoneBackendMode.values.firstWhere(
+    (m) => m.wire == raw,
+    orElse: () => PhoneBackendMode.auto,
+  );
+}
+
 enum PhoneSafetyMode {
   confirmAll('confirm_all', '逐项确认（最安全）', '每次点按、滑动、输入和打开应用前均弹窗确认'),
   confirmSensitive('confirm_sensitive', '确认修改操作', '读屏自动放行，所有点按/输入/打开应用均需确认'),
@@ -21,6 +38,53 @@ enum PhoneSafetyMode {
     (m) => m.wire == raw,
     orElse: () => PhoneSafetyMode.confirmAll,
   );
+}
+
+class PhoneVirtualDisplay {
+  const PhoneVirtualDisplay({
+    required this.displayId,
+    required this.name,
+    required this.width,
+    required this.height,
+    required this.densityDpi,
+    this.ownedByAgy = true,
+    this.previewAttached = false,
+    this.foregroundPackage,
+  });
+
+  factory PhoneVirtualDisplay.fromMap(Map<Object?, Object?> raw) =>
+      PhoneVirtualDisplay(
+        displayId: (raw['displayId'] as num?)?.toInt() ?? -1,
+        name: raw['name'] as String? ?? '虚拟屏',
+        width: (raw['width'] as num?)?.toInt() ?? 1080,
+        height: (raw['height'] as num?)?.toInt() ?? 2400,
+        densityDpi: (raw['densityDpi'] as num?)?.toInt() ?? 420,
+        ownedByAgy: raw['ownedByAgy'] == true,
+        previewAttached: raw['previewAttached'] == true,
+        foregroundPackage: raw['foregroundPackage'] as String?,
+      );
+
+  final int displayId;
+  final String name;
+  final int width;
+  final int height;
+  final int densityDpi;
+  final bool ownedByAgy;
+  final bool previewAttached;
+  final String? foregroundPackage;
+}
+
+class PhoneInstalledApp {
+  const PhoneInstalledApp({required this.packageName, required this.label});
+
+  factory PhoneInstalledApp.fromMap(Map<Object?, Object?> raw) =>
+      PhoneInstalledApp(
+        packageName: raw['packageName'] as String? ?? '',
+        label: raw['label'] as String? ?? '',
+      );
+
+  final String packageName;
+  final String label;
 }
 
 class PhoneApprovalPrompt {
@@ -85,6 +149,11 @@ class PhoneSelfCheckReport {
     required this.accessibilityEnabledInSettings,
     required this.screenReadOk,
     required this.summary,
+    this.shizukuInstalled = false,
+    this.shizukuRunning = false,
+    this.shizukuPermissionGranted = false,
+    this.shizukuServiceConnected = false,
+    this.activeBackend = 'none',
     this.restrictedSettings,
     this.mcpConfigPath,
   });
@@ -99,6 +168,11 @@ class PhoneSelfCheckReport {
         accessibilityConnected: raw['accessibilityConnected'] == true,
         accessibilityEnabledInSettings:
             raw['accessibilityEnabledInSettings'] == true,
+        shizukuInstalled: raw['shizukuInstalled'] == true,
+        shizukuRunning: raw['shizukuRunning'] == true,
+        shizukuPermissionGranted: raw['shizukuPermissionGranted'] == true,
+        shizukuServiceConnected: raw['shizukuServiceConnected'] == true,
+        activeBackend: raw['activeBackend'] as String? ?? 'none',
         screenReadOk: raw['screenReadOk'] == true,
         summary: raw['summary'] as String? ?? '',
         restrictedSettings: raw['restrictedSettings'] as String?,
@@ -112,6 +186,11 @@ class PhoneSelfCheckReport {
   final bool mcpClientConnected;
   final bool accessibilityConnected;
   final bool accessibilityEnabledInSettings;
+  final bool shizukuInstalled;
+  final bool shizukuRunning;
+  final bool shizukuPermissionGranted;
+  final bool shizukuServiceConnected;
+  final String activeBackend;
   final bool screenReadOk;
   final String summary;
   final String? restrictedSettings;
@@ -121,6 +200,14 @@ class PhoneSelfCheckReport {
 class PhoneControlState {
   const PhoneControlState({
     this.enabled = false,
+    this.backendMode = PhoneBackendMode.auto,
+    this.activeBackend = 'none',
+    this.shizukuInstalled = false,
+    this.shizukuRunning = false,
+    this.shizukuPermissionGranted = false,
+    this.shizukuServiceConnected = false,
+    this.shizukuUid,
+    this.virtualDisplays = const [],
     this.accessibilityConnected = false,
     this.accessibilityEnabledInSettings = false,
     this.restrictedSettings,
@@ -134,9 +221,18 @@ class PhoneControlState {
     this.auditLog = const [],
     this.lastSelfCheck,
     this.isChecking = false,
+    this.isCreatingDisplay = false,
   });
 
   final bool enabled;
+  final PhoneBackendMode backendMode;
+  final String activeBackend;
+  final bool shizukuInstalled;
+  final bool shizukuRunning;
+  final bool shizukuPermissionGranted;
+  final bool shizukuServiceConnected;
+  final int? shizukuUid;
+  final List<PhoneVirtualDisplay> virtualDisplays;
   final bool accessibilityConnected;
   final bool accessibilityEnabledInSettings;
   final String? restrictedSettings;
@@ -150,8 +246,32 @@ class PhoneControlState {
   final List<PhoneAuditEntry> auditLog;
   final PhoneSelfCheckReport? lastSelfCheck;
   final bool isChecking;
+  final bool isCreatingDisplay;
 
   bool get isMcpReady => enabled && mcpUrl != null && mcpToken != null;
+
+  bool get shizukuReady => shizukuRunning && shizukuPermissionGranted;
+
+  bool get backendReady => switch (backendMode) {
+    PhoneBackendMode.shizuku => shizukuReady,
+    PhoneBackendMode.accessibility => accessibilityConnected,
+    PhoneBackendMode.auto =>
+      activeBackend != 'none' || accessibilityConnected || shizukuReady,
+  };
+
+  String get activeBackendLabel => switch (activeBackend) {
+    'shizuku' => 'Shizuku 特权引擎',
+    'accessibility' => '无障碍服务',
+    _ => switch (backendMode) {
+      PhoneBackendMode.shizuku => shizukuReady ? 'Shizuku 特权引擎' : '未就绪',
+      PhoneBackendMode.accessibility =>
+        accessibilityConnected ? '无障碍服务' : '未就绪',
+      PhoneBackendMode.auto =>
+        shizukuReady
+            ? 'Shizuku 特权引擎'
+            : (accessibilityConnected ? '无障碍服务' : '未就绪'),
+    },
+  };
 
   /// True when Android Settings lists the service as enabled but the OS hasn't bound it.
   bool get accessibilityStuckInSettings =>
@@ -164,6 +284,14 @@ class PhoneControlState {
 
   PhoneControlState copyWith({
     bool? enabled,
+    PhoneBackendMode? backendMode,
+    String? activeBackend,
+    bool? shizukuInstalled,
+    bool? shizukuRunning,
+    bool? shizukuPermissionGranted,
+    bool? shizukuServiceConnected,
+    int? Function()? shizukuUid,
+    List<PhoneVirtualDisplay>? virtualDisplays,
     bool? accessibilityConnected,
     bool? accessibilityEnabledInSettings,
     String? Function()? restrictedSettings,
@@ -178,8 +306,19 @@ class PhoneControlState {
     List<PhoneAuditEntry>? auditLog,
     PhoneSelfCheckReport? Function()? lastSelfCheck,
     bool? isChecking,
+    bool? isCreatingDisplay,
   }) => PhoneControlState(
     enabled: enabled ?? this.enabled,
+    backendMode: backendMode ?? this.backendMode,
+    activeBackend: activeBackend ?? this.activeBackend,
+    shizukuInstalled: shizukuInstalled ?? this.shizukuInstalled,
+    shizukuRunning: shizukuRunning ?? this.shizukuRunning,
+    shizukuPermissionGranted:
+        shizukuPermissionGranted ?? this.shizukuPermissionGranted,
+    shizukuServiceConnected:
+        shizukuServiceConnected ?? this.shizukuServiceConnected,
+    shizukuUid: shizukuUid != null ? shizukuUid() : this.shizukuUid,
+    virtualDisplays: virtualDisplays ?? this.virtualDisplays,
     accessibilityConnected:
         accessibilityConnected ?? this.accessibilityConnected,
     accessibilityEnabledInSettings:
@@ -201,6 +340,7 @@ class PhoneControlState {
     auditLog: auditLog ?? this.auditLog,
     lastSelfCheck: lastSelfCheck != null ? lastSelfCheck() : this.lastSelfCheck,
     isChecking: isChecking ?? this.isChecking,
+    isCreatingDisplay: isCreatingDisplay ?? this.isCreatingDisplay,
   );
 }
 
@@ -268,6 +408,18 @@ class PhoneControlController extends Notifier<PhoneControlState> {
     }
   }
 
+  Future<void> setBackendMode(PhoneBackendMode mode) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'setBackendMode',
+        {'mode': mode.wire},
+      );
+      if (raw != null && ref.mounted) _applyStatusMap(raw);
+    } on MissingPluginException {
+      state = state.copyWith(backendMode: mode);
+    }
+  }
+
   Future<void> setSafetyMode(PhoneSafetyMode mode) async {
     try {
       final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
@@ -277,6 +429,223 @@ class PhoneControlController extends Notifier<PhoneControlState> {
       if (raw != null && ref.mounted) _applyStatusMap(raw);
     } on MissingPluginException {
       state = state.copyWith(safetyMode: mode);
+    }
+  }
+
+  Future<bool> requestShizukuPermission() async {
+    try {
+      final ok =
+          await _methods.invokeMethod<bool>('requestShizukuPermission') ?? false;
+      await refresh();
+      return ok;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> openShizukuApp() async {
+    try {
+      return await _methods.invokeMethod<bool>('openShizukuApp') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<List<PhoneVirtualDisplay>> listDisplays() async {
+    try {
+      final raw = await _methods.invokeMethod<List<Object?>>('listDisplays');
+      if (raw == null) return const [];
+      final displays = raw
+          .whereType<Map<Object?, Object?>>()
+          .map(PhoneVirtualDisplay.fromMap)
+          .where((d) => d.displayId >= 0)
+          .toList();
+      if (ref.mounted) {
+        state = state.copyWith(
+          virtualDisplays: displays.where((d) => d.ownedByAgy).toList(),
+        );
+      }
+      return displays;
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  String? lastDisplayError;
+
+  Future<PhoneVirtualDisplay?> createVirtualDisplay({
+    String? name,
+    int width = 0,
+    int height = 0,
+    int densityDpi = 0,
+  }) async {
+    lastDisplayError = null;
+    state = state.copyWith(isCreatingDisplay: true);
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'createVirtualDisplay',
+        {
+          if (name != null && name.isNotEmpty) 'name': name,
+          'width': width,
+          'height': height,
+          'densityDpi': densityDpi,
+        },
+      );
+      if (!ref.mounted) return null;
+      state = state.copyWith(isCreatingDisplay: false);
+      if (raw != null && raw['ok'] == true) {
+        final dispRaw = raw['display'];
+        await refresh();
+        if (dispRaw is Map<Object?, Object?>) {
+          return PhoneVirtualDisplay.fromMap(dispRaw);
+        }
+      }
+      lastDisplayError = raw?['error'] as String?;
+      return null;
+    } on MissingPluginException {
+      if (ref.mounted) state = state.copyWith(isCreatingDisplay: false);
+      lastDisplayError = '当前平台不支持 Android 虚拟屏';
+      return null;
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(isCreatingDisplay: false);
+      lastDisplayError = '$e';
+      return null;
+    }
+  }
+
+  Future<bool> releaseDisplay(int displayId) async {
+    try {
+      final ok =
+          await _methods.invokeMethod<bool>('releaseDisplay', {
+            'displayId': displayId,
+          }) ??
+          false;
+      await refresh();
+      return ok;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Creates and attaches a Flutter GPU [Texture] backed by Android
+  /// `SurfaceProducer` directly to a Shizuku virtual display so the full
+  /// `width × height` frame scales cleanly without cropping.
+  Future<int?> attachDisplayPreview(
+    int displayId, {
+    required int width,
+    required int height,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'attachDisplayPreview',
+        {
+          'displayId': displayId,
+          'width': width,
+          'height': height,
+        },
+      );
+      final id = (raw?['textureId'] as num?)?.toInt();
+      return (id != null && id >= 0) ? id : null;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> detachDisplayPreview(int textureId) async {
+    try {
+      await _methods.invokeMethod<bool>('detachDisplayPreview', {
+        'textureId': textureId,
+      });
+    } on MissingPluginException {
+      // Non-Android environment.
+    } catch (_) {
+      // Ignore detach errors during teardown.
+    }
+  }
+
+  Future<void> injectDisplayTouch({
+    required int displayId,
+    required double x,
+    required double y,
+    required int action,
+  }) async {
+    try {
+      await _methods.invokeMethod<bool>('injectDisplayTouch', {
+        'displayId': displayId,
+        'x': x,
+        'y': y,
+        'action': action,
+      });
+    } on MissingPluginException {
+      // Non-Android environment.
+    } catch (_) {
+      // Ignore transient touch injection errors.
+    }
+  }
+
+  Future<({bool ok, String? packageName, String? label})> launchAppOnDisplay(
+    String query,
+    int displayId,
+  ) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'launchAppOnDisplay',
+        {'query': query, 'displayId': displayId},
+      );
+      return (
+        ok: raw?['ok'] == true,
+        packageName: raw?['packageName'] as String?,
+        label: raw?['label'] as String?,
+      );
+    } on MissingPluginException {
+      return (ok: false, packageName: null, label: null);
+    }
+  }
+
+  Future<bool> pressKeyOnDisplay(int displayId, String key) async {
+    try {
+      return await _methods.invokeMethod<bool>('pressKeyOnDisplay', {
+            'displayId': displayId,
+            'key': key,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> inputTextOnDisplay(
+    int displayId,
+    String text, {
+    bool clear = false,
+  }) async {
+    try {
+      return await _methods.invokeMethod<bool>('inputTextOnDisplay', {
+            'displayId': displayId,
+            'text': text,
+            'clear': clear,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<List<PhoneInstalledApp>> listInstalledApps() async {
+    try {
+      final raw = await _methods.invokeMethod<List<Object?>>(
+        'listInstalledApps',
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(PhoneInstalledApp.fromMap)
+          .where((a) => a.packageName.isNotEmpty)
+          .toList();
+    } on MissingPluginException {
+      return const [];
     }
   }
 
@@ -298,6 +667,7 @@ class PhoneControlController extends Notifier<PhoneControlState> {
     state = state.copyWith(
       enabled: false,
       clearMcp: true,
+      virtualDisplays: const [],
       pendingApprovals: const [],
     );
     try {
@@ -337,6 +707,11 @@ class PhoneControlController extends Notifier<PhoneControlState> {
           lastSelfCheck: () => report,
           accessibilityConnected: report.accessibilityConnected,
           accessibilityEnabledInSettings: report.accessibilityEnabledInSettings,
+          shizukuInstalled: report.shizukuInstalled,
+          shizukuRunning: report.shizukuRunning,
+          shizukuPermissionGranted: report.shizukuPermissionGranted,
+          shizukuServiceConnected: report.shizukuServiceConnected,
+          activeBackend: report.activeBackend,
           restrictedSettings: () => report.restrictedSettings,
           mcpClientConnected: report.mcpClientConnected,
         );
@@ -391,10 +766,26 @@ class PhoneControlController extends Notifier<PhoneControlState> {
               .map(PhoneApprovalPrompt.fromMap)
               .toList()
         : state.pendingApprovals;
+    final displaysRaw = raw['virtualDisplays'];
+    final displays = displaysRaw is List
+        ? displaysRaw
+              .whereType<Map<Object?, Object?>>()
+              .map(PhoneVirtualDisplay.fromMap)
+              .where((d) => d.displayId > 0)
+              .toList()
+        : state.virtualDisplays;
     final url = raw['mcpUrl'] as String?;
     final token = raw['mcpToken'] as String?;
     state = state.copyWith(
       enabled: raw['enabled'] == true,
+      backendMode: PhoneBackendMode.parse(raw['backendMode']),
+      activeBackend: raw['activeBackend'] as String? ?? state.activeBackend,
+      shizukuInstalled: raw['shizukuInstalled'] == true,
+      shizukuRunning: raw['shizukuRunning'] == true,
+      shizukuPermissionGranted: raw['shizukuPermissionGranted'] == true,
+      shizukuServiceConnected: raw['shizukuServiceConnected'] == true,
+      shizukuUid: () => (raw['shizukuUid'] as num?)?.toInt(),
+      virtualDisplays: displays,
       accessibilityConnected: raw['accessibilityConnected'] == true,
       accessibilityEnabledInSettings:
           raw['accessibilityEnabledInSettings'] == true,

@@ -192,6 +192,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     required this.textDirection,
     this.strength = 1.0,
     this.dispersionEnabled = true,
+    this.trackScroll = true,
     this.repaint,
     super.child,
   });
@@ -207,34 +208,14 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
   final TextDirection textDirection;
   final double strength;
   final bool dispersionEnabled;
+  final bool trackScroll;
   final Listenable? repaint;
-
-  Listenable? _collectRouteAnimations(BuildContext context) {
-    final animations = <Listenable>[];
-    final local = ModalRoute.of(context);
-    if (local?.animation case final anim?) animations.add(anim);
-    if (local?.secondaryAnimation case final anim?) animations.add(anim);
-    if (animations.isEmpty) return null;
-    if (animations.length == 1) return animations.first;
-    return Listenable.merge(animations);
-  }
-
-  Listenable? _collectRepaintSources(BuildContext context) {
-    final sources = <Listenable>[];
-    if (repaint case final custom?) sources.add(custom);
-    if (LiquidGlassMotionScope.maybeOf(context) case final scope?) {
-      sources.add(scope);
-    }
-    if (sources.isEmpty) return null;
-    if (sources.length == 1) return sources.first;
-    return Listenable.merge(sources);
-  }
 
   @override
   RenderLiquidGlassBackdrop createRenderObject(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final scroll = Scrollable.maybeOf(context)?.position;
-    final route = _collectRouteAnimations(context);
+    final scroll = trackScroll ? Scrollable.maybeOf(context)?.position : null;
+    final route = ModalRoute.of(context);
     return RenderLiquidGlassBackdrop(
       program: program,
       enabled: enabled,
@@ -249,8 +230,10 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
       dispersionEnabled: dispersionEnabled,
       devicePixelRatio: dpr,
       scrollPosition: scroll,
-      routeAnimations: route,
-      extraRepaint: _collectRepaintSources(context),
+      routeAnimation: route?.animation,
+      secondaryRouteAnimation: route?.secondaryAnimation,
+      customRepaint: repaint,
+      scopeRepaint: LiquidGlassMotionScope.maybeOf(context),
     );
   }
 
@@ -259,6 +242,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     BuildContext context,
     covariant RenderLiquidGlassBackdrop renderObject,
   ) {
+    final route = ModalRoute.of(context);
     renderObject
       ..program = program
       ..enabled = enabled
@@ -272,9 +256,13 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
       ..strength = strength
       ..dispersionEnabled = dispersionEnabled
       ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context)
-      ..scrollPosition = Scrollable.maybeOf(context)?.position
-      ..routeAnimations = _collectRouteAnimations(context)
-      ..extraRepaint = _collectRepaintSources(context);
+      ..scrollPosition = trackScroll
+          ? Scrollable.maybeOf(context)?.position
+          : null
+      ..routeAnimation = route?.animation
+      ..secondaryRouteAnimation = route?.secondaryAnimation
+      ..customRepaint = repaint
+      ..scopeRepaint = LiquidGlassMotionScope.maybeOf(context);
   }
 
   @override
@@ -302,8 +290,10 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     required bool dispersionEnabled,
     required double devicePixelRatio,
     ScrollPosition? scrollPosition,
-    Listenable? routeAnimations,
-    Listenable? extraRepaint,
+    Listenable? routeAnimation,
+    Listenable? secondaryRouteAnimation,
+    Listenable? customRepaint,
+    Listenable? scopeRepaint,
   }) : _program = program,
        _enabled = enabled,
        _optics = optics,
@@ -317,16 +307,19 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
        _dispersionEnabled = dispersionEnabled,
        _devicePixelRatio = devicePixelRatio,
        _scrollPosition = scrollPosition,
-       _routeAnimations = routeAnimations,
-       _extraRepaint = extraRepaint {
+       _routeAnimation = routeAnimation,
+       _secondaryRouteAnimation = secondaryRouteAnimation,
+       _customRepaint = customRepaint,
+       _scopeRepaint = scopeRepaint {
     _scrollPosition?.addListener(_onRepaintTrigger);
-    _routeAnimations?.addListener(_onRepaintTrigger);
-    _extraRepaint?.addListener(_onRepaintTrigger);
+    _routeAnimation?.addListener(_onRepaintTrigger);
+    _secondaryRouteAnimation?.addListener(_onRepaintTrigger);
+    _customRepaint?.addListener(_onRepaintTrigger);
+    _scopeRepaint?.addListener(_onRepaintTrigger);
   }
 
   ui.FragmentProgram _program;
   ui.FragmentShader? _shader;
-  ui.FragmentShader? _retiredShader;
   ui.ImageFilter? _lastFilter;
   _LiquidGlassUniforms? _lastUniforms;
   bool _enabled;
@@ -341,16 +334,16 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
   bool _dispersionEnabled;
   double _devicePixelRatio;
   ScrollPosition? _scrollPosition;
-  Listenable? _routeAnimations;
-  Listenable? _extraRepaint;
+  Listenable? _routeAnimation;
+  Listenable? _secondaryRouteAnimation;
+  Listenable? _customRepaint;
+  Listenable? _scopeRepaint;
 
   void _onRepaintTrigger() {
     if (attached) markNeedsPaint();
   }
 
   void _disposeShaders() {
-    _retiredShader?.dispose();
-    _retiredShader = null;
     _shader?.dispose();
     _shader = null;
     _lastFilter = null;
@@ -437,32 +430,47 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     _scrollPosition?.removeListener(_onRepaintTrigger);
     _scrollPosition = value;
     _scrollPosition?.addListener(_onRepaintTrigger);
-    markNeedsPaint();
   }
 
-  set routeAnimations(Listenable? value) {
-    if (identical(_routeAnimations, value)) return;
-    _routeAnimations?.removeListener(_onRepaintTrigger);
-    _routeAnimations = value;
-    _routeAnimations?.addListener(_onRepaintTrigger);
-    markNeedsPaint();
+  set routeAnimation(Listenable? value) {
+    if (identical(_routeAnimation, value)) return;
+    _routeAnimation?.removeListener(_onRepaintTrigger);
+    _routeAnimation = value;
+    _routeAnimation?.addListener(_onRepaintTrigger);
   }
 
-  set extraRepaint(Listenable? value) {
-    if (identical(_extraRepaint, value)) return;
-    _extraRepaint?.removeListener(_onRepaintTrigger);
-    _extraRepaint = value;
-    _extraRepaint?.addListener(_onRepaintTrigger);
-    markNeedsPaint();
+  set secondaryRouteAnimation(Listenable? value) {
+    if (identical(_secondaryRouteAnimation, value)) return;
+    _secondaryRouteAnimation?.removeListener(_onRepaintTrigger);
+    _secondaryRouteAnimation = value;
+    _secondaryRouteAnimation?.addListener(_onRepaintTrigger);
+  }
+
+  set customRepaint(Listenable? value) {
+    if (identical(_customRepaint, value)) return;
+    _customRepaint?.removeListener(_onRepaintTrigger);
+    _customRepaint = value;
+    _customRepaint?.addListener(_onRepaintTrigger);
+  }
+
+  set scopeRepaint(Listenable? value) {
+    if (identical(_scopeRepaint, value)) return;
+    _scopeRepaint?.removeListener(_onRepaintTrigger);
+    _scopeRepaint = value;
+    _scopeRepaint?.addListener(_onRepaintTrigger);
   }
 
   void detachRepaintSources() {
     _scrollPosition?.removeListener(_onRepaintTrigger);
     _scrollPosition = null;
-    _routeAnimations?.removeListener(_onRepaintTrigger);
-    _routeAnimations = null;
-    _extraRepaint?.removeListener(_onRepaintTrigger);
-    _extraRepaint = null;
+    _routeAnimation?.removeListener(_onRepaintTrigger);
+    _routeAnimation = null;
+    _secondaryRouteAnimation?.removeListener(_onRepaintTrigger);
+    _secondaryRouteAnimation = null;
+    _customRepaint?.removeListener(_onRepaintTrigger);
+    _customRepaint = null;
+    _scopeRepaint?.removeListener(_onRepaintTrigger);
+    _scopeRepaint = null;
   }
 
   @override
@@ -514,20 +522,22 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     }
 
     final s = _strength.clamp(0.0, 2.0);
+    // Quantize geometry uniforms to 0.25px to skip redundant ImageFilter rebuilds.
+    double q(double v) => (v * 4.0).roundToDouble() * 0.25;
     final uniforms = _LiquidGlassUniforms(
-      centerX: rect.center.dx * dpr,
-      centerY: rect.center.dy * dpr,
-      halfW: halfW * dpr,
-      halfH: halfH * dpr,
-      tl: tl * dpr,
-      tr: tr * dpr,
-      br: br * dpr,
-      bl: bl * dpr,
-      refractionHeight: _optics.refractionHeight * dpr,
-      refractionAmount: _optics.refractionAmount * dpr * s,
+      centerX: q(rect.center.dx * dpr),
+      centerY: q(rect.center.dy * dpr),
+      halfW: q(halfW * dpr),
+      halfH: q(halfH * dpr),
+      tl: q(tl * dpr),
+      tr: q(tr * dpr),
+      br: q(br * dpr),
+      bl: q(bl * dpr),
+      refractionHeight: q(_optics.refractionHeight * dpr),
+      refractionAmount: q(_optics.refractionAmount * dpr * s),
       depthEffect: _optics.depthEffect,
       chromatic: _dispersionEnabled ? _optics.chromaticAberration * s : 0.0,
-      blurPx: _optics.blurRadius * dpr,
+      blurPx: q(_optics.blurRadius * dpr),
       saturation: _saturation,
       vibrancyBrightness: _optics.vibrancyBrightness,
       caustic: _optics.causticStrength * s,
@@ -541,10 +551,9 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     if (_lastFilter != null && _lastUniforms == uniforms) {
       filter = _lastFilter!;
     } else {
-      _retiredShader?.dispose();
-      _retiredShader = _shader;
-      final shader = _program.fragmentShader();
-      _shader = shader;
+      // Reuse a single FragmentShader instance; ui.ImageFilter.shader() copies
+      // the uniform float buffer immediately into the native Impeller filter.
+      final shader = _shader ??= _program.fragmentShader();
       shader
         // uRect (2..5)
         ..setFloat(2, uniforms.centerX)

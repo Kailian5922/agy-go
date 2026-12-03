@@ -366,27 +366,27 @@ class WorkspacesController extends Notifier<WorkspacesState> {
     }
   }
 
-  Future<void> _save(WorkspacesState next) async {
+  Future<void> _save(WorkspacesState next, {String? expectedKey}) async {
+    final key = expectedKey ?? _storageKey;
+    if (!ref.mounted || _storageKey != key) return;
+    final isLocal = ref.read(hostsProvider).active.isLocal;
     _gen++;
-    final key = _storageKey;
     _cache[key] = next;
     state = next;
+    final payload = jsonEncode({
+      'workspaces': [for (final w in next.workspaces) w.toJson()],
+      'selectedId': next.selectedId,
+      'pinnedIds': next.pinnedIds,
+      'groups': next.groups,
+      'recentPaths': next.recentPaths,
+      'removedPaths': next.removedPaths,
+      'defaultRemoved': next.defaultRemoved,
+    });
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        key,
-        jsonEncode({
-          'workspaces': [for (final w in next.workspaces) w.toJson()],
-          'selectedId': next.selectedId,
-          'pinnedIds': next.pinnedIds,
-          'groups': next.groups,
-          'recentPaths': next.recentPaths,
-          'removedPaths': next.removedPaths,
-          'defaultRemoved': next.defaultRemoved,
-        }),
-      );
+      await prefs.setString(key, payload);
     } catch (_) {}
-    if (ref.mounted && ref.read(hostsProvider).active.isLocal) {
+    if (isLocal && ref.mounted && _storageKey == key) {
       unawaited(_syncLocalBinds(next.workspaces));
     }
   }
@@ -400,8 +400,19 @@ class WorkspacesController extends Notifier<WorkspacesState> {
   }
 
   Future<WorkspaceItem> add(String rawPath, {String? title}) async {
+    final key = _storageKey;
     await _loadFuture;
     final clean = normalizeWorkspacePath(rawPath);
+    if (!ref.mounted || _storageKey != key) {
+      return WorkspaceItem(
+        id: 'ws_${DateTime.now().microsecondsSinceEpoch}_${++_idSeq}',
+        path: clean,
+        title: (title?.trim().isNotEmpty ?? false)
+            ? title!.trim()
+            : _folderName(clean),
+        createdAt: DateTime.now(),
+      );
+    }
     final nextRemoved = state.removedPaths.where((p) => p != clean).toList();
     for (final existing in state.workspaces) {
       if (normalizeWorkspacePath(existing.path) == clean) {
@@ -410,6 +421,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
             selectedId: () => existing.id,
             removedPaths: nextRemoved,
           ),
+          expectedKey: key,
         );
         return existing;
       }
@@ -437,46 +449,56 @@ class WorkspacesController extends Notifier<WorkspacesState> {
       recentPaths: nextRecent,
       removedPaths: nextRemoved,
     );
-    await _save(next);
+    await _save(next, expectedKey: key);
     return item;
   }
 
   Future<void> select(String? workspaceId) async {
+    final key = _storageKey;
     await _loadFuture;
-    await _save(state.copyWith(selectedId: () => workspaceId));
+    if (!ref.mounted || _storageKey != key) return;
+    await _save(state.copyWith(selectedId: () => workspaceId), expectedKey: key);
   }
 
   Future<void> rename(String workspaceId, String title) async {
+    final key = _storageKey;
     await _loadFuture;
+    if (!ref.mounted || _storageKey != key) return;
     final clean = title.trim();
     if (clean.isEmpty) return;
     final next = [
       for (final w in state.workspaces)
         if (w.id == workspaceId) w.copyWith(title: clean) else w,
     ];
-    await _save(state.copyWith(workspaces: next));
+    await _save(state.copyWith(workspaces: next), expectedKey: key);
   }
 
   Future<void> setPinned(String workspaceId, bool pinned) async {
+    final key = _storageKey;
     await _loadFuture;
+    if (!ref.mounted || _storageKey != key) return;
     final next = [
       if (pinned) workspaceId,
       for (final id in state.pinnedIds)
         if (id != workspaceId) id,
     ];
-    await _save(state.copyWith(pinnedIds: next));
+    await _save(state.copyWith(pinnedIds: next), expectedKey: key);
   }
 
   Future<void> setGroup(String workspaceId, String? group) async {
+    final key = _storageKey;
     await _loadFuture;
+    if (!ref.mounted || _storageKey != key) return;
     final clean = group?.trim() ?? '';
     final next = Map<String, String>.from(state.groups)..remove(workspaceId);
     if (clean.isNotEmpty) next[workspaceId] = clean;
-    await _save(state.copyWith(groups: next));
+    await _save(state.copyWith(groups: next), expectedKey: key);
   }
 
   Future<void> remove(String workspaceId) async {
+    final key = _storageKey;
     await _loadFuture;
+    if (!ref.mounted || _storageKey != key) return;
     final target = state.byId(workspaceId);
     final isRemovingDefault =
         workspaceId == 'default' || target?.isDefault == true;
@@ -501,15 +523,21 @@ class WorkspacesController extends Notifier<WorkspacesState> {
         removedPaths: nextRemoved,
         defaultRemoved: state.defaultRemoved || isRemovingDefault,
       ),
+      expectedKey: key,
     );
   }
 
   /// Hides an unregistered historical workspace path permanently (until re-added).
   Future<void> hidePath(String rawPath) async {
+    final key = _storageKey;
     await _loadFuture;
+    if (!ref.mounted || _storageKey != key) return;
     final norm = normalizeWorkspacePath(rawPath);
     if (norm.isEmpty || state.removedPaths.contains(norm)) return;
-    await _save(state.copyWith(removedPaths: [...state.removedPaths, norm]));
+    await _save(
+      state.copyWith(removedPaths: [...state.removedPaths, norm]),
+      expectedKey: key,
+    );
   }
 
   static String _folderName(String path) {

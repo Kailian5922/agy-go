@@ -13,9 +13,11 @@ final class UserTranscriptItem extends TranscriptItem {
     required super.id,
     required super.timestamp,
     required this.text,
+    this.attachments = const [],
   });
 
   final String text;
+  final List<AcpContentBlock> attachments;
 }
 
 /// Per-turn generation throughput metrics attached to a completed assistant reply.
@@ -169,7 +171,11 @@ class ChatTranscript {
 
   /// Records a locally submitted user prompt and opens a fresh streaming assistant turn.
   /// Closes any previously streaming assistant item so stale cursors never linger.
-  ChatTranscript appendUserPrompt(String text, {DateTime? now}) {
+  ChatTranscript appendUserPrompt(
+    String text, {
+    DateTime? now,
+    List<AcpContentBlock> attachments = const [],
+  }) {
     final ts = now ?? DateTime.now();
     final seq = ++_idSeq;
     final baseId = '${ts.microsecondsSinceEpoch}_$seq';
@@ -179,7 +185,12 @@ class ChatTranscript {
           item.copyWith(isStreaming: false)
         else
           item,
-      UserTranscriptItem(id: 'u_$baseId', timestamp: ts, text: text),
+      UserTranscriptItem(
+        id: 'u_$baseId',
+        timestamp: ts,
+        text: text,
+        attachments: List<AcpContentBlock>.unmodifiable(attachments),
+      ),
       AssistantTranscriptItem(
         id: 'a_$baseId',
         timestamp: ts,
@@ -240,9 +251,19 @@ class ChatTranscript {
           final t = _blockText(content);
           if (t.isNotEmpty) pendingThought.write(t);
         case UserMessageChunkUpdate(:final content):
-          if (pendingAgent.isNotEmpty || pendingThought.isNotEmpty) flushChunks();
-          final t = _blockText(content);
-          if (t.isNotEmpty) pendingUser.write(t);
+          if (content is AcpTextBlock) {
+            if (pendingAgent.isNotEmpty || pendingThought.isNotEmpty) {
+              flushChunks();
+            }
+            if (content.text.isNotEmpty) pendingUser.write(content.text);
+          } else {
+            flushChunks();
+            current = current.applyUpdate(
+              update,
+              now: now,
+              markStreaming: markStreaming,
+            );
+          }
         default:
           flushChunks();
           current = current.applyUpdate(
@@ -386,8 +407,10 @@ class ChatTranscript {
     final ts = now ?? DateTime.now();
     switch (update) {
       case UserMessageChunkUpdate(:final content):
-        final chunkText = _blockText(content);
-        if (chunkText.isEmpty) return this;
+        final isAttachment =
+            content is AcpImageBlock || content is AcpResourceLinkBlock;
+        final chunkText = isAttachment ? '' : _blockText(content);
+        if (!isAttachment && chunkText.isEmpty) return this;
         if (items.isNotEmpty && items.last is UserTranscriptItem) {
           final last = items.last as UserTranscriptItem;
           final next = List<TranscriptItem>.from(items)
@@ -395,6 +418,12 @@ class ChatTranscript {
               id: last.id,
               timestamp: last.timestamp,
               text: '${last.text}$chunkText',
+              attachments: isAttachment
+                  ? List<AcpContentBlock>.unmodifiable([
+                      ...last.attachments,
+                      content,
+                    ])
+                  : last.attachments,
             );
           return copyWith(items: next);
         }
@@ -412,6 +441,9 @@ class ChatTranscript {
               id: 'u_${items.length}_${ts.microsecondsSinceEpoch}',
               timestamp: ts,
               text: chunkText,
+              attachments: isAttachment
+                  ? List<AcpContentBlock>.unmodifiable([content])
+                  : const [],
             ),
           ],
         );
@@ -645,6 +677,11 @@ class ChatTranscript {
     AcpTextBlock(:final text) => text,
     AcpResourceLinkBlock(:final title, :final name, :final uri) =>
       '[${title ?? name}]($uri)',
-    AcpImageBlock(:final mimeType) => '[image: $mimeType]',
+    AcpImageBlock(:final mimeType, :final uri, :final data) =>
+      (uri != null && uri.isNotEmpty)
+          ? '![image]($uri)'
+          : (data.isNotEmpty
+              ? '![image](data:$mimeType;base64,$data)'
+              : '[image: $mimeType]'),
   };
 }

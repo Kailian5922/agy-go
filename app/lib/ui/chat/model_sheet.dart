@@ -18,6 +18,7 @@ import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
 import '../common/list_page_row.dart';
+import '../common/liquid_controls.dart';
 import '../common/pressable.dart';
 import '../common/segmented_pill.dart';
 import '../common/smooth_size.dart';
@@ -705,7 +706,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                       iconColor: isPlan ? colors.primary : null,
                       title: '计划模式（/plan）',
                       subtitle: '只读调研并先输出方案，经你同意后再修改代码',
-                      trailing: Switch.adaptive(
+                      trailing: LiquidToggle(
                         value: isPlan,
                         onChanged: (v) => unawaited(
                           ref.read(chatProvider.notifier).setExecutionMode(
@@ -814,7 +815,7 @@ class _EffortSelector extends StatelessWidget {
               PillSegment(e.value, thoughtLevelLabel(e.value, e.name)),
           ],
           selected: selected,
-          onChanged: busy ? (_) {} : onSelected,
+          onChanged: busy ? null : onSelected,
         ),
       );
     }

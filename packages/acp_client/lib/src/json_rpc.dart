@@ -30,6 +30,7 @@ class AcpJsonRpcPeer {
 
   int _nextId = 1;
   bool _closed = false;
+  bool _transportClosed = false;
   late final StreamSubscription<Map<String, Object?>> _sub;
 
   final _pending = <Object, _PendingCall>{};
@@ -297,7 +298,8 @@ class AcpJsonRpcPeer {
   }
 
   Future<void> close() async {
-    if (_closed) return;
+    if (_transportClosed) return;
+    _transportClosed = true;
     _closed = true;
     await _sub.cancel();
     await transport.close();

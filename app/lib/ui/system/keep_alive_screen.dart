@@ -5,36 +5,59 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/phone_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/system_state.dart';
+import '../common/brief_notice.dart';
 import '../common/overview_card.dart';
 import '../common/settings_widgets.dart';
 import '../common/status_dot.dart';
+import '../phone/phone_control_screen.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 
-/// Chinese ROM background keep-alive assistant & GitHub Release APK updater.
-class KeepAliveScreen extends ConsumerWidget {
+/// Chinese ROM background keep-alive assistant, Shizuku deep keep-alive, and GitHub APK updater.
+class KeepAliveScreen extends ConsumerStatefulWidget {
   const KeepAliveScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<KeepAliveScreen> createState() => _KeepAliveScreenState();
+}
+
+class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
+  bool _disablePhantomProcs = true;
+
+  @override
+  Widget build(BuildContext context) {
     final sys = ref.watch(systemToolsProvider);
     final keepScreenOn = ref.watch(
       settingsProvider.select((s) => s.keepScreenOnWhileRunning),
     );
+    final phone = ref.watch(phoneControlProvider);
     final dev = sys.device;
     final dsh = DshColors.of(context);
+    final theme = Theme.of(context);
+    final shizukuReady = phone.shizukuRunning && phone.shizukuPermissionGranted;
+    final shizukuLabel = !phone.shizukuInstalled
+        ? '未安装 Shizuku'
+        : !phone.shizukuRunning
+        ? 'Shizuku 未启动'
+        : !phone.shizukuPermissionGranted
+        ? '待授权'
+        : '已就绪 (uid ${phone.shizukuUid ?? 2000})';
+    final keepAliveResult = sys.shizukuKeepAliveResult;
 
     return AppPage.list(
       title: '保活与更新',
-      subtitle: const Text('国产 ROM 省电豁免引导与 GitHub 版本检查'),
+      subtitle: const Text('Shizuku 深度保活、国产 ROM 省电豁免与版本检查'),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
           tooltip: '刷新状态',
-          onPressed: () =>
-              ref.read(systemToolsProvider.notifier).refreshDeviceInfo(),
+          onPressed: () {
+            unawaited(ref.read(systemToolsProvider.notifier).refreshDeviceInfo());
+            unawaited(ref.read(phoneControlProvider.notifier).refresh());
+          },
         ),
       ],
       children: [
@@ -59,7 +82,110 @@ class KeepAliveScreen extends ConsumerWidget {
           ),
         ),
         SettingsSection(
-          title: '前台常亮与后台保活',
+          title: 'Shizuku 深度保活（推荐）',
+          footer: const Text(
+            '借助已授权的 Shizuku 为 AGY Go 自身写入 Doze 白名单、解除 AppOps 后台限制、置为活跃待机桶、放行 netpolicy 后台联网，并可选关闭 Android 12+ 幽灵进程限制——显著降低切后台后网页版断连、虚拟屏操控断联和网络掉线。重启手机后重新点一次即可恢复。',
+          ),
+          children: [
+            InfoRow(
+              label: 'Shizuku 状态',
+              value: shizukuLabel,
+            ),
+            if (dev.sdkInt == 0 || dev.sdkInt >= 31)
+              SettingsSwitchTile(
+                icon: AppIcons.engine,
+                tint: 2,
+                title: '停用子进程限制（防幽灵进程杀手）',
+                subtitle: '等价于开发者选项「停用子进程限制」，避免后台杀掉 agy / PRoot 子进程',
+                value: _disablePhantomProcs,
+                onChanged: (v) => setState(() => _disablePhantomProcs = v),
+              ),
+            SettingsTile(
+              icon: AppIcons.keepAlive,
+              tint: shizukuReady ? 4 : 3,
+              title: sys.applyingShizukuKeepAlive
+                  ? '正在应用 Shizuku 深度保活…'
+                  : shizukuReady
+                  ? '一键应用 Shizuku 深度保活'
+                  : '前往配置 / 授权 Shizuku',
+              subtitle: shizukuReady
+                  ? '对本应用执行 Doze + AppOps + 活跃桶 + 后台联网白名单'
+                  : '授权后即可免 Root 解除后台冻结与断网限制',
+              onTap: sys.applyingShizukuKeepAlive
+                  ? null
+                  : () async {
+                      if (!shizukuReady) {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PhoneControlScreen(),
+                          ),
+                        );
+                        return;
+                      }
+                      final res = await ref
+                          .read(systemToolsProvider.notifier)
+                          .applyShizukuKeepAlive(
+                            disablePhantomProcKiller: _disablePhantomProcs,
+                          );
+                      if (!context.mounted) return;
+                      if (res.ok) {
+                        showBriefNotice(
+                          context,
+                          'Shizuku 深度保活已生效（${res.passedCount}/${res.totalCount} 项通过）',
+                        );
+                      } else {
+                        showBriefNotice(
+                          context,
+                          res.error ?? 'Shizuku 深度保活执行失败',
+                        );
+                      }
+                    },
+            ),
+            if (keepAliveResult != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (keepAliveResult.error != null)
+                      Text(
+                        keepAliveResult.error!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: dsh.danger,
+                        ),
+                      ),
+                    for (final step in keepAliveResult.steps)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Row(
+                          children: [
+                            StatusDot(
+                              tone: step.ok ? StatusTone.ok : StatusTone.warn,
+                              size: 6,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                step.label,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ),
+                            Text(
+                              step.ok ? '已生效' : '跳过',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: step.ok ? dsh.success : dsh.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        SettingsSection(
+          title: '前台常亮与系统省电设置',
           footer: Text(_vendorHint(dev.manufacturer)),
           children: [
             SettingsSwitchTile(
@@ -146,18 +272,18 @@ class KeepAliveScreen extends ConsumerWidget {
   String _vendorHint(String manufacturer) {
     final m = manufacturer.toLowerCase();
     if (m.contains('xiaomi') || m.contains('redmi') || m.contains('poco')) {
-      return '小米 / HyperOS 建议：开启「自启动」，省电策略选「无限制」，并在多任务界面下拉加锁。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并设为电池无限制以防切后台断流重试。';
+      return '小米 / HyperOS 建议：先用上方「Shizuku 深度保活」，再在系统设置开启「自启动」、省电策略选「无限制」，并在多任务界面下拉加锁。若使用代理软件，请一并设为电池无限制以防切后台断流重试。';
     }
     if (m.contains('huawei') || m.contains('honor')) {
-      return '华为 / 荣耀建议：在「应用启动管理」关闭自动管理，手动允许自启动、关联启动与后台活动。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并设为手动管理以防切后台断流重试。';
+      return '华为 / 荣耀建议：在「应用启动管理」关闭自动管理，手动允许自启动、关联启动与后台活动；若已开启 Shizuku 可叠加使用上方深度保活。代理软件请一并设为手动管理。';
     }
     if (m.contains('oppo') || m.contains('oneplus') || m.contains('realme')) {
-      return 'OPPO / 一加 / ColorOS 建议：允许「自启动」并开启「允许完全后台行为」，在多任务界面加锁。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并设为电池无限制。';
+      return 'OPPO / 一加 / ColorOS 建议：叠加使用上方「Shizuku 深度保活」，并在系统设置允许「自启动」与「允许完全后台行为」，在多任务界面加锁。';
     }
     if (m.contains('vivo') || m.contains('iqoo')) {
-      return 'vivo / iQOO 建议：在「后台耗电管理」设为「允许后台高耗电」，并开启应用自启动。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁；若使用代理软件，请一并放行后台高耗电。';
+      return 'vivo / iQOO 建议：叠加使用上方「Shizuku 深度保活」，并在「后台耗电管理」设为「允许后台高耗电」，开启应用自启动。';
     }
-    return '建议在系统电池设置中将 AGY Go（及代理软件）设为「不受限制」。模型运行期间会自动持有 CPU/Wi-Fi 唤醒锁，结束后立即释放，避免切后台时断流触发模型重试。';
+    return '建议使用上方「Shizuku 深度保活」并在系统电池设置中将 AGY Go（及代理软件）设为「不受限制」。模型运行与官方网页版隧道期间均会自动持有 CPU/Wi-Fi 唤醒锁。';
   }
 }
 

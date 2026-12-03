@@ -359,9 +359,21 @@ class DrawerViewController extends Notifier<DrawerView> {
   );
 
   Future<void> toggleCollapsed(String id) async {
+    final key = _key;
     await _loading;
+    if (!ref.mounted || _key != key) return;
     final folder = state.byId(id);
-    if (folder != null) await setCollapsed(id, !folder.collapsed);
+    if (folder != null) {
+      await _update(
+        (view) => view.copyWith(
+          folders: [
+            for (final f in view.folders)
+              if (f.id == id) f.copyWith(collapsed: !folder.collapsed) else f,
+          ],
+        ),
+        isCurrent: () => _key == key,
+      );
+    }
   }
 
   /// Moves [ids] into [folderId] (null: out of any folder). Returns previous assignments.
@@ -437,7 +449,9 @@ class DrawerViewController extends Notifier<DrawerView> {
   );
 
   Future<void> forgetMissing(Set<String> known) async {
+    final key = _key;
     await _loading;
+    if (!ref.mounted || _key != key) return;
     final stale = state.folders.any(
       (f) => f.sessionIds.any((id) => !known.contains(id)),
     );
@@ -454,6 +468,7 @@ class DrawerViewController extends Notifier<DrawerView> {
             ),
         ],
       ),
+      isCurrent: () => _key == key,
     );
   }
 

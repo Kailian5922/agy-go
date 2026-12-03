@@ -36,6 +36,9 @@ class HostConnection {
 }
 
 class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
+  int _localAutoReconnectAttempts = 0;
+  int? _lastLocalPort;
+
   @override
   Future<HostConnection?> build() async {
     // Watch ONLY the active host's connection-defining fields so editing
@@ -74,7 +77,8 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
   }
 
   Future<HostConnection?> _connectLocal() async {
-    final endpoint = ref.watch(
+    final buildRef = ref;
+    final endpoint = buildRef.watch(
       localRuntimeProvider.select((s) {
         final st = s.status;
         return st.isRunning
@@ -83,15 +87,37 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
       }),
     );
     final (port, token, workspacePath) = endpoint;
-    if (port == null || token == null) return null;
+    if (port == null || token == null) {
+      _localAutoReconnectAttempts = 0;
+      _lastLocalPort = null;
+      return null;
+    }
+    if (_lastLocalPort != port) {
+      _lastLocalPort = port;
+      _localAutoReconnectAttempts = 0;
+    }
+
+    var cancelled = false;
+    buildRef.onDispose(() {
+      cancelled = true;
+    });
 
     final transport = await LoopbackAcpTransport.connect(
       port: port,
       token: token,
     );
+    if (cancelled) {
+      await transport.close();
+      return null;
+    }
     final client = AcpClient(transport);
     try {
       final init = await client.initialize();
+      if (cancelled) {
+        await client.close();
+        return null;
+      }
+      _localAutoReconnectAttempts = 0;
       final conn = HostConnection(
         host: const HostRef.local(),
         label: '本机引擎',
@@ -99,15 +125,33 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
         initResult: init,
         defaultCwd: workspacePath ?? '/data/local/tmp',
       );
-      var disposed = false;
-      ref.onDispose(() {
-        disposed = true;
+      buildRef.onDispose(() {
         unawaited(conn.close());
       });
       unawaited(
-        client.done.then((_) {
-          if (disposed || !ref.mounted) return;
+        client.done.then((_) async {
+          if (cancelled || !buildRef.mounted) return;
+          if (!identical(state.value, conn)) return;
+          // If the local `agy acp` process is still alive (e.g. Android briefly froze the
+          // loopback socket while backgrounded over another app), transparently reattach
+          // before surfacing a disconnect error to the UI.
+          final runtimeStatus = buildRef.read(localRuntimeProvider).status;
+          if (runtimeStatus.isRunning &&
+              runtimeStatus.port == port &&
+              _localAutoReconnectAttempts < 3) {
+            final attempt = ++_localAutoReconnectAttempts;
+            await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+            if (cancelled || !buildRef.mounted) return;
+            if (identical(state.value, conn) &&
+                buildRef.read(localRuntimeProvider).status.isRunning) {
+              unawaited(conn.close());
+              buildRef.invalidateSelf();
+              return;
+            }
+          }
+          if (cancelled || !buildRef.mounted) return;
           if (identical(state.value, conn)) {
+            unawaited(conn.close());
             state = AsyncError(
               const AcpTransportException('与本机引擎的连接已断开'),
               StackTrace.current,
@@ -123,8 +167,16 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
   }
 
   Future<HostConnection?> _connectSsh(SshHostConfig config) async {
-    final hostsCtrl = ref.read(hostsProvider.notifier);
+    final buildRef = ref;
+    var cancelled = false;
+    buildRef.onDispose(() {
+      cancelled = true;
+    });
+
+    final hostsCtrl = buildRef.read(hostsProvider.notifier);
     final secrets = await hostsCtrl.loadSecrets(config.id);
+    if (cancelled) return null;
+
     final ssh = await SshAcpConnection.connect(
       config: config,
       secrets: secrets,
@@ -134,9 +186,18 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
         return true;
       },
     );
+    if (cancelled) {
+      await ssh.close();
+      return null;
+    }
     final client = AcpClient(ssh.transport);
     try {
       final init = await client.initialize();
+      if (cancelled) {
+        await client.close();
+        await ssh.close();
+        return null;
+      }
       final conn = HostConnection(
         host: HostRef.ssh(config.id),
         label: '${config.name} · SSH',
@@ -145,15 +206,14 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
         defaultCwd: ssh.resolvedWorkingDirectory,
         sshConnection: ssh,
       );
-      var disposed = false;
-      ref.onDispose(() {
-        disposed = true;
+      buildRef.onDispose(() {
         unawaited(conn.close());
       });
       unawaited(
         client.done.then((_) {
-          if (disposed || !ref.mounted) return;
+          if (cancelled || !buildRef.mounted) return;
           if (identical(state.value, conn)) {
+            unawaited(conn.close());
             state = AsyncError(
               AcpTransportException('与 ${config.name} 的 SSH 连接已断开'),
               StackTrace.current,

@@ -25,6 +25,8 @@ class AppPage extends StatefulWidget {
     this.padBottom = true,
     this.solidBar = true,
     this.leading,
+    this.controller,
+    this.selectableBody = false,
   });
 
   final String title;
@@ -36,6 +38,8 @@ class AppPage extends StatefulWidget {
   final bool padBottom;
   final bool solidBar;
   final Widget? leading;
+  final ScrollController? controller;
+  final bool selectableBody;
 
   static const contentWidth = AppSpace.readingWidth;
 
@@ -51,6 +55,8 @@ class AppPage extends StatefulWidget {
     List<Widget> actions = const [],
     bool solidBar = true,
     bool padBottom = true,
+    ScrollController? controller,
+    bool selectableBody = false,
   }) => AppPage(
     key: key,
     title: title,
@@ -59,6 +65,8 @@ class AppPage extends StatefulWidget {
     actions: actions,
     solidBar: solidBar,
     padBottom: padBottom,
+    controller: controller,
+    selectableBody: selectableBody,
     slivers: [SliverList.list(children: children)],
   );
 
@@ -68,24 +76,45 @@ class AppPage extends StatefulWidget {
 
 class _AppPageState extends State<AppPage> {
   static const _maxHeaderHeight = 400.0;
-  final _controller = ScrollController();
+  ScrollController? _ownedController;
+  ScrollController get _controller =>
+      widget.controller ?? (_ownedController ??= ScrollController());
   final _offset = ValueNotifier(0.0);
   final _headerKey = GlobalKey();
   double _headerHeight = 56;
 
+  void _syncScrollOffset() {
+    _offset.value = _controller.hasClients
+        ? math.min(_controller.offset, _maxHeaderHeight)
+        : 0.0;
+  }
+
   @override
   void initState() {
     super.initState();
-    _controller.addListener(() {
-      _offset.value = _controller.hasClients
-          ? math.min(_controller.offset, _maxHeaderHeight)
-          : 0.0;
-    });
+    _controller.addListener(_syncScrollOffset);
+  }
+
+  @override
+  void didUpdateWidget(covariant AppPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      (oldWidget.controller ?? _ownedController)?.removeListener(
+        _syncScrollOffset,
+      );
+      if (widget.controller != null && _ownedController != null) {
+        _ownedController!.dispose();
+        _ownedController = null;
+      }
+      _controller.addListener(_syncScrollOffset);
+      _syncScrollOffset();
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller.removeListener(_syncScrollOffset);
+    _ownedController?.dispose();
     _offset.dispose();
     super.dispose();
   }
@@ -149,6 +178,45 @@ class _AppPageState extends State<AppPage> {
       );
     }
 
+    Widget scrollBody = CustomScrollView(
+      controller: _controller,
+      physics: AppMotion.scrollPhysics(context),
+      slivers: [
+        SliverToBoxAdapter(child: SizedBox(height: top)),
+        if (header != null)
+          SliverPadding(
+            padding: side,
+            sliver: SliverToBoxAdapter(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _offset,
+                builder: (context, offset, child) => Opacity(
+                  opacity: _headerOpacity(offset),
+                  alwaysIncludeSemantics: true,
+                  child: TickerMode(
+                    enabled: _headerOpacity(offset) > 0,
+                    child: Transform.scale(
+                      scale: 1 + (-offset / 900).clamp(0.0, 0.1),
+                      alignment: AlignmentDirectional.topStart,
+                      child: child,
+                    ),
+                  ),
+                ),
+                child: KeyedSubtree(key: _headerKey, child: header),
+              ),
+            ),
+          ),
+        for (final sliver in widget.slivers)
+          SliverPadding(padding: side, sliver: sliver),
+        if (widget.padBottom)
+          SliverToBoxAdapter(
+            child: SizedBox(height: padding.bottom + 32),
+          ),
+      ],
+    );
+    if (widget.selectableBody) {
+      scrollBody = SelectionArea(child: scrollBody);
+    }
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
       child: AppBackdrop(
@@ -156,41 +224,7 @@ class _AppPageState extends State<AppPage> {
           backgroundColor: Colors.transparent,
           body: Stack(
             children: [
-              CustomScrollView(
-                controller: _controller,
-                physics: AppMotion.scrollPhysics(context),
-                slivers: [
-                  SliverToBoxAdapter(child: SizedBox(height: top)),
-                  if (header != null)
-                    SliverPadding(
-                      padding: side,
-                      sliver: SliverToBoxAdapter(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _offset,
-                          builder: (context, offset, child) => Opacity(
-                            opacity: _headerOpacity(offset),
-                            alwaysIncludeSemantics: true,
-                            child: TickerMode(
-                              enabled: _headerOpacity(offset) > 0,
-                              child: Transform.scale(
-                                scale: 1 + (-offset / 900).clamp(0.0, 0.1),
-                                alignment: AlignmentDirectional.topStart,
-                                child: child,
-                              ),
-                            ),
-                          ),
-                          child: KeyedSubtree(key: _headerKey, child: header),
-                        ),
-                      ),
-                    ),
-                  for (final sliver in widget.slivers)
-                    SliverPadding(padding: side, sliver: sliver),
-                  if (widget.padBottom)
-                    SliverToBoxAdapter(
-                      child: SizedBox(height: padding.bottom + 32),
-                    ),
-                ],
-              ),
+              RepaintBoundary(child: scrollBody),
               Positioned(
                 left: 0,
                 right: 0,

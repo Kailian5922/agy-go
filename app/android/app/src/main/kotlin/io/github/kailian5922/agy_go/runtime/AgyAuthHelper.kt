@@ -127,6 +127,21 @@ object AgyAuthHelper {
         return env
     }
 
+    /**
+     * Checks whether on-device Google OAuth credentials written by `agy acp --login` / `agy`
+     * are present in the app-private HOME directory.
+     */
+    fun hasOAuthCredentials(homeDir: File): Boolean {
+        val candidates = listOf(
+            File(homeDir, ".gemini/antigravity-cli/antigravity-oauth-token"),
+            File(homeDir, ".gemini/antigravity-cli/oauth_creds.json"),
+            File(homeDir, ".gemini/oauth_creds.json"),
+            File(homeDir, ".config/antigravity/oauth_creds.json"),
+            File(homeDir, ".config/antigravity/antigravity-oauth-token"),
+        )
+        return candidates.any { file -> file.isFile && file.length() >= 16L }
+    }
+
     /** Redacts API keys or bearer tokens before logging to UI / storage. */
     fun redactLine(line: String, apiKey: String): String {
         var out = line

@@ -38,13 +38,16 @@ class SheetNavigatorState extends State<SheetNavigator> {
 
   bool get canPop => _stack.isNotEmpty;
 
-  void push(WidgetBuilder page) => setState(() {
-    _forward = true;
-    _stack.add(page);
-  });
+  void push(WidgetBuilder page) {
+    if (!mounted) return;
+    setState(() {
+      _forward = true;
+      _stack.add(page);
+    });
+  }
 
   void pop() {
-    if (_stack.isEmpty) return;
+    if (!mounted || _stack.isEmpty) return;
     setState(() {
       _forward = false;
       _stack.removeLast();

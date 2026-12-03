@@ -46,22 +46,31 @@ class HostsController extends Notifier<HostsState> {
   static const _kHosts = 'agy.sshHosts';
   static const _kActive = 'agy.activeHost';
 
+  Future<void> _loadFuture = Future<void>.value();
+
   @override
   HostsState build() {
-    unawaited(_load());
+    _loadFuture = _load();
     return const HostsState();
   }
 
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
       final rawList = prefs.getString(_kHosts);
       final hosts = <SshHostConfig>[];
       if (rawList != null && rawList.isNotEmpty) {
         final decoded = jsonDecode(rawList);
         if (decoded is List) {
           for (final item in decoded.whereType<Map>()) {
-            hosts.add(SshHostConfig.fromJson(Map<String, Object?>.from(item)));
+            try {
+              hosts.add(
+                SshHostConfig.fromJson(Map<String, Object?>.from(item)),
+              );
+            } catch (_) {
+              // Skip single corrupted host record without losing valid hosts.
+            }
           }
         }
       }
@@ -69,21 +78,27 @@ class HostsController extends Notifier<HostsState> {
       HostRef active = const HostRef.local();
       final rawActive = prefs.getString(_kActive);
       if (rawActive != null && rawActive.isNotEmpty) {
-        final parsed = HostRef.fromJson(
-          Map<String, Object?>.from(jsonDecode(rawActive) as Map),
-        );
-        if (parsed.isLocal || hosts.any((h) => h.id == parsed.id)) {
-          active = parsed;
-        }
+        try {
+          final parsed = HostRef.fromJson(
+            Map<String, Object?>.from(jsonDecode(rawActive) as Map),
+          );
+          if (parsed.isLocal || hosts.any((h) => h.id == parsed.id)) {
+            active = parsed;
+          }
+        } catch (_) {}
       }
 
+      if (!ref.mounted) return;
       state = HostsState(loaded: true, active: active, sshHosts: hosts);
     } catch (_) {
+      if (!ref.mounted) return;
       state = state.copyWith(loaded: true);
     }
   }
 
   Future<void> selectHost(HostRef host) async {
+    await _loadFuture;
+    if (!ref.mounted) return;
     if (state.active == host) return;
     state = state.copyWith(active: host);
     final prefs = await SharedPreferences.getInstance();
@@ -94,6 +109,8 @@ class HostsController extends Notifier<HostsState> {
     SshHostConfig config, {
     SshHostSecrets? secrets,
   }) async {
+    await _loadFuture;
+    if (!ref.mounted) return;
     final next = List<SshHostConfig>.from(state.sshHosts);
     final idx = next.indexWhere((h) => h.id == config.id);
     if (idx >= 0) {
@@ -136,12 +153,16 @@ class HostsController extends Notifier<HostsState> {
   }
 
   Future<void> pinHostKey(String hostId, String fingerprint) async {
+    await _loadFuture;
+    if (!ref.mounted) return;
     final existing = state.sshById(hostId);
     if (existing == null) return;
     await saveSshHost(existing.copyWith(pinnedHostKeySha256: fingerprint));
   }
 
   Future<void> deleteSshHost(String hostId) async {
+    await _loadFuture;
+    if (!ref.mounted) return;
     final next = state.sshHosts.where((h) => h.id != hostId).toList();
     final nextActive =
         (!state.active.isLocal && state.active.id == hostId)

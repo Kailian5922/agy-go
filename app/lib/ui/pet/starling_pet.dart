@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:acp_client/acp_client.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,198 +13,54 @@ import '../common/brief_notice.dart';
 import '../common/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'gemini_pet_sprite.dart';
 
-/// 100% original animated companion ("星灵 Starling") rendered via CustomPainter.
-/// Zero proprietary assets from DSH Go.
-class StarlingAvatar extends StatefulWidget {
-  const StarlingAvatar({super.key, required this.mood, this.size = 56});
+/// Original animated dual-form pixel-art companion ("极其喵")
+/// backed by the v13 nearest-neighbor sprite atlases.
+class StarlingAvatar extends StatelessWidget {
+  const StarlingAvatar({
+    super.key,
+    required this.mood,
+    this.size = 56,
+    this.isPrism = false,
+    this.flipX = false,
+    this.landSquash = 0,
+    this.pokeBounce = 0,
+    this.showShadow = true,
+  });
 
   final PetMood mood;
   final double size;
-
-  @override
-  State<StarlingAvatar> createState() => _StarlingAvatarState();
-}
-
-class _StarlingAvatarState extends State<StarlingAvatar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  );
-
-  void _syncAnimation(bool reduced) {
-    final shouldAnimate = !reduced && widget.mood != PetMood.sleeping;
-    if (shouldAnimate) {
-      if (!_ctrl.isAnimating) _ctrl.repeat();
-    } else if (_ctrl.isAnimating) {
-      _ctrl.stop();
-      _ctrl.value = 0;
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAnimation(AppMotion.reduced(context));
-  }
-
-  @override
-  void didUpdateWidget(covariant StarlingAvatar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mood != widget.mood) {
-      _syncAnimation(AppMotion.reduced(context));
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
+  final bool isPrism;
+  final bool flipX;
+  final double landSquash;
+  final double pokeBounce;
+  final bool showShadow;
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (context, _) => CustomPaint(
-          size: Size.square(widget.size),
-          painter: _StarlingPainter(mood: widget.mood, progress: _ctrl.value),
-        ),
-      ),
+    return GeminiPixelSprite(
+      mood: mood,
+      size: size,
+      isPrism: isPrism,
+      flipX: flipX,
+      landSquash: landSquash,
+      pokeBounce: pokeBounce,
+      showShadow: showShadow,
     );
   }
-}
-
-class _StarlingPainter extends CustomPainter {
-  _StarlingPainter({required this.mood, required this.progress});
-
-  final PetMood mood;
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final angle = progress * math.pi * 2;
-    final bob = math.sin(angle) * (mood == PetMood.happy ? 3.5 : 2.0);
-    final cx = size.width / 2;
-    final cy = size.height / 2 + bob;
-    final r = size.shortestSide * 0.34;
-
-    final accent = switch (mood) {
-      PetMood.thinking => const Color(0xFF4B67B4),
-      PetMood.working => const Color(0xFF34766F),
-      PetMood.waitingApproval => const Color(0xFFD97706),
-      PetMood.happy => const Color(0xFF726291),
-      PetMood.sleeping => const Color(0xFF64748B),
-      PetMood.idle => const Color(0xFF4B67B4),
-    };
-
-    canvas.drawCircle(
-      Offset(cx, cy),
-      r * (1.28 + 0.06 * math.sin(angle * 2)),
-      Paint()..color = accent.withValues(alpha: 0.22),
-    );
-
-    final bodyPaint = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.35, -0.35),
-        radius: 1.0,
-        colors: [
-          Color.lerp(accent, Colors.white, 0.38)!,
-          accent,
-          Color.lerp(accent, Colors.black, 0.22)!,
-        ],
-      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: r));
-    canvas.drawCircle(Offset(cx, cy), r, bodyPaint);
-
-    canvas.drawCircle(
-      Offset(cx, cy),
-      r,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4
-        ..color = Colors.white.withValues(alpha: 0.55),
-    );
-
-    final eyePaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 2.0
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-
-    final ex = r * 0.32;
-    final ey = cy - r * 0.05;
-    if (mood == PetMood.sleeping) {
-      canvas.drawLine(
-        Offset(cx - ex - 3.5, ey),
-        Offset(cx - ex + 3.5, ey),
-        eyePaint,
-      );
-      canvas.drawLine(
-        Offset(cx + ex - 3.5, ey),
-        Offset(cx + ex + 3.5, ey),
-        eyePaint,
-      );
-    } else if (mood == PetMood.happy) {
-      canvas.drawArc(
-        Rect.fromCenter(center: Offset(cx - ex, ey + 1), width: 7, height: 6),
-        math.pi,
-        math.pi,
-        false,
-        eyePaint,
-      );
-      canvas.drawArc(
-        Rect.fromCenter(center: Offset(cx + ex, ey + 1), width: 7, height: 6),
-        math.pi,
-        math.pi,
-        false,
-        eyePaint,
-      );
-    } else {
-      final blink = progress > 0.94 ? 0.25 : 1.0;
-      final fill = Paint()..color = Colors.white;
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(cx - ex, ey),
-          width: r * 0.28,
-          height: r * 0.28 * blink,
-        ),
-        fill,
-      );
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(cx + ex, ey),
-          width: r * 0.28,
-          height: r * 0.28 * blink,
-        ),
-        fill,
-      );
-    }
-
-    if (mood == PetMood.thinking ||
-        mood == PetMood.working ||
-        mood == PetMood.waitingApproval) {
-      final orbitR = r * 1.22;
-      final sx = cx + math.cos(angle * 2) * orbitR;
-      final sy = cy + math.sin(angle * 2) * orbitR;
-      canvas.drawCircle(
-        Offset(sx, sy),
-        r * 0.17,
-        Paint()
-          ..color = mood == PetMood.waitingApproval
-              ? const Color(0xFFFEF08A)
-              : Colors.white,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _StarlingPainter oldDelegate) =>
-      oldDelegate.mood != mood || oldDelegate.progress != progress;
 }
 
 /// Draggable in-app floating companion resting over HomeShell.
+///
+/// Features:
+/// - Layered interruption & recovery via [petActionProvider] (dragging, slow
+///   landing fall, 5-tap pout, and idle strolls ALWAYS settle cleanly back to
+///   the live underlying agent mood).
+/// - Drag-to-lift with floaty slow parachute landing physics back to perch.
+/// - Autonomous gentle patrol walk during calm idle.
+/// - Single tap pokes & toggles live status pill; 5 rapid taps trigger pout;
+///   long press opens [PetSettingsPage].
 class StarlingPetOverlay extends ConsumerStatefulWidget {
   const StarlingPetOverlay({super.key});
 
@@ -214,37 +71,257 @@ class StarlingPetOverlay extends ConsumerStatefulWidget {
 /// Legacy alias kept for compatibility.
 typedef DraggableInAppPet = StarlingPetOverlay;
 
-class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay> {
-  double _right = 14;
-  double _bottom = 96;
+class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
+    with SingleTickerProviderStateMixin {
+  static const double _perchBottom = 96.0;
+  static const double _liftFallThreshold = 28.0;
+
+  double _right = 14.0;
+  double _bottom = _perchBottom;
   bool _showLabel = false;
+  bool _facingRight = true;
+
+  // Slow parachute fall physics + tactile micro-animations.
+  Ticker? _physicsTicker;
+  Duration _lastTick = Duration.zero;
+  double _fallVy = 0.0;
+  bool _bouncedOnce = false;
+  double _landSquash = 0.0;
+  double _pokeBounce = 0.0;
+
+  // Ephemeral speech micro-bubble driven by action transitions.
+  int _lastSeenBubbleSeq = 0;
+  String? _activeBubble;
+  double _bubbleRemainingSec = 0.0;
+
+  // Latest viewport metrics captured during build for physics bounds.
+  double _viewportW = 390.0;
+  double _petSize = 68.0;
+
+  @override
+  void dispose() {
+    _physicsTicker?.dispose();
+    super.dispose();
+  }
+
+  void _syncPhysicsTicker({
+    required bool reduced,
+    required bool isWalking,
+    required bool isFalling,
+  }) {
+    final needsTick = !reduced &&
+        (isWalking ||
+            isFalling ||
+            _landSquash > 0.001 ||
+            _pokeBounce > 0.001 ||
+            _bubbleRemainingSec > 0.001);
+    if (needsTick) {
+      _physicsTicker ??= createTicker(_onPhysicsTick);
+      if (!_physicsTicker!.isActive) {
+        _lastTick = Duration.zero;
+        _physicsTicker!.start();
+      }
+    } else {
+      _physicsTicker?.stop();
+    }
+  }
+
+  void _onPhysicsTick(Duration elapsed) {
+    if (_lastTick == Duration.zero) {
+      _lastTick = elapsed;
+      return;
+    }
+    final dt = ((elapsed - _lastTick).inMicroseconds / 1000000.0).clamp(
+      0.0,
+      0.05,
+    );
+    _lastTick = elapsed;
+    if (!mounted) return;
+
+    final action = ref.read(petActionProvider);
+    final maxRight = math.max(12.0, _viewportW - _petSize - 12.0);
+    var changed = false;
+
+    // 1. Slow floaty gravity landing back to perch height
+    if (action.isFalling) {
+      _fallVy = math.min(160.0, _fallVy + 215.0 * dt);
+      _bottom -= _fallVy * dt;
+      changed = true;
+      if (_bottom <= _perchBottom) {
+        _bottom = _perchBottom;
+        if (!_bouncedOnce && _fallVy > 58.0) {
+          _bouncedOnce = true;
+          _fallVy = -_fallVy * 0.24;
+          _landSquash = 0.85;
+        } else {
+          _fallVy = 0.0;
+          _bouncedOnce = false;
+          _landSquash = 1.0;
+          ref.read(petActionProvider.notifier).finishLanding();
+        }
+      }
+    } else if (action.effectiveMood == PetMood.walk && !action.isDragging) {
+      // 2. Gentle horizontal stroll along bottom perch during calm idle
+      final dx = (_facingRight ? 1.0 : -1.0) * 34.0 * dt;
+      // Since `_right` is measured from the right edge, moving right decreases `_right`.
+      _right -= dx;
+      if (_right < 14.0) {
+        _right = 14.0;
+        _facingRight = false;
+      } else if (_right > maxRight) {
+        _right = maxRight;
+        _facingRight = true;
+      }
+      changed = true;
+    }
+
+    // 3. Decay landing squash, poke bounce, and micro-bubble timer
+    if (_landSquash > 0) {
+      _landSquash = math.max(0.0, _landSquash - dt * 4.2);
+      changed = true;
+    }
+    if (_pokeBounce > 0) {
+      _pokeBounce = math.max(0.0, _pokeBounce - dt * 5.0);
+      changed = true;
+    }
+    if (_bubbleRemainingSec > 0) {
+      _bubbleRemainingSec = math.max(0.0, _bubbleRemainingSec - dt);
+      if (_bubbleRemainingSec <= 0) {
+        _activeBubble = null;
+      }
+      changed = true;
+    }
+
+    final postAction = ref.read(petActionProvider);
+    final stillNeedsTick = postAction.isFalling ||
+        (postAction.effectiveMood == PetMood.walk && !postAction.isDragging) ||
+        _landSquash > 0.001 ||
+        _pokeBounce > 0.001 ||
+        _bubbleRemainingSec > 0.001;
+    if (!stillNeedsTick) {
+      _physicsTicker?.stop();
+    }
+
+    if (changed && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _handleDragEndOrCancel() {
+    final lifted = _bottom > _perchBottom + _liftFallThreshold;
+    if (lifted) {
+      _fallVy = 10.0;
+      _bouncedOnce = false;
+      ref.read(petActionProvider.notifier).endDrag(startSlowFall: true);
+    } else {
+      _fallVy = 0.0;
+      _bouncedOnce = false;
+      _landSquash = 0.65;
+      ref.read(petActionProvider.notifier).endDrag(startSlowFall: false);
+    }
+    setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(petSettingsProvider);
-    if (!settings.showInApp) return const SizedBox.shrink();
-    final mood = ref.watch(petMoodProvider);
+    if (!settings.showInApp) {
+      _physicsTicker?.stop();
+      return const SizedBox.shrink();
+    }
+
+    final action = ref.watch(petActionProvider);
+    final isPrism = ref.watch(petPrismModeProvider);
+    final reduced = AppMotion.reduced(context);
     final size = MediaQuery.sizeOf(context);
 
+    _viewportW = size.width;
+    _petSize = settings.petSizeDp.toDouble().clamp(48.0, 112.0);
+
+    // Pick up newly emitted action bubbles without spamming rebuilds
+    if (action.bubbleSeq != _lastSeenBubbleSeq) {
+      _lastSeenBubbleSeq = action.bubbleSeq;
+      if (action.bubbleText != null && action.bubbleText!.isNotEmpty) {
+        _activeBubble = action.bubbleText;
+        _bubbleRemainingSec = 2.8;
+      }
+    }
+
+    _syncPhysicsTicker(
+      reduced: reduced,
+      isWalking: action.effectiveMood == PetMood.walk && !action.isDragging,
+      isFalling: action.isFalling,
+    );
+
+    final maxRight = math.max(8.0, size.width - _petSize - 8.0);
+    final maxBottom = math.max(76.0, size.height - _petSize - 92.0);
+    final clampedRight = _right.clamp(8.0, maxRight);
+    final clampedBottom = _bottom.clamp(76.0, maxBottom);
+    final isLeftHalf = clampedRight > (size.width - _petSize) / 2;
+
+    final flipX = action.effectiveMood == PetMood.walk ? !_facingRight : false;
+
     return Positioned(
-      right: _right.clamp(8.0, math.max(8.0, size.width - 72)),
-      bottom: _bottom.clamp(76.0, math.max(76.0, size.height - 150)),
+      right: isLeftHalf ? null : clampedRight,
+      left: isLeftHalf
+          ? (size.width - _petSize - clampedRight).clamp(8.0, maxRight)
+          : null,
+      bottom: clampedBottom,
       child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onPanStart: (_) {
+          _fallVy = 0.0;
+          _bouncedOnce = false;
+          ref.read(petActionProvider.notifier).beginDrag();
+        },
         onPanUpdate: (details) {
           setState(() {
-            _right -= details.delta.dx;
-            _bottom -= details.delta.dy;
+            _right = (_right - details.delta.dx).clamp(8.0, maxRight);
+            _bottom = (_bottom - details.delta.dy).clamp(76.0, maxBottom);
+            if (details.delta.dx.abs() > 0.5) {
+              _facingRight = details.delta.dx > 0;
+            }
           });
         },
-        onTap: () => setState(() => _showLabel = !_showLabel),
+        onPanEnd: (_) => _handleDragEndOrCancel(),
+        onPanCancel: () {
+          if (ref.read(petActionProvider).isDragging) {
+            _handleDragEndOrCancel();
+          }
+        },
+        onTap: () {
+          ref.read(petActionProvider.notifier).recordTap();
+          setState(() {
+            _pokeBounce = 1.0;
+            _showLabel = !_showLabel;
+          });
+        },
         onLongPress: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const PetSettingsPage()),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: isLeftHalf
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.end,
           children: [
-            if (_showLabel) _PetStatusPill(mood: mood),
-            StarlingAvatar(mood: mood, size: 54),
+            if (_showLabel)
+              PetStatusPill(mood: action.effectiveMood, isPrism: isPrism)
+            else if (_activeBubble != null && _bubbleRemainingSec > 0)
+              PetMicroBubble(
+                text: _activeBubble!,
+                opacity: _bubbleRemainingSec < 0.35
+                    ? (_bubbleRemainingSec / 0.35).clamp(0.0, 1.0)
+                    : 1.0,
+              ),
+            StarlingAvatar(
+              mood: action.effectiveMood,
+              size: _petSize,
+              isPrism: isPrism,
+              flipX: flipX,
+              landSquash: _landSquash,
+              pokeBounce: _pokeBounce,
+            ),
           ],
         ),
       ),
@@ -252,10 +329,46 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay> {
   }
 }
 
-class _PetStatusPill extends ConsumerWidget {
-  const _PetStatusPill({required this.mood});
+class PetMicroBubble extends StatelessWidget {
+  const PetMicroBubble({super.key, required this.text, required this.opacity});
+
+  final String text;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Opacity(
+        opacity: opacity,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 210),
+          child: GlassSurface(
+            tier: GlassTier.chrome,
+            stadium: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PetStatusPill extends ConsumerWidget {
+  const PetStatusPill({super.key, required this.mood, required this.isPrism});
 
   final PetMood mood;
+  final bool isPrism;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -285,7 +398,9 @@ class _PetStatusPill extends ConsumerWidget {
         chat.pendingPermissions.isNotEmpty || phoneApprovals.isNotEmpty;
 
     String detail;
-    if (chat.isBusy || hasPendingApproval) {
+    if (mood.isTransientUserMood) {
+      detail = mood.label;
+    } else if (chat.isBusy || hasPendingApproval) {
       final assistant = chat.lastItem is AssistantTranscriptItem
           ? chat.lastItem as AssistantTranscriptItem
           : null;
@@ -338,6 +453,7 @@ class _PetStatusPill extends ConsumerWidget {
       detail = mood.label;
     }
 
+    final prefix = isPrism ? '极其喵✦' : '极其喵';
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
@@ -348,7 +464,7 @@ class _PetStatusPill extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             child: Text(
-              '星灵 · $detail',
+              '$prefix · $detail',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -362,7 +478,7 @@ class _PetStatusPill extends ConsumerWidget {
   }
 }
 
-/// Companion & desktop overlay settings page in DSH Go style.
+/// 极其喵 companion & desktop overlay settings page.
 class PetSettingsPage extends ConsumerStatefulWidget {
   const PetSettingsPage({super.key});
 
@@ -374,6 +490,13 @@ typedef PetSettingsScreen = PetSettingsPage;
 
 class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
   PetMood _previewMood = PetMood.idle;
+  bool _previewPrism = false;
+
+  static const _sizePresets = <(int dp, String label)>[
+    (54, '小'),
+    (68, '中'),
+    (84, '大'),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -382,45 +505,94 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
     final dsh = DshColors.of(context);
 
     return AppPage.list(
-      title: '星灵桌宠',
-      subtitle: const Text('AGY Go 原创状态联动伴侣与桌面悬浮球'),
+      title: '极其喵',
+      subtitle: const Text('AGY Go 双形态像素桌宠与桌面悬浮球'),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           child: GlassSurface(
             tier: GlassTier.card,
             borderRadius: AppShape.radiusLg,
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  StarlingAvatar(mood: _previewMood, size: 96),
-                  const SizedBox(height: 8),
-                  Text(
-                    '星灵 Starling · ${_previewMood.label}',
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '实时反映思考、工具执行、等待确认与任务完成状态。',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: dsh.textTertiary,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.center,
+                  Row(
                     children: [
-                      for (final m in PetMood.values)
-                        ChoiceChip(
+                      GestureDetector(
+                        onTap: () {
+                          final values = PetMood.values;
+                          final nextIdx =
+                              (values.indexOf(_previewMood) + 1) % values.length;
+                          setState(() => _previewMood = values[nextIdx]);
+                        },
+                        child: StarlingAvatar(
+                          mood: _previewMood,
+                          size: 76,
+                          isPrism: _previewPrism,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '极其喵 · ${_previewMood.label}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                FilterChip(
+                                  label: Text(_previewPrism ? '炫彩预览' : '正常形态'),
+                                  selected: _previewPrism,
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  onSelected: (v) =>
+                                      setState(() => _previewPrism = v),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _previewMood.defaultBubble,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: dsh.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: PetMood.values.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, idx) {
+                        final m = PetMood.values[idx];
+                        return ChoiceChip(
                           label: Text(m.label),
                           selected: _previewMood == m,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
                           onSelected: (_) => setState(() => _previewMood = m),
-                        ),
-                    ],
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -428,9 +600,9 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
           ),
         ),
         SettingsSection(
-          title: '应用外悬浮输入（DSH Go 同款方案）',
+          title: '应用外悬浮输入',
           footer: const Text(
-            '切出 AGY Go 到任意其他应用时，单击悬浮球即可直接弹出输入框「问一句」并切换当前对话/新对话；长按打开快捷菜单；待确认的手机操控也会以悬浮气泡弹出。',
+            '切出 AGY Go 到任意其他应用时，单击悬浮桌宠即可弹出输入框「问一句」并切换当前对话/新对话；长按打开快捷菜单；拖拽拎起松手后会自动柔和归位并恢复当前实时状态；待确认的手机操控也会以悬浮气泡弹出。',
           ),
           children: [
             SettingsSwitchTile(
@@ -500,16 +672,49 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
           ],
         ),
         SettingsSection(
-          title: '应用内伙伴',
+          title: '应用内伙伴与形态',
           children: [
             SettingsSwitchTile(
               icon: AppIcons.pet,
               tint: 2,
               title: '在 App 内显示悬浮伙伴',
-              subtitle: '可自由拖拽，单击查看状态，长按进入本页',
+              subtitle: '默认踩在输入框/状态栏最上沿，随键盘跟随，支持拎起缓落、连戳委屈与自动巡逻',
               value: pet.showInApp,
               onChanged: (v) =>
                   ref.read(petSettingsProvider.notifier).setShowInApp(v),
+            ),
+            SettingsSwitchTile(
+              icon: AppIcons.color,
+              tint: 5,
+              title: '高思考自动切换炫彩形态',
+              subtitle: '默认关闭；开启后仅在思考强度为高/极高时切换炫彩星光形态',
+              value: pet.enablePrismMode,
+              onChanged: (v) {
+                ref.read(petSettingsProvider.notifier).setEnablePrismMode(v);
+              },
+            ),
+            SettingsTile(
+              icon: AppIcons.configure,
+              tint: 0,
+              title: '桌宠显示大小',
+              subtitle: '同时应用于 App 内与桌面悬浮桌宠',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final preset in _sizePresets) ...[
+                    ChoiceChip(
+                      label: Text(preset.$2),
+                      selected: pet.petSizeDp == preset.$1,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (_) => ref
+                          .read(petSettingsProvider.notifier)
+                          .setPetSizeDp(preset.$1),
+                    ),
+                    if (preset != _sizePresets.last) const SizedBox(width: 4),
+                  ],
+                ],
+              ),
             ),
           ],
         ),

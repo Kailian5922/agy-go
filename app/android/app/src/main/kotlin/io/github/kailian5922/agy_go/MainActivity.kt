@@ -12,7 +12,9 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.github.kailian5922.agy_go.notify.LiveActivity
 import io.github.kailian5922.agy_go.pet.PetPlugin
+import io.github.kailian5922.agy_go.phone.PhoneController
 import io.github.kailian5922.agy_go.phone.PhonePlugin
+import io.github.kailian5922.agy_go.phone.VirtualDisplayViewFactory
 import io.github.kailian5922.agy_go.runtime.RuntimePlugin
 import io.github.kailian5922.agy_go.system.SystemPlugin
 import io.github.kailian5922.agy_go.voice.VoicePlugin
@@ -38,7 +40,7 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         applyStatusBarVisibility()
         applyKeepScreenOn()
-        // Re-check storage, AccessibilityService, Restricted Settings, overlay permissions, and Live Activity after returning from Settings.
+        // Re-check storage, AccessibilityService, Shizuku, Restricted Settings, overlay permissions, and Live Activity after returning from Settings.
         runtimePlugin?.onResume()
         phonePlugin?.onResume()
         petPlugin?.onResume()
@@ -80,7 +82,11 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         disposePlugins()
         runtimePlugin = RuntimePlugin(applicationContext, { this }, messenger)
-        phonePlugin = PhonePlugin(applicationContext, messenger)
+        phonePlugin = PhonePlugin(applicationContext, messenger, flutterEngine.renderer)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            VirtualDisplayViewFactory.VIEW_TYPE,
+            VirtualDisplayViewFactory { PhoneController.get(applicationContext).shizuku },
+        )
         voicePlugin = VoicePlugin(applicationContext, { this }, messenger)
         petPlugin = PetPlugin(applicationContext, messenger)
         deliverAuthorizedPrefill(intent)

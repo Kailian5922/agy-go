@@ -31,8 +31,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/pet/
   shaders:
     - shaders/liquid_glass.frag
+    - shaders/prism_aurora.frag
   fonts:
     - family: DshIcons
       fonts:

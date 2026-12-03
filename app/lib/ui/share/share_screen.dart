@@ -155,27 +155,47 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: switch (item) {
-                          UserTranscriptItem(:final text) => Align(
-                            alignment: Alignment.centerRight,
-                            child: DecoratedBox(
-                              decoration: ShapeDecoration(
-                                color: surfaces.userBubble,
-                                shape: AppShape.bubble,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
+                          UserTranscriptItem(:final text, :final attachments) =>
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: DecoratedBox(
+                                decoration: ShapeDecoration(
+                                  color: surfaces.userBubble,
+                                  shape: AppShape.bubble,
                                 ),
-                                child: Text(
-                                  ConversationExport.redactSecrets(text),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: surfaces.onUserBubble,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  child: Text(
+                                    ConversationExport.redactSecrets(
+                                      [
+                                        if (attachments.isNotEmpty)
+                                          attachments
+                                              .map(
+                                                (a) => switch (a) {
+                                                  AcpImageBlock() => '[图片]',
+                                                  AcpResourceLinkBlock(
+                                                    :final title,
+                                                    :final name,
+                                                  ) =>
+                                                    '[附件: ${title ?? name}]',
+                                                  AcpTextBlock(:final text) =>
+                                                    text,
+                                                },
+                                              )
+                                              .join(' '),
+                                        if (text.isNotEmpty) text,
+                                      ].join('\n'),
+                                    ),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: surfaces.onUserBubble,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
                           AssistantTranscriptItem(
                             :final text,
                             :final toolCalls,
@@ -311,31 +331,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
   }
 
   Future<void> _importReplayDialog() async {
-    final ctrl = TextEditingController();
     final raw = await showAppDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入对话回放 JSON'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 6,
-          decoration: const InputDecoration(
-            hintText: '粘贴 agy-go-replay/v1 格式的 JSON…',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('开始回放'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ImportReplayDialog(),
     );
-    ctrl.dispose();
     if (!mounted || raw == null || raw.isEmpty) return;
     try {
       final parsed = ConversationExport.parseReplayJson(raw);
@@ -347,5 +346,46 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
     } catch (e) {
       if (mounted) showBriefNotice(context, '无法解析回放包: $e');
     }
+  }
+}
+
+class _ImportReplayDialog extends StatefulWidget {
+  const _ImportReplayDialog();
+
+  @override
+  State<_ImportReplayDialog> createState() => _ImportReplayDialogState();
+}
+
+class _ImportReplayDialogState extends State<_ImportReplayDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('导入对话回放 JSON'),
+      content: TextField(
+        controller: _ctrl,
+        maxLines: 6,
+        decoration: const InputDecoration(
+          hintText: '粘贴 agy-go-replay/v1 格式的 JSON…',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('开始回放'),
+        ),
+      ],
+    );
   }
 }

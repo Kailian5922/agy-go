@@ -10,6 +10,7 @@ import '../../state/hosts_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/workspace_state.dart';
 import '../../state/workspaces_state.dart';
+import '../chat/chat_content_opener.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/breadcrumb_row.dart';
@@ -66,7 +67,22 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     return raw;
   }
 
+  static const int _maxInlineEditorBytes = 128 * 1024;
+
   Future<void> _openFile(WorkspaceEntry entry) async {
+    if (entry.sizeBytes > _maxInlineEditorBytes ||
+        isImageFilePath(entry.path) ||
+        isLikelyBinaryFilePath(entry.path) ||
+        isHtmlFilePath(entry.path)) {
+      await openChatTarget(
+        context,
+        ref,
+        entry.path,
+        title: entry.name,
+        workspaceCwd: ref.read(workspaceProvider).rootPath,
+      );
+      return;
+    }
     final ctrl = ref.read(workspaceProvider.notifier);
     try {
       final content = await ctrl.readTextFile(entry.path);

@@ -18,7 +18,12 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
@@ -242,7 +247,7 @@ class AgyInstaller(private val context: Context) {
         listener.onLog("[installer] latest version: ${manifest.version}")
 
         val stagingDir = File(context.cacheDir, "agy-staging").apply {
-            deleteRecursively()
+            deleteRecursivelyNoFollow(this)
             mkdirs()
         }
         val archiveFile = File(stagingDir, "agy.tar.gz")
@@ -274,7 +279,7 @@ class AgyInstaller(private val context: Context) {
             listener.onLog("[installer] native ready at ${agyBinary.absolutePath}")
             return InstalledInfo(manifest.version, manifest.platform, agyBinary.absolutePath)
         } finally {
-            stagingDir.deleteRecursively()
+            deleteRecursivelyNoFollow(stagingDir)
         }
     }
 
@@ -292,7 +297,7 @@ class AgyInstaller(private val context: Context) {
         prootLibDir.mkdirs()
 
         val stagingDir = File(context.cacheDir, "agy-proot-staging").apply {
-            deleteRecursively()
+            deleteRecursivelyNoFollow(this)
             mkdirs()
         }
 
@@ -334,7 +339,7 @@ class AgyInstaller(private val context: Context) {
             listener.onLog("[proot-installer] ready at ${prootAgyBinary.absolutePath}")
             return InstalledInfo(manifest.version, manifest.platform, prootAgyBinary.absolutePath)
         } finally {
-            stagingDir.deleteRecursively()
+            deleteRecursivelyNoFollow(stagingDir)
         }
     }
 
@@ -498,12 +503,25 @@ class AgyInstaller(private val context: Context) {
         if (bundledStream != null) {
             listener.onProgress("rootfs", 0.24, "正在解压内置 Ubuntu 24.04 容器镜像…")
             listener.onLog("[proot-installer] extracting bundled assets/runtime/rootfs.tar.xz")
-            prootRootfsDir.deleteRecursively()
-            prootRootfsDir.mkdirs()
-            bundledStream.use { raw ->
-                XZCompressorInputStream(BufferedInputStream(raw)).use { xz ->
-                    extractRootfsTar(xz, prootRootfsDir, listener)
+            val rootfsTmp = File(runtimeRoot, "rootfs.new").apply {
+                deleteRecursivelyNoFollow(this)
+                mkdirs()
+            }
+            try {
+                bundledStream.use { raw ->
+                    XZCompressorInputStream(BufferedInputStream(raw)).use { xz ->
+                        extractRootfsTar(xz, rootfsTmp, listener)
+                    }
                 }
+                if (prootRootfsDir.exists()) {
+                    deleteRecursivelyNoFollow(prootRootfsDir)
+                }
+                if (!rootfsTmp.renameTo(prootRootfsDir)) {
+                    throw IOException("无法激活内置 Ubuntu 根文件系统目录")
+                }
+            } catch (t: Throwable) {
+                deleteRecursivelyNoFollow(rootfsTmp)
+                throw t
             }
             return "bundled-rootfs.tar.xz"
         }
@@ -531,17 +549,22 @@ class AgyInstaller(private val context: Context) {
 
         listener.onProgress("extract-rootfs", 0.58, "正在解压 Ubuntu 24.04 根文件系统…")
         val rootfsTmp = File(runtimeRoot, "rootfs.new").apply {
-            deleteRecursively()
+            deleteRecursivelyNoFollow(this)
             mkdirs()
         }
-        GzipCompressorInputStream(BufferedInputStream(FileInputStream(tarball))).use { gz ->
-            extractRootfsTar(gz, rootfsTmp, listener)
-        }
-        if (prootRootfsDir.exists()) {
-            prootRootfsDir.deleteRecursively()
-        }
-        if (!rootfsTmp.renameTo(prootRootfsDir)) {
-            throw IOException("无法激活 Ubuntu 根文件系统目录")
+        try {
+            GzipCompressorInputStream(BufferedInputStream(FileInputStream(tarball))).use { gz ->
+                extractRootfsTar(gz, rootfsTmp, listener)
+            }
+            if (prootRootfsDir.exists()) {
+                deleteRecursivelyNoFollow(prootRootfsDir)
+            }
+            if (!rootfsTmp.renameTo(prootRootfsDir)) {
+                throw IOException("无法激活 Ubuntu 根文件系统目录")
+            }
+        } catch (t: Throwable) {
+            deleteRecursivelyNoFollow(rootfsTmp)
+            throw t
         }
         listener.onLog("[proot-installer] Ubuntu rootfs ready at ${prootRootfsDir.absolutePath}")
         return ref.filename
@@ -732,9 +755,12 @@ class AgyInstaller(private val context: Context) {
     fun ensureShellShims(): File = writeBashShim(binDir)
 
     fun resetRuntime(keepHome: Boolean = true) {
-        runtimeRoot.deleteRecursively()
+        // Always detach phone-storage shortcuts before wiping directories so no symlink
+        // inside runtimeRoot or homeDir can ever reach shared storage.
+        PhoneStorage.syncShortcuts(homeDir, prootRootfsDir, enabled = false)
+        deleteRecursivelyNoFollow(runtimeRoot)
         if (!keepHome) {
-            homeDir.deleteRecursively()
+            deleteRecursivelyNoFollow(homeDir)
         }
         ensureDirectories()
     }
@@ -831,7 +857,9 @@ class AgyInstaller(private val context: Context) {
             var entry = tar.nextEntry
             while (entry != null) {
                 val baseName = File(entry.name).name
-                if (!entry.isDirectory && (baseName == "antigravity" || baseName == "agy")) {
+                if (entry.isFile && !entry.isSymbolicLink && entry.size > 0 &&
+                    (baseName == "antigravity" || baseName == "agy")
+                ) {
                     FileOutputStream(outputFile).use { out ->
                         tar.copyTo(out)
                     }
@@ -850,6 +878,49 @@ class AgyInstaller(private val context: Context) {
             "https://packages.termux.dev/apt/termux-main"
         const val UBUNTU_BASE_MIRROR =
             "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+
+        /**
+         * Recursively deletes [target] without ever following symbolic links (unlike Kotlin's
+         * `File.deleteRecursively()`, which traverses directory symlinks and could wipe external
+         * storage if `手机存储 -> /storage/emulated/0` is present).
+         */
+        internal fun deleteRecursivelyNoFollow(target: File) {
+            val root = target.toPath()
+            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
+            if (Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                runCatching { Files.deleteIfExists(root) }
+                return
+            }
+            runCatching {
+                Files.walkFileTree(
+                    root,
+                    object : SimpleFileVisitor<Path>() {
+                        override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                            if (Files.isSymbolicLink(dir)) {
+                                runCatching { Files.deleteIfExists(dir) }
+                                return FileVisitResult.SKIP_SUBTREE
+                            }
+                            return FileVisitResult.CONTINUE
+                        }
+
+                        override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                            runCatching { Files.deleteIfExists(file) }
+                            return FileVisitResult.CONTINUE
+                        }
+
+                        override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                            runCatching { Files.deleteIfExists(file) }
+                            return FileVisitResult.CONTINUE
+                        }
+
+                        override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                            runCatching { Files.deleteIfExists(dir) }
+                            return FileVisitResult.CONTINUE
+                        }
+                    },
+                )
+            }
+        }
 
         /** Parses a single package stanza (`Filename`, `SHA256`, `Version`) from a Debian/Termux `Packages` file. */
         fun parseTermuxPackageEntry(packagesText: String, wantPackage: String): TermuxPackageRef? {

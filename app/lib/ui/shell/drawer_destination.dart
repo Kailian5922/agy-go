@@ -39,7 +39,7 @@ enum DrawerDestination {
     DrawerDestination.remote => 'SSH 远程主机',
     DrawerDestination.terminal => '远程终端',
     DrawerDestination.phone => '手机操控',
-    DrawerDestination.pet => '星灵桌宠',
+    DrawerDestination.pet => '极其喵',
     DrawerDestination.share => '分享与回放',
     DrawerDestination.keepAlive => '保活与更新',
     DrawerDestination.features => '全部功能',

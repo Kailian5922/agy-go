@@ -26,6 +26,7 @@ import '../shell/session_search_page.dart';
 import '../system/keep_alive_screen.dart';
 import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import '../workspace/workspace_screen.dart';
 import '../workspace/workspaces_ui.dart';
 import 'agy_customizations_pages.dart';
@@ -220,6 +221,13 @@ class AllFeaturesPage extends ConsumerWidget {
               subtitle: '连接 Linux/macOS 远程 agy',
               onTap: () => _push(context, const SshHostsScreen()),
             ),
+            FeatureCard(
+              icon: AppIcons.webConsole,
+              tint: 2,
+              title: '官方网页版',
+              subtitle: 'Remote Control 切换网页版与远程访问',
+              onTap: () => unawaited(showRemoteControlSheet(context)),
+            ),
           ],
         ),
         const _SectionLabel('能力与体验'),
@@ -235,7 +243,7 @@ class AllFeaturesPage extends ConsumerWidget {
             FeatureCard(
               icon: AppIcons.pet,
               tint: 2,
-              title: '星灵桌宠',
+              title: '极其喵',
               subtitle: '状态联动宠物与系统悬浮窗',
               onTap: () => _push(context, const PetSettingsPage()),
             ),

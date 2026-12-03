@@ -11,6 +11,7 @@ import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
+import '../common/liquid_controls.dart';
 import '../common/sheet_navigator.dart';
 import '../features/agy_extensions_pages.dart';
 import '../theme/theme.dart';
@@ -304,7 +305,7 @@ class ApprovalModeSheetBody extends ConsumerWidget {
                   iconColor: isPlan ? scheme.primary : null,
                   title: '计划模式（/plan）',
                   subtitle: '只读调研并先输出方案，经你同意后再修改代码',
-                  trailing: Switch.adaptive(
+                  trailing: LiquidToggle(
                     value: isPlan,
                     onChanged: (v) async {
                       await ref

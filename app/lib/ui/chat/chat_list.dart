@@ -3,8 +3,11 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:acp_client/acp_client.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
@@ -25,10 +28,12 @@ import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
 import '../common/segmented_pill.dart';
 import '../common/streaming_cursor.dart';
+import '../phone/virtual_display_preview_page.dart';
 import '../share/share_screen.dart';
 import '../shell/sessions_drawer.dart';
 import '../theme/theme.dart';
 import '../workspace/workspaces_ui.dart';
+import 'chat_content_opener.dart';
 import 'chat_header.dart';
 import 'diff_and_output_page.dart';
 import 'empty_state.dart';
@@ -330,6 +335,9 @@ class _UserBubble extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scale = ref.watch(settingsProvider.select((s) => s.chatTextScale));
+    final workspaceCwd =
+        ref.watch(chatProvider.select((c) => c.sessionCwd)) ??
+        ref.watch(effectiveWorkingDirProvider);
     final surfaces = DshSurfaces.of(context);
     final split = _splitQuote(item.text);
     final bodyStyle = AppType.chatBody(
@@ -348,6 +356,23 @@ class _UserBubble extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (item.attachments.isNotEmpty) ...[
+            _UserAttachmentsStrip(
+              attachments: item.attachments,
+              onOpenTarget: (target, {title}) => unawaited(
+                openChatTarget(
+                  context,
+                  ref,
+                  target,
+                  title: title,
+                  workspaceCwd: workspaceCwd,
+                ),
+              ),
+            ),
+            if ((split.quote != null && split.quote!.isNotEmpty) ||
+                split.body.isNotEmpty)
+              const SizedBox(height: 8),
+          ],
           if (split.quote != null && split.quote!.isNotEmpty) ...[
             DecoratedBox(
               decoration: BoxDecoration(
@@ -379,7 +404,18 @@ class _UserBubble extends ConsumerWidget {
             if (split.body.isNotEmpty) const SizedBox(height: 6),
           ],
           if (split.body.isNotEmpty)
-            Text(split.body, style: bodyStyle),
+            _ClickableUserText(
+              text: split.body,
+              style: bodyStyle,
+              onTapLink: (url) => unawaited(
+                openChatTarget(
+                  context,
+                  ref,
+                  url,
+                  workspaceCwd: workspaceCwd,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -419,6 +455,322 @@ class _UserBubble extends ConsumerWidget {
   }
 }
 
+class _UserAttachmentsStrip extends StatelessWidget {
+  const _UserAttachmentsStrip({
+    required this.attachments,
+    required this.onOpenTarget,
+  });
+
+  final List<AcpContentBlock> attachments;
+  final void Function(String target, {String? title}) onOpenTarget;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dsh = DshColors.of(context);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final block in attachments)
+          switch (block) {
+            AcpImageBlock(:final data, :final mimeType, :final uri) =>
+              _UserImageThumb(
+                data: data,
+                mimeType: mimeType,
+                uri: uri,
+                onOpenTarget: onOpenTarget,
+              ),
+            AcpResourceLinkBlock(:final uri, :final name, :final title) =>
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onOpenTarget(
+                  uri,
+                  title: (title != null && title.isNotEmpty) ? title : name,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surface.withValues(alpha: 0.42),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(AppIcons.file, size: 15, color: scheme.primary),
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 180),
+                        child: Text(
+                          (title != null && title.isNotEmpty) ? title : name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: scheme.onSurface),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        AppIcons.openLink,
+                        size: 12,
+                        color: dsh.textTertiary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            AcpTextBlock() => const SizedBox.shrink(),
+          },
+      ],
+    );
+  }
+}
+
+class _UserImageThumb extends StatefulWidget {
+  const _UserImageThumb({
+    required this.data,
+    required this.mimeType,
+    required this.uri,
+    required this.onOpenTarget,
+  });
+
+  final String data;
+  final String mimeType;
+  final String? uri;
+  final void Function(String target, {String? title}) onOpenTarget;
+
+  @override
+  State<_UserImageThumb> createState() => _UserImageThumbState();
+}
+
+class _UserImageThumbState extends State<_UserImageThumb> {
+  Uint8List? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  @override
+  void didUpdateWidget(covariant _UserImageThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.data != widget.data) _decode();
+  }
+
+  void _decode() {
+    if (widget.data.isEmpty) {
+      _bytes = null;
+      return;
+    }
+    try {
+      final raw = base64Decode(widget.data);
+      _bytes = raw.isNotEmpty ? raw : null;
+    } catch (_) {
+      _bytes = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bytes = _bytes;
+    final uri = widget.uri;
+    final label = (uri != null && uri.isNotEmpty)
+        ? uri.split('/').last
+        : '图片预览';
+
+    Widget? preview;
+    VoidCallback? onTap;
+    if (bytes != null) {
+      preview = Image.memory(bytes, fit: BoxFit.cover);
+      onTap = () => unawaited(
+        openChatImageBytes(
+          context,
+          bytes,
+          title: label,
+          mimeType: widget.mimeType,
+        ),
+      );
+    } else if (uri != null && uri.isNotEmpty) {
+      String filePath = uri;
+      if (uri.startsWith('file://')) {
+        final rawPath = uri.substring('file://'.length);
+        try {
+          filePath = Uri.decodeFull(rawPath);
+        } catch (_) {
+          filePath = rawPath;
+        }
+      }
+      if (filePath.startsWith('/') && File(filePath).existsSync()) {
+        preview = Image.file(File(filePath), fit: BoxFit.cover);
+      }
+      onTap = () => widget.onOpenTarget(uri, title: label);
+    }
+
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: 112,
+          height: 112,
+          child: preview ??
+              Container(
+                color: scheme.surfaceContainerHighest,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(AppIcons.image, size: 22, color: scheme.primary),
+                    const SizedBox(height: 4),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+        ),
+      ),
+    );
+  }
+}
+
+final _kUserInlineUrlRe = RegExp(
+  r'(?:https?://|file://|mailto:)[^\s<>()\[\]]+',
+  caseSensitive: false,
+);
+
+/// Renders user bubble text with clickable `http(s)://`, `file://`, and
+/// `mailto:` links while properly disposing [TapGestureRecognizer]s.
+class _ClickableUserText extends StatefulWidget {
+  const _ClickableUserText({
+    required this.text,
+    required this.style,
+    required this.onTapLink,
+  });
+
+  final String text;
+  final TextStyle style;
+  final ValueChanged<String> onTapLink;
+
+  @override
+  State<_ClickableUserText> createState() => _ClickableUserTextState();
+}
+
+class _ClickableUserTextState extends State<_ClickableUserText> {
+  final List<({String text, String? linkTarget})> _segments = [];
+  final List<TapGestureRecognizer?> _recognizers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildSegments();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ClickableUserText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _rebuildSegments();
+    }
+  }
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r?.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  void _rebuildSegments() {
+    _disposeRecognizers();
+    _segments.clear();
+    final matches = _kUserInlineUrlRe.allMatches(widget.text).toList();
+    if (matches.isEmpty) return;
+
+    var cursor = 0;
+    for (final m in matches) {
+      if (m.start > cursor) {
+        _segments.add((
+          text: widget.text.substring(cursor, m.start),
+          linkTarget: null,
+        ));
+        _recognizers.add(null);
+      }
+      var matched = m.group(0)!;
+      var trailing = '';
+      while (matched.isNotEmpty &&
+          const {'.', ',', ';', '!', '?', ')', ']', '。', '，', '！', '？'}
+              .contains(matched[matched.length - 1])) {
+        trailing = matched[matched.length - 1] + trailing;
+        matched = matched.substring(0, matched.length - 1);
+      }
+      if (matched.isNotEmpty) {
+        final target = matched;
+        _segments.add((text: matched, linkTarget: target));
+        _recognizers.add(
+          TapGestureRecognizer()..onTap = () => widget.onTapLink(target),
+        );
+      }
+      if (trailing.isNotEmpty) {
+        _segments.add((text: trailing, linkTarget: null));
+        _recognizers.add(null);
+      }
+      cursor = m.end;
+    }
+    if (cursor < widget.text.length) {
+      _segments.add((
+        text: widget.text.substring(cursor),
+        linkTarget: null,
+      ));
+      _recognizers.add(null);
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_segments.isEmpty) {
+      return Text(widget.text, style: widget.style);
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final linkStyle = widget.style.copyWith(
+      color: scheme.primary,
+      decoration: TextDecoration.underline,
+      decorationColor: scheme.primary.withValues(alpha: 0.55),
+    );
+    final spans = <InlineSpan>[
+      for (var i = 0; i < _segments.length; i++)
+        _segments[i].linkTarget != null
+            ? TextSpan(
+                text: _segments[i].text,
+                style: linkStyle,
+                recognizer: _recognizers[i],
+              )
+            : TextSpan(text: _segments[i].text),
+    ];
+    return Text.rich(TextSpan(style: widget.style, children: spans));
+  }
+}
+
 /// Editorial assistant reading turn mirroring DSH Go's AssistantMessage + ThinkingPill + ToolRow.
 class _AssistantTurnView extends ConsumerStatefulWidget {
   const _AssistantTurnView({required this.item, required this.onQuote});
@@ -445,9 +797,35 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
       settingsProvider.select((s) => s.foldCompletedTurns),
     );
     final isSpeaking = ref.watch(voiceProvider.select((v) => v.isSpeaking));
+    final activeVirtualDisplays = ref.watch(
+      phoneControlProvider.select((p) => p.virtualDisplays),
+    );
     final workspaceCwd =
         ref.watch(chatProvider.select((c) => c.sessionCwd)) ??
         ref.watch(effectiveWorkingDirProvider);
+
+    void handleOpenTarget(String target, {String? title, int? line}) {
+      unawaited(
+        openChatTarget(
+          context,
+          ref,
+          target,
+          title: title,
+          workspaceCwd: workspaceCwd,
+          line: line,
+        ),
+      );
+    }
+
+    void handleOpenVirtualDisplay(int displayId) {
+      unawaited(
+        openVirtualDisplayPreview(
+          context,
+          activeVirtualDisplays,
+          preferredDisplayId: displayId,
+        ),
+      );
+    }
 
     final timeline = item.effectiveTimeline;
     final trailingMessage =
@@ -610,6 +988,9 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
                         showLiveDiffPreview: livePreviewToolIds.contains(
                           tc.toolCallId,
                         ),
+                        activeVirtualDisplays: activeVirtualDisplays,
+                        onOpenVirtualDisplay: handleOpenVirtualDisplay,
+                        onOpenTarget: handleOpenTarget,
                       );
                     }(),
                     MessageTimelineEntry(:final id, :final text) => Padding(
@@ -623,6 +1004,15 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
                             scale: scale * 0.94,
                             color: scheme.onSurfaceVariant,
                           ),
+                          onLinkTap: (url, title) =>
+                              handleOpenTarget(url, title: title),
+                          imageBuilder: (ctx, imageUrl, w, h) =>
+                              ChatMarkdownImage(
+                                imageUrl: imageUrl,
+                                width: w,
+                                height: h,
+                                workspaceCwd: workspaceCwd,
+                              ),
                         ),
                       ),
                     ),
@@ -636,6 +1026,7 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
           _LiveFileChangesCard(
             files: liveFileChanges,
             workspaceCwd: workspaceCwd,
+            onOpenFile: (path, title) => handleOpenTarget(path, title: title),
           ),
           const SizedBox(height: 8),
         ],
@@ -647,6 +1038,13 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
                 context,
                 scale: scale,
                 color: scheme.onSurface,
+              ),
+              onLinkTap: (url, title) => handleOpenTarget(url, title: title),
+              imageBuilder: (ctx, imageUrl, w, h) => ChatMarkdownImage(
+                imageUrl: imageUrl,
+                width: w,
+                height: h,
+                workspaceCwd: workspaceCwd,
               ),
             ),
           ),
@@ -1009,10 +1407,12 @@ class _LiveFileChangesCard extends StatelessWidget {
   const _LiveFileChangesCard({
     required this.files,
     required this.workspaceCwd,
+    this.onOpenFile,
   });
 
   final List<_LiveFileChangeSummary> files;
   final String? workspaceCwd;
+  final void Function(String path, String title)? onOpenFile;
 
   @override
   Widget build(BuildContext context) {
@@ -1086,7 +1486,15 @@ class _LiveFileChangesCard extends StatelessWidget {
                           ),
                         ),
                       )
-                    : null,
+                    : (!f.isDeleted && onOpenFile != null
+                        ? () => onOpenFile!(
+                            normalizeToolPath(
+                              f.rawPath,
+                              baseCwd: workspaceCwd,
+                            ),
+                            f.fileName,
+                          )
+                        : null),
                 onLongPress: () {
                   Clipboard.setData(
                     ClipboardData(
@@ -1178,6 +1586,27 @@ class _LiveFileChangesCard extends StatelessWidget {
                             '−${f.removed}',
                             style: AppType.monoLabel(color: dsh.danger),
                           ),
+                      ],
+                      if (!f.isDeleted && onOpenFile != null) ...[
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onOpenFile!(
+                            normalizeToolPath(
+                              f.rawPath,
+                              baseCwd: workspaceCwd,
+                            ),
+                            f.fileName,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              AppIcons.openLink,
+                              size: 13,
+                              color: dsh.textTertiary,
+                            ),
+                          ),
+                        ),
                       ],
                     ],
                   ),

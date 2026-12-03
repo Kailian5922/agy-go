@@ -16,6 +16,7 @@ import '../shell/page_frame.dart';
 import '../system/keep_alive_screen.dart';
 import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import '../workspace/workspace_screen.dart';
 import '../workspace/workspaces_ui.dart';
 import 'settings_screen.dart';
@@ -47,6 +48,26 @@ class _SettingSearchEntry {
 }
 
 final _catalog = <_SettingSearchEntry>[
+  _SettingSearchEntry(
+    title: '官方网页版 (Remote Control)',
+    subtitle: '启动本机/SSH 远程隧道并通过 Chrome Custom Tabs 切换 Antigravity 网页版',
+    group: 'AI 与工作区',
+    icon: AppIcons.webConsole,
+    keywords: [
+      'web',
+      'remote-control',
+      'remote control',
+      'antigravity.google.com',
+      'chrome',
+      'browser',
+      '网页',
+      '网页版',
+      '官方网页版',
+      '远程控制',
+      '隧道',
+    ],
+    builder: (_) => const RemoteControlPage(),
+  ),
   _SettingSearchEntry(
     title: '认证与本机引擎（原生 / PRoot 运行模式）',
     subtitle: '安装官方 agy、在原生 Android 与 PRoot Ubuntu 容器间切换、Google 登录或 API Key',
@@ -161,10 +182,23 @@ final _catalog = <_SettingSearchEntry>[
   ),
   _SettingSearchEntry(
     title: '手机操控（MCP）',
-    subtitle: '无障碍读屏、手势操作与 SafetyGate 支付安全闸门',
+    subtitle: 'Shizuku 后台虚拟屏、无障碍双引擎操控与 SafetyGate 支付安全闸门',
     group: '能力',
     icon: AppIcons.phoneControl,
-    keywords: ['phone', 'accessibility', 'safetygate', '无障碍', '操控', '手机'],
+    keywords: [
+      'phone',
+      'shizuku',
+      'ruto',
+      'virtual',
+      'display',
+      'accessibility',
+      'safetygate',
+      '虚拟屏',
+      '后台',
+      '无障碍',
+      '操控',
+      '手机',
+    ],
     builder: (_) => const PhoneControlScreen(),
   ),
   _SettingSearchEntry(
@@ -215,7 +249,7 @@ final _catalog = <_SettingSearchEntry>[
     builder: (_) => const AppearancePage(),
   ),
   _SettingSearchEntry(
-    title: '星灵桌宠',
+    title: '极其喵',
     subtitle: '状态联动宠物与系统桌面悬浮球',
     group: '外观',
     icon: AppIcons.pet,

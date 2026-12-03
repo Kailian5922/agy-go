@@ -186,5 +186,32 @@ void main() {
         throwsA(isA<AcpTransportException>()),
       );
     });
+
+    test('builds POSIX-safe SSH remote-control start/stop/status commands with non-systemd fallback', () {
+      final start = SshAcpConnection.buildRemoteControlStartCommand("/opt/my'bin/agy\nrm -rf /");
+      expect(start, contains("AGY_BIN='/opt/my'\\''bin/agyrm -rf /'"));
+      expect(start, contains('remote-control start'));
+      expect(start, contains('remote-control serve'));
+      expect(start, contains('AGY_GO_RC_FALLBACK_STARTED'));
+      expect(start, contains('NO_BROWSER=1'));
+
+      final stop = SshAcpConnection.buildRemoteControlStopCommand('agy');
+      expect(stop, contains('remote-control stop'));
+      expect(stop, contains('.agy-go-rc.pid'));
+      expect(stop, contains('grep -q "remote-control"'));
+
+      final status = SshAcpConnection.buildRemoteControlStatusCommand('agy');
+      expect(status, contains('remote-control status'));
+      expect(status, contains('AGY_GO_RC_FALLBACK_RUNNING'));
+
+      final clean = SshAcpConnection.buildRemoteCleanConversationsCommand(
+        "/opt/my'bin/agy",
+        ['conv-11111111', 'conv-22222222'],
+      );
+      expect(
+        clean,
+        contains("'/opt/my'\\''bin/agy' conversations clean -y 'conv-11111111' 'conv-22222222'"),
+      );
+    });
   });
 }

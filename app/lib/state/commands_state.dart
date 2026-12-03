@@ -309,6 +309,14 @@ const List<SlashCommand> builtInAgySlashCommands = <SlashCommand>[
     kind: SlashCommandKind.app,
   ),
   SlashCommand(
+    name: 'remote-control',
+    label: '官方网页版',
+    aliases: ['web', 'rc', '网页版', '远程控制'],
+    description: '启动本机/SSH 远程隧道并通过应用内浏览器切换官方网页版',
+    icon: AppIcons.webConsole,
+    kind: SlashCommandKind.app,
+  ),
+  SlashCommand(
     name: 'phone',
     label: '手机操控',
     aliases: ['手机'],

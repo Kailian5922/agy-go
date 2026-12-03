@@ -20,20 +20,23 @@ import '../../state/system_state.dart';
 import '../../state/voice_state.dart';
 import '../../state/workspace_state.dart';
 import '../../state/workspaces_state.dart';
-import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
+import '../common/liquid_controls.dart';
 import '../common/pressable.dart';
 import '../common/sheet_navigator.dart';
 import '../common/smooth_size.dart';
 import '../features/agy_customizations_pages.dart';
 import '../features/agy_extensions_pages.dart';
+import '../pet/pet_perch.dart';
 import '../shell/drawer_destination.dart';
 import '../shell/session_search_page.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import '../workspace/workspaces_ui.dart';
+import 'chat_content_opener.dart';
 import 'chat_header.dart';
 import 'diff_and_output_page.dart';
 import 'permission_controls.dart';
@@ -208,7 +211,10 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
       }
     }
 
-    if (!widget.enabled) return;
+    if (!widget.enabled) {
+      showBriefNotice(context, '引擎未连接，请先启动本机引擎或选择 SSH 主机');
+      return;
+    }
     HapticFeedback.lightImpact();
     _ctrl.clear();
     final outgoing = text.startsWith('／') ? '/${text.substring(1)}' : text;
@@ -345,6 +351,9 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
           await ref.read(sessionsProvider.notifier).renameSession(sid, nextTitle);
           if (mounted) showBriefNotice(context, '已重命名为「$nextTitle」');
         }
+      case 'remote-control' || 'web' || 'rc':
+        if (!mounted) return;
+        await showRemoteControlSheet(context);
       case 'phone':
         widget.onOpenDestination?.call(DrawerDestination.phone);
       case 'share' || 'export':
@@ -458,41 +467,42 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
   }
 
   void _previewAttachment(ChatAttachment item) {
-    if (!item.isImage) return;
-    unawaited(
-      showAppDialog<void>(
-        context: context,
-        builder: (dialog) => Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(16),
-          child: Stack(
-            children: [
-              ClipRRect(
-                borderRadius: AppShape.radiusLg,
-                child: InteractiveViewer(
-                  child: item.bytes != null && item.bytes!.isNotEmpty
-                      ? Image.memory(item.bytes!, fit: BoxFit.contain)
-                      : Image.file(File(item.path), fit: BoxFit.contain),
-                ),
-              ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: GlassSurface(
-                  tier: GlassTier.chrome,
-                  circle: true,
-                  onTap: () => Navigator.of(dialog).pop(),
-                  child: const SizedBox.square(
-                    dimension: 36,
-                    child: Icon(AppIcons.close, size: 18),
-                  ),
-                ),
-              ),
-            ],
+    if (item.isImage) {
+      if (item.bytes != null && item.bytes!.isNotEmpty) {
+        unawaited(
+          openChatImageBytes(
+            context,
+            item.bytes!,
+            title: item.name,
+            mimeType: item.mimeType,
           ),
+        );
+        return;
+      }
+      if (item.path.isNotEmpty) {
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ChatImageViewerPage.file(
+                filePath: item.path,
+                title: item.name,
+              ),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (item.path.isNotEmpty) {
+      unawaited(
+        openChatTarget(
+          context,
+          ref,
+          item.path,
+          title: item.name,
         ),
-      ),
-    );
+      );
+    }
   }
 
   @override
@@ -607,9 +617,10 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
             children: [
               // Floating `/` SlashPalette (matches or argument hint)
               if (slashContent != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: _FloatingPopover(
+                PetCover(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _FloatingPopover(
                     child: switch (slashContent) {
                       SlashPaletteMatches(:final commands, :final typed) =>
                         commands.isEmpty
@@ -723,53 +734,58 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                     },
                   ),
                 ),
+                ),
 
               // Floating `@` workspace file mention picker
               if (_mentionQuery != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: _FloatingPopover(
-                    child: mentionLoading
-                        ? Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Text(
-                              '正在扫描当前工作区文件…',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: dsh.textTertiary,
+                PetCover(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _FloatingPopover(
+                      child: mentionLoading
+                          ? Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Text(
+                                '正在扫描当前工作区文件…',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: dsh.textTertiary,
+                                ),
+                              ),
+                            )
+                          : mentionMatches.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Text(
+                                '当前工作区暂无匹配文件',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: dsh.textTertiary,
+                                ),
+                              ),
+                            )
+                          : ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 240),
+                              child: ListView.builder(
+                                shrinkWrap: true,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                                itemCount: mentionMatches.length,
+                                itemBuilder: (ctx, i) {
+                                  final item = mentionMatches[i];
+                                  return ListPageRow(
+                                    icon: item.isDirectory
+                                        ? AppIcons.folder
+                                        : AppIcons.file,
+                                    title: item.isDirectory
+                                        ? '${item.relativePath}/'
+                                        : item.relativePath,
+                                    chevron: false,
+                                    onTap: () => _pickMention(item),
+                                  );
+                                },
                               ),
                             ),
-                          )
-                        : mentionMatches.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Text(
-                              '当前工作区暂无匹配文件',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: dsh.textTertiary,
-                              ),
-                            ),
-                          )
-                        : ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 240),
-                            child: ListView.builder(
-                              shrinkWrap: true,
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              itemCount: mentionMatches.length,
-                              itemBuilder: (ctx, i) {
-                                final item = mentionMatches[i];
-                                return ListPageRow(
-                                  icon: item.isDirectory
-                                      ? AppIcons.folder
-                                      : AppIcons.file,
-                                  title: item.isDirectory
-                                      ? '${item.relativePath}/'
-                                      : item.relativePath,
-                                  chevron: false,
-                                  onTap: () => _pickMention(item),
-                                );
-                              },
-                            ),
-                          ),
+                    ),
                   ),
                 ),
 
@@ -777,33 +793,36 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
               if (voice.isListening || voice.partialTranscript.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: GlassSurface(
-                    tier: GlassTier.chrome,
-                    stadium: true,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            AppIcons.voice,
-                            size: 16,
-                            color: scheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              voice.partialTranscript.isNotEmpty
-                                  ? voice.partialTranscript
-                                  : '正在聆听语音输入…',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
+                  child: PetPerch(
+                    kind: PerchKind.dock,
+                    child: GlassSurface(
+                      tier: GlassTier.chrome,
+                      stadium: true,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              AppIcons.voice,
+                              size: 16,
+                              color: scheme.primary,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                voice.partialTranscript.isNotEmpty
+                                    ? voice.partialTranscript
+                                    : '正在聆听语音输入…',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -813,94 +832,100 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
               if (queued.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (idx, msg) in queued.indexed)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: GlassSurface(
-                            tier: GlassTier.chrome,
-                            stadium: true,
-                            child: SizedBox(
-                              height: 34,
-                              child: Row(
-                                children: [
-                                  const SizedBox(width: 10),
-                                  Icon(
-                                    AppIcons.queued,
-                                    size: 14,
-                                    color: scheme.primary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '排队 #${idx + 1}',
-                                    style: theme.textTheme.labelSmall?.copyWith(
+                  child: PetPerch(
+                    kind: PerchKind.dock,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (idx, msg) in queued.indexed)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: GlassSurface(
+                              tier: GlassTier.chrome,
+                              stadium: true,
+                              child: SizedBox(
+                                height: 34,
+                                child: Row(
+                                  children: [
+                                    const SizedBox(width: 10),
+                                    Icon(
+                                      AppIcons.queued,
+                                      size: 14,
                                       color: scheme.primary,
-                                      fontWeight: FontWeight.w600,
                                     ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      msg,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall,
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '排队 #${idx + 1}',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () {
-                                      HapticFeedback.lightImpact();
-                                      unawaited(
-                                        ref
-                                            .read(chatProvider.notifier)
-                                            .sendQueuedNow(idx),
-                                      );
-                                    },
-                                    behavior: HitTestBehavior.opaque,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      decoration: ShapeDecoration(
-                                        color: scheme.primary.withValues(
-                                          alpha: 0.14,
-                                        ),
-                                        shape: const StadiumBorder(),
-                                      ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
                                       child: Text(
-                                        '立即发送',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: scheme.primary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                        msg,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall,
                                       ),
                                     ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () => ref
-                                        .read(chatProvider.notifier)
-                                        .removeQueuedMessage(idx),
-                                    behavior: HitTestBehavior.opaque,
-                                    child: const SizedBox.square(
-                                      dimension: 32,
-                                      child: Icon(AppIcons.close, size: 14),
+                                    GestureDetector(
+                                      onTap: () {
+                                        HapticFeedback.lightImpact();
+                                        unawaited(
+                                          ref
+                                              .read(chatProvider.notifier)
+                                              .sendQueuedNow(idx),
+                                        );
+                                      },
+                                      behavior: HitTestBehavior.opaque,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: ShapeDecoration(
+                                          color: scheme.primary.withValues(
+                                            alpha: 0.14,
+                                          ),
+                                          shape: const StadiumBorder(),
+                                        ),
+                                        child: Text(
+                                          '立即发送',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: scheme.primary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                    GestureDetector(
+                                      onTap: () => ref
+                                          .read(chatProvider.notifier)
+                                          .removeQueuedMessage(idx),
+                                      behavior: HitTestBehavior.opaque,
+                                      child: const SizedBox.square(
+                                        dimension: 32,
+                                        child: Icon(AppIcons.close, size: 14),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
 
               // Main 28dp chrome-glass composer capsule
-              GlassSurface(
+              PetPerch(
+                kind: PerchKind.composer,
+                child: GlassSurface(
                 tier: GlassTier.chrome,
                 borderRadius: AppShape.radiusXl,
                 child: Padding(
@@ -1165,6 +1190,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                   ),
                 ),
               ),
+              ),
             ],
           ),
         ),
@@ -1236,37 +1262,40 @@ class _AttachmentThumb extends StatelessWidget {
       );
     }
 
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 168),
-      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-      decoration: ShapeDecoration(
-        color: scheme.onSurface.withValues(alpha: 0.06),
-        shape: Squircle.border(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(AppIcons.file, size: 16, color: scheme.primary),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              item.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurface,
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 168),
+        padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+        decoration: ShapeDecoration(
+          color: scheme.onSurface.withValues(alpha: 0.06),
+          shape: Squircle.border(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(AppIcons.file, size: 16, color: scheme.primary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurface,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          GestureDetector(
-            onTap: onRemove,
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Icon(AppIcons.close, size: 14, color: dsh.textTertiary),
+            const SizedBox(width: 4),
+            GestureDetector(
+              onTap: onRemove,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(AppIcons.close, size: 14, color: dsh.textTertiary),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1441,7 +1470,7 @@ class _PlusPanelBody extends ConsumerWidget {
                   icon: AppIcons.planMode,
                   title: '计划模式 (Plan)',
                   subtitle: planOn ? '已开启：只读调研，先出方案再执行' : '先调研并生成可审核的实施方案',
-                  trailing: Switch.adaptive(
+                  trailing: LiquidToggle(
                     value: planOn,
                     onChanged: (v) => unawaited(
                       ref
@@ -1462,19 +1491,7 @@ class _PlusPanelBody extends ConsumerWidget {
                 ListPageRow(
                   icon: AppIcons.workspace,
                   title: '工作区目录',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        selectedWs?.displayTitle ?? '默认工作区',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: dsh.textTertiary,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(AppIcons.disclosure, size: 16),
-                    ],
-                  ),
+                  value: selectedWs?.displayTitle ?? '默认工作区',
                   onTap: () => Navigator.of(context).pop('workspace'),
                 ),
                 ListPageRow(

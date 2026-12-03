@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:acp_client/acp_client.dart';
+import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'runtime_state.dart';
 import 'workspaces_state.dart';
 
 class SessionsState {
@@ -142,7 +144,12 @@ class SessionsController extends Notifier<SessionsState> {
           : const SessionsState();
     }
     Future<void>.microtask(() {
-      if (ref.mounted) unawaited(_refreshFor(conn));
+      if (ref.mounted &&
+          _metaGen == metaGen &&
+          _prefsKey == key &&
+          identical(ref.read(activeConnectionProvider).value, conn)) {
+        unawaited(_refreshFor(conn));
+      }
     });
     return cached != null
         ? cached.copyWith(loading: true, clearError: true)
@@ -234,22 +241,22 @@ class SessionsController extends Notifier<SessionsState> {
     final gen = _metaGen;
     await _metaReady;
     if (!ref.mounted || _prefsKey != key || _metaGen != gen) return;
+    // Encode the snapshot synchronously before awaiting SharedPreferences so a
+    // concurrent host switch can never write Host B's state under Host A's key.
+    final payload = jsonEncode({
+      'pinned': state.pinnedIds,
+      'archived': state.archivedIds,
+      'deleted': state.deletedIds,
+      'titles': state.customTitles,
+      'sessionWorkspaces': state.sessionWorkspaces,
+      'sessionCreatedAt': {
+        for (final e in state.sessionCreatedAt.entries)
+          e.key: e.value.toIso8601String(),
+      },
+    });
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        key,
-        jsonEncode({
-          'pinned': state.pinnedIds,
-          'archived': state.archivedIds,
-          'deleted': state.deletedIds,
-          'titles': state.customTitles,
-          'sessionWorkspaces': state.sessionWorkspaces,
-          'sessionCreatedAt': {
-            for (final e in state.sessionCreatedAt.entries)
-              e.key: e.value.toIso8601String(),
-          },
-        }),
-      );
+      await prefs.setString(key, payload);
     } catch (_) {}
   }
 
@@ -425,7 +432,9 @@ class SessionsController extends Notifier<SessionsState> {
 
   Future<void> batchArchive(Set<String> ids, bool archived) async {
     if (ids.isEmpty) return;
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final remaining = state.archivedIds.where((id) => !ids.contains(id)).toList();
     final next = archived ? [...ids, ...remaining] : remaining;
     final clearCur = archived &&
@@ -436,7 +445,9 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> batchDelete(Set<String> ids) async {
+    final key = _prefsKey;
     for (final id in ids.toList()) {
+      if (!ref.mounted || _prefsKey != key) return;
       await deleteSession(id);
     }
   }
@@ -520,7 +531,9 @@ class SessionsController extends Notifier<SessionsState> {
   Future<void> renameSession(String sessionId, String title) async {
     final clean = title.trim();
     if (clean.isEmpty) return;
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final nextTitles = Map<String, String>.from(state.customTitles)
       ..[sessionId] = clean;
     _setState(state.copyWith(customTitles: nextTitles));
@@ -529,7 +542,9 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> togglePin(String sessionId) async {
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final pinned = state.isPinned(sessionId);
     final next = [
       if (!pinned) sessionId,
@@ -542,7 +557,9 @@ class SessionsController extends Notifier<SessionsState> {
 
   Future<void> batchSetPinned(Set<String> ids, bool pinned) async {
     if (ids.isEmpty) return;
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final remaining = state.pinnedIds.where((id) => !ids.contains(id)).toList();
     final next = pinned ? [...ids, ...remaining] : remaining;
     _setState(state.copyWith(pinnedIds: next));
@@ -550,7 +567,9 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> setArchived(String sessionId, bool archived) async {
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final next = [
       if (archived) sessionId,
       for (final id in state.archivedIds)
@@ -565,13 +584,252 @@ class SessionsController extends Notifier<SessionsState> {
     await _saveMeta();
   }
 
-  Future<void> deleteSession(String sessionId) async {
+  static bool _isUntitledRawTitle(String? raw) {
+    final clean = raw?.trim() ?? '';
+    if (clean.isEmpty) return true;
+    final lower = clean.toLowerCase();
+    return lower == 'untitled conversation' ||
+        lower == '(untitled)' ||
+        lower == 'untitled' ||
+        clean == '新对话';
+  }
+
+  /// Returns true when [session] has no real title (blank or `Untitled Conversation`),
+  /// has no user custom title, is not pinned, and is not currently active or busy.
+  bool isUntitledEmptyCandidate(
+    AcpSessionInfo session, {
+    Set<String> busyIds = const {},
+  }) {
+    final id = session.sessionId;
+    if (id == state.currentSessionId) return false;
+    if (busyIds.contains(id) || state.isPinned(id)) return false;
+    final custom = state.customTitles[id]?.trim();
+    if (custom != null && custom.isNotEmpty) return false;
+    return _isUntitledRawTitle(session.title);
+  }
+
+  List<AcpSessionInfo> findEmptyUntitledSessions({
+    Set<String> busyIds = const {},
+  }) => [
+    for (final s in state.sessions)
+      if (isUntitledEmptyCandidate(s, busyIds: busyIds)) s,
+  ];
+
+  /// Discovers all empty untitled conversation IDs across BOTH AGY Go's loaded
+  /// `session/list` state and on-disk Antigravity CLI / official Web UI storage
+  /// (`conversation_summaries.db`, `conversations/*.db`, protobuf summary maps,
+  /// and `agy conversations list`), including sessions previously hidden locally
+  /// or created outside AGY Go's current workspace scope.
+  Future<List<String>> discoverEmptyConversationIds({
+    Set<String> busyIds = const {},
+  }) async {
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return const [];
+
+    final excludeIds = <String>{
+      ...busyIds,
+      if (state.currentSessionId != null) state.currentSessionId!,
+      ...state.pinnedIds,
+      ...state.customTitles.keys,
+    };
+    final knownNonEmptyIds = <String>{
+      for (final s in state.sessions)
+        if (!_isUntitledRawTitle(s.title)) s.sessionId,
+    };
+
+    final discovered = <String>{
+      for (final s in findEmptyUntitledSessions(busyIds: busyIds)) s.sessionId,
+    };
+
+    final conn = ref.read(activeConnectionProvider).value;
+    if (conn == null || conn.isLocal) {
+      try {
+        final res = await ref
+            .read(runtimeChannelProvider)
+            .scanEmptyConversations(
+              excludeIds: excludeIds.toList(),
+              knownNonEmptyIds: knownNonEmptyIds.toList(),
+            );
+        if (res['unsupported'] != true) {
+          final rawIds = res['emptyIds'];
+          if (rawIds is List) {
+            for (final id in rawIds.whereType<String>()) {
+              final clean = id.trim();
+              if (clean.isNotEmpty &&
+                  !excludeIds.contains(clean) &&
+                  !knownNonEmptyIds.contains(clean)) {
+                discovered.add(clean);
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Fall back gracefully to in-memory candidates if native scan fails.
+      }
+    }
+
+    return discovered.toList();
+  }
+
+  /// Permanently purges empty untitled conversations (both from agy on disk via
+  /// `agy conversations clean` + `#1984` summary / SQLite pruning and from AGY Go's list).
+  Future<({int cleanedCount, int skippedNonEmpty, bool restartedRemoteControl})>
+  cleanEmptySessions({
+    Set<String> busyIds = const {},
+    List<String>? candidateIds,
+  }) async {
+    final ids = candidateIds != null
+        ? candidateIds.toSet().toList()
+        : await discoverEmptyConversationIds(busyIds: busyIds);
+    if (ids.isEmpty) {
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: 0,
+        restartedRemoteControl: false,
+      );
+    }
+    final key = _prefsKey;
+    await _metaReady;
+    if (!ref.mounted || _prefsKey != key) {
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: 0,
+        restartedRemoteControl: false,
+      );
+    }
+
+    final conn = ref.read(activeConnectionProvider).value;
+    var targetIds = ids;
+    var skippedNonEmpty = 0;
+    var restartedRemoteControl = false;
+
+    if (conn == null || conn.isLocal) {
+      final res = await ref
+          .read(runtimeChannelProvider)
+          .cleanConversations(ids, onlyEmpty: true);
+      if (res['unsupported'] != true) {
+        final cleanedRaw = res['cleanedIds'];
+        if (cleanedRaw is List) {
+          targetIds = cleanedRaw.whereType<String>().toList();
+        }
+        skippedNonEmpty = (res['skippedNonEmpty'] as num?)?.toInt() ?? 0;
+        restartedRemoteControl = res['restartedRemoteControl'] == true;
+      }
+    } else if (conn.sshConnection != null) {
+      try {
+        await conn.sshConnection!.cleanRemoteConversations(ids);
+      } catch (_) {}
+    }
+
+    if (!ref.mounted || _prefsKey != key) {
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: skippedNonEmpty,
+        restartedRemoteControl: restartedRemoteControl,
+      );
+    }
+
+    final removedSet = targetIds.toSet();
+    if (removedSet.isEmpty) {
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: skippedNonEmpty,
+        restartedRemoteControl: restartedRemoteControl,
+      );
+    }
+
+    if (conn != null && conn.initResult.capabilities.canDeleteSession) {
+      for (final id in targetIds) {
+        try {
+          await conn.client.deleteSession(id);
+        } catch (_) {}
+      }
+    }
+
+    if (!ref.mounted || _prefsKey != key) {
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: skippedNonEmpty,
+        restartedRemoteControl: restartedRemoteControl,
+      );
+    }
+
+    for (final id in removedSet) {
+      _createdInMemory.remove(id);
+    }
+    final nextSessions = state.sessions
+        .where((s) => !removedSet.contains(s.sessionId))
+        .toList();
+    final nextTitles = Map<String, String>.from(state.customTitles)
+      ..removeWhere((k, _) => removedSet.contains(k));
+    final nextWorkspaces = Map<String, String>.from(state.sessionWorkspaces)
+      ..removeWhere((k, _) => removedSet.contains(k));
+    final nextCreatedAt = Map<String, DateTime>.from(state.sessionCreatedAt)
+      ..removeWhere((k, _) => removedSet.contains(k));
+    final nextDeleted = [
+      ...state.deletedIds,
+      for (final id in targetIds)
+        if (!state.deletedIds.contains(id)) id,
+    ];
+    _setState(
+      state.copyWith(
+        sessions: nextSessions,
+        pinnedIds: state.pinnedIds
+            .where((id) => !removedSet.contains(id))
+            .toList(),
+        archivedIds: state.archivedIds
+            .where((id) => !removedSet.contains(id))
+            .toList(),
+        deletedIds: nextDeleted,
+        customTitles: nextTitles,
+        sessionWorkspaces: nextWorkspaces,
+        sessionCreatedAt: nextCreatedAt,
+      ),
+    );
+    await _saveMeta();
+    if (conn != null && ref.mounted && _prefsKey == key) {
+      unawaited(refresh());
+    }
+    return (
+      cleanedCount: removedSet.length,
+      skippedNonEmpty: skippedNonEmpty,
+      restartedRemoteControl: restartedRemoteControl,
+    );
+  }
+
+  Future<void> deleteSession(String sessionId) async {
+    final key = _prefsKey;
+    await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     _createdInMemory.remove(sessionId);
     final conn = ref.read(activeConnectionProvider).value;
     if (conn != null && conn.initResult.capabilities.canDeleteSession) {
-      await conn.client.deleteSession(sessionId);
+      try {
+        await conn.client.deleteSession(sessionId);
+      } on AcpRpcException catch (e) {
+        if (!e.isUnknownSession && !e.isMethodNotFound) rethrow;
+      }
+    } else if (conn == null || conn.isLocal) {
+      // `agy acp` does not yet implement `session/delete` (#1559); invoke
+      // `agy conversations clean` + #1984 summary pruning so the conversation
+      // is also removed from the official Web UI sidebar.
+      unawaited(
+        ref
+            .read(runtimeChannelProvider)
+            .cleanConversations([sessionId], onlyEmpty: false)
+            .catchError((_) => const <String, Object?>{}),
+      );
+    } else if (conn.sshConnection != null) {
+      unawaited(
+        conn.sshConnection!
+            .cleanRemoteConversations([sessionId])
+            .catchError(
+              (_) => const SshCommandOutput(stdout: '', stderr: '', exitCode: 1),
+            ),
+      );
     }
+    if (!ref.mounted || _prefsKey != key) return;
     final next = state.sessions.where((s) => s.sessionId != sessionId).toList();
     final nextCurrent = state.currentSessionId == sessionId
         ? null

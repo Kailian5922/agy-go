@@ -19,7 +19,9 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class SafetyGate(
     private val onApprovalRequested: (ApprovalPrompt) -> Unit,
+    private val onApprovalFinished: ((String) -> Unit)?,
 ) {
+    constructor(onApprovalRequested: (ApprovalPrompt) -> Unit) : this(onApprovalRequested, null)
     enum class Mode(val wire: String) {
         CONFIRM_ALL("confirm_all"),
         CONFIRM_SENSITIVE("confirm_sensitive"),
@@ -85,11 +87,13 @@ class SafetyGate(
         screenSnippet: String = "",
         timeoutSeconds: Long = 90,
         targetPackage: String? = null,
+        targetSnippet: String = "",
     ): Decision {
         val protectedFg = isProtectedPackage(foregroundPackage)
         val protectedTarget = isProtectedPackage(targetPackage)
         val protectedPkg = protectedFg || protectedTarget
-        val sensitiveHit = findSensitiveKeyword("$summary $screenSnippet")
+        val sensitiveHit = findSensitiveKeyword("$summary $targetSnippet")
+            ?: findHighSeverityScreenKeyword(screenSnippet)
 
         val riskLevel = when {
             protectedPkg -> "protected"
@@ -149,6 +153,7 @@ class SafetyGate(
             return Decision(false, holder.reason)
         } finally {
             pending.remove(id, holder)
+            onApprovalFinished?.invoke(id)
         }
     }
 
@@ -207,6 +212,18 @@ class SafetyGate(
             "payment", "checkout", "transfer", "password", "passcode", "otp", "uninstall", "factory reset",
         )
 
+        /**
+         * High-severity keywords checked against ambient non-targeted screen text so unrelated
+         * decorative labels (e.g. a search-history "删除" icon or VIP "充值" badge on Bilibili)
+         * do not false-trigger confirmation when tapping/typing elsewhere, while real checkout,
+         * payment, transfer, password, and factory-reset screens ALWAYS require confirmation.
+         */
+        private val HIGH_SEVERITY_SCREEN_KEYWORDS = listOf(
+            "确认付款", "立即支付", "确认支付", "输入支付密码", "免密支付",
+            "转账", "提现", "格式化", "恢复出厂",
+            "confirm payment", "checkout", "transfer", "password", "passcode", "factory reset",
+        )
+
         fun isProtectedPackage(pkg: String?): Boolean {
             if (pkg.isNullOrBlank()) return false
             val lower = pkg.trim().lowercase(Locale.ROOT)
@@ -218,13 +235,18 @@ class SafetyGate(
                 lower.contains("authenticator")
         }
 
-        fun findSensitiveKeyword(text: String): String? {
+        fun findSensitiveKeyword(text: String): String? = matchKeyword(text, SENSITIVE_KEYWORDS)
+
+        fun findHighSeverityScreenKeyword(text: String): String? =
+            matchKeyword(text, HIGH_SEVERITY_SCREEN_KEYWORDS)
+
+        private fun matchKeyword(text: String, keywords: List<String>): String? {
             if (text.isBlank()) return null
             val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
                 .replace(ZERO_WIDTH_REGEX, "")
                 .lowercase(Locale.ROOT)
             val compact = normalized.replace(WHITESPACE_REGEX, "")
-            return SENSITIVE_KEYWORDS.firstOrNull { kw ->
+            return keywords.firstOrNull { kw ->
                 normalized.contains(kw) || compact.contains(kw.replace(" ", ""))
             }
         }

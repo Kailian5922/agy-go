@@ -103,7 +103,7 @@ class SettingsScreen extends ConsumerWidget {
     final (engineTone, engineLabel) = _engineBadge(runtime.status);
     final phoneValue = !phone.enabled
         ? '已关闭'
-        : phone.accessibilityConnected
+        : phone.backendReady
         ? '已开启'
         : '还差一步';
     final storageValue = settings.phoneStorage
@@ -277,7 +277,7 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.pet,
               tint: SettingsHues.appearance,
-              title: '星灵桌宠',
+              title: '极其喵',
               value: Text(pet.showInApp ? '已显示' : '已隐藏'),
               onTap: () => _push(context, const PetSettingsPage()),
             ),
@@ -701,14 +701,18 @@ class AppearancePage extends ConsumerWidget {
                               ),
                         ),
                         Expanded(
-                          child: Slider.adaptive(
+                          child: LiquidSlider(
                             key: const ValueKey('glass-transparency-slider'),
                             value: settings.glassTransparency,
                             min: 0.0,
                             max: 1.0,
                             divisions: 20,
-                            onChanged: (v) =>
-                                unawaited(notifier.setGlassTransparency(v)),
+                            onChanged: (v) => unawaited(
+                              notifier.setGlassTransparency(v, persist: false),
+                            ),
+                            onChangeEnd: (v) => unawaited(
+                              notifier.setGlassTransparency(v, persist: true),
+                            ),
                           ),
                         ),
                         Text(
@@ -742,14 +746,18 @@ class AppearancePage extends ConsumerWidget {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Slider.adaptive(
+                      child: LiquidSlider(
                         key: const ValueKey('liquid-intensity-slider'),
                         value: settings.liquidIntensity,
                         min: 0.4,
                         max: 1.6,
                         divisions: 12,
-                        onChanged: (v) =>
-                            unawaited(notifier.setLiquidIntensity(v)),
+                        onChanged: (v) => unawaited(
+                          notifier.setLiquidIntensity(v, persist: false),
+                        ),
+                        onChangeEnd: (v) => unawaited(
+                          notifier.setLiquidIntensity(v, persist: true),
+                        ),
                       ),
                     ),
                     Text(
@@ -807,7 +815,7 @@ class AppearancePage extends ConsumerWidget {
         SettingsSection(
           title: '全局背景壁纸',
           footer: const Text(
-            '自定义图片会在主页、设置及全部子页面全局生效，液态玻璃顶栏、抽屉和输入框会实时折射并柔化壁纸色彩。',
+            '无壁纸模式下主页自动启用棱镜流光背景；设置自定义图片后会在主页、设置及全部子页面全局生效，液态玻璃会实时折射并柔化壁纸色彩。',
           ),
           children: [
             SettingsTile(
@@ -816,7 +824,7 @@ class AppearancePage extends ConsumerWidget {
               title: settings.wallpaperPath != null ? '更换背景壁纸' : '选择背景壁纸',
               subtitle: settings.wallpaperPath != null
                   ? settings.wallpaperPath!.split('/').last
-                  : '从手机相册选择一张图片作为全局背景',
+                  : '当前为无壁纸模式（主页已启用棱镜流光）；点此选择图片',
               onTap: () async {
                 final picked = await ref
                     .read(systemToolsProvider.notifier)
@@ -840,12 +848,17 @@ class AppearancePage extends ConsumerWidget {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Slider.adaptive(
+                      child: LiquidSlider(
                         value: settings.wallpaperOpacity,
                         min: 0.08,
                         max: 0.55,
-                        onChanged: (v) =>
-                            unawaited(notifier.setWallpaperOpacity(v)),
+                        divisions: 24,
+                        onChanged: (v) => unawaited(
+                          notifier.setWallpaperOpacity(v, persist: false),
+                        ),
+                        onChangeEnd: (v) => unawaited(
+                          notifier.setWallpaperOpacity(v, persist: true),
+                        ),
                       ),
                     ),
                     Text(
@@ -925,57 +938,76 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
     final dark = theme.brightness == Brightness.dark;
     final accent = surfaces.accent;
 
-    return ClipRSuperellipse(
-      borderRadius: AppShape.radiusXl,
-      child: SizedBox(
-        key: const ValueKey('liquid-glass-preview'),
-        height: 168,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxDx = (constraints.maxWidth * 0.24).clamp(24.0, 96.0);
-            const maxDy = 34.0;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                // Rich optical backdrop with high-contrast lines & color orbs so
-                // curved lens refraction and RGB dispersion are immediately clear.
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: dark
-                          ? [
-                              accent.containerDark,
-                              surfaces.backdropTop,
-                              accent.hazeDark,
-                            ]
-                          : [
-                              accent.glow,
-                              surfaces.backdropTop,
-                              accent.haze,
-                            ],
+    return RepaintBoundary(
+      child: ClipRSuperellipse(
+        borderRadius: AppShape.radiusXl,
+        child: SizedBox(
+          key: const ValueKey('liquid-glass-preview'),
+          height: 168,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxDx = (constraints.maxWidth * 0.24).clamp(24.0, 96.0);
+              const maxDy = 34.0;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Rich optical backdrop isolated in its own RepaintBoundary so
+                  // dragging the preview capsule never re-rasterizes the pattern.
+                  RepaintBoundary(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: dark
+                                  ? [
+                                      accent.containerDark,
+                                      surfaces.backdropTop,
+                                      accent.hazeDark,
+                                    ]
+                                  : [
+                                      accent.glow,
+                                      surfaces.backdropTop,
+                                      accent.haze,
+                                    ],
+                            ),
+                          ),
+                        ),
+                        if (hasWallpaper)
+                          Image.file(
+                            File(wallpaperPath),
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            cacheWidth: (constraints.maxWidth *
+                                    MediaQuery.devicePixelRatioOf(context))
+                                .round()
+                                .clamp(240, 1280),
+                            opacity: AlwaysStoppedAnimation(
+                              (wallpaper!.opacity * 1.15).clamp(0.18, 0.65),
+                            ),
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          )
+                        else
+                          PrismAuroraLayer(
+                            brightness: theme.brightness,
+                            mode: PrismAuroraMode.welcome,
+                            reachOverride: 0.72,
+                            animate: false,
+                          ),
+                        CustomPaint(
+                          painter: _PreviewPatternPainter(
+                            primary: accent.seedFor(theme.brightness),
+                            secondary: dark ? accent.hazeDark : accent.haze,
+                            ink: scheme.onSurface,
+                            dark: dark,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                if (hasWallpaper)
-                  Image.file(
-                    File(wallpaperPath),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    opacity: AlwaysStoppedAnimation(
-                      (wallpaper!.opacity * 1.15).clamp(0.18, 0.65),
-                    ),
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
-                CustomPaint(
-                  painter: _PreviewPatternPainter(
-                    primary: accent.seedFor(theme.brightness),
-                    secondary: dark ? accent.hazeDark : accent.haze,
-                    ink: scheme.onSurface,
-                    dark: dark,
-                  ),
-                ),
                 // Draggable floating Liquid Glass lens capsule + companion droplet.
                 ValueListenableBuilder<Offset>(
                   valueListenable: _offset,
@@ -1068,6 +1100,7 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
             );
           },
         ),
+      ),
       ),
     );
   }
@@ -1792,7 +1825,7 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
               icon: AppIcons.overlayPermission,
               tint: SettingsHues.appearance,
               title: '显示在其他应用上层',
-              subtitle: '供星灵桌面悬浮球使用',
+              subtitle: '供极其喵桌面悬浮球使用',
               value: badge(pet.canDrawOverlays),
               onTap: () => ref
                   .read(petSettingsProvider.notifier)

@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/chat_state.dart';
+import '../../state/remote_control_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
@@ -46,7 +48,7 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _drawer = AnimationController(
     vsync: this,
     duration: AppMotion.emphasized,
@@ -67,6 +69,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _drawer.addListener(() {
       final open = _drawer.value > 0;
       if (open != _open) setState(() => _open = open);
@@ -78,7 +81,15 @@ class _HomeShellState extends ConsumerState<HomeShell>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(remoteControlProvider.notifier).onAppResumed());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _drawer.dispose();
     _quickPanel.dispose();
     super.dispose();
@@ -225,6 +236,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final sessionId = ref.watch(
       sessionsProvider.select((s) => s.currentSessionId),
     );
+    final hasMessages = ref.watch(
+      chatProvider.select((c) => c.transcript.items.isNotEmpty),
+    );
     final quickPanelOn = ref.watch(
       settingsProvider.select((s) => s.quickPanelSwipe),
     );
@@ -277,6 +291,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: dshSystemOverlay(Theme.of(context).brightness),
         child: AppBackdrop(
+          prismAurora: true,
+          prismMode: hasMessages
+              ? PrismAuroraMode.conversation
+              : PrismAuroraMode.welcome,
           child: Scaffold(
             backgroundColor: Colors.transparent,
             resizeToAvoidBottomInset: false,
@@ -301,7 +319,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
                     ),
                   ),
                 ),
-                const StarlingPetOverlay(),
                 Positioned.fill(
                   child: RawGestureDetector(
                     behavior: HitTestBehavior.deferToChild,

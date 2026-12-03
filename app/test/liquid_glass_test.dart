@@ -1,5 +1,6 @@
 import 'package:agy_go/app.dart';
 import 'package:agy_go/state/settings_state.dart';
+import 'package:agy_go/ui/common/liquid_controls.dart';
 import 'package:agy_go/ui/common/search_capsule.dart';
 import 'package:agy_go/ui/common/segmented_pill.dart';
 import 'package:agy_go/ui/settings/settings_screen.dart';
@@ -414,5 +415,316 @@ void main() {
       final glass = tester.widget<GlassSurface>(find.byType(GlassSurface));
       expect(glass.settled, equals(1.0));
     });
+
+    testWidgets(
+      'LiquidToggle supports tap and horizontal slide with droplet lens in Liquid Glass mode and falls back to Switch in Solid mode',
+      (tester) async {
+        var value = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildLightTheme(
+              accent: AppAccent.mist,
+              glassStyle: GlassMaterialStyle.liquid,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: StatefulBuilder(
+                  builder: (context, setState) => LiquidToggle(
+                    value: value,
+                    onChanged: (v) => setState(() => value = v),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(LiquidDropletLens), findsOneWidget);
+        expect(find.byType(Switch), findsNothing);
+
+        // 1. Tap toggles false -> true and engages droplet pressProgress mid-animation.
+        await tester.tap(find.byType(LiquidToggle));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 35));
+        expect(value, isTrue);
+        final midLens = tester.widget<LiquidDropletLens>(
+          find.byType(LiquidDropletLens),
+        );
+        expect(midLens.pressProgress, greaterThan(0.05));
+        await tester.pumpAndSettle();
+
+        // 2. Horizontal drag left slides toggle true -> false cleanly.
+        await tester.drag(find.byType(LiquidToggle), const Offset(-40, 0));
+        await tester.pumpAndSettle();
+        expect(value, isFalse);
+
+        // 3. Horizontal drag right slides toggle false -> true cleanly.
+        await tester.drag(find.byType(LiquidToggle), const Offset(40, 0));
+        await tester.pumpAndSettle();
+        expect(value, isTrue);
+
+        // 4. Outside Liquid Glass mode, falls back cleanly to standard Switch.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildLightTheme(
+              accent: AppAccent.mist,
+              glassStyle: GlassMaterialStyle.solid,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: LiquidToggle(value: value, onChanged: (_) {}),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(Switch), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'LiquidSlider supports track tap and drag with divisions in Liquid Glass mode and falls back to Slider in Frosted mode',
+      (tester) async {
+        var val = 0.2;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildLightTheme(
+              accent: AppAccent.mist,
+              glassStyle: GlassMaterialStyle.liquid,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 240,
+                  child: StatefulBuilder(
+                    builder: (context, setState) => LiquidSlider(
+                      value: val,
+                      min: 0.0,
+                      max: 1.0,
+                      divisions: 10,
+                      onChanged: (v) => setState(() => val = v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(LiquidDropletLens), findsOneWidget);
+        expect(find.byType(Slider), findsNothing);
+
+        // Tap near right side -> snaps to high division & animates droplet.
+        final box = tester.getRect(find.byType(LiquidSlider));
+        await tester.tapAt(Offset(box.left + box.width * 0.85, box.center.dy));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 35));
+        expect(val, greaterThanOrEqualTo(0.7));
+        await tester.pumpAndSettle();
+
+        // Drag left toward start -> lowers value cleanly.
+        await tester.drag(find.byType(LiquidSlider), const Offset(-140, 0));
+        await tester.pumpAndSettle();
+        expect(val, lessThanOrEqualTo(0.4));
+
+        // Frosted mode falls back to standard Slider.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildLightTheme(
+              accent: AppAccent.mist,
+              glassStyle: GlassMaterialStyle.frosted,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: LiquidSlider(
+                  value: val,
+                  min: 0.0,
+                  max: 1.0,
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(Slider), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'SegmentedPill raises magnifying LiquidDropletLens overlay above labels during drag and tap in Liquid Glass mode',
+      (tester) async {
+        var selected = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildLightTheme(
+              accent: AppAccent.mist,
+              glassStyle: GlassMaterialStyle.liquid,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 280,
+                  child: StatefulBuilder(
+                    builder: (context, setState) => SegmentedPill<int>(
+                      segments: const [
+                        PillSegment(0, '规则'),
+                        PillSegment(1, '全局'),
+                        PillSegment(2, '直连'),
+                      ],
+                      selected: selected,
+                      onChanged: (v) => setState(() => selected = v),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // At rest: zero-shader resting pill (no overlay droplet).
+        expect(find.byType(LiquidDropletLens), findsNothing);
+
+        // Tap third segment -> droplet overlay rises mid-transition and settles cleanly.
+        await tester.tap(find.text('直连'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 35));
+        expect(selected, 2);
+        expect(find.byType(LiquidDropletLens), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(find.byType(LiquidDropletLens), findsNothing);
+
+        // Drag left across segments -> switches back to index 0 or 1 cleanly.
+        await tester.drag(
+          find.byType(SegmentedPill<int>),
+          const Offset(-160, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(selected, lessThan(2));
+      },
+    );
+  });
+
+  group('Homepage flowing Prism Aurora (no-wallpaper mode)', () {
+    test('PrismAuroraMode exposes welcome and calmer conversation reach/presence presets', () {
+      expect(PrismAuroraMode.welcome.presence, closeTo(1.0, 1e-6));
+      expect(PrismAuroraMode.welcome.reach, closeTo(0.47, 1e-6));
+      expect(PrismAuroraMode.conversation.presence, closeTo(0.56, 1e-6));
+      expect(PrismAuroraMode.conversation.reach, closeTo(0.34, 1e-6));
+      expect(
+        PrismAuroraMode.conversation.presence,
+        lessThan(PrismAuroraMode.welcome.presence),
+      );
+      expect(
+        PrismAuroraMode.conversation.reach,
+        lessThan(PrismAuroraMode.welcome.reach),
+      );
+    });
+
+    testWidgets(
+      'HomeShell mounts PrismAuroraLayer in no-wallpaper mode and unmounts it when custom wallpaper is active',
+      (tester) async {
+        // 1. No-wallpaper mode -> HomeShell renders PrismAuroraLayer.
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildDarkTheme(
+                accent: AppAccent.mist,
+                glassStyle: GlassMaterialStyle.liquid,
+              ),
+              home: AppWallpaperScope(
+                path: null,
+                opacity: 0.22,
+                child: HomeShell(
+                  chatBuilder: (_) => const Center(child: Text('home-body')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(find.byType(PrismAuroraLayer), findsOneWidget);
+        expect(find.byKey(const ValueKey('home-prism-aurora')), findsOneWidget);
+
+        // 2. Custom wallpaper active -> PrismAuroraLayer yields cleanly (0 GPU cost).
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildDarkTheme(
+                accent: AppAccent.mist,
+                glassStyle: GlassMaterialStyle.liquid,
+              ),
+              home: AppWallpaperScope(
+                path: '/tmp/user-bg.png',
+                opacity: 0.28,
+                child: HomeShell(
+                  chatBuilder: (_) => const Center(child: Text('home-body')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(PrismAuroraLayer), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'PrismAuroraLayer pauses cleanly under reduced motion and disabled TickerMode, and stays off on secondary AppPage backdrops',
+      (tester) async {
+        // Secondary AppPage does NOT activate homepage PrismAuroraLayer.
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildLightTheme(accent: AppAccent.amber),
+              home: AppPage.list(
+                title: '子页面',
+                children: const [Text('secondary')],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrismAuroraLayer), findsNothing);
+
+        // Reduced motion disables continuous ticks so pumpAndSettle finishes immediately.
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: MaterialApp(
+              theme: buildDarkTheme(accent: AppAccent.dusk),
+              home: const AppBackdrop(
+                prismAurora: true,
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrismAuroraLayer), findsOneWidget);
+
+        // Disabled TickerMode (e.g. covered by pushed route) also settles at 0fps.
+        await tester.pumpWidget(
+          TickerMode(
+            enabled: false,
+            child: MaterialApp(
+              theme: buildLightTheme(accent: AppAccent.turquoise),
+              home: const AppBackdrop(
+                prismAurora: true,
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrismAuroraLayer), findsOneWidget);
+      },
+    );
   });
 }

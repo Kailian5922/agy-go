@@ -17,6 +17,7 @@ import '../common/status_dot.dart';
 import '../pet/starling_pet.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'virtual_display_preview_page.dart';
 
 /// Inline SafetyGate approval card matching DSH Go's ApprovalCard visual hierarchy.
 class PhoneApprovalCard extends StatelessWidget {
@@ -140,19 +141,25 @@ class PhoneControlScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
 
-    final fullyReady = phone.enabled && phone.accessibilityConnected;
+    final fullyReady = phone.enabled && phone.backendReady;
 
     final String overviewTitle;
     if (fullyReady && phone.mcpClientConnected) {
-      overviewTitle = '手机操控已完全就绪';
+      overviewTitle = '手机操控已完全就绪（${phone.activeBackendLabel}）';
     } else if (fullyReady) {
-      overviewTitle = '手机操控已就绪';
+      overviewTitle = '手机操控已就绪（${phone.activeBackendLabel}）';
+    } else if (phone.enabled &&
+        phone.backendMode == PhoneBackendMode.shizuku &&
+        !phone.shizukuReady) {
+      overviewTitle = phone.shizukuRunning
+          ? '还差一步：授权 Shizuku'
+          : '请先激活 Shizuku 服务';
     } else if (phone.enabled && phone.accessibilityStuckInSettings) {
-      overviewTitle = '无障碍服务未绑定，请重开一次';
+      overviewTitle = '无障碍服务未绑定，请重开一次或授权 Shizuku';
     } else if (phone.enabled && phone.likelyBlockedByRestrictedSettings) {
-      overviewTitle = '需先解除「受限设置」再开无障碍';
+      overviewTitle = '需授权 Shizuku 或解除「受限设置」';
     } else if (phone.enabled) {
-      overviewTitle = '还差一步：开启无障碍服务';
+      overviewTitle = '还差一步：授权 Shizuku 或开启无障碍';
     } else {
       overviewTitle = '手机操控未开启';
     }
@@ -160,29 +167,36 @@ class PhoneControlScreen extends ConsumerWidget {
     final String overviewSubtitle;
     if (phone.mcpUrl != null) {
       final clientPart = phone.mcpClientConnected
-          ? 'agy 已接入'
-          : (runtime.isRunning ? '已写入 mcp_config.json · 等待新会话或重载引擎接入' : '已写入 mcp_config.json');
+          ? 'agy 已接入 · 14 个工具'
+          : (runtime.isRunning
+                ? '已写入 mcp_config.json · 等待新会话或重载引擎接入'
+                : '已写入 mcp_config.json');
       overviewSubtitle = '${phone.mcpUrl}（$clientPart）';
     } else {
       overviewSubtitle = '开启后将自动写入 ~/.gemini/config/mcp_config.json 并挂载给本机 agy';
     }
 
-    final String a11yStatusText;
-    if (phone.accessibilityConnected) {
-      a11yStatusText = '无障碍服务：已连接';
-    } else if (phone.accessibilityStuckInSettings) {
-      a11yStatusText = '无障碍服务：系统已勾选但挂起（请关闭再重开）';
-    } else if (phone.likelyBlockedByRestrictedSettings) {
-      a11yStatusText = '无障碍服务：未开启（可能受 Android 受限设置拦截）';
+    final String shizukuStatusLabel;
+    if (phone.shizukuReady && phone.shizukuServiceConnected) {
+      shizukuStatusLabel = '已连接（UID ${phone.shizukuUid ?? 2000}）';
+    } else if (phone.shizukuReady) {
+      shizukuStatusLabel = '已授权';
+    } else if (phone.shizukuRunning) {
+      shizukuStatusLabel = '待授权';
+    } else if (phone.shizukuInstalled) {
+      shizukuStatusLabel = '未启动';
     } else {
-      a11yStatusText = '无障碍服务：未开启';
+      shizukuStatusLabel = '未安装';
     }
+
+    final String footerText =
+        '当前引擎：${phone.activeBackendLabel} · Shizuku：$shizukuStatusLabel · 无障碍：${phone.accessibilityConnected ? "已连接" : "未开启"}';
 
     final selfCheck = phone.lastSelfCheck;
 
     return AppPage.list(
       title: '手机操控',
-      subtitle: const Text('通过无障碍服务与本机 Streamable HTTP MCP 让 agy 安全操作手机'),
+      subtitle: const Text('Shizuku 特权引擎（Ruto 虚拟屏方案）+ 无障碍双模，通过 MCP 让 agy 安全操控手机'),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
@@ -204,7 +218,7 @@ class PhoneControlScreen extends ConsumerWidget {
                 : phone.enabled
                 ? StatusTone.warn
                 : StatusTone.idle,
-            text: a11yStatusText,
+            text: footerText,
           ),
         ),
         if (phone.pendingApprovals.isNotEmpty)
@@ -222,18 +236,14 @@ class PhoneControlScreen extends ConsumerWidget {
               ),
             ),
         SettingsSection(
-          title: '开关与无障碍连接',
-          footer: phone.likelyBlockedByRestrictedSettings
-              ? const Text(
-                  'Android 13+ 侧载安装包若在无障碍页看到灰色开关：先点一次灰色开关触发系统提示，再点上方「打开应用信息」→ 右上角 ⋮ → 允许受限设置，即可开启。',
-                )
-              : null,
+          title: '总开关与操控引擎（Ruto-GLM 融合方案）',
+          footer: Text(phone.backendMode.description),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.phoneControl,
               tint: 3,
               title: '启用 MCP 手机操控',
-              subtitle: '启动常驻本机 HTTP MCP（写入 ~/.gemini/config/mcp_config.json）',
+              subtitle: '启动常驻本机 HTTP MCP（支持点击/双击/长按/缓动滑动/辅助输入法/后台虚拟屏）',
               value: phone.enabled,
               onChanged: (v) async {
                 await ref.read(phoneControlProvider.notifier).setEnabled(v);
@@ -243,13 +253,71 @@ class PhoneControlScreen extends ConsumerWidget {
                 }
               },
             ),
+            SettingsSegmentTile<PhoneBackendMode>(
+              icon: AppIcons.configure,
+              tint: 4,
+              title: '底层操控引擎',
+              segments: const [
+                PillSegment(PhoneBackendMode.auto, '自动优先'),
+                PillSegment(PhoneBackendMode.shizuku, '仅 Shizuku'),
+                PillSegment(PhoneBackendMode.accessibility, '仅无障碍'),
+              ],
+              selected: phone.backendMode,
+              onChanged: (mode) => unawaited(
+                ref.read(phoneControlProvider.notifier).setBackendMode(mode),
+              ),
+            ),
+            SettingsTile(
+              icon: AppIcons.power,
+              tint: 4,
+              title: phone.shizukuReady
+                  ? 'Shizuku 特权引擎已授权'
+                  : phone.shizukuRunning
+                  ? '请求 Shizuku 授权（推荐）'
+                  : phone.shizukuInstalled
+                  ? '打开 Shizuku 并启动服务'
+                  : '未检测到 Shizuku',
+              subtitle: phone.shizukuReady
+                  ? '支持系统级输入注入、稳定截屏、辅助中文输入法与后台虚拟屏操控'
+                  : phone.shizukuRunning
+                  ? 'Shizuku 正在运行，点此一键弹出系统授权框'
+                  : phone.shizukuInstalled
+                  ? '请通过无线调试启动 Shizuku 后返回授权'
+                  : '安装并激活 Shizuku 后可解锁后台虚拟屏、免受限设置与更强点击/中文输入',
+              value: Text(
+                shizukuStatusLabel,
+                style: TextStyle(
+                  color: phone.shizukuReady ? dsh.success : dsh.warning,
+                ),
+              ),
+              onTap: () async {
+                final ctrl = ref.read(phoneControlProvider.notifier);
+                if (phone.shizukuRunning) {
+                  final ok = await ctrl.requestShizukuPermission();
+                  if (!context.mounted) return;
+                  final ready = ref.read(phoneControlProvider).shizukuReady;
+                  if (ready) {
+                    showBriefNotice(context, 'Shizuku 特权引擎已就绪');
+                  } else if (!ok) {
+                    showBriefNotice(context, '未能拉起 Shizuku 授权，请确认 Shizuku 版本 ≥ v11');
+                  }
+                } else if (phone.shizukuInstalled) {
+                  final opened = await ctrl.openShizukuApp();
+                  if (!opened && context.mounted) {
+                    showBriefNotice(context, '无法打开 Shizuku 应用');
+                  }
+                } else {
+                  showBriefNotice(context, '请先安装并激活 Shizuku（shizuku.rikka.app）');
+                }
+              },
+            ),
             SettingsTile(
               icon: AppIcons.accessibility,
               tint: 4,
-              title: '系统无障碍设置',
+              title: '系统无障碍设置（免 Shizuku 回退）',
               subtitle: phone.accessibilityStuckInSettings
                   ? '系统已启用但未绑定，请关闭后再重新打开「AGY Go 手机操控」'
-                  : '在已下载的应用中找到「AGY Go 手机操控」并开启',
+                  : '在已下载的应用中找到「AGY Go 手机操控」并开启；与 Shizuku 同时开启可加速读屏',
               value: Text(
                 phone.accessibilityConnected
                     ? '已连接'
@@ -266,7 +334,7 @@ class PhoneControlScreen extends ConsumerWidget {
                   .read(phoneControlProvider.notifier)
                   .openAccessibilitySettings(),
             ),
-            if (!phone.accessibilityConnected)
+            if (!phone.accessibilityConnected && !phone.shizukuReady)
               SettingsTile(
                 icon: AppIcons.securityWarning,
                 tint: 3,
@@ -281,7 +349,7 @@ class PhoneControlScreen extends ConsumerWidget {
               title: phone.isChecking ? '正在自检连接…' : '一键自检手机操控连接',
               subtitle: selfCheck != null
                   ? selfCheck.summary
-                  : '实测本地 MCP 环回通信、mcp_config.json 与无障碍读屏',
+                  : '实测本地 MCP 环回通信、mcp_config.json、Shizuku 与无障碍读屏',
               onTap: phone.isChecking
                   ? null
                   : () async {
@@ -300,7 +368,7 @@ class PhoneControlScreen extends ConsumerWidget {
                 title: '重载本机引擎立即接入 MCP',
                 subtitle: hasActiveChat
                     ? '当前有运行中的对话，请等完成后再重载'
-                    : '让正在运行的 agy acp 立即重新加载最新 phone MCP',
+                    : '让正在运行的 agy acp 立即重新加载最新 14 个 phone_* MCP 工具',
                 onTap: hasActiveChat
                     ? () => showBriefNotice(context, '当前有对话运行中，完成后可重载')
                     : () {
@@ -313,12 +381,116 @@ class PhoneControlScreen extends ConsumerWidget {
             if (phone.enabled)
               SettingsTile(
                 icon: AppIcons.stop,
-                title: '紧急停止并撤销所有待确认操作',
+                title: '紧急停止并销毁后台虚拟屏',
                 danger: true,
                 chevron: false,
                 onTap: () =>
                     ref.read(phoneControlProvider.notifier).emergencyStop(),
               ),
+          ],
+        ),
+        SettingsSection(
+          title: '后台虚拟屏幕（AI 后台操控 · 不抢占主屏）',
+          footer: const Text(
+            '借助 Shizuku 创建独立虚拟屏幕后，AI 可通过 phone_create_display / displayId 在后台运行并操作应用，你可随时点击虚拟屏实时查看画面或手动触控接管。',
+          ),
+          children: [
+            SettingsTile(
+              icon: AppIcons.add,
+              tint: 2,
+              title: phone.isCreatingDisplay ? '正在创建后台虚拟屏…' : '新建后台虚拟屏幕',
+              subtitle: phone.shizukuReady
+                  ? '创建与手机主屏同分辨率的隔离虚拟屏，支持直接预览与 AI 后台操作'
+                  : '需先完成上方 Shizuku 授权后可用',
+              onTap: phone.isCreatingDisplay
+                  ? null
+                  : () async {
+                      if (!phone.shizukuReady) {
+                        showBriefNotice(context, '请先激活并授权 Shizuku');
+                        return;
+                      }
+                      final created = await ref
+                          .read(phoneControlProvider.notifier)
+                          .createVirtualDisplay();
+                      if (!context.mounted) return;
+                      if (created != null) {
+                        showBriefNotice(
+                          context,
+                          '已创建虚拟屏 #${created.displayId}（${created.width}×${created.height}）',
+                        );
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                VirtualDisplayPreviewPage(display: created),
+                          ),
+                        );
+                      } else {
+                        final err = ref
+                            .read(phoneControlProvider.notifier)
+                            .lastDisplayError;
+                        showBriefNotice(
+                          context,
+                          err ?? '创建虚拟屏失败，请检查 Shizuku 状态',
+                        );
+                      }
+                    },
+            ),
+            if (phone.virtualDisplays.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: Text(
+                  '当前没有活跃的后台虚拟屏。你也可以直接对 AI 说「新建一个后台虚拟屏并打开某应用」。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: dsh.textTertiary,
+                  ),
+                ),
+              )
+            else
+              for (final disp in phone.virtualDisplays)
+                SettingsTile(
+                  icon: AppIcons.preview,
+                  tint: 4,
+                  title: '虚拟屏 #${disp.displayId} · ${disp.name}',
+                  subtitle:
+                      '${disp.width}×${disp.height} · ${disp.densityDpi}dpi${disp.foregroundPackage != null ? " · ${disp.foregroundPackage}" : ""}',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '预览接管',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: '销毁虚拟屏',
+                        icon: Icon(
+                          AppIcons.delete,
+                          size: 18,
+                          color: dsh.danger,
+                        ),
+                        onPressed: () async {
+                          final ok = await ref
+                              .read(phoneControlProvider.notifier)
+                              .releaseDisplay(disp.displayId);
+                          if (context.mounted) {
+                            showBriefNotice(
+                              context,
+                              ok ? '已销毁虚拟屏 #${disp.displayId}' : '销毁失败',
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                  chevron: false,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => VirtualDisplayPreviewPage(display: disp),
+                    ),
+                  ),
+                ),
           ],
         ),
         if (selfCheck != null)
@@ -342,6 +514,22 @@ class PhoneControlScreen extends ConsumerWidget {
                 chevron: false,
               ),
               SettingsTile(
+                icon:
+                    selfCheck.shizukuPermissionGranted &&
+                        selfCheck.shizukuServiceConnected
+                    ? AppIcons.done
+                    : AppIcons.warning,
+                tinted: false,
+                title: 'Shizuku 特权引擎（Ruto 方案）',
+                subtitle: selfCheck.shizukuPermissionGranted &&
+                        selfCheck.shizukuServiceConnected
+                    ? 'UserService 已连接，支持后台虚拟屏与系统级注入'
+                    : selfCheck.shizukuRunning
+                    ? 'Shizuku 运行中但未授权'
+                    : (selfCheck.shizukuInstalled ? '已安装但未启动' : '未安装'),
+                chevron: false,
+              ),
+              SettingsTile(
                 icon: selfCheck.accessibilityConnected
                     ? AppIcons.done
                     : AppIcons.warning,
@@ -359,7 +547,7 @@ class PhoneControlScreen extends ConsumerWidget {
                 tinted: false,
                 title: 'agy 引擎 MCP 握手状态',
                 subtitle: selfCheck.mcpClientConnected
-                    ? 'agy 已完成 initialize 握手，可直接调用 phone_* 工具'
+                    ? 'agy 已完成 initialize 握手，可直接调用 14 个 phone_* 工具'
                     : '尚未收到 agy 握手请求（可点上方「重载本机引擎立即接入 MCP」）',
                 chevron: false,
               ),

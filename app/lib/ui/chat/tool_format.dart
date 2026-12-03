@@ -77,16 +77,38 @@ String normalizeToolPath(String rawPath, {String? baseCwd}) {
   // Handle leading `../` chains (e.g. `../../../../../../storage/emulated/0/...`).
   if (p.startsWith('../')) {
     var rest = p;
+    var upCount = 0;
     while (rest.startsWith('../')) {
       rest = rest.substring(3);
+      upCount++;
     }
     if (rest.isEmpty) return '/';
+    final cleanBase = baseCwd?.trim().replaceAll(RegExp(r'/{2,}'), '/');
+    final hasBase = cleanBase != null && cleanBase.isNotEmpty;
+    final baseDepth = hasBase
+        ? cleanBase.split('/').where((s) => s.isNotEmpty).length
+        : 0;
     final firstSeg = rest.split('/').first;
-    if (_kRootSegments.contains(firstSeg)) {
+    final isSystemMountRoot =
+        const {
+          'storage',
+          'sdcard',
+          'mnt',
+          'system',
+          'vendor',
+          'product',
+          'apex',
+          'proc',
+          'Users',
+        }.contains(firstSeg) ||
+        rest.startsWith('data/user/') ||
+        rest.startsWith('data/data/') ||
+        rest.startsWith('data/local/');
+    if (_kRootSegments.contains(firstSeg) &&
+        (!hasBase || upCount >= baseDepth || (isSystemMountRoot && upCount >= 2))) {
       return _normalizePosix('/$rest');
     }
-    if (baseCwd != null && baseCwd.trim().isNotEmpty) {
-      final cleanBase = baseCwd.trim().replaceAll(RegExp(r'/{2,}'), '/');
+    if (hasBase) {
       return _normalizePosix('$cleanBase/$p');
     }
     return _normalizePosix(rest);
@@ -553,4 +575,52 @@ String? formatToolInputDetails(
 String stripAgyCommandResultHeader(String raw) {
   final normalized = raw.replaceAll('\r\n', '\n');
   return normalized.replaceFirst(_kAgyTimestampHeaderRe, '').trim();
+}
+
+final _kJsonDisplayIdRe = RegExp(r'"displayId"\s*:\s*(\d+)');
+final _kTagDisplayIdRe = RegExp(r'虚拟屏\s*#(\d+)');
+
+/// Extracts a positive virtual display ID (`> 0`) targeted or created by an
+/// [AcpToolCall] (from `rawInput`, `rawOutput`, text content JSON, or title).
+int? extractToolDisplayId(AcpToolCall tc) {
+  int? readMapDisplayId(Object? obj) {
+    if (obj is! Map) return null;
+    for (final key in const ['displayId', 'display_id']) {
+      final v = obj[key];
+      if (v is int && v > 0) return v;
+      if (v is num && v.toInt() > 0) return v.toInt();
+      if (v is String) {
+        final parsed = int.tryParse(v.trim());
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    }
+    return null;
+  }
+
+  final fromInput = readMapDisplayId(tc.rawInput);
+  if (fromInput != null) return fromInput;
+
+  final fromOutput = readMapDisplayId(tc.rawOutput);
+  if (fromOutput != null) return fromOutput;
+
+  if (tc.rawOutput is String) {
+    final m = _kJsonDisplayIdRe.firstMatch(tc.rawOutput as String);
+    final parsed = int.tryParse(m?.group(1) ?? '');
+    if (parsed != null && parsed > 0) return parsed;
+  }
+
+  for (final item in tc.content) {
+    if (item is AcpBlockToolContent && item.block is AcpTextBlock) {
+      final text = (item.block as AcpTextBlock).text;
+      final m = _kJsonDisplayIdRe.firstMatch(text);
+      final parsed = int.tryParse(m?.group(1) ?? '');
+      if (parsed != null && parsed > 0) return parsed;
+    }
+  }
+
+  final titleMatch = _kTagDisplayIdRe.firstMatch(tc.title);
+  final fromTitle = int.tryParse(titleMatch?.group(1) ?? '');
+  if (fromTitle != null && fromTitle > 0) return fromTitle;
+
+  return null;
 }

@@ -70,21 +70,32 @@ class WorkspaceState {
 /// workspace (including mounted phone storage) or the active remote SSH host (via SFTP).
 class WorkspaceController extends Notifier<WorkspaceState> {
   SftpClient? _sftp;
+  Future<SftpClient>? _sftpFuture;
+  SSHClient? _sftpOwner;
+
+  void _resetSftp() {
+    _sftp?.close();
+    _sftp = null;
+    _sftpFuture = null;
+    _sftpOwner = null;
+  }
 
   @override
   WorkspaceState build() {
     final conn = ref.watch(activeConnectionProvider).value;
     final root = ref.watch(effectiveWorkingDirProvider);
 
-    _sftp?.close();
-    _sftp = null;
-    ref.onDispose(() {
-      _sftp?.close();
-      _sftp = null;
-    });
+    _dirGen++;
+    final expectedGen = _dirGen;
+    _resetSftp();
+    ref.onDispose(_resetSftp);
 
     final isRemote = conn != null && conn.sshConnection != null;
-    Future.microtask(() => openDirectory(root));
+    Future.microtask(() {
+      if (ref.mounted && _dirGen == expectedGen) {
+        openDirectory(root);
+      }
+    });
     return WorkspaceState(
       currentPath: root,
       rootPath: root,
@@ -93,17 +104,42 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     );
   }
 
-  Future<SftpClient> _requireSftp() async {
-    final existing = _sftp;
-    if (existing != null) return existing;
+  Future<SftpClient> _requireSftp() {
     final conn = ref.read(activeConnectionProvider).value;
     final ssh = conn?.sshConnection?.sshClient;
     if (ssh == null) {
       throw StateError('SSH connection is not active');
     }
-    final client = await ssh.sftp();
-    _sftp = client;
-    return client;
+    final existing = _sftp;
+    if (existing != null && identical(_sftpOwner, ssh)) {
+      return Future<SftpClient>.value(existing);
+    }
+    final inflight = _sftpFuture;
+    if (inflight != null && identical(_sftpOwner, ssh)) {
+      return inflight;
+    }
+    _resetSftp();
+    _sftpOwner = ssh;
+    late final Future<SftpClient> future;
+    future = () async {
+      try {
+        final client = await ssh.sftp();
+        if (!ref.mounted || !identical(_sftpOwner, ssh)) {
+          client.close();
+          throw StateError('SSH connection changed');
+        }
+        _sftp = client;
+        return client;
+      } catch (_) {
+        if (identical(_sftpFuture, future)) {
+          _sftpFuture = null;
+          _sftpOwner = null;
+        }
+        rethrow;
+      }
+    }();
+    _sftpFuture = future;
+    return future;
   }
 
   /// Lists subdirectories at any path (for the DSH Go DirectoryBrowserPage).
@@ -162,7 +198,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     }
   }
 
-  Future<void> refresh() => openDirectory(state.currentPath);
+  Future<void> refresh() async {
+    if (!ref.mounted) return;
+    await openDirectory(state.currentPath);
+  }
 
   Future<void> goUp() async {
     final cur = state.currentPath;
@@ -195,6 +234,38 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     }
     final bytes = await file.readAsBytes();
     return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  /// Reads raw bytes of a file (for inline image previews & fullscreen lightbox)
+  /// from either local Android storage or the active remote SSH host via SFTP.
+  Future<Uint8List> readFileBytes(
+    String path, {
+    int maxBytes = 12 * 1024 * 1024,
+  }) async {
+    if (state.isRemote) {
+      final sftp = await _requireSftp();
+      final stat = await sftp.stat(path);
+      final size = stat.size ?? 0;
+      if (size > maxBytes) {
+        throw StateError(
+          '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），超出预览限制',
+        );
+      }
+      final file = await sftp.open(path);
+      try {
+        return await file.readBytes();
+      } finally {
+        await file.close();
+      }
+    }
+    final file = File(path);
+    final size = await file.length();
+    if (size > maxBytes) {
+      throw StateError(
+        '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），超出预览限制',
+      );
+    }
+    return file.readAsBytes();
   }
 
   Future<void> writeTextFile(String path, String content) async {
@@ -236,18 +307,50 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     if (state.isRemote) {
       final sftp = await _requireSftp();
       if (entry.isDirectory) {
-        await sftp.rmdir(entry.path);
+        // Never follow a directory symlink when deleting; unlink the symlink directly.
+        final lstat = await sftp.stat(entry.path, followLink: false);
+        if (lstat.isSymbolicLink) {
+          await sftp.remove(entry.path);
+        } else {
+          await _deleteRemoteDirRecursive(sftp, entry.path);
+        }
       } else {
         await sftp.remove(entry.path);
       }
     } else {
       if (entry.isDirectory) {
-        await Directory(entry.path).delete(recursive: true);
+        final type = await FileSystemEntity.type(entry.path, followLinks: false);
+        if (type == FileSystemEntityType.link) {
+          await Link(entry.path).delete();
+        } else {
+          await Directory(entry.path).delete(recursive: true);
+        }
       } else {
         await File(entry.path).delete();
       }
     }
     await refresh();
+  }
+
+  Future<void> _deleteRemoteDirRecursive(
+    SftpClient sftp,
+    String dirPath, {
+    int depth = 0,
+  }) async {
+    if (depth > 32) {
+      throw StateError('目录层级过深，已中止递归删除');
+    }
+    final items = await sftp.listdir(dirPath);
+    for (final item in items) {
+      if (item.filename == '.' || item.filename == '..') continue;
+      final childPath = _join(dirPath, item.filename);
+      if (item.attr.isDirectory && !item.attr.isSymbolicLink) {
+        await _deleteRemoteDirRecursive(sftp, childPath, depth: depth + 1);
+      } else {
+        await sftp.remove(childPath);
+      }
+    }
+    await sftp.rmdir(dirPath);
   }
 
   Future<List<WorkspaceEntry>> _listLocal(
@@ -290,11 +393,18 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     final result = <WorkspaceEntry>[];
     for (final item in items) {
       if (item.filename == '.' || item.filename == '..') continue;
-      final isDir = item.attr.isDirectory;
+      final fullPath = _join(path, item.filename);
+      var isDir = item.attr.isDirectory;
+      if (!isDir && item.attr.isSymbolicLink) {
+        try {
+          final targetStat = await sftp.stat(fullPath);
+          isDir = targetStat.isDirectory;
+        } catch (_) {}
+      }
       result.add(
         WorkspaceEntry(
           name: item.filename,
-          path: _join(path, item.filename),
+          path: fullPath,
           isDirectory: isDir,
           sizeBytes: item.attr.size ?? 0,
           modifiedAt: item.attr.modifyTime != null

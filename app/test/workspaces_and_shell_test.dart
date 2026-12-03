@@ -167,7 +167,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('手机存储挂载'), findsOneWidget);
-      expect(find.text('星灵桌宠'), findsOneWidget);
+      expect(find.text('极其喵'), findsOneWidget);
     });
 
     testWidgets('ChatEmptyState renders workspace chip & 2x2 suggestion cards', (
@@ -593,6 +593,11 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('模型运行时保持屏幕常亮'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('模型运行时保持屏幕常亮'), findsOneWidget);
       },
     );

@@ -13,6 +13,7 @@ import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
+import '../pet/pet_perch.dart';
 import '../theme/theme.dart';
 import 'tool_format.dart';
 
@@ -396,7 +397,9 @@ class _TurnAlertBannerState extends ConsumerState<TurnAlertBanner> {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
-          child: GlassSurface(
+          child: PetPerch(
+            kind: PerchKind.banner,
+            child: GlassSurface(
             tier: GlassTier.chrome,
             borderRadius: AppShape.radiusMd,
             style: DshSurfaces.of(context).chrome.copyWith(
@@ -473,6 +476,7 @@ class _TurnAlertBannerState extends ConsumerState<TurnAlertBanner> {
                 ],
               ),
             ),
+          ),
           ),
         ),
       ),

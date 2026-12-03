@@ -21,10 +21,12 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
 /**
  * Pure geometry helpers for placing the out-of-app floating ask bar beside the docked orb
- * and lifting it smoothly above the soft keyboard (mirroring DSH Go's AskPlace).
+ * and lifting it smoothly above the soft keyboard.
  */
 object FloatingAskPlace {
     data class Pos(val x: Int, val y: Int)
@@ -144,7 +146,7 @@ internal fun Context.dpPx(dp: Float): Int =
     (dp * resources.displayMetrics.density + 0.5f).toInt()
 
 /**
- * DSH Go-style out-of-app floating input bar ("问一句"):
+ * out-of-app floating input bar ("问一句"):
  * - Header row: active conversation/workspace target + 「新对话」 toggle pill + 「打开」 app button.
  * - Optional compact preview of the latest reply or live turn status.
  * - Multi-line EditText that takes window focus while open so Android's IME appears directly over
@@ -451,6 +453,34 @@ internal class FloatingAskBarView(
         listener.onSend(text)
     }
 
+    private var backCallback: Any? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { listener.onClose() }
+            backCallback = cb
+            try {
+                findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    cb,
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backCallback as? OnBackInvokedCallback)?.let { cb ->
+                try {
+                    findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb)
+                } catch (_: Throwable) {}
+            }
+            backCallback = null
+        }
+        super.onDetachedFromWindow()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) listener.onClose()
@@ -614,7 +644,7 @@ internal class FloatingBubbleView(
 }
 
 /**
- * Compact long-press quick menu beside the floating orb (mirroring DSH Go's PetMenuView).
+ * Compact long-press quick menu beside the floating orb.
  */
 @SuppressLint("ViewConstructor")
 internal class FloatingMenuView(
