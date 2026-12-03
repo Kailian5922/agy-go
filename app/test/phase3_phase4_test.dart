@@ -81,11 +81,69 @@ b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=
 
   group('SystemToolsController version comparison', () {
     test('detects strictly newer semantic versions', () {
+      expect(SystemToolsController.isVersionNewer('v1.0.0', '0.2.0'), isTrue);
+      expect(SystemToolsController.isVersionNewer('v1.0.0', '1.0.0'), isFalse);
+      expect(SystemToolsController.isVersionNewer('v1.0.1', '1.0.0'), isTrue);
       expect(SystemToolsController.isVersionNewer('v0.2.0', '0.1.0'), isTrue);
       expect(SystemToolsController.isVersionNewer('v0.1.1', '0.1.0'), isTrue);
       expect(SystemToolsController.isVersionNewer('v0.1.0', '0.1.0'), isFalse);
       expect(SystemToolsController.isVersionNewer('v0.0.9', '0.1.0'), isFalse);
     });
+
+    test(
+      'selects standard arm64 APK over PRoot regardless of asset order and pairs SHA-256 strictly',
+      () {
+        final stdSha = 'a' * 64;
+        final prootSha = 'b' * 64;
+        final assetsStandardFirst = [
+          {
+            'name': 'agy-go-arm64.apk',
+            'browser_download_url':
+                'https://github.com/Kailian5922/agy-go/releases/download/v1.0.0/agy-go-arm64.apk',
+            'digest': 'sha256:$stdSha',
+          },
+          {
+            'name': 'agy-go-arm64-proot.apk',
+            'browser_download_url':
+                'https://github.com/Kailian5922/agy-go/releases/download/v1.0.0/agy-go-arm64-proot.apk',
+            'digest': 'sha256:$prootSha',
+          },
+        ];
+        final picked1 = SystemToolsController.selectReleaseApkAsset(
+          assetsStandardFirst,
+          '',
+        );
+        expect(picked1.apkUrl, endsWith('/agy-go-arm64.apk'));
+        expect(picked1.apkSha256, stdSha);
+
+        final picked2 = SystemToolsController.selectReleaseApkAsset(
+          assetsStandardFirst.reversed.toList(),
+          '',
+        );
+        expect(picked2.apkUrl, endsWith('/agy-go-arm64.apk'));
+        expect(picked2.apkSha256, stdSha);
+
+        // When the preferred asset lacks digest, do not leak digest from another asset.
+        final picked3 = SystemToolsController.selectReleaseApkAsset(
+          [
+            {
+              'name': 'agy-go-arm64-proot.apk',
+              'browser_download_url':
+                  'https://github.com/Kailian5922/agy-go/releases/download/v1.0.0/agy-go-arm64-proot.apk',
+              'digest': 'sha256:$prootSha',
+            },
+            {
+              'name': 'agy-go-arm64.apk',
+              'browser_download_url':
+                  'https://github.com/Kailian5922/agy-go/releases/download/v1.0.0/agy-go-arm64.apk',
+            },
+          ],
+          'SHA-256: `$stdSha`',
+        );
+        expect(picked3.apkUrl, endsWith('/agy-go-arm64.apk'));
+        expect(picked3.apkSha256, stdSha);
+      },
+    );
   });
 
   testWidgets('PhoneApprovalCard triggers approve and deny callbacks', (

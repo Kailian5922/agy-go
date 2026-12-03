@@ -38,8 +38,8 @@ class DeviceSystemInfo {
     this.model = '',
     this.sdkInt = 0,
     this.ignoringBatteryOptimizations = false,
-    this.versionName = '0.1.0',
-    this.versionCode = 1,
+    this.versionName = '1.0.0',
+    this.versionCode = 2,
   });
 
   factory DeviceSystemInfo.fromMap(Map<Object?, Object?> raw) =>
@@ -50,8 +50,8 @@ class DeviceSystemInfo {
         sdkInt: (raw['sdkInt'] as num?)?.toInt() ?? 0,
         ignoringBatteryOptimizations:
             raw['ignoringBatteryOptimizations'] == true,
-        versionName: raw['versionName'] as String? ?? '0.1.0',
-        versionCode: (raw['versionCode'] as num?)?.toInt() ?? 1,
+        versionName: raw['versionName'] as String? ?? '1.0.0',
+        versionCode: (raw['versionCode'] as num?)?.toInt() ?? 2,
       );
 
   final String manufacturer;
@@ -327,6 +327,10 @@ class SystemToolsController extends Notifier<SystemToolsState> {
 
   Future<void> checkAppUpdate() async {
     state = state.copyWith(checkingUpdate: true, clearError: true);
+    if (state.device.sdkInt == 0) {
+      await refreshDeviceInfo();
+      if (!ref.mounted) return;
+    }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       final req = await client.getUrl(Uri.parse(_latestReleaseApi));
@@ -353,28 +357,7 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       final tag = (json['tag_name'] as String? ?? '').trim();
       final notes = (json['body'] as String? ?? '').trim();
       final htmlUrl = json['html_url'] as String?;
-      String? apkUrl;
-      String? apkSha256;
-      final assets = json['assets'];
-      if (assets is List) {
-        for (final a in assets.whereType<Map>()) {
-          final name = (a['name'] as String? ?? '').toLowerCase();
-          if (name.endsWith('.apk') && (name.contains('arm64') || apkUrl == null)) {
-            apkUrl = a['browser_download_url'] as String?;
-            final rawDigest = (a['digest'] as String? ?? '').trim().toLowerCase();
-            if (rawDigest.startsWith('sha256:')) {
-              final hex = rawDigest.substring('sha256:'.length).trim();
-              if (RegExp(r'^[0-9a-f]{64}$').hasMatch(hex)) {
-                apkSha256 = hex;
-              }
-            }
-          }
-        }
-      }
-      apkSha256 ??= RegExp(r'sha-?256[:\s`]+([0-9a-fA-F]{64})', caseSensitive: false)
-          .firstMatch(notes)
-          ?.group(1)
-          ?.toLowerCase();
+      final selected = selectReleaseApkAsset(json['assets'], notes);
       final newer = isVersionNewer(tag, state.device.versionName);
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -382,8 +365,8 @@ class SystemToolsController extends Notifier<SystemToolsState> {
         latestRelease: AppReleaseInfo(
           tagName: tag,
           releaseNotes: notes,
-          apkUrl: apkUrl,
-          apkSha256: apkSha256,
+          apkUrl: selected.apkUrl,
+          apkSha256: selected.apkSha256,
           htmlUrl: htmlUrl,
           isNewer: newer,
         ),
@@ -408,6 +391,14 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       });
       if (!ref.mounted) return;
       state = state.copyWith(installingUpdate: false);
+    } on PlatformException catch (e) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        installingUpdate: false,
+        updateError: (e.message != null && e.message!.trim().isNotEmpty)
+            ? e.message!.trim()
+            : e.toString(),
+      );
     } catch (e) {
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -415,6 +406,46 @@ class SystemToolsController extends Notifier<SystemToolsState> {
         updateError: e.toString(),
       );
     }
+  }
+
+  /// Deterministically picks the best APK asset from a GitHub Release payload,
+  /// preferring the standard `arm64` APK over bundled-PRoot or generic builds,
+  /// and keeping the SHA-256 digest strictly paired with the selected asset.
+  static ({String? apkUrl, String? apkSha256}) selectReleaseApkAsset(
+    Object? rawAssets,
+    String releaseNotes,
+  ) {
+    String? apkUrl;
+    String? apkSha256;
+    var bestRank = -1;
+    if (rawAssets is List) {
+      for (final a in rawAssets.whereType<Map>()) {
+        final name = (a['name'] as String? ?? '').toLowerCase();
+        if (!name.endsWith('.apk')) continue;
+        final url = a['browser_download_url'] as String?;
+        if (url == null || url.isEmpty) continue;
+        final rank = name.contains('arm64')
+            ? (name.contains('proot') ? 2 : 3)
+            : 1;
+        if (rank > bestRank) {
+          bestRank = rank;
+          apkUrl = url;
+          apkSha256 = null;
+          final rawDigest = (a['digest'] as String? ?? '').trim().toLowerCase();
+          if (rawDigest.startsWith('sha256:')) {
+            final hex = rawDigest.substring('sha256:'.length).trim();
+            if (RegExp(r'^[0-9a-f]{64}$').hasMatch(hex)) {
+              apkSha256 = hex;
+            }
+          }
+        }
+      }
+    }
+    apkSha256 ??= RegExp(
+      r'sha-?256[:\s`]+([0-9a-fA-F]{64})',
+      caseSensitive: false,
+    ).firstMatch(releaseNotes)?.group(1)?.toLowerCase();
+    return (apkUrl: apkUrl, apkSha256: apkSha256);
   }
 
   static bool isVersionNewer(String remoteTag, String localVersion) {
