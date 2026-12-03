@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:acp_client/acp_client.dart';
 import 'package:agy_go/state/phone_state.dart';
 import 'package:agy_go/ui/chat/chat_content_opener.dart';
+import 'package:agy_go/ui/chat/diff_and_output_page.dart';
 import 'package:agy_go/ui/chat/tool_call_card.dart';
 import 'package:agy_go/ui/chat/tool_format.dart';
 import 'package:agy_go/ui/phone/virtual_display_preview_page.dart';
 import 'package:agy_go/ui/theme/theme.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -386,6 +388,117 @@ void main() {
         base64Decode(_kSamplePngBase64).isNotEmpty,
         isTrue,
       );
+    });
+
+    testWidgets(
+      'ChatFileViewerPage virtualizes 12,000-line HTML file and shows Android browser preview card',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        late Directory tmpDir;
+        late File htmlFile;
+        await tester.runAsync(() async {
+          tmpDir = await Directory.systemTemp.createTemp('agy_big_html_');
+          htmlFile = File('${tmpDir.path}/schedule.html');
+          final buf = StringBuffer('<!DOCTYPE html>\n<html><body>\n');
+          for (var i = 1; i <= 12000; i++) {
+            buf.writeln('<div class="row-$i">Course slot #$i</div>');
+          }
+          buf.writeln('</body></html>');
+          await htmlFile.writeAsString(buf.toString());
+        });
+        addTearDown(() async {
+          if (tmpDir.existsSync()) {
+            tmpDir.deleteSync(recursive: true);
+          }
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildLightTheme(accent: AppAccent.mist, glassBlur: false),
+              home: ChatFileViewerPage(
+                filePath: htmlFile.path,
+                title: 'schedule.html',
+                workspaceCwd: tmpDir.path,
+              ),
+            ),
+          ),
+        );
+
+        for (var i = 0; i < 60; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (find.text('<!DOCTYPE html>').evaluate().isNotEmpty) break;
+        }
+
+        expect(find.text('HTML 网页文件'), findsOneWidget);
+        expect(find.text('浏览器预览'), findsOneWidget);
+        expect(find.text('<!DOCTYPE html>'), findsOneWidget);
+        // Must be strictly virtualized: far fewer mounted Text widgets than 12,000 lines.
+        expect(find.byType(Text).evaluate().length, lessThan(200));
+        expect(find.text('<div class="row-11999">Course slot #11999</div>'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'DiffViewerPage virtualizes 20,000-line diff without per-line SelectableText',
+      (tester) async {
+        final oldBuf = StringBuffer();
+        final newBuf = StringBuffer();
+        for (var i = 1; i <= 10000; i++) {
+          oldBuf.writeln('old line $i');
+          newBuf.writeln('new line $i');
+        }
+        final entry = DiffEntry(
+          path: 'schedule.html',
+          oldText: oldBuf.toString(),
+          newText: newBuf.toString(),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildLightTheme(accent: AppAccent.mist, glassBlur: false),
+              home: DiffViewerPage(entries: [entry], title: 'schedule.html'),
+            ),
+          ),
+        );
+
+        for (var i = 0; i < 60; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+          if (find.text('old line 1').evaluate().isNotEmpty) break;
+        }
+
+        expect(find.text('old line 1'), findsOneWidget);
+        expect(find.byType(SelectableText), findsNothing);
+        expect(find.byType(Text).evaluate().length, lessThan(200));
+      },
+    );
+
+    test('countDiffLines and takeFirstLines match exact semantics without splitting whole text', () {
+      expect(countDiffLines(null), 0);
+      expect(countDiffLines(''), 0);
+      expect(countDiffLines('\n'), 1);
+      expect(countDiffLines('\r\n'), 1);
+      expect(countDiffLines('a\nb'), 2);
+      expect(countDiffLines('a\nb\n'), 2);
+      expect(countDiffLines('a\r\nb\r\n'), 2);
+      expect(countDiffLines('a\n\n'), 2);
+
+      expect(takeFirstLines(null, 3), isEmpty);
+      expect(takeFirstLines('', 3), isEmpty);
+      expect(takeFirstLines('a\r\nb\nc\nd', 2), ['a', 'b']);
+      expect(takeFirstLines('only-one', 5), ['only-one']);
+      expect(isHtmlFilePath('/sdcard/课表.HTML'), isTrue);
+      expect(isHtmlFilePath('/sdcard/page.htm'), isTrue);
+      expect(isHtmlFilePath('/sdcard/main.dart'), isFalse);
     });
   });
 }

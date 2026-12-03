@@ -947,17 +947,13 @@ class _CompactLiveDiffPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dsh = DshColors.of(context);
-    final oldLines = (diff.oldText ?? '').isEmpty
-        ? const <String>[]
-        : diff.oldText!.split('\n');
-    final newLines = diff.newText.isEmpty
-        ? const <String>[]
-        : diff.newText.split('\n');
-    final delPreview = oldLines.take(2).toList();
-    final addPreview = newLines.take(3).toList();
+    final delPreview = takeFirstLines(diff.oldText, 2);
+    final addPreview = takeFirstLines(diff.newText, 3);
+    final totalOld = countDiffLines(diff.oldText);
+    final totalNew = countDiffLines(diff.newText);
     final remaining =
-        (oldLines.length - delPreview.length) +
-        (newLines.length - addPreview.length);
+        (totalOld - delPreview.length).clamp(0, totalOld) +
+        (totalNew - addPreview.length).clamp(0, totalNew);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1019,10 +1015,11 @@ class _DiffWell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dsh = DshColors.of(context);
-    final oldLines = (oldText ?? '').isEmpty
-        ? const <String>[]
-        : oldText!.split('\n');
-    final newLines = newText.isEmpty ? const <String>[] : newText.split('\n');
+    final oldPreview = takeFirstLines(oldText, 24);
+    final newPreview = takeFirstLines(newText, 36);
+    final hiddenCount =
+        (countDiffLines(oldText) - oldPreview.length).clamp(0, 1 << 30) +
+        (countDiffLines(newText) - newPreview.length).clamp(0, 1 << 30);
 
     return Padding(
       padding: const EdgeInsets.only(top: 4),
@@ -1036,25 +1033,39 @@ class _DiffWell extends StatelessWidget {
             ).copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
-          for (final line in oldLines.take(24))
+          for (final line in oldPreview)
             Container(
               color: dsh.diffDelBg,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               child: Text(
                 '- $line',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
                 style: AppType.monoSmall(color: dsh.diffDelFg).copyWith(
                   fontSize: 11.5,
                 ),
               ),
             ),
-          for (final line in newLines.take(36))
+          for (final line in newPreview)
             Container(
               color: dsh.diffAddBg,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               child: Text(
                 '+ $line',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
                 style: AppType.monoSmall(color: dsh.diffAddFg).copyWith(
                   fontSize: 11.5,
+                ),
+              ),
+            ),
+          if (hiddenCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '… 已折叠其余 $hiddenCount 行，点「全屏 Diff」流畅浏览全部变更',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: dsh.textTertiary,
                 ),
               ),
             ),

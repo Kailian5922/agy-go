@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show compute, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
@@ -108,6 +110,7 @@ const _kBinaryExtensions = <String>{
 };
 
 const _kMarkdownExtensions = <String>{'md', 'markdown', 'mdx'};
+const _kHtmlExtensions = <String>{'html', 'htm'};
 
 final _kSchemeRe = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):');
 final _kLineFragmentRe = RegExp(
@@ -132,6 +135,9 @@ bool isLikelyBinaryFilePath(String path) =>
 
 bool isMarkdownFilePath(String path) =>
     _kMarkdownExtensions.contains(_extensionOf(path));
+
+bool isHtmlFilePath(String path) =>
+    _kHtmlExtensions.contains(_extensionOf(path));
 
 String _basenameOf(String path) {
   final trimmed = path.endsWith('/') && path.length > 1
@@ -398,10 +404,13 @@ Future<void> openChatTarget(
       final path = target.resolvedPath!;
       final isRemote = !ref.read(hostsProvider).active.isLocal;
       if (!isRemote) {
-        if (!File(path).existsSync()) {
-          showBriefNotice(context, '未找到图片：${target.displayName}');
+        if (!await File(path).exists()) {
+          if (context.mounted) {
+            showBriefNotice(context, '未找到图片：${target.displayName}');
+          }
           return;
         }
+        if (!context.mounted) return;
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => ChatImageViewerPage.file(
@@ -436,17 +445,21 @@ Future<void> openChatTarget(
           : target.displayName;
 
       if (!isRemote) {
-        if (Directory(path).existsSync()) {
+        if (await Directory(path).exists()) {
+          if (!context.mounted) return;
           unawaited(ref.read(workspaceProvider.notifier).openDirectory(path));
           await Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const WorkspaceScreen()),
           );
           return;
         }
-        if (!File(path).existsSync()) {
-          showBriefNotice(context, '未找到文件：${target.displayName}');
+        if (!await File(path).exists()) {
+          if (context.mounted) {
+            showBriefNotice(context, '未找到文件：${target.displayName}');
+          }
           return;
         }
+        if (!context.mounted) return;
         if (isLikelyBinaryFilePath(path)) {
           await _openLocalExternal(context, ref, path);
           return;
@@ -1159,9 +1172,99 @@ class _DarkOverlayIconButton extends StatelessWidget {
   }
 }
 
-/// In-app previewer for text, code, and markdown files tapped from chat links
-/// or tool call rows. Supports line-number highlighting (`#L123`), Markdown
-/// toggle, word wrap, copy, and Android external-app handoff.
+const int _kMaxDisplayLineChars = 2000;
+const int _kIsolateLoadThresholdBytes = 32 * 1024;
+const int _kMaxFullPreviewBytes = 4 * 1024 * 1024;
+const int _kTruncatedPreviewBytes = 2 * 1024 * 1024;
+const int _kMaxAutoMarkdownBytes = 256 * 1024;
+
+class _LoadedFilePayload {
+  const _LoadedFilePayload({
+    required this.content,
+    required this.lines,
+    required this.maxLineChars,
+    required this.totalBytes,
+    required this.truncated,
+  });
+
+  final String content;
+  final List<String> lines;
+  final int maxLineChars;
+  final int totalBytes;
+  final bool truncated;
+}
+
+_LoadedFilePayload _splitTextPayload(
+  String rawText, {
+  int? totalBytes,
+  bool truncated = false,
+}) {
+  final normalized = rawText.contains('\r')
+      ? rawText.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+      : rawText;
+  final lines = normalized.split('\n');
+  var maxChars = 0;
+  for (final line in lines) {
+    final len = line.length;
+    if (len > maxChars) {
+      maxChars = len;
+      if (maxChars >= _kMaxDisplayLineChars) {
+        maxChars = _kMaxDisplayLineChars;
+        break;
+      }
+    }
+  }
+  return _LoadedFilePayload(
+    content: rawText,
+    lines: lines,
+    maxLineChars: maxChars,
+    totalBytes: totalBytes ?? rawText.length,
+    truncated: truncated,
+  );
+}
+
+_LoadedFilePayload _splitRemoteTextPayload((String text, int byteCount) args) =>
+    _splitTextPayload(args.$1, totalBytes: args.$2);
+
+_LoadedFilePayload _readAndSplitLocalFileSync(String path) {
+  final file = File(path);
+  final size = file.lengthSync();
+  final truncated = size > _kMaxFullPreviewBytes;
+  final Uint8List bytes;
+  if (truncated) {
+    final raf = file.openSync();
+    try {
+      bytes = raf.readSync(_kTruncatedPreviewBytes);
+    } finally {
+      raf.closeSync();
+    }
+  } else {
+    bytes = file.readAsBytesSync();
+  }
+  final text = utf8.decode(bytes, allowMalformed: true);
+  return _splitTextPayload(
+    text,
+    totalBytes: size,
+    truncated: truncated,
+  );
+}
+
+String _formatDisplayLine(String raw) {
+  if (raw.isEmpty) return ' ';
+  if (raw.length <= _kMaxDisplayLineChars) return raw;
+  return '${raw.substring(0, _kMaxDisplayLineChars)}…（该行共 ${raw.length} 字符）';
+}
+
+String _formatCompactByteSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// In-app previewer for text, code, HTML, and markdown files tapped from chat
+/// links or tool call rows. Uses off-UI-thread parsing and lazy sliver
+/// virtualization so multi-megabyte / 10k+ line files open and scroll smoothly
+/// without stalling the route slide-in transition.
 class ChatFileViewerPage extends ConsumerStatefulWidget {
   const ChatFileViewerPage({
     super.key,
@@ -1183,10 +1286,12 @@ class ChatFileViewerPage extends ConsumerStatefulWidget {
 }
 
 class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
-  String? _content;
+  final ScrollController _scrollCtrl = ScrollController();
+  _LoadedFilePayload? _doc;
   String? _error;
   bool _loading = true;
   bool _wrapLines = true;
+  bool _didJumpToHighlight = false;
   late bool _renderMarkdown = isMarkdownFilePath(widget.filePath);
 
   @override
@@ -1195,31 +1300,46 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
     unawaited(_load());
   }
 
-  static const int _maxLocalPreviewBytes = 2 * 1024 * 1024;
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _load() async {
     try {
-      final String text;
+      final _LoadedFilePayload payload;
       if (widget.isRemote) {
-        text = await ref
+        final text = await ref
             .read(workspaceProvider.notifier)
             .readTextFile(widget.filePath);
+        final byteCount = utf8.encode(text).length;
+        if (!kIsWeb && text.length > _kIsolateLoadThresholdBytes) {
+          payload = await compute(_splitRemoteTextPayload, (text, byteCount));
+        } else {
+          payload = _splitTextPayload(text, totalBytes: byteCount);
+        }
       } else {
         final file = File(widget.filePath);
         final size = await file.length();
-        if (size > _maxLocalPreviewBytes) {
-          throw StateError(
-            '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），内置预览最大支持 2 MB',
-          );
+        if (!kIsWeb && size > _kIsolateLoadThresholdBytes) {
+          payload = await compute(_readAndSplitLocalFileSync, widget.filePath);
+        } else {
+          final bytes = await file.readAsBytes();
+          final text = utf8.decode(bytes, allowMalformed: true);
+          payload = _splitTextPayload(text, totalBytes: size);
         }
-        final bytes = await file.readAsBytes();
-        text = utf8.decode(bytes, allowMalformed: true);
       }
       if (!mounted) return;
+      final autoMarkdown = isMarkdownFilePath(widget.filePath) &&
+          !payload.truncated &&
+          payload.totalBytes <= _kMaxAutoMarkdownBytes;
       setState(() {
-        _content = text;
+        _doc = payload;
+        _renderMarkdown = autoMarkdown;
         _loading = false;
       });
+      _scheduleJumpToHighlight(payload.lines.length);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1229,64 +1349,136 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
     }
   }
 
+  void _scheduleJumpToHighlight(int lineCount) {
+    final target = widget.highlightLine;
+    if (_didJumpToHighlight || target == null || target <= 1 || lineCount <= 0) {
+      return;
+    }
+    _didJumpToHighlight = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final estimatedOffset = ((target - 4).clamp(0, lineCount - 1)) * 22.0;
+      final maxExtent = _scrollCtrl.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _scrollCtrl.jumpTo(estimatedOffset.clamp(0.0, maxExtent));
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final scheme = theme.colorScheme;
+    final doc = _doc;
     final shownPath = displayToolPath(
       widget.filePath,
       workspaceCwd: widget.workspaceCwd,
     );
     final isMd = isMarkdownFilePath(widget.filePath);
+    final isHtml = isHtmlFilePath(widget.filePath);
     final canOpenExternal = !widget.isRemote &&
         !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.android;
 
+    final lines = doc?.lines ?? const <String>[];
+    final gutterDigits = lines.length.toString().length.clamp(2, 5);
+    final gutterWidth = gutterDigits * 8.5 + 10;
+    final lineTextStyle = AppType.monoSmall(
+      color: dsh.codeWellFg,
+    ).copyWith(fontSize: 12.5, height: 1.5);
+    final gutterTextStyle = AppType.monoSmall(
+      color: dsh.textTertiary.withValues(alpha: 0.65),
+    ).copyWith(fontSize: 11.5);
+    final highlightGutterStyle = AppType.monoSmall(
+      color: scheme.primary,
+    ).copyWith(fontSize: 11.5);
+    final highlightBg = scheme.primary.withValues(alpha: 0.14);
+
+    Widget buildCodeRow(int index) {
+      final isHighlighted = widget.highlightLine == index + 1;
+      final displayText = _formatDisplayLine(lines[index]);
+      return DecoratedBox(
+        decoration: isHighlighted
+            ? BoxDecoration(color: highlightBg)
+            : const BoxDecoration(),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectionContainer.disabled(
+                child: SizedBox(
+                  width: gutterWidth,
+                  child: Text(
+                    '${index + 1}',
+                    textAlign: TextAlign.right,
+                    style: isHighlighted ? highlightGutterStyle : gutterTextStyle,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (_wrapLines)
+                Expanded(
+                  child: Text(displayText, style: lineTextStyle),
+                )
+              else
+                Expanded(
+                  child: Text(
+                    displayText,
+                    softWrap: false,
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    style: lineTextStyle,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final noWrapCanvasWidth = math.max(
+      viewportWidth - 24,
+      gutterWidth + 20 + (doc?.maxLineChars ?? 40).clamp(20, _kMaxDisplayLineChars) * 7.8 + 24,
+    );
+
     return AppPage(
       title: widget.title,
       showLargeTitle: false,
-      subtitle: GestureDetector(
-        onTap: () {
-          Clipboard.setData(ClipboardData(text: widget.filePath));
-          showBriefNotice(context, '已复制路径');
-        },
-        child: Text(
-          widget.highlightLine != null
-              ? '$shownPath:${widget.highlightLine}'
-              : shownPath,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppType.monoLabel(color: dsh.textTertiary),
-        ),
-      ),
+      controller: _scrollCtrl,
+      selectableBody: doc != null && !_renderMarkdown && _wrapLines,
       actions: [
-        if (isMd && _content != null)
+        if (isMd && doc != null)
           GlassIconButton(
             icon: _renderMarkdown ? AppIcons.code : AppIcons.preview,
             tooltip: _renderMarkdown ? '查看源码' : '渲染预览',
             onPressed: () =>
                 setState(() => _renderMarkdown = !_renderMarkdown),
           ),
-        if (!_renderMarkdown && _content != null)
+        if (!_renderMarkdown && doc != null)
           GlassIconButton(
             icon: AppIcons.wrapLines,
             tooltip: _wrapLines ? '取消自动换行' : '开启自动换行',
             onPressed: () => setState(() => _wrapLines = !_wrapLines),
           ),
-        if (_content != null)
+        if (doc != null)
           GlassIconButton(
             icon: AppIcons.copy,
-            tooltip: '复制全文',
+            tooltip: doc.truncated ? '复制预览内容' : '复制全文',
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: _content!));
-              showBriefNotice(context, '已复制文件内容');
+              Clipboard.setData(ClipboardData(text: doc.content));
+              showBriefNotice(
+                context,
+                doc.truncated ? '已复制已加载的预览内容' : '已复制文件内容',
+              );
             },
           ),
         if (canOpenExternal)
           GlassIconButton(
             icon: AppIcons.openExternal,
-            tooltip: '用其他应用打开',
+            tooltip: isHtml ? '在浏览器中打开预览' : '用其他应用打开',
             onPressed: () =>
                 unawaited(_openLocalExternal(context, ref, widget.filePath)),
           ),
@@ -1335,177 +1527,227 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
               ),
             ),
           )
-        else if (_renderMarkdown && _content != null) ...[
+        else if (doc != null) ...[
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             sliver: SliverToBoxAdapter(
-              child: GestureDetector(
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: widget.filePath));
-                  showBriefNotice(context, '已复制路径');
-                },
-                child: Text(
-                  widget.highlightLine != null
-                      ? '$shownPath:${widget.highlightLine}'
-                      : shownPath,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.monoLabel(color: dsh.textTertiary),
+              child: SelectionContainer.disabled(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          Clipboard.setData(
+                            ClipboardData(text: widget.filePath),
+                          );
+                          showBriefNotice(context, '已复制路径');
+                        },
+                        child: Text(
+                          widget.highlightLine != null
+                              ? '$shownPath:${widget.highlightLine}'
+                              : shownPath,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.monoLabel(color: dsh.textTertiary),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${lines.length} 行 · ${_formatCompactByteSize(doc.totalBytes)}',
+                      style: AppType.monoLabel(
+                        color: dsh.textTertiary.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-            sliver: SliverToBoxAdapter(
-              child: GlassSurface(
-                tier: GlassTier.card,
-                borderRadius: AppShape.radiusLg,
-                padding: const EdgeInsets.all(16),
-                child: SelectionArea(
-                  child: GptMarkdown(
-                    _content!,
-                    style: AppType.chatBody(context, color: scheme.onSurface),
-                    onLinkTap: (url, title) => unawaited(
-                      openChatTarget(
-                        context,
-                        ref,
-                        url,
-                        title: title,
+          if (isHtml && canOpenExternal)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+              sliver: SliverToBoxAdapter(
+                child: SelectionContainer.disabled(
+                  child: GlassSurface(
+                    tier: GlassTier.card,
+                    borderRadius: AppShape.radiusMd,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          AppIcons.webConsole,
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'HTML 网页文件',
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '下方为虚拟化源码预览，点击右侧可在手机浏览器查看完整交互效果',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: dsh.textTertiary,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => unawaited(
+                            _openLocalExternal(context, ref, widget.filePath),
+                          ),
+                          icon: const Icon(AppIcons.openExternal, size: 15),
+                          label: const Text('浏览器预览'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (doc.truncated)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+              sliver: SliverToBoxAdapter(
+                child: SelectionContainer.disabled(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: dsh.warning.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: dsh.warning.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(AppIcons.info, size: 15, color: dsh.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '原文件共 ${_formatCompactByteSize(doc.totalBytes)}，已自动截取前 2 MB 流畅预览',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: dsh.warning,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_renderMarkdown)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              sliver: SliverToBoxAdapter(
+                child: GlassSurface(
+                  tier: GlassTier.card,
+                  borderRadius: AppShape.radiusLg,
+                  padding: const EdgeInsets.all(16),
+                  child: SelectionArea(
+                    child: GptMarkdown(
+                      doc.content,
+                      style: AppType.chatBody(context, color: scheme.onSurface),
+                      onLinkTap: (url, title) => unawaited(
+                        openChatTarget(
+                          context,
+                          ref,
+                          url,
+                          title: title,
+                          workspaceCwd: File(widget.filePath).parent.path,
+                        ),
+                      ),
+                      imageBuilder: (ctx, imageUrl, w, h) => ChatMarkdownImage(
+                        imageUrl: imageUrl,
+                        width: w,
+                        height: h,
                         workspaceCwd: File(widget.filePath).parent.path,
                       ),
                     ),
-                    imageBuilder: (ctx, imageUrl, w, h) => ChatMarkdownImage(
-                      imageUrl: imageUrl,
-                      width: w,
-                      height: h,
-                      workspaceCwd: File(widget.filePath).parent.path,
+                  ),
+                ),
+              ),
+            )
+          else if (_wrapLines)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 32),
+              sliver: DecoratedSliver(
+                decoration: ShapeDecoration(
+                  color: dsh.codeWellBg,
+                  shape: AppShape.outlined(
+                    dsh.codeWellBorder,
+                    radius: AppShape.md,
+                  ),
+                ),
+                sliver: SliverPadding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  sliver: SliverList.builder(
+                    itemCount: lines.length,
+                    itemBuilder: (_, index) => buildCodeRow(index),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverFillRemaining(
+              hasScrollBody: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: dsh.codeWellBg,
+                    shape: AppShape.outlined(
+                      dsh.codeWellBorder,
+                      radius: AppShape.md,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: AppShape.radiusMd,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: noWrapCanvasWidth,
+                        child: SelectionArea(
+                          child: ListView.builder(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            itemCount: lines.length,
+                            itemBuilder: (_, index) => buildCodeRow(index),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ] else ...[
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            sliver: SliverToBoxAdapter(
-              child: GestureDetector(
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: widget.filePath));
-                  showBriefNotice(context, '已复制路径');
-                },
-                child: Text(
-                  widget.highlightLine != null
-                      ? '$shownPath:${widget.highlightLine}'
-                      : shownPath,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.monoLabel(color: dsh.textTertiary),
-                ),
-              ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 32),
-            sliver: SliverToBoxAdapter(
-              child: _CodeLinesView(
-                content: _content ?? '',
-                wrapLines: _wrapLines,
-                highlightLine: widget.highlightLine,
-              ),
-            ),
-          ),
         ],
       ],
-    );
-  }
-}
-
-class _CodeLinesView extends StatelessWidget {
-  const _CodeLinesView({
-    required this.content,
-    required this.wrapLines,
-    this.highlightLine,
-  });
-
-  final String content;
-  final bool wrapLines;
-  final int? highlightLine;
-
-  @override
-  Widget build(BuildContext context) {
-    final dsh = DshColors.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final lines = content.split('\n');
-    final gutterDigits = lines.length.toString().length.clamp(2, 5);
-
-    Widget body = SelectionArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < lines.length; i++)
-            Container(
-              color: highlightLine == i + 1
-                  ? scheme.primary.withValues(alpha: 0.14)
-                  : null,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1.5),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: gutterDigits * 8.5 + 10,
-                    child: Text(
-                      '${i + 1}',
-                      textAlign: TextAlign.right,
-                      style: AppType.monoSmall(
-                        color: highlightLine == i + 1
-                            ? scheme.primary
-                            : dsh.textTertiary.withValues(alpha: 0.65),
-                      ).copyWith(fontSize: 11.5),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  if (wrapLines)
-                    Expanded(
-                      child: Text(
-                        lines[i].isEmpty ? ' ' : lines[i],
-                        style: AppType.monoSmall(
-                          color: dsh.codeWellFg,
-                        ).copyWith(fontSize: 12.5, height: 1.5),
-                      ),
-                    )
-                  else
-                    Text(
-                      lines[i].isEmpty ? ' ' : lines[i],
-                      softWrap: false,
-                      style: AppType.monoSmall(
-                        color: dsh.codeWellFg,
-                      ).copyWith(fontSize: 12.5, height: 1.5),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-
-    if (!wrapLines) {
-      body = SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: IntrinsicWidth(child: body),
-      );
-    }
-
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: dsh.codeWellBg,
-        shape: AppShape.outlined(dsh.codeWellBorder, radius: AppShape.md),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: body,
-      ),
     );
   }
 }
