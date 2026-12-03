@@ -815,7 +815,7 @@ class _EffortSelector extends StatelessWidget {
               PillSegment(e.value, thoughtLevelLabel(e.value, e.name)),
           ],
           selected: selected,
-          onChanged: busy ? (_) {} : onSelected,
+          onChanged: busy ? null : onSelected,
         ),
       );
     }

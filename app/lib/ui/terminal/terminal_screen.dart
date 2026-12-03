@@ -110,6 +110,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       }
     }
 
+    if (mode == _TerminalMode.ssh && mounted && _mode != _TerminalMode.local) {
+      setState(() => _mode = _TerminalMode.local);
+    }
+
     final runtime = ref.read(localRuntimeProvider).status;
     final cwd = ref.read(effectiveWorkingDirProvider);
     final useProotShell = runtime.executionMode == 'proot' &&
@@ -212,21 +216,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
             );
           }),
         );
-        _terminal.onOutput = (data) {
-          final normalized = data == '\r' ? '\n' : data;
-          try {
-            proc.stdin.add(utf8.encode(normalized));
-          } catch (_) {}
-          if (data == '\x03') {
-            _terminal.write('^C\r\n');
-          } else if (data == '\r') {
-            _terminal.write('\r\n');
-          } else if (data == '\x7f' || data == '\b') {
-            _terminal.write('\b \b');
-          } else if (data.codeUnits.every((c) => c >= 32 || c == 9)) {
-            _terminal.write(data);
-          }
-        };
+        _terminal.onOutput = (data) => _handleNonPtyOutput(proc, data);
         return;
       } catch (e) {
         if (!mounted || gen != _attachGen) return;
@@ -297,26 +287,31 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           );
         }),
       );
-      _terminal.onOutput = (data) {
-        final normalized = data == '\r' ? '\n' : data;
-        try {
-          proc.stdin.add(utf8.encode(normalized));
-        } catch (_) {}
-        // Local /system/bin/sh is non-PTY so echo printable input cleanly.
-        if (data == '\x03') {
-          _terminal.write('^C\r\n');
-        } else if (data == '\r') {
-          _terminal.write('\r\n');
-        } else if (data == '\x7f' || data == '\b') {
-          _terminal.write('\b \b');
-        } else if (data.codeUnits.every((c) => c >= 32 || c == 9)) {
-          _terminal.write(data);
-        }
-      };
+      _terminal.onOutput = (data) => _handleNonPtyOutput(proc, data);
     } catch (e) {
       if (mounted && gen == _attachGen) {
         _terminal.write('无法启动本机 Shell：$e\r\n');
       }
+    }
+  }
+
+  void _handleNonPtyOutput(Process proc, String data) {
+    if (data == '\x03') {
+      proc.kill(ProcessSignal.sigint);
+      _terminal.write('^C\r\n');
+      return;
+    }
+    final normalized = data.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    try {
+      proc.stdin.add(utf8.encode(normalized));
+    } catch (_) {}
+    // Local shell is non-PTY so echo printable & pasted multi-line input cleanly.
+    if (data == '\r' || data == '\n' || data == '\r\n') {
+      _terminal.write('\r\n');
+    } else if (data == '\x7f' || data == '\b') {
+      _terminal.write('\b \b');
+    } else if (normalized.codeUnits.every((c) => c >= 32 || c == 9 || c == 10)) {
+      _terminal.write(normalized.replaceAll('\n', '\r\n'));
     }
   }
 

@@ -19,7 +19,9 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class SafetyGate(
     private val onApprovalRequested: (ApprovalPrompt) -> Unit,
+    private val onApprovalFinished: ((String) -> Unit)?,
 ) {
+    constructor(onApprovalRequested: (ApprovalPrompt) -> Unit) : this(onApprovalRequested, null)
     enum class Mode(val wire: String) {
         CONFIRM_ALL("confirm_all"),
         CONFIRM_SENSITIVE("confirm_sensitive"),
@@ -151,6 +153,7 @@ class SafetyGate(
             return Decision(false, holder.reason)
         } finally {
             pending.remove(id, holder)
+            onApprovalFinished?.invoke(id)
         }
     }
 

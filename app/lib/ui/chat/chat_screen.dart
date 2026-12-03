@@ -146,13 +146,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final target = pos.maxScrollExtent;
       final delta = target - pos.pixels;
       if (delta <= 1.0) return;
-      if (animate && delta < 600) {
+      final dur = AppMotion.of(context, AppMotion.quick);
+      if (animate && delta < 600 && dur > Duration.zero) {
         _programmaticScrollDepth++;
         unawaited(
           _scrollController
               .animateTo(
                 target,
-                duration: AppMotion.of(context, AppMotion.quick),
+                duration: dur,
                 curve: AppMotion.std,
               )
               .whenComplete(() {
@@ -227,12 +228,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _pinnedToBottom = true;
     _setJumpPill(show: false, unread: false);
     if (!_scrollController.hasClients) return;
+    final target = _scrollController.position.maxScrollExtent;
+    final dur = AppMotion.of(context, AppMotion.standard);
     _programmaticScrollDepth++;
+    if (dur <= Duration.zero) {
+      try {
+        _scrollController.jumpTo(target);
+      } finally {
+        if (_programmaticScrollDepth > 0) _programmaticScrollDepth--;
+      }
+      return;
+    }
     unawaited(
       _scrollController
           .animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: AppMotion.of(context, AppMotion.standard),
+            target,
+            duration: dur,
             curve: AppMotion.std,
           )
           .whenComplete(() {

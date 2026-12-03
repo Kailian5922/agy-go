@@ -209,7 +209,10 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
       }
     }
 
-    if (!widget.enabled) return;
+    if (!widget.enabled) {
+      showBriefNotice(context, '引擎未连接，请先启动本机引擎或选择 SSH 主机');
+      return;
+    }
     HapticFeedback.lightImpact();
     _ctrl.clear();
     final outgoing = text.startsWith('／') ? '/${text.substring(1)}' : text;
@@ -1467,19 +1470,7 @@ class _PlusPanelBody extends ConsumerWidget {
                 ListPageRow(
                   icon: AppIcons.workspace,
                   title: '工作区目录',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        selectedWs?.displayTitle ?? '默认工作区',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: dsh.textTertiary,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(AppIcons.disclosure, size: 16),
-                    ],
-                  ),
+                  value: selectedWs?.displayTitle ?? '默认工作区',
                   onTap: () => Navigator.of(context).pop('workspace'),
                 ),
                 ListPageRow(

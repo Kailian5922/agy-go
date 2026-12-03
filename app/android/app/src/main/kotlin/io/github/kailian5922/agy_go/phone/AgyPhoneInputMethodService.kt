@@ -1,9 +1,12 @@
 package io.github.kailian5922.agy_go.phone
 
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import java.util.concurrent.CountDownLatch
@@ -24,6 +27,8 @@ class AgyPhoneInputMethodService : InputMethodService() {
     @Volatile var editorInfo: EditorInfo? = null
         private set
 
+    @Volatile private var boundDisplayId: Int = -1
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -34,6 +39,7 @@ class AgyPhoneInputMethodService : InputMethodService() {
             instance = null
         }
         editorInfo = null
+        boundDisplayId = -1
         super.onDestroy()
     }
 
@@ -46,22 +52,54 @@ class AgyPhoneInputMethodService : InputMethodService() {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         editorInfo = attribute
+        boundDisplayId = resolveDisplayIdOnMain()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         editorInfo = info
+        boundDisplayId = resolveDisplayIdOnMain()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        boundDisplayId = resolveDisplayIdOnMain()
     }
 
     override fun onFinishInput() {
         editorInfo = null
+        boundDisplayId = -1
         super.onFinishInput()
     }
 
-    fun currentDisplayId(): Int = try {
-        window?.window?.decorView?.display?.displayId ?: -1
+    private fun resolveDisplayIdOnMain(): Int = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val svcDisplay = runCatching { display?.displayId }.getOrNull()
+            if (svcDisplay != null) return svcDisplay
+        }
+        val winDisplay = window?.window?.decorView?.display?.displayId
+        if (winDisplay != null) return winDisplay
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val winCtxDisplay = runCatching { window?.context?.display?.displayId }.getOrNull()
+            if (winCtxDisplay != null) return winCtxDisplay
+        }
+        @Suppress("DEPRECATION")
+        val wmDisplay = (getSystemService(WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.displayId
+        wmDisplay ?: -1
     } catch (_: Throwable) {
         -1
+    }
+
+    fun currentDisplayId(): Int {
+        val cached = boundDisplayId
+        if (cached >= 0) return cached
+        var resolved = -1
+        runOnMainSync {
+            resolved = resolveDisplayIdOnMain()
+            if (resolved >= 0) boundDisplayId = resolved
+            resolved >= 0
+        }
+        return resolved
     }
 
     fun hasActiveInputConnection(): Boolean = currentInputConnection != null

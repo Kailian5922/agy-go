@@ -259,20 +259,21 @@ class SystemPlugin(
                         }
                         val outDir = File(context.cacheDir, "opened").apply { mkdirs() }
                         pruneCacheDir(outDir, maxFiles = 20, maxAgeMs = 24L * 3600 * 1000)
-                        val safeName = src.name
-                            .replace(Regex("[^A-Za-z0-9._\\-\\u4E00-\\u9FFF]"), "_")
-                            .trimStart('.')
-                            .take(96)
-                            .ifBlank { "file_${System.currentTimeMillis()}" }
+                        val safeName = sanitizeSafeFileName(src.name, maxUtf8Bytes = 180, fallbackPrefix = "file")
                         val staged = File(outDir, safeName)
                         val canonDir = outDir.canonicalPath + File.separator
                         if (!staged.canonicalPath.startsWith(canonDir)) {
                             throw SecurityException("Invalid staged filename")
                         }
-                        src.inputStream().use { input ->
-                            FileOutputStream(staged).use { output ->
-                                input.copyTo(output, bufferSize = 32 * 1024)
+                        try {
+                            src.inputStream().use { input ->
+                                FileOutputStream(staged).use { output ->
+                                    input.copyTo(output, bufferSize = 32 * 1024)
+                                }
                             }
+                        } catch (t: Throwable) {
+                            staged.delete()
+                            throw t
                         }
                         val uri = FileProvider.getUriForFile(
                             context,
@@ -392,6 +393,7 @@ class SystemPlugin(
             return
         }
         val outDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+        pruneCacheDir(outDir, maxFiles = 30, maxAgeMs = 48L * 3600 * 1000)
         val photoFile = File(outDir, "cam_${System.currentTimeMillis()}.jpg")
         val uri = FileProvider.getUriForFile(
             context,
@@ -482,25 +484,36 @@ class SystemPlugin(
                 }
             }
         }
-        val safeName = displayName.replace(Regex("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]"), "_")
+        val safeName = sanitizeSafeFileName(displayName, maxUtf8Bytes = 160, fallbackPrefix = "attachment")
         val outDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+        pruneCacheDir(outDir, maxFiles = 30, maxAgeMs = 48L * 3600 * 1000)
         val outFile = File(outDir, "${System.currentTimeMillis()}_$safeName")
-        resolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(outFile).use { out ->
-                val buf = ByteArray(32 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > MAX_STAGED_BYTES) {
-                        outFile.delete()
-                        return null
+        val copied = try {
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_STAGED_BYTES) {
+                            outFile.delete()
+                            return null
+                        }
+                        out.write(buf, 0, n)
                     }
-                    out.write(buf, 0, n)
                 }
-            }
-        } ?: return null
+                true
+            } ?: false
+        } catch (t: Throwable) {
+            outFile.delete()
+            throw t
+        }
+        if (!copied) {
+            outFile.delete()
+            return null
+        }
 
         val bytes = if ((includeBytes || mime.startsWith("image/")) && outFile.length() <= MAX_INLINE_BYTES) {
             outFile.readBytes()
@@ -514,6 +527,39 @@ class SystemPlugin(
             "sizeBytes" to outFile.length(),
             "bytes" to bytes,
         )
+    }
+
+    private fun sanitizeSafeFileName(
+        raw: String,
+        maxUtf8Bytes: Int,
+        fallbackPrefix: String,
+    ): String {
+        val cleaned = raw
+            .replace(Regex("[^A-Za-z0-9._\\-\\u4E00-\\u9FFF]"), "_")
+            .trimStart('.')
+            .ifBlank { "${fallbackPrefix}_${System.currentTimeMillis()}" }
+        if (cleaned.toByteArray(Charsets.UTF_8).size <= maxUtf8Bytes) {
+            return cleaned
+        }
+        val dot = cleaned.lastIndexOf('.')
+        val ext = if (dot in 1 until cleaned.length - 1) {
+            val candidate = cleaned.substring(dot)
+            if (candidate.toByteArray(Charsets.UTF_8).size <= 24) candidate else ""
+        } else {
+            ""
+        }
+        val stemBudget = (maxUtf8Bytes - ext.toByteArray(Charsets.UTF_8).size).coerceAtLeast(16)
+        val stem = if (ext.isNotEmpty()) cleaned.substring(0, dot) else cleaned
+        val sb = StringBuilder()
+        var used = 0
+        for (ch in stem) {
+            val charBytes = ch.toString().toByteArray(Charsets.UTF_8).size
+            if (used + charBytes > stemBudget) break
+            sb.append(ch)
+            used += charBytes
+        }
+        val truncated = sb.toString().trimEnd('.', '_')
+        return (truncated.ifBlank { "${fallbackPrefix}_${System.currentTimeMillis()}" }) + ext
     }
 
     private fun postTurnNotification(title: String, body: String, urgent: Boolean) {
@@ -663,41 +709,47 @@ class SystemPlugin(
     }
 
     private fun verifyDownloadedApk(apkFile: File) {
-        val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
+        try {
+            val pm = context.packageManager
             @Suppress("DEPRECATION")
-            PackageManager.GET_SIGNATURES
-        }
-        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
-            ?: run {
-                apkFile.delete()
-                throw SecurityException("Downloaded file is not a valid Android APK")
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+            } else {
+                PackageManager.GET_SIGNATURES
             }
-        if (archiveInfo.packageName != context.packageName) {
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+                ?: throw SecurityException("Downloaded file is not a valid Android APK")
+            if (archiveInfo.packageName != context.packageName) {
+                throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
+            }
+            val installedInfo = pm.getPackageInfo(context.packageName, flags)
+            val installedDigests = signingCertDigests(installedInfo)
+            val archiveDigests = signingCertDigests(archiveInfo)
+            if (installedDigests.isEmpty() || archiveDigests.isEmpty() ||
+                installedDigests.intersect(archiveDigests).isEmpty()
+            ) {
+                throw SecurityException("APK signing certificate does not match installed app")
+            }
+        } catch (t: Throwable) {
             apkFile.delete()
-            throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
-        }
-        val installedInfo = pm.getPackageInfo(context.packageName, flags)
-        val installedDigests = signingCertDigests(installedInfo)
-        val archiveDigests = signingCertDigests(archiveInfo)
-        if (installedDigests.isEmpty() || archiveDigests.isEmpty() ||
-            installedDigests.intersect(archiveDigests).isEmpty()
-        ) {
-            apkFile.delete()
-            throw SecurityException("APK signing certificate does not match installed app")
+            throw t
         }
     }
 
     private fun signingCertDigests(info: android.content.pm.PackageInfo): Set<String> {
-        val sigs: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val si = info.signingInfo ?: return emptySet()
-            if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+        @Suppress("DEPRECATION")
+        val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            val modern = if (si != null) {
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } else {
+                null
+            }
+            if (modern != null && modern.isNotEmpty()) modern else info.signatures
         } else {
-            @Suppress("DEPRECATION")
-            info.signatures ?: return emptySet()
+            info.signatures
         }
+        if (sigs.isNullOrEmpty()) return emptySet()
         val md = MessageDigest.getInstance("SHA-256")
         return sigs.map { sig ->
             md.reset()

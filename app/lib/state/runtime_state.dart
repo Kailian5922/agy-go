@@ -114,10 +114,20 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
           prev.loaded != next.loaded ||
           prev.localRuntimeMode != next.localRuntimeMode) {
         unawaited(
-          channel.setPreferProot(
-            next.localRuntimeMode == LocalRuntimeMode.proot,
-          ),
+          channel
+              .setPreferProot(next.localRuntimeMode == LocalRuntimeMode.proot)
+              .then((_) async {
+                if (!ref.mounted) return;
+                if (prev?.loaded != true && next.loaded && state.hydrated) {
+                  final refreshed = await channel.getStatus();
+                  if (!ref.mounted) return;
+                  state = state.copyWith(status: refreshed);
+                  await _maybeAutoStart();
+                }
+              }),
         );
+      } else if (prev.loaded != true && next.loaded && state.hydrated) {
+        unawaited(_maybeAutoStart());
       }
     });
 
@@ -162,8 +172,15 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     if (!ref.mounted) return;
     state = state.copyWith(hydrated: true, status: syncedStatus);
 
-    if (!_autoStartTried &&
-        settings.autoStartLocalEngine &&
+    await _maybeAutoStart();
+  }
+
+  Future<void> _maybeAutoStart() async {
+    if (_autoStartTried || !ref.mounted || !state.hydrated) return;
+    final settings = ref.read(settingsProvider);
+    if (!settings.loaded) return;
+    final syncedStatus = state.status;
+    if (settings.autoStartLocalEngine &&
         (settings.runtimeModeChosen ||
             (!syncedStatus.nativeSupported && !syncedStatus.prootSupported)) &&
         syncedStatus.phase == RuntimePhase.installed) {

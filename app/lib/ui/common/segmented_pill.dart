@@ -109,16 +109,32 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
       );
       return;
     }
-    if (!_dragging && oldWidget.selected != widget.selected) {
+    if (!_dragging) {
       final target = _index.toDouble();
+      final changed = oldWidget.selected != widget.selected;
       _dragIndex = target;
       _lastTickIndex = _index;
       if ((_physics.targetValue - target).abs() > 1e-4) {
         final allowMotion = !AppMotion.reduced(context);
         final liquid = DshSurfaces.of(context).isLiquidGlass;
-        _physics.animateToValue(target, withDroplet: allowMotion && liquid);
+        _physics.animateToValue(
+          target,
+          withDroplet: changed && allowMotion && liquid,
+        );
       }
     }
+  }
+
+  void _scheduleControlledReconcile() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _dragging) return;
+      final target = _index.toDouble();
+      if ((_physics.targetValue - target).abs() > 1e-4) {
+        _dragIndex = target;
+        _lastTickIndex = _index;
+        _physics.animateToValue(target, withDroplet: false);
+      }
+    });
   }
 
   @override
@@ -143,6 +159,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
     if (value != widget.selected) {
       if (tick && allowMotion) HapticFeedback.selectionClick();
       onChanged(value);
+      _scheduleControlledReconcile();
     }
   }
 

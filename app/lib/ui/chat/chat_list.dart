@@ -599,9 +599,15 @@ class _UserImageThumbState extends State<_UserImageThumb> {
         ),
       );
     } else if (uri != null && uri.isNotEmpty) {
-      final filePath = uri.startsWith('file://')
-          ? Uri.decodeFull(uri.substring('file://'.length))
-          : uri;
+      String filePath = uri;
+      if (uri.startsWith('file://')) {
+        final rawPath = uri.substring('file://'.length);
+        try {
+          filePath = Uri.decodeFull(rawPath);
+        } catch (_) {
+          filePath = rawPath;
+        }
+      }
       if (filePath.startsWith('/') && File(filePath).existsSync()) {
         preview = Image.file(File(filePath), fit: BoxFit.cover);
       }
@@ -664,40 +670,44 @@ class _ClickableUserText extends StatefulWidget {
 }
 
 class _ClickableUserTextState extends State<_ClickableUserText> {
-  final List<TapGestureRecognizer> _recognizers = [];
+  final List<({String text, String? linkTarget})> _segments = [];
+  final List<TapGestureRecognizer?> _recognizers = [];
 
   @override
-  void dispose() {
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    _recognizers.clear();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _rebuildSegments();
   }
 
   @override
-  Widget build(BuildContext context) {
+  void didUpdateWidget(covariant _ClickableUserText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _rebuildSegments();
+    }
+  }
+
+  void _disposeRecognizers() {
     for (final r in _recognizers) {
-      r.dispose();
+      r?.dispose();
     }
     _recognizers.clear();
+  }
 
+  void _rebuildSegments() {
+    _disposeRecognizers();
+    _segments.clear();
     final matches = _kUserInlineUrlRe.allMatches(widget.text).toList();
-    if (matches.isEmpty) {
-      return Text(widget.text, style: widget.style);
-    }
+    if (matches.isEmpty) return;
 
-    final scheme = Theme.of(context).colorScheme;
-    final linkStyle = widget.style.copyWith(
-      color: scheme.primary,
-      decoration: TextDecoration.underline,
-      decorationColor: scheme.primary.withValues(alpha: 0.55),
-    );
-    final spans = <InlineSpan>[];
     var cursor = 0;
     for (final m in matches) {
       if (m.start > cursor) {
-        spans.add(TextSpan(text: widget.text.substring(cursor, m.start)));
+        _segments.add((
+          text: widget.text.substring(cursor, m.start),
+          linkTarget: null,
+        ));
+        _recognizers.add(null);
       }
       var matched = m.group(0)!;
       var trailing = '';
@@ -709,19 +719,54 @@ class _ClickableUserTextState extends State<_ClickableUserText> {
       }
       if (matched.isNotEmpty) {
         final target = matched;
-        final rec = TapGestureRecognizer()
-          ..onTap = () => widget.onTapLink(target);
-        _recognizers.add(rec);
-        spans.add(TextSpan(text: matched, style: linkStyle, recognizer: rec));
+        _segments.add((text: matched, linkTarget: target));
+        _recognizers.add(
+          TapGestureRecognizer()..onTap = () => widget.onTapLink(target),
+        );
       }
       if (trailing.isNotEmpty) {
-        spans.add(TextSpan(text: trailing));
+        _segments.add((text: trailing, linkTarget: null));
+        _recognizers.add(null);
       }
       cursor = m.end;
     }
     if (cursor < widget.text.length) {
-      spans.add(TextSpan(text: widget.text.substring(cursor)));
+      _segments.add((
+        text: widget.text.substring(cursor),
+        linkTarget: null,
+      ));
+      _recognizers.add(null);
     }
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_segments.isEmpty) {
+      return Text(widget.text, style: widget.style);
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final linkStyle = widget.style.copyWith(
+      color: scheme.primary,
+      decoration: TextDecoration.underline,
+      decorationColor: scheme.primary.withValues(alpha: 0.55),
+    );
+    final spans = <InlineSpan>[
+      for (var i = 0; i < _segments.length; i++)
+        _segments[i].linkTarget != null
+            ? TextSpan(
+                text: _segments[i].text,
+                style: linkStyle,
+                recognizer: _recognizers[i],
+              )
+            : TextSpan(text: _segments[i].text),
+    ];
     return Text.rich(TextSpan(style: widget.style, children: spans));
   }
 }

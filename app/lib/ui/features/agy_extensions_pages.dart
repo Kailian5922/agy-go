@@ -35,144 +35,11 @@ class McpServersPage extends ConsumerWidget {
     WidgetRef ref, {
     AgyMcpServerEntry? initial,
   }) async {
-    final nameCtrl = TextEditingController(text: initial?.name ?? '');
-    final cmdCtrl = TextEditingController(text: initial?.command ?? '');
-    final argsCtrl = TextEditingController(
-      text: initial?.args.join(' ') ?? '',
-    );
-    final urlCtrl = TextEditingController(text: initial?.url ?? '');
-    var transport = initial?.transport ?? 'http';
-    var enabled = initial?.enabled ?? true;
-
     final saved = await showAppSheet<AgyMcpServerEntry>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
-          ),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetHeader(initial == null ? '添加 MCP 服务器' : '编辑 MCP 服务器'),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: nameCtrl,
-                          enabled: initial == null,
-                          decoration: const InputDecoration(
-                            labelText: '名称（唯一标识）',
-                            hintText: '例如 github / filesystem / context7',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SegmentedPill<String>(
-                          selected: transport,
-                          onChanged: (v) => setState(() => transport = v),
-                          segments: const [
-                            PillSegment('http', 'HTTP'),
-                            PillSegment('sse', 'SSE'),
-                            PillSegment('stdio', 'Stdio'),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        if (transport == 'stdio') ...[
-                          TextField(
-                            controller: cmdCtrl,
-                            style: AppType.mono(size: 13.5),
-                            decoration: const InputDecoration(
-                              labelText: '启动命令',
-                              hintText: '例如 npx 或 /usr/bin/python3',
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: argsCtrl,
-                            style: AppType.mono(size: 13.5),
-                            decoration: const InputDecoration(
-                              labelText: '参数（空格分隔）',
-                              hintText: '例如 -y @modelcontextprotocol/server-github',
-                            ),
-                          ),
-                        ] else ...[
-                          TextField(
-                            controller: urlCtrl,
-                            style: AppType.mono(size: 13.5),
-                            decoration: const InputDecoration(
-                              labelText: '服务器 URL',
-                              hintText: 'https://example.com/mcp',
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('启用此服务器'),
-                          value: enabled,
-                          onChanged: (v) => setState(() => enabled = v),
-                        ),
-                        const SizedBox(height: 10),
-                        FilledButton(
-                          onPressed: () {
-                            final name = nameCtrl.text.trim();
-                            if (name.isEmpty) {
-                              showBriefNotice(sheet, '请输入服务器名称');
-                              return;
-                            }
-                            if (transport == 'stdio' &&
-                                cmdCtrl.text.trim().isEmpty) {
-                              showBriefNotice(sheet, '请输入启动命令');
-                              return;
-                            }
-                            if (transport != 'stdio' &&
-                                urlCtrl.text.trim().isEmpty) {
-                              showBriefNotice(sheet, '请输入服务器 URL');
-                              return;
-                            }
-                            Navigator.of(sheet).pop(
-                              AgyMcpServerEntry(
-                                name: name,
-                                transport: transport,
-                                command: cmdCtrl.text.trim(),
-                                args: argsCtrl.text
-                                    .trim()
-                                    .split(RegExp(r'\s+'))
-                                    .where((s) => s.isNotEmpty)
-                                    .toList(),
-                                url: urlCtrl.text.trim(),
-                                headers: initial?.headers ?? const {},
-                                env: initial?.env ?? const {},
-                                enabled: enabled,
-                              ),
-                            );
-                          },
-                          child: const Text('写入 settings.json'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => _McpServerEditSheet(initial: initial),
     );
-
-    nameCtrl.dispose();
-    cmdCtrl.dispose();
-    argsCtrl.dispose();
-    urlCtrl.dispose();
-
     if (saved != null) {
       await ref.read(agyConfigProvider.notifier).upsertMcpServer(saved);
       if (context.mounted) {
@@ -315,102 +182,11 @@ class _SkillsAndRulesPageState extends ConsumerState<SkillsAndRulesPage> {
   late int _tab = widget.initialTab;
 
   Future<void> _openCreateSkillSheet() async {
-    final nameCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final bodyCtrl = TextEditingController(
-      text: '## 使用说明\n\n当用户调用本技能时，请按以下步骤执行：\n1. \n2. ',
-    );
-    var global = true;
-
     final created = await showAppSheet<bool>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
-          ),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SheetHeader('新建 Agent Skill'),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SegmentedPill<bool>(
-                          selected: global,
-                          onChanged: (v) => setState(() => global = v),
-                          segments: const [
-                            PillSegment(true, '全局 (~/.gemini/skills)'),
-                            PillSegment(false, '当前工作区 (.agents/skills)'),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: nameCtrl,
-                          style: AppType.mono(size: 13.5),
-                          decoration: const InputDecoration(
-                            labelText: 'Skill 名称（英文/短横线）',
-                            hintText: '例如 code-review 或 daily-brief',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: descCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '简要说明',
-                            hintText: '一句话描述这个技能的用途与触发时机',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: bodyCtrl,
-                          minLines: 4,
-                          maxLines: 8,
-                          style: AppType.mono(size: 12.5),
-                          decoration: const InputDecoration(
-                            labelText: 'SKILL.md 指令正文',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: () async {
-                            if (nameCtrl.text.trim().isEmpty) {
-                              showBriefNotice(sheet, '请输入 Skill 名称');
-                              return;
-                            }
-                            await ref.read(agyConfigProvider.notifier).createSkill(
-                              name: nameCtrl.text,
-                              description: descCtrl.text.isEmpty
-                                  ? '自定义 Antigravity 技能'
-                                  : descCtrl.text,
-                              body: bodyCtrl.text,
-                              global: global,
-                            );
-                            if (sheet.mounted) Navigator.of(sheet).pop(true);
-                          },
-                          child: const Text('创建并注册到 / 面板'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => const _CreateSkillSheet(),
     );
-    nameCtrl.dispose();
-    descCtrl.dispose();
-    bodyCtrl.dispose();
     if (created == true && mounted) {
       showBriefNotice(context, '已创建 Skill，输入 / 即可快速调用');
     }
@@ -422,57 +198,15 @@ class _SkillsAndRulesPageState extends ConsumerState<SkillsAndRulesPage> {
     required String path,
     required String initialText,
   }) async {
-    final ctrl = TextEditingController(text: initialText);
     final saved = await showAppSheet<String>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetHeader(title),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        path,
-                        style: AppType.monoLabel(
-                          color: DshColors.of(sheet).textTertiary,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: ctrl,
-                        minLines: 8,
-                        maxLines: 16,
-                        style: AppType.mono(size: 13),
-                        decoration: const InputDecoration(
-                          hintText: '写入长期编码约定、项目规范或回答偏好（Markdown 格式）…',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () => Navigator.of(sheet).pop(ctrl.text),
-                        child: const Text('保存 GEMINI.md'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      builder: (_) => _MemoryEditorSheet(
+        title: title,
+        path: path,
+        initialText: initialText,
       ),
     );
-    ctrl.dispose();
     if (saved != null) {
       await ref
           .read(agyConfigProvider.notifier)
@@ -894,6 +628,342 @@ class _RuleSection extends StatelessWidget {
           onTap: onAdd,
         ),
       ],
+    );
+  }
+}
+
+class _McpServerEditSheet extends StatefulWidget {
+  const _McpServerEditSheet({this.initial});
+
+  final AgyMcpServerEntry? initial;
+
+  @override
+  State<_McpServerEditSheet> createState() => _McpServerEditSheetState();
+}
+
+class _McpServerEditSheetState extends State<_McpServerEditSheet> {
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: widget.initial?.name ?? '',
+  );
+  late final TextEditingController _cmdCtrl = TextEditingController(
+    text: widget.initial?.command ?? '',
+  );
+  late final TextEditingController _argsCtrl = TextEditingController(
+    text: widget.initial?.args.join(' ') ?? '',
+  );
+  late final TextEditingController _urlCtrl = TextEditingController(
+    text: widget.initial?.url ?? '',
+  );
+  late String _transport = widget.initial?.transport ?? 'http';
+  late bool _enabled = widget.initial?.enabled ?? true;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _cmdCtrl.dispose();
+    _argsCtrl.dispose();
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(widget.initial == null ? '添加 MCP 服务器' : '编辑 MCP 服务器'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _nameCtrl,
+                      enabled: widget.initial == null,
+                      decoration: const InputDecoration(
+                        labelText: '名称（唯一标识）',
+                        hintText: '例如 github / filesystem / context7',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SegmentedPill<String>(
+                      selected: _transport,
+                      onChanged: (v) => setState(() => _transport = v),
+                      segments: const [
+                        PillSegment('http', 'HTTP'),
+                        PillSegment('sse', 'SSE'),
+                        PillSegment('stdio', 'Stdio'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (_transport == 'stdio') ...[
+                      TextField(
+                        controller: _cmdCtrl,
+                        style: AppType.mono(size: 13.5),
+                        decoration: const InputDecoration(
+                          labelText: '启动命令',
+                          hintText: '例如 npx 或 /usr/bin/python3',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _argsCtrl,
+                        style: AppType.mono(size: 13.5),
+                        decoration: const InputDecoration(
+                          labelText: '参数（空格分隔）',
+                          hintText: '例如 -y @modelcontextprotocol/server-github',
+                        ),
+                      ),
+                    ] else ...[
+                      TextField(
+                        controller: _urlCtrl,
+                        style: AppType.mono(size: 13.5),
+                        decoration: const InputDecoration(
+                          labelText: '服务器 URL',
+                          hintText: 'https://example.com/mcp',
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('启用此服务器'),
+                      value: _enabled,
+                      onChanged: (v) => setState(() => _enabled = v),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: () {
+                        final name = _nameCtrl.text.trim();
+                        if (name.isEmpty) {
+                          showBriefNotice(context, '请输入服务器名称');
+                          return;
+                        }
+                        if (_transport == 'stdio' &&
+                            _cmdCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入启动命令');
+                          return;
+                        }
+                        if (_transport != 'stdio' &&
+                            _urlCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入服务器 URL');
+                          return;
+                        }
+                        Navigator.of(context).pop(
+                          AgyMcpServerEntry(
+                            name: name,
+                            transport: _transport,
+                            command: _cmdCtrl.text.trim(),
+                            args: _argsCtrl.text
+                                .trim()
+                                .split(RegExp(r'\s+'))
+                                .where((s) => s.isNotEmpty)
+                                .toList(),
+                            url: _urlCtrl.text.trim(),
+                            headers: widget.initial?.headers ?? const {},
+                            env: widget.initial?.env ?? const {},
+                            enabled: _enabled,
+                          ),
+                        );
+                      },
+                      child: const Text('写入 settings.json'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CreateSkillSheet extends ConsumerStatefulWidget {
+  const _CreateSkillSheet();
+
+  @override
+  ConsumerState<_CreateSkillSheet> createState() => _CreateSkillSheetState();
+}
+
+class _CreateSkillSheetState extends ConsumerState<_CreateSkillSheet> {
+  final _nameCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  final _bodyCtrl = TextEditingController(
+    text: '## 使用说明\n\n当用户调用本技能时，请按以下步骤执行：\n1. \n2. ',
+  );
+  bool _global = true;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _bodyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SheetHeader('新建 Agent Skill'),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedPill<bool>(
+                      selected: _global,
+                      onChanged: (v) => setState(() => _global = v),
+                      segments: const [
+                        PillSegment(true, '全局 (~/.gemini/skills)'),
+                        PillSegment(false, '当前工作区 (.agents/skills)'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameCtrl,
+                      style: AppType.mono(size: 13.5),
+                      decoration: const InputDecoration(
+                        labelText: 'Skill 名称（英文/短横线）',
+                        hintText: '例如 code-review 或 daily-brief',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _descCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '简要说明',
+                        hintText: '一句话描述这个技能的用途与触发时机',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _bodyCtrl,
+                      minLines: 4,
+                      maxLines: 8,
+                      style: AppType.mono(size: 12.5),
+                      decoration: const InputDecoration(
+                        labelText: 'SKILL.md 指令正文',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () async {
+                        if (_nameCtrl.text.trim().isEmpty) {
+                          showBriefNotice(context, '请输入 Skill 名称');
+                          return;
+                        }
+                        await ref.read(agyConfigProvider.notifier).createSkill(
+                          name: _nameCtrl.text,
+                          description: _descCtrl.text.isEmpty
+                              ? '自定义 Antigravity 技能'
+                              : _descCtrl.text,
+                          body: _bodyCtrl.text,
+                          global: _global,
+                        );
+                        if (context.mounted) Navigator.of(context).pop(true);
+                      },
+                      child: const Text('创建并注册到 / 面板'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MemoryEditorSheet extends StatefulWidget {
+  const _MemoryEditorSheet({
+    required this.title,
+    required this.path,
+    required this.initialText,
+  });
+
+  final String title;
+  final String path;
+  final String initialText;
+
+  @override
+  State<_MemoryEditorSheet> createState() => _MemoryEditorSheetState();
+}
+
+class _MemoryEditorSheetState extends State<_MemoryEditorSheet> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialText,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(widget.title),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      widget.path,
+                      style: AppType.monoLabel(
+                        color: DshColors.of(context).textTertiary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _ctrl,
+                      minLines: 8,
+                      maxLines: 16,
+                      style: AppType.mono(size: 13),
+                      decoration: const InputDecoration(
+                        hintText: '写入长期编码约定、项目规范或回答偏好（Markdown 格式）…',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pop(_ctrl.text),
+                      child: const Text('保存 GEMINI.md'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

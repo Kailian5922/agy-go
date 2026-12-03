@@ -251,9 +251,19 @@ class ChatTranscript {
           final t = _blockText(content);
           if (t.isNotEmpty) pendingThought.write(t);
         case UserMessageChunkUpdate(:final content):
-          if (pendingAgent.isNotEmpty || pendingThought.isNotEmpty) flushChunks();
-          final t = _blockText(content);
-          if (t.isNotEmpty) pendingUser.write(t);
+          if (content is AcpTextBlock) {
+            if (pendingAgent.isNotEmpty || pendingThought.isNotEmpty) {
+              flushChunks();
+            }
+            if (content.text.isNotEmpty) pendingUser.write(content.text);
+          } else {
+            flushChunks();
+            current = current.applyUpdate(
+              update,
+              now: now,
+              markStreaming: markStreaming,
+            );
+          }
         default:
           flushChunks();
           current = current.applyUpdate(

@@ -142,7 +142,12 @@ class SessionsController extends Notifier<SessionsState> {
           : const SessionsState();
     }
     Future<void>.microtask(() {
-      if (ref.mounted) unawaited(_refreshFor(conn));
+      if (ref.mounted &&
+          _metaGen == metaGen &&
+          _prefsKey == key &&
+          identical(ref.read(activeConnectionProvider).value, conn)) {
+        unawaited(_refreshFor(conn));
+      }
     });
     return cached != null
         ? cached.copyWith(loading: true, clearError: true)
@@ -234,22 +239,22 @@ class SessionsController extends Notifier<SessionsState> {
     final gen = _metaGen;
     await _metaReady;
     if (!ref.mounted || _prefsKey != key || _metaGen != gen) return;
+    // Encode the snapshot synchronously before awaiting SharedPreferences so a
+    // concurrent host switch can never write Host B's state under Host A's key.
+    final payload = jsonEncode({
+      'pinned': state.pinnedIds,
+      'archived': state.archivedIds,
+      'deleted': state.deletedIds,
+      'titles': state.customTitles,
+      'sessionWorkspaces': state.sessionWorkspaces,
+      'sessionCreatedAt': {
+        for (final e in state.sessionCreatedAt.entries)
+          e.key: e.value.toIso8601String(),
+      },
+    });
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        key,
-        jsonEncode({
-          'pinned': state.pinnedIds,
-          'archived': state.archivedIds,
-          'deleted': state.deletedIds,
-          'titles': state.customTitles,
-          'sessionWorkspaces': state.sessionWorkspaces,
-          'sessionCreatedAt': {
-            for (final e in state.sessionCreatedAt.entries)
-              e.key: e.value.toIso8601String(),
-          },
-        }),
-      );
+      await prefs.setString(key, payload);
     } catch (_) {}
   }
 
@@ -425,7 +430,9 @@ class SessionsController extends Notifier<SessionsState> {
 
   Future<void> batchArchive(Set<String> ids, bool archived) async {
     if (ids.isEmpty) return;
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final remaining = state.archivedIds.where((id) => !ids.contains(id)).toList();
     final next = archived ? [...ids, ...remaining] : remaining;
     final clearCur = archived &&
@@ -436,7 +443,9 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> batchDelete(Set<String> ids) async {
+    final key = _prefsKey;
     for (final id in ids.toList()) {
+      if (!ref.mounted || _prefsKey != key) return;
       await deleteSession(id);
     }
   }
@@ -520,7 +529,9 @@ class SessionsController extends Notifier<SessionsState> {
   Future<void> renameSession(String sessionId, String title) async {
     final clean = title.trim();
     if (clean.isEmpty) return;
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final nextTitles = Map<String, String>.from(state.customTitles)
       ..[sessionId] = clean;
     _setState(state.copyWith(customTitles: nextTitles));
@@ -529,7 +540,9 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> togglePin(String sessionId) async {
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final pinned = state.isPinned(sessionId);
     final next = [
       if (!pinned) sessionId,
@@ -542,7 +555,9 @@ class SessionsController extends Notifier<SessionsState> {
 
   Future<void> batchSetPinned(Set<String> ids, bool pinned) async {
     if (ids.isEmpty) return;
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final remaining = state.pinnedIds.where((id) => !ids.contains(id)).toList();
     final next = pinned ? [...ids, ...remaining] : remaining;
     _setState(state.copyWith(pinnedIds: next));
@@ -550,7 +565,9 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> setArchived(String sessionId, bool archived) async {
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     final next = [
       if (archived) sessionId,
       for (final id in state.archivedIds)
@@ -566,12 +583,19 @@ class SessionsController extends Notifier<SessionsState> {
   }
 
   Future<void> deleteSession(String sessionId) async {
+    final key = _prefsKey;
     await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return;
     _createdInMemory.remove(sessionId);
     final conn = ref.read(activeConnectionProvider).value;
     if (conn != null && conn.initResult.capabilities.canDeleteSession) {
-      await conn.client.deleteSession(sessionId);
+      try {
+        await conn.client.deleteSession(sessionId);
+      } on AcpRpcException catch (e) {
+        if (!e.isUnknownSession && !e.isMethodNotFound) rethrow;
+      }
     }
+    if (!ref.mounted || _prefsKey != key) return;
     final next = state.sessions.where((s) => s.sessionId != sessionId).toList();
     final nextCurrent = state.currentSessionId == sessionId
         ? null

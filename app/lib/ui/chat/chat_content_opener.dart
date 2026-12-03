@@ -219,8 +219,24 @@ ParsedChatTarget parseChatTarget(
           : ParsedChatTarget(kind: ChatLinkKind.unsupported, raw: raw);
     }
     if (scheme != 'file') {
-      // Reject potentially unsafe schemes (javascript:, intent:, content:, etc.).
-      return ParsedChatTarget(kind: ChatLinkKind.unsupported, raw: raw);
+      const unsafeSchemes = <String>{
+        'javascript',
+        'vbscript',
+        'data',
+        'intent',
+        'content',
+        'blob',
+        'about',
+      };
+      // Filenames with `:line` / `:start-end` suffixes (e.g. `README.md:42`,
+      // `pubspec.yaml:15-20`) match RFC 3986 scheme syntax because `.` is valid
+      // in scheme names; let them fall through to the file path parser.
+      if (!unsafeSchemes.contains(scheme) && _kColonLineRe.hasMatch(raw)) {
+        // Fall through to file path parsing below.
+      } else {
+        // Reject potentially unsafe schemes (javascript:, intent:, content:, etc.).
+        return ParsedChatTarget(kind: ChatLinkKind.unsupported, raw: raw);
+      }
     }
   }
 
@@ -535,6 +551,7 @@ class ChatMarkdownImage extends ConsumerStatefulWidget {
 
 class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
   Future<Uint8List>? _remoteFuture;
+  (bool, String)? _remoteKey;
   Uint8List? _cachedDataBytes;
 
   @override
@@ -555,6 +572,7 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
   void _prepareSource() {
     _cachedDataBytes = null;
     _remoteFuture = null;
+    _remoteKey = null;
     final raw = widget.imageUrl.trim();
     if (raw.toLowerCase().startsWith('data:image/')) {
       _cachedDataBytes = decodeDataImageUri(raw);
@@ -565,14 +583,33 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
       workspaceCwd: widget.workspaceCwd ?? ref.read(effectiveWorkingDirProvider),
       homePath: ref.read(localRuntimeProvider).status.homePath,
     );
-    if ((target.kind == ChatLinkKind.imageFile ||
-            target.kind == ChatLinkKind.localFile) &&
-        target.resolvedPath != null &&
-        !ref.read(hostsProvider).active.isLocal) {
-      _remoteFuture = ref
-          .read(workspaceProvider.notifier)
-          .readFileBytes(target.resolvedPath!);
+    _syncRemoteFuture(
+      target: target,
+      isRemote: !ref.read(hostsProvider).active.isLocal,
+    );
+  }
+
+  void _syncRemoteFuture({
+    required ParsedChatTarget target,
+    required bool isRemote,
+  }) {
+    final resolved = target.resolvedPath;
+    final shouldLoadRemote =
+        isRemote &&
+        resolved != null &&
+        (target.kind == ChatLinkKind.imageFile ||
+            target.kind == ChatLinkKind.localFile);
+    if (!shouldLoadRemote) {
+      _remoteKey = null;
+      _remoteFuture = null;
+      return;
     }
+    final key = (isRemote, resolved);
+    if (_remoteKey == key && _remoteFuture != null) return;
+    _remoteKey = key;
+    _remoteFuture = ref
+        .read(workspaceProvider.notifier)
+        .readFileBytes(resolved);
   }
 
   @override
@@ -587,6 +624,7 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
       workspaceCwd: cwd,
       homePath: homePath,
     );
+    _syncRemoteFuture(target: target, isRemote: isRemote);
 
     Widget buildFallback(String label) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -844,6 +882,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
   Uint8List? _loadedBytes;
   String? _loadError;
   bool _loading = false;
+  TapDownDetails? _lastDoubleTapDetails;
 
   @override
   void initState() {
@@ -947,7 +986,6 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
   Widget build(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
     final top = padding.top > 8 ? padding.top : 8.0;
-    TapDownDetails? lastDoubleTapDetails;
 
     Widget imageBody;
     if (_loading) {
@@ -1014,10 +1052,11 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => setState(() => _chromeVisible = !_chromeVisible),
-              onDoubleTapDown: (d) => lastDoubleTapDetails = d,
+              onDoubleTapDown: (d) => _lastDoubleTapDetails = d,
               onDoubleTap: () {
-                if (lastDoubleTapDetails != null) {
-                  _toggleDoubleTapZoom(lastDoubleTapDetails!);
+                final details = _lastDoubleTapDetails;
+                if (details != null) {
+                  _toggleDoubleTapZoom(details);
                 }
               },
               child: InteractiveViewer(

@@ -175,107 +175,109 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetTitleBar(editing ? '编辑文件夹' : '新建文件夹'),
-            SheetGroup(
-              margin: _groupMargin,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: TextField(
-                    controller: _name,
-                    autofocus: !editing,
-                    maxLength: DrawerViewController.maxName,
-                    textInputAction: TextInputAction.done,
-                    style: theme.textTheme.bodyLarge?.copyWith(fontSize: 15),
-                    decoration: InputDecoration(
-                      hintText: '名称',
-                      counterText: '',
-                      errorText: _problem,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      errorBorder: InputBorder.none,
-                      focusedErrorBorder: InputBorder.none,
-                      filled: false,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetTitleBar(editing ? '编辑文件夹' : '新建文件夹'),
+              SheetGroup(
+                margin: _groupMargin,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      controller: _name,
+                      autofocus: !editing,
+                      maxLength: DrawerViewController.maxName,
+                      textInputAction: TextInputAction.done,
+                      style: theme.textTheme.bodyLarge?.copyWith(fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: '名称',
+                        counterText: '',
+                        errorText: _problem,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        filled: false,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onChanged: (_) => setState(() => _problem = null),
+                      onSubmitted: (_) => _submit(),
                     ),
-                    onChanged: (_) => setState(() => _problem = null),
-                    onSubmitted: (_) => _submit(),
                   ),
-                ),
-              ],
-            ),
-            SheetGroup(
-              title: '图标',
-              margin: _groupMargin,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Column(
-                    children: [
-                      _MarkRow(
-                        children: [
-                          _MarkKey(
-                            label: '默认',
-                            selected: _tint == null && _emoji == null,
-                            onTap: () => setState(() {
-                              _tint = null;
-                              _emoji = null;
-                            }),
-                            child: const FolderMarkGlyph(),
-                          ),
-                          for (var i = 0; i < DrawerFolder.markTints; i++)
+                ],
+              ),
+              SheetGroup(
+                title: '图标',
+                margin: _groupMargin,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: Column(
+                      children: [
+                        _MarkRow(
+                          children: [
                             _MarkKey(
-                              label: '颜色 ${i + 1}',
-                              selected: _emoji == null && _tint == i,
+                              label: '默认',
+                              selected: _tint == null && _emoji == null,
                               onTap: () => setState(() {
-                                _tint = i;
+                                _tint = null;
                                 _emoji = null;
                               }),
-                              child: FolderMarkGlyph(tint: i),
+                              child: const FolderMarkGlyph(),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      _MarkRow(
-                        children: [
-                          for (final e in folderEmoji)
-                            _MarkKey(
-                              label: e,
-                              selected: _emoji == e,
-                              onTap: () => setState(() => _emoji = e),
-                              child: FolderMarkGlyph(emoji: e),
-                            ),
-                        ],
-                      ),
-                    ],
+                            for (var i = 0; i < DrawerFolder.markTints; i++)
+                              _MarkKey(
+                                label: '颜色 ${i + 1}',
+                                selected: _emoji == null && _tint == i,
+                                onTap: () => setState(() {
+                                  _tint = i;
+                                  _emoji = null;
+                                }),
+                                child: FolderMarkGlyph(tint: i),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        _MarkRow(
+                          children: [
+                            for (final e in folderEmoji)
+                              _MarkKey(
+                                label: e,
+                                selected: _emoji == e,
+                                onTap: () => setState(() => _emoji = e),
+                                child: FolderMarkGlyph(emoji: e),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SheetTitleBar.inset,
+                  4,
+                  SheetTitleBar.inset,
+                  12,
+                ),
+                child: ListenableBuilder(
+                  listenable: _name,
+                  builder: (context, _) => FilledButton(
+                    onPressed: _name.text.trim().isEmpty ? null : _submit,
+                    child: Text(editing ? '保存' : '创建'),
                   ),
                 ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                SheetTitleBar.inset,
-                4,
-                SheetTitleBar.inset,
-                12,
               ),
-              child: ListenableBuilder(
-                listenable: _name,
-                builder: (context, _) => FilledButton(
-                  onPressed: _name.text.trim().isEmpty ? null : _submit,
-                  child: Text(editing ? '保存' : '创建'),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -30,60 +30,137 @@ class AgyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
             // Do not keep a zombie foreground notification after OS process kill/restart.
-            releaseActiveTurnLocks()
+            synchronized(lockGuard) {
+                runtimeRunning = false
+                turnActive = false
+                phoneControlActive = false
+                isInForeground = false
+                startPending = false
+                releaseActiveTurnLocksLocked()
+            }
             stopSelf()
             return START_NOT_STICKY
         }
         when (intent.action) {
             ACTION_STOP -> {
-                synchronized(lockGuard) {
+                val mustEnterForegroundFirst = synchronized(lockGuard) {
+                    val pending = startPending && !isInForeground
                     runtimeRunning = false
                     turnActive = false
                     phoneControlActive = false
+                    startPending = false
                     releaseActiveTurnLocksLocked()
+                    pending
+                }
+                if (mustEnterForegroundFirst && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    enterForegroundSafely(DEFAULT_RUNTIME_TEXT)
                 }
                 RuntimeController.get(applicationContext).stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                synchronized(lockGuard) { isInForeground = false }
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_SHUTDOWN_IDLE -> {
+                val (mustEnterForegroundFirst, stillNeeded, text) = synchronized(lockGuard) {
+                    val needed = runtimeRunning || turnActive || phoneControlActive
+                    val pending = startPending && !isInForeground
+                    if (!needed) startPending = false
+                    val t = when {
+                        phoneControlActive -> PHONE_ACTIVE_TEXT
+                        runtimeRunning -> runtimeNotificationText
+                        else -> TURN_ONLY_TEXT
+                    }
+                    Triple(pending, needed, t)
+                }
+                if (stillNeeded) {
+                    if (!enterForegroundSafely(text)) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    return START_STICKY
+                }
+                if (mustEnterForegroundFirst && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    enterForegroundSafely(DEFAULT_RUNTIME_TEXT)
+                }
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                synchronized(lockGuard) { isInForeground = false }
                 stopSelf()
                 return START_NOT_STICKY
             }
             else -> {
-                ensureChannel()
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: DEFAULT_RUNTIME_TEXT
-                val notification = buildNotification(text)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                    )
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                if (!enterForegroundSafely(text)) {
+                    synchronized(lockGuard) {
+                        runtimeRunning = false
+                        turnActive = false
+                        phoneControlActive = false
+                        isInForeground = false
+                        startPending = false
+                        releaseActiveTurnLocksLocked()
+                    }
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
                 return START_STICKY
             }
         }
     }
 
+    private fun enterForegroundSafely(contentText: String): Boolean {
+        return try {
+            ensureChannel()
+            val notification = buildNotification(contentText)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            synchronized(lockGuard) {
+                isInForeground = true
+                startPending = false
+                lastNotificationText = contentText
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     override fun onTimeout(startId: Int, fgsType: Int) {
         synchronized(lockGuard) {
+            runtimeRunning = false
             turnActive = false
             phoneControlActive = false
+            isInForeground = false
+            startPending = false
             releaseActiveTurnLocksLocked()
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
     }
 
     override fun onDestroy() {
-        releaseActiveTurnLocks()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        synchronized(lockGuard) {
+            runtimeRunning = false
+            turnActive = false
+            phoneControlActive = false
+            isInForeground = false
+            startPending = false
+            lastNotificationText = null
+            releaseActiveTurnLocksLocked()
+        }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
 
@@ -146,6 +223,7 @@ class AgyService : Service() {
         private const val NOTIFICATION_ID = 4107
         private const val ACTION_START = "io.github.kailian5922.agy_go.ACTION_START_RUNTIME"
         private const val ACTION_STOP = "io.github.kailian5922.agy_go.ACTION_STOP_RUNTIME"
+        private const val ACTION_SHUTDOWN_IDLE = "io.github.kailian5922.agy_go.ACTION_SHUTDOWN_IDLE"
         private const val EXTRA_TEXT = "text"
         private const val DEFAULT_RUNTIME_TEXT = "On-device Antigravity CLI is active"
         private const val TURN_ONLY_TEXT = "模型任务后台运行中…"
@@ -156,7 +234,10 @@ class AgyService : Service() {
         @Volatile private var runtimeRunning: Boolean = false
         @Volatile private var turnActive: Boolean = false
         @Volatile private var phoneControlActive: Boolean = false
+        @Volatile private var isInForeground: Boolean = false
+        @Volatile private var startPending: Boolean = false
         @Volatile private var runtimeNotificationText: String = DEFAULT_RUNTIME_TEXT
+        @Volatile private var lastNotificationText: String? = null
         private var wakeLock: PowerManager.WakeLock? = null
         private var wifiLock: WifiManager.WifiLock? = null
 
@@ -182,9 +263,7 @@ class AgyService : Service() {
                 return
             }
             releaseActiveTurnLocks()
-            runCatching {
-                context.stopService(Intent(context, AgyService::class.java))
-            }
+            stopServiceSafely(context)
         }
 
         /**
@@ -214,6 +293,7 @@ class AgyService : Service() {
             val holdLocks: Boolean
             val shouldKeepService: Boolean
             val notifText: String
+            val textChanged: Boolean
             synchronized(lockGuard) {
                 if (nextTurnActive != null) turnActive = nextTurnActive
                 if (nextPhoneActive != null) phoneControlActive = nextPhoneActive
@@ -224,18 +304,39 @@ class AgyService : Service() {
                     runtimeRunning -> runtimeNotificationText
                     else -> TURN_ONLY_TEXT
                 }
+                textChanged = lastNotificationText != notifText
                 if (holdLocks) {
                     acquireActiveTurnLocksLocked(appCtx)
                 } else {
                     releaseActiveTurnLocksLocked()
                 }
             }
-            if (shouldKeepService && (nextTurnActive == true || nextPhoneActive == true)) {
+            if (shouldKeepService && (nextTurnActive == true || nextPhoneActive == true || textChanged)) {
                 launchOrUpdateService(appCtx, notifText)
             } else if (!shouldKeepService) {
+                stopServiceSafely(appCtx)
+            }
+        }
+
+        private fun stopServiceSafely(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            val pendingStart = synchronized(lockGuard) { startPending && !isInForeground }
+            if (pendingStart && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Deliver idle shutdown intent so onStartCommand satisfies startForegroundService()
+                // before stopping, avoiding RemoteServiceException on rapid start->stop races.
                 runCatching {
-                    appCtx.stopService(Intent(appCtx, AgyService::class.java))
+                    appCtx.startForegroundService(
+                        Intent(appCtx, AgyService::class.java).apply {
+                            action = ACTION_SHUTDOWN_IDLE
+                        },
+                    )
+                }.onFailure {
+                    runCatching { appCtx.stopService(Intent(appCtx, AgyService::class.java)) }
                 }
+                return
+            }
+            runCatching {
+                appCtx.stopService(Intent(appCtx, AgyService::class.java))
             }
         }
 
@@ -294,11 +395,20 @@ class AgyService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_TEXT, text)
             }
-            runCatching {
+            val started = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    synchronized(lockGuard) {
+                        if (!isInForeground) startPending = true
+                    }
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
+                }
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                synchronized(lockGuard) {
+                    if (!isInForeground) startPending = false
                 }
             }
         }

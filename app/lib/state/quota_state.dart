@@ -254,11 +254,11 @@ QuotaParseResult parseAgyUsageCliOutput(
   final decoded = _extractJsonObject(stdout);
 
   if (decoded != null) {
-    final statusRaw = (decoded['status'] as String? ?? '').trim().toUpperCase();
+    final statusRaw = _asOptString(decoded['status']).trim().toUpperCase();
     final cmd = decoded['command'];
     final data = cmd is Map ? cmd['data'] : null;
     final dataMap = data is Map ? Map<String, Object?>.from(data) : null;
-    final description = dataMap?['description'] as String?;
+    final description = _asNullableString(dataMap?['description']);
 
     final groups = <QuotaGroup>[];
     final rawGroups = dataMap?['groups'];
@@ -266,8 +266,8 @@ QuotaParseResult parseAgyUsageCliOutput(
       for (final g in rawGroups) {
         if (g is! Map) continue;
         final gMap = Map<String, Object?>.from(g);
-        final gName = (gMap['name'] as String? ?? '').trim();
-        final gDesc = gMap['description'] as String?;
+        final gName = _asOptString(gMap['name']).trim();
+        final gDesc = _asNullableString(gMap['description']);
         final buckets = <QuotaBucket>[];
         final rawBuckets = gMap['buckets'];
         if (rawBuckets is List) {
@@ -276,13 +276,12 @@ QuotaParseResult parseAgyUsageCliOutput(
             final bMap = Map<String, Object?>.from(b);
             final fracNum = bMap['remaining_fraction'] ?? bMap['remainingFraction'];
             if (fracNum is! num) continue;
-            final id = (bMap['id'] as String? ?? '').trim();
-            final name = (bMap['name'] as String? ?? '').trim();
-            final window = bMap['window'] as String?;
-            final resetRaw = (bMap['reset_time'] ?? bMap['resetTime']) as String?;
-            final resetTime = resetRaw != null && resetRaw.trim().isNotEmpty
-                ? DateTime.tryParse(resetRaw.trim())
-                : null;
+            final id = _asOptString(bMap['id']).trim();
+            final name = _asOptString(bMap['name']).trim();
+            final window = _asNullableString(bMap['window']);
+            final resetTime = _parseResetTime(
+              bMap['reset_time'] ?? bMap['resetTime'],
+            );
             buckets.add(
               QuotaBucket(
                 id: id,
@@ -295,7 +294,7 @@ QuotaParseResult parseAgyUsageCliOutput(
                 remainingFraction: fracNum.toDouble().clamp(0.0, 1.0),
                 resetTime: resetTime,
                 disabled: bMap['disabled'] == true,
-                description: bMap['description'] as String?,
+                description: _asNullableString(bMap['description']),
               ),
             );
           }
@@ -314,7 +313,7 @@ QuotaParseResult parseAgyUsageCliOutput(
 
     // Fallback: parse TSV `response` string if structured `command.data.groups` is absent.
     if (groups.isEmpty) {
-      final responseStr = decoded['response'] as String? ?? '';
+      final responseStr = _asOptString(decoded['response']);
       groups.addAll(_parseTsvResponse(responseStr));
     }
 
@@ -374,6 +373,34 @@ bool _looksSignedOut(String text) {
       lower.contains('unauthenticated') ||
       lower.contains('authentication required') ||
       lower.contains('please authenticate');
+}
+
+String _asOptString(Object? value) =>
+    value is String ? value : (value is num || value is bool ? '$value' : '');
+
+String? _asNullableString(Object? value) => value is String ? value : null;
+
+DateTime? _parseResetTime(Object? raw) {
+  if (raw is String) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed != null) return parsed;
+    final asNum = num.tryParse(trimmed);
+    if (asNum != null) return _epochNumToDateTime(asNum);
+    return null;
+  }
+  if (raw is num) {
+    return _epochNumToDateTime(raw);
+  }
+  return null;
+}
+
+DateTime? _epochNumToDateTime(num raw) {
+  if (!raw.isFinite || raw <= 0) return null;
+  // Distinguish Unix seconds (~1.7e9) from milliseconds (~1.7e12).
+  final ms = raw >= 1e11 ? raw.round() : (raw * 1000).round();
+  return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
 }
 
 Map<String, Object?>? _extractJsonObject(String raw) {
@@ -523,8 +550,11 @@ class QuotaController extends Notifier<QuotaState> {
         stderr = raw['stderr'] as String? ?? '';
         exitCode = (raw['exitCode'] as num?)?.toInt() ?? 0;
       } else if (conn.sshConnection != null) {
-        stdout = await conn.sshConnection!.fetchQuotaJson();
+        final out = await conn.sshConnection!.fetchQuotaOutput();
         if (!ref.mounted || _gen != myGen) return;
+        stdout = out.stdout;
+        stderr = out.stderr;
+        exitCode = out.exitCode;
       } else {
         state = state.copyWith(
           status: QuotaLoadStatus.unavailable,

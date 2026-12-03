@@ -331,31 +331,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
   }
 
   Future<void> _importReplayDialog() async {
-    final ctrl = TextEditingController();
     final raw = await showAppDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入对话回放 JSON'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 6,
-          decoration: const InputDecoration(
-            hintText: '粘贴 agy-go-replay/v1 格式的 JSON…',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('开始回放'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ImportReplayDialog(),
     );
-    ctrl.dispose();
     if (!mounted || raw == null || raw.isEmpty) return;
     try {
       final parsed = ConversationExport.parseReplayJson(raw);
@@ -367,5 +346,46 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
     } catch (e) {
       if (mounted) showBriefNotice(context, '无法解析回放包: $e');
     }
+  }
+}
+
+class _ImportReplayDialog extends StatefulWidget {
+  const _ImportReplayDialog();
+
+  @override
+  State<_ImportReplayDialog> createState() => _ImportReplayDialogState();
+}
+
+class _ImportReplayDialogState extends State<_ImportReplayDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('导入对话回放 JSON'),
+      content: TextField(
+        controller: _ctrl,
+        maxLines: 6,
+        decoration: const InputDecoration(
+          hintText: '粘贴 agy-go-replay/v1 格式的 JSON…',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('开始回放'),
+        ),
+      ],
+    );
   }
 }

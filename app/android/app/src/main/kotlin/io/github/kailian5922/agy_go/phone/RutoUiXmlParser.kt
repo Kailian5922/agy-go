@@ -14,9 +14,10 @@ import kotlin.math.pow
  */
 object RutoUiXmlParser {
     private val BOUNDS_REGEX = Regex("""\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]""")
-    private val DISPLAY_HEADER_REGEX = Regex("""(?i)\bDisplay\s+#(\d+)\b""")
+    private val DISPLAY_HEADER_REGEX = Regex("""(?i)\bDisplay(?:\s+#|:\s*mDisplayId=)(\d+)\b""")
+    private val DISPLAY_SECTION_SPLIT_REGEX = Regex("""(?=(?i)\bDisplay(?:\s+#|:\s*mDisplayId=)\d+\b)""")
     private val RESUMED_ACTIVITY_REGEX = Regex(
-        """(?:topResumedActivity|mResumedActivity|ResumedActivity|mFocusedApp)[^\n]*?\s([a-zA-Z0-9_.]+)/[a-zA-Z0-9_.$]+""",
+        """(?:topResumedActivity|mResumedActivity|ResumedActivity|mFocusedApp|mCurrentFocus)[^\n]*?\s([a-zA-Z0-9_.]+)/[a-zA-Z0-9_.$]+""",
     )
 
     data class InstalledAppEntry(
@@ -105,7 +106,7 @@ object RutoUiXmlParser {
      */
     fun parseForegroundPackageForDisplay(dumpsysOutput: String, displayId: Int): String? {
         if (dumpsysOutput.isBlank()) return null
-        val sections = dumpsysOutput.split(Regex("(?=(?i)Display\\s+#\\d+)"))
+        val sections = dumpsysOutput.split(DISPLAY_SECTION_SPLIT_REGEX)
         for (section in sections) {
             val header = DISPLAY_HEADER_REGEX.find(section) ?: continue
             val sectionDisplayId = header.groupValues[1].toIntOrNull() ?: continue
@@ -252,11 +253,12 @@ object RutoUiXmlParser {
         tapY: Int? = null,
     ): Pair<String, String> {
         if (xml.isBlank()) return "" to ""
+        val targetPriority = ArrayList<String>(4)
         val targetParts = ArrayList<String>(12)
+        val ambientPriority = ArrayList<String>(8)
         val ambientParts = ArrayList<String>(48)
         try {
             for (el in parseNodeElements(xml)) {
-                if (ambientParts.size >= 48 && targetParts.size >= 12) break
                 val isPwd = el.getAttribute("password") == "true"
                 val isFocused = el.getAttribute("focused") == "true"
                 val boundsStr = el.getAttribute("bounds").orEmpty()
@@ -264,12 +266,13 @@ object RutoUiXmlParser {
                 val hit = m != null &&
                     tapX!! >= m.groupValues[1].toInt() && tapX <= m.groupValues[3].toInt() &&
                     tapY!! >= m.groupValues[2].toInt() && tapY <= m.groupValues[4].toInt()
+                val isTarget = hit || (tapX == null && isFocused)
 
                 if (isPwd) {
-                    if (hit || isFocused) {
-                        targetParts.add("password")
-                    } else if (ambientParts.size < 48) {
-                        ambientParts.add("password")
+                    if (isTarget) {
+                        if ("password" !in targetPriority) targetPriority.add("password")
+                    } else if ("password" !in ambientPriority) {
+                        ambientPriority.add("password")
                     }
                     continue
                 }
@@ -281,14 +284,22 @@ object RutoUiXmlParser {
                     } else {
                         text.ifEmpty { desc }
                     }.take(80)
-                    if (hit || (tapX == null && isFocused)) {
-                        if (targetParts.size < 12) targetParts.add(combined)
+                    if (isTarget) {
+                        if (SafetyGate.findSensitiveKeyword(combined) != null && targetPriority.size < 8) {
+                            targetPriority.add(combined)
+                        } else if (targetParts.size < 12) {
+                            targetParts.add(combined)
+                        }
+                    } else if (SafetyGate.findHighSeverityScreenKeyword(combined) != null) {
+                        if (ambientPriority.size < 12) ambientPriority.add(combined)
                     } else if (ambientParts.size < 48) {
                         ambientParts.add(combined)
                     }
                 }
             }
         } catch (_: Throwable) {}
-        return targetParts.joinToString(" ").take(512) to ambientParts.joinToString(" ").take(2048)
+        val targetOut = (targetPriority + targetParts).joinToString(" ").take(512)
+        val ambientOut = (ambientPriority + ambientParts).joinToString(" ").take(2048)
+        return targetOut to ambientOut
     }
 }

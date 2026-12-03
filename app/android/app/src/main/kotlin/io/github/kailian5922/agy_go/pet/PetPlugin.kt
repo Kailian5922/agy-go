@@ -84,8 +84,25 @@ class PetPlugin(
             mainHandler.post {
                 if (disposed) return@post
                 try {
-                    channel.invokeMethod("prefillComposer", mapOf("text" to clean))
-                    pendingPrefillText = null
+                    channel.invokeMethod(
+                        "prefillComposer",
+                        mapOf("text" to clean),
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {
+                                if (pendingPrefillText == clean) {
+                                    pendingPrefillText = null
+                                }
+                            }
+
+                            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                                // Keep pendingPrefillText so Flutter can still fetch via takePendingPrefill.
+                            }
+
+                            override fun notImplemented() {
+                                // Engine cold-start: Dart handler not registered yet; keep pendingPrefillText.
+                            }
+                        },
+                    )
                 } catch (_: Throwable) {}
             }
         }

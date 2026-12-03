@@ -60,11 +60,17 @@ class PhoneController private constructor(private val appContext: Context) {
 
     val shizuku = ShizukuPhoneBridge(appContext)
 
-    val safetyGate = SafetyGate { prompt ->
-        postApprovalNotification(prompt)
-        emit(mapOf("type" to "approvalRequest", "request" to prompt.toMap()))
-        emitStatus()
-    }.apply {
+    val safetyGate = SafetyGate(
+        onApprovalRequested = { prompt ->
+            postApprovalNotification(prompt)
+            emit(mapOf("type" to "approvalRequest", "request" to prompt.toMap()))
+            emitStatus()
+        },
+        onApprovalFinished = { id ->
+            cancelApprovalNotification(id)
+            emitStatus()
+        },
+    ).apply {
         mode = SafetyGate.Mode.parse(prefs.getString(KEY_SAFETY_MODE, null))
     }
 
@@ -270,14 +276,12 @@ class PhoneController private constructor(private val appContext: Context) {
     }
 
     fun setEnabled(want: Boolean): Map<String, Any?> {
-        val snap = synchronized(this) {
+        val shouldWarmShizuku = synchronized(this) {
             enabled = want
             prefs.edit().putBoolean(KEY_ENABLED, want).apply()
             if (want) {
                 ensureStartedAndSynced()
-                if (backendMode != PhoneBackendMode.ACCESSIBILITY && shizuku.status().ready) {
-                    shizuku.ensureService()
-                }
+                backendMode != PhoneBackendMode.ACCESSIBILITY && shizuku.status().ready
             } else {
                 safetyGate.emergencyStop()
                 cancelAllApprovalNotifications()
@@ -286,9 +290,15 @@ class PhoneController private constructor(private val appContext: Context) {
                 mcpServer.stop()
                 shizuku.disconnectService()
                 writePhoneMcpConfig(installer.homeDir, url = null, token = null, register = false)
+                false
             }
-            statusSnapshot()
         }
+        // Bind Shizuku UserService OUTSIDE PhoneController's monitor to avoid AB-BA deadlocks
+        // with main-thread ServiceConnection callbacks.
+        if (shouldWarmShizuku && enabled) {
+            shizuku.ensureService()
+        }
+        val snap = statusSnapshot()
         // Notify RuntimeController OUTSIDE PhoneController's lock to avoid AB-BA deadlock.
         RuntimeController.get(appContext).setPhoneControlEnabled(want)
         emitStatus()
@@ -302,7 +312,6 @@ class PhoneController private constructor(private val appContext: Context) {
         }
     }
 
-    @Synchronized
     fun setSafetyMode(rawMode: String?): Map<String, Any?> {
         val parsed = SafetyGate.Mode.parse(rawMode)
         safetyGate.mode = parsed

@@ -103,6 +103,7 @@ class _VirtualDisplayPreviewPageState
   String? _activeAppLabel;
   bool _releasing = false;
   bool _immersive = false;
+  bool _seenLive = false;
   int? _textureId;
   bool _attachingTexture = false;
   int? _activePointerId;
@@ -213,68 +214,24 @@ class _VirtualDisplayPreviewPageState
   }
 
   Future<void> _promptInputText() async {
-    final controller = TextEditingController();
-    final clearNotifier = ValueNotifier<bool>(false);
-    try {
-      final submitted = await showAppDialog<bool>(
-        context: context,
-        builder: (dialogCtx) => AlertDialog(
-          title: Text('向虚拟屏 #${widget.display.displayId} 输入文本'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: controller,
-                autofocus: true,
-                maxLines: 3,
-                minLines: 1,
-                decoration: const InputDecoration(
-                  hintText: '输入中英文内容（自动切换辅助输入法提交）',
-                ),
-              ),
-              const SizedBox(height: 8),
-              ValueListenableBuilder<bool>(
-                valueListenable: clearNotifier,
-                builder: (_, clear, _) => CheckboxListTile(
-                  value: clear,
-                  onChanged: (v) => clearNotifier.value = v ?? false,
-                  title: const Text('输入前清空原内容'),
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(true),
-              child: const Text('发送'),
-            ),
-          ],
-        ),
-      );
-      if (submitted != true || !mounted) return;
-      final ok = await ref
-          .read(phoneControlProvider.notifier)
-          .inputTextOnDisplay(
-            widget.display.displayId,
-            controller.text,
-            clear: clearNotifier.value,
-          );
-      if (mounted) {
-        showBriefNotice(
-          context,
-          ok ? '文本已提交到虚拟屏输入框' : '未能提交文本（请先点击虚拟屏中的输入框聚焦）',
+    final result = await showAppDialog<({String text, bool clear})>(
+      context: context,
+      builder: (_) =>
+          _VirtualDisplayInputDialog(displayId: widget.display.displayId),
+    );
+    if (result == null || !mounted) return;
+    final ok = await ref
+        .read(phoneControlProvider.notifier)
+        .inputTextOnDisplay(
+          widget.display.displayId,
+          result.text,
+          clear: result.clear,
         );
-      }
-    } finally {
-      controller.dispose();
-      clearNotifier.dispose();
+    if (mounted) {
+      showBriefNotice(
+        context,
+        ok ? '文本已提交到虚拟屏输入框' : '未能提交文本（请先点击虚拟屏中的输入框聚焦）',
+      );
     }
   }
 
@@ -411,8 +368,10 @@ class _VirtualDisplayPreviewPageState
     final liveMatch = liveDisplays
         .where((e) => e.displayId == widget.display.displayId)
         .firstOrNull;
+    if (liveMatch != null) _seenLive = true;
     final d = liveMatch ?? widget.display;
-    final displayClosed = liveDisplays.isNotEmpty && liveMatch == null;
+    final displayClosed =
+        (_seenLive || liveDisplays.isNotEmpty) && liveMatch == null;
     final ratio = (d.width > 0 && d.height > 0) ? d.width / d.height : 9 / 19.5;
     final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final subtitleText = displayClosed
@@ -747,10 +706,7 @@ class _VirtualDisplayAppPickerState extends State<_VirtualDisplayAppPicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-          child: Text('选择要在此虚拟屏启动的应用', style: theme.textTheme.titleMedium),
-        ),
+        const SheetHeader('选择要在此虚拟屏启动的应用'),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: SearchCapsule(
@@ -798,6 +754,70 @@ class _VirtualDisplayAppPickerState extends State<_VirtualDisplayAppPicker> {
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+class _VirtualDisplayInputDialog extends StatefulWidget {
+  const _VirtualDisplayInputDialog({required this.displayId});
+
+  final int displayId;
+
+  @override
+  State<_VirtualDisplayInputDialog> createState() =>
+      _VirtualDisplayInputDialogState();
+}
+
+class _VirtualDisplayInputDialogState
+    extends State<_VirtualDisplayInputDialog> {
+  final _controller = TextEditingController();
+  bool _clear = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('向虚拟屏 #${widget.displayId} 输入文本'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            maxLines: 3,
+            minLines: 1,
+            decoration: const InputDecoration(
+              hintText: '输入中英文内容（自动切换辅助输入法提交）',
+            ),
+          ),
+          const SizedBox(height: 8),
+          CheckboxListTile(
+            value: _clear,
+            onChanged: (v) => setState(() => _clear = v ?? false),
+            title: const Text('输入前清空原内容'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(
+            context,
+          ).pop((text: _controller.text, clear: _clear)),
+          child: const Text('发送'),
         ),
       ],
     );

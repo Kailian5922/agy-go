@@ -31,10 +31,14 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Method
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
 /**
@@ -67,6 +71,8 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     private val managedDisplays = ConcurrentHashMap<Int, ManagedDisplay>()
     private val pixelCopyThread = HandlerThread("agy-ruto-pixelcopy").apply { start() }
     private val pixelCopyHandler = Handler(pixelCopyThread.looper)
+    private val clipboardLock = Any()
+    private val clipboardGen = AtomicLong(0L)
 
     @Volatile private var lastError: String? = null
 
@@ -522,6 +528,11 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             try {
                 reader.close()
             } catch (_: Throwable) {}
+            if (surface != null) {
+                try {
+                    surface.release()
+                } catch (_: Throwable) {}
+            }
             lastError = "uid=${Process.myUid()} " + errors.distinct().take(3).joinToString(" | ")
             return -1
         }
@@ -545,26 +556,64 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     override fun setDisplaySurface(displayId: Int, surface: Surface?): Boolean {
-        val managed = managedDisplays[displayId] ?: return false
-        return try {
-            val target = surface ?: managed.imageReader.surface
-            managed.virtualDisplay.surface = target
-            managed.activeSurface = target
-            managed.hasExternalSurface = surface != null
-            true
-        } catch (_: Throwable) {
-            false
+        val managed = managedDisplays[displayId] ?: run {
+            if (surface != null) {
+                try {
+                    surface.release()
+                } catch (_: Throwable) {}
+            }
+            return false
+        }
+        return synchronized(managed) {
+            if (managedDisplays[displayId] !== managed) {
+                if (surface != null) {
+                    try {
+                        surface.release()
+                    } catch (_: Throwable) {}
+                }
+                return@synchronized false
+            }
+            val prevSurface = managed.activeSurface
+            val prevWasExternal = managed.hasExternalSurface
+            try {
+                val target = surface ?: managed.imageReader.surface
+                managed.virtualDisplay.surface = target
+                managed.activeSurface = target
+                managed.hasExternalSurface = surface != null
+                if (prevWasExternal && prevSurface !== target && prevSurface !== managed.imageReader.surface) {
+                    try {
+                        prevSurface.release()
+                    } catch (_: Throwable) {}
+                }
+                true
+            } catch (_: Throwable) {
+                if (surface != null && surface !== managed.activeSurface && surface !== managed.imageReader.surface) {
+                    try {
+                        surface.release()
+                    } catch (_: Throwable) {}
+                }
+                false
+            }
         }
     }
 
     override fun releaseDisplay(displayId: Int): Boolean {
         val managed = managedDisplays.remove(displayId) ?: return false
-        try {
-            managed.virtualDisplay.release()
-        } catch (_: Throwable) {}
-        try {
-            managed.imageReader.close()
-        } catch (_: Throwable) {}
+        synchronized(managed) {
+            val prevSurface = managed.activeSurface
+            val prevWasExternal = managed.hasExternalSurface
+            try {
+                managed.virtualDisplay.release()
+            } catch (_: Throwable) {}
+            if (prevWasExternal && prevSurface !== managed.imageReader.surface) {
+                try {
+                    prevSurface.release()
+                } catch (_: Throwable) {}
+            }
+            try {
+                managed.imageReader.close()
+            } catch (_: Throwable) {}
+        }
         return true
     }
 
@@ -607,14 +656,23 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     private fun captureBitmap(displayId: Int): Bitmap? {
         val managed = managedDisplays[displayId]
         if (managed != null) {
-            // 1. PixelCopy directly from the virtual display's active Surface (Ruto-GLM strategy).
-            val copied = pixelCopySurface(managed.activeSurface, managed.width, managed.height)
-            if (copied != null) return copied
-            // 2. Fallback: read latest RGBA image from ImageReader when headless.
-            if (!managed.hasExternalSurface) {
-                val fromReader = readImageReaderBitmap(managed.imageReader)
-                if (fromReader != null) return fromReader
+            val captured = synchronized(managed) {
+                if (managedDisplays[displayId] !== managed) {
+                    null
+                } else {
+                    // 1. PixelCopy directly from the virtual display's active Surface (Ruto-GLM strategy).
+                    val copied = pixelCopySurface(managed.activeSurface, managed.width, managed.height)
+                    if (copied != null) {
+                        copied
+                    } else if (!managed.hasExternalSurface) {
+                        // 2. Fallback: read latest RGBA image from ImageReader when headless.
+                        readImageReaderBitmap(managed.imageReader)
+                    } else {
+                        null
+                    }
+                }
             }
+            if (captured != null) return captured
         }
         return shellScreencap(displayId)
     }
@@ -624,6 +682,7 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val latch = CountDownLatch(1)
         val resultCode = AtomicInteger(-1)
+        val timedOut = AtomicBoolean(false)
         return try {
             PixelCopy.request(
                 surface,
@@ -632,6 +691,11 @@ class RutoShizukuUserService : IRutoControlService.Stub {
                 { code ->
                     resultCode.set(code)
                     latch.countDown()
+                    // If the caller already timed out, safely recycle here on the PixelCopy thread
+                    // AFTER RenderThread has finished writing to the bitmap's native memory.
+                    if (timedOut.get() && !bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
                 },
                 pixelCopyHandler,
             )
@@ -639,7 +703,17 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             if (done && resultCode.get() == PixelCopy.SUCCESS) {
                 bitmap
             } else {
-                bitmap.recycle()
+                if (done) {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                } else {
+                    timedOut.set(true)
+                    // Handle race where callback finished right before timedOut.set(true).
+                    if (latch.count == 0L && !bitmap.isRecycled) {
+                        pixelCopyHandler.post {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                        }
+                    }
+                }
                 null
             }
         } catch (_: Throwable) {
@@ -654,23 +728,47 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         } catch (_: Throwable) {
             null
         } ?: return null
+        var full: Bitmap? = null
         return try {
             val plane = image.planes[0]
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * image.width
-            val paddedWidth = image.width + rowPadding / pixelStride
-            val full = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-            full.copyPixelsFromBuffer(buffer)
-            if (paddedWidth == image.width) {
-                full
+            val width = image.width
+            val height = image.height
+            val rowPadding = rowStride - pixelStride * width
+            val paddedWidth = width + rowPadding / pixelStride
+            val neededBytes = paddedWidth.toLong() * height.toLong() * pixelStride.toLong()
+            if (rowPadding == 0 || buffer.remaining().toLong() >= neededBytes) {
+                full = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+                full.copyPixelsFromBuffer(buffer)
+                if (paddedWidth == width) {
+                    val out = full
+                    full = null
+                    out
+                } else {
+                    val cropped = Bitmap.createBitmap(full, 0, 0, width, height)
+                    full.recycle()
+                    full = null
+                    cropped
+                }
             } else {
-                val cropped = Bitmap.createBitmap(full, 0, 0, image.width, image.height)
-                full.recycle()
-                cropped
+                // Tight trailing row: copy row-by-row into a tightly packed RGBA buffer.
+                val rowBytes = width * pixelStride
+                val packed = ByteArray(rowBytes * height)
+                val origPos = buffer.position()
+                for (y in 0 until height) {
+                    val rowStart = origPos + y * rowStride
+                    if (rowStart + rowBytes > buffer.limit()) break
+                    buffer.position(rowStart)
+                    buffer.get(packed, y * rowBytes, rowBytes)
+                }
+                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed))
+                bmp
             }
         } catch (_: Throwable) {
+            if (full != null && !full.isRecycled) full.recycle()
             null
         } finally {
             try {
@@ -716,7 +814,8 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     override fun dumpUiHierarchyXml(displayId: Int): String? {
-        val tmp = File("/data/local/tmp/agy_ui_dump_$displayId.xml")
+        val unique = UUID.randomUUID().toString().take(8)
+        val tmp = File("/data/local/tmp/agy_ui_dump_${displayId}_$unique.xml")
         try {
             tmp.delete()
         } catch (_: Throwable) {}
@@ -943,35 +1042,10 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
     }
 
-    override fun pasteTextViaClipboard(text: String?, clearFirst: Boolean, displayId: Int): Boolean {
-        val safeText = text.orEmpty()
-        val ctx = uidContext ?: serviceContext ?: return false
-
-        val latch = CountDownLatch(1)
-        val clipSet = java.util.concurrent.atomic.AtomicBoolean(false)
-        val previousClip = java.util.concurrent.atomic.AtomicReference<ClipData?>(null)
-        pixelCopyHandler.post {
-            try {
-                val cm = ctx.getSystemService(ClipboardManager::class.java)
-                if (cm != null) {
-                    try {
-                        previousClip.set(cm.primaryClip)
-                    } catch (_: Throwable) {}
-                    cm.setPrimaryClip(ClipData.newPlainText("agy_input", safeText))
-                    clipSet.set(true)
-                }
-            } catch (_: Throwable) {
-                clipSet.set(false)
-            } finally {
-                latch.countDown()
-            }
-        }
-        latch.await(2, TimeUnit.SECONDS)
-        if (!clipSet.get()) return false
-
-        return try {
-            if (clearFirst) {
-                // Select all (Ctrl+A) and delete before pasting.
+    override fun pasteTextViaClipboard(text: String?, clearFirst: Boolean, displayId: Int): Boolean =
+        synchronized(clipboardLock) {
+            val safeText = text.orEmpty()
+            val clearHelper: () -> Boolean = {
                 val now = SystemClock.uptimeMillis()
                 val ctrlMeta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
                 val selDown = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, ctrlMeta).apply {
@@ -984,28 +1058,65 @@ class RutoShizukuUserService : IRutoControlService.Stub {
                     SystemClock.sleep(30L)
                     injectEvent(selUp, displayId)
                     SystemClock.sleep(40L)
-                    pressKey(KeyEvent.KEYCODE_DEL, displayId)
+                    val deleted = pressKey(KeyEvent.KEYCODE_DEL, displayId)
                     SystemClock.sleep(40L)
+                    deleted
+                } else {
+                    false
                 }
             }
+
+            // When clearing only (empty text), bypass clipboard entirely and return real clear status.
             if (safeText.isEmpty()) {
-                true
-            } else {
+                return@synchronized if (clearFirst) clearHelper() else true
+            }
+
+            val ctx = uidContext ?: serviceContext ?: return@synchronized false
+            val myGen = clipboardGen.incrementAndGet()
+            val latch = CountDownLatch(1)
+            val clipSet = AtomicBoolean(false)
+            val previousClip = AtomicReference<ClipData?>(null)
+            pixelCopyHandler.post {
+                try {
+                    val cm = ctx.getSystemService(ClipboardManager::class.java)
+                    if (cm != null) {
+                        try {
+                            previousClip.set(cm.primaryClip)
+                        } catch (_: Throwable) {}
+                        cm.setPrimaryClip(ClipData.newPlainText("agy_input", safeText))
+                        clipSet.set(true)
+                    }
+                } catch (_: Throwable) {
+                    clipSet.set(false)
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await(2, TimeUnit.SECONDS)
+            if (!clipSet.get()) return@synchronized false
+
+            try {
+                if (clearFirst) {
+                    clearHelper()
+                }
                 val pasted = pressKey(KeyEvent.KEYCODE_PASTE, displayId)
                 SystemClock.sleep(120L)
                 pasted
-            }
-        } finally {
-            val prev = previousClip.get()
-            if (prev != null) {
+            } finally {
+                val prev = previousClip.get()
                 pixelCopyHandler.postDelayed({
+                    if (clipboardGen.get() != myGen) return@postDelayed
                     try {
-                        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(prev)
+                        val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return@postDelayed
+                        if (prev != null) {
+                            cm.setPrimaryClip(prev)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            cm.clearPrimaryClip()
+                        }
                     } catch (_: Throwable) {}
                 }, 250L)
             }
         }
-    }
 
     // ── Subprocess helpers ───────────────────────────────────────────────────────────
 
@@ -1019,16 +1130,40 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     private fun execExitZero(cmd: List<String>, timeoutSec: Long = 5): Boolean {
+        var proc: java.lang.Process? = null
         return try {
-            val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
-            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+            val started = ProcessBuilder(cmd).redirectErrorStream(true).start()
+            proc = started
+            runCatching { started.outputStream.close() }
+            val drain = Thread {
+                try {
+                    val buf = ByteArray(4096)
+                    while (started.inputStream.read(buf) >= 0) {
+                        // Discard output so the child cannot deadlock on a full pipe buffer.
+                    }
+                } catch (_: Throwable) {}
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val finished = started.waitFor(timeoutSec, TimeUnit.SECONDS)
             if (!finished) {
-                proc.destroyForcibly()
+                started.destroyForcibly()
+                runCatching { started.inputStream.close() }
+                drain.join(500)
                 return false
             }
-            proc.exitValue() == 0
+            drain.join(500)
+            started.exitValue() == 0
         } catch (_: Throwable) {
+            runCatching { proc?.destroyForcibly() }
             false
+        } finally {
+            proc?.let { p ->
+                runCatching { p.inputStream.close() }
+                runCatching { p.errorStream.close() }
+                runCatching { p.outputStream.close() }
+            }
         }
     }
 
@@ -1038,26 +1173,57 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     private fun execBytes(cmd: List<String>, timeoutSec: Long = 5): ByteArray? {
+        var proc: java.lang.Process? = null
         return try {
-            val proc = ProcessBuilder(cmd).start()
+            val started = ProcessBuilder(cmd).start()
+            proc = started
+            runCatching { started.outputStream.close() }
             val out = ByteArrayOutputStream()
             val reader = Thread {
                 try {
-                    proc.inputStream.copyTo(out)
+                    started.inputStream.copyTo(out)
                 } catch (_: Throwable) {}
             }.apply {
                 isDaemon = true
                 start()
             }
-            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+            val errDrain = Thread {
+                try {
+                    val buf = ByteArray(2048)
+                    while (started.errorStream.read(buf) >= 0) {
+                        // Drain stderr to avoid child pipe deadlock.
+                    }
+                } catch (_: Throwable) {}
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val finished = started.waitFor(timeoutSec, TimeUnit.SECONDS)
             if (!finished) {
-                proc.destroyForcibly()
+                started.destroyForcibly()
+                runCatching { started.inputStream.close() }
+                runCatching { started.errorStream.close() }
+                reader.join(500)
+                errDrain.join(500)
                 return null
             }
-            reader.join(1000)
-            if (proc.exitValue() == 0) out.toByteArray() else null
+            reader.join(1500)
+            errDrain.join(500)
+            if (reader.isAlive) {
+                runCatching { started.inputStream.close() }
+                reader.join(500)
+                if (reader.isAlive) return null
+            }
+            if (started.exitValue() == 0) out.toByteArray() else null
         } catch (_: Throwable) {
+            runCatching { proc?.destroyForcibly() }
             null
+        } finally {
+            proc?.let { p ->
+                runCatching { p.inputStream.close() }
+                runCatching { p.errorStream.close() }
+                runCatching { p.outputStream.close() }
+            }
         }
     }
 

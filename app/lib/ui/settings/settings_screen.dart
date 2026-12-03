@@ -103,7 +103,7 @@ class SettingsScreen extends ConsumerWidget {
     final (engineTone, engineLabel) = _engineBadge(runtime.status);
     final phoneValue = !phone.enabled
         ? '已关闭'
-        : phone.accessibilityConnected
+        : phone.backendReady
         ? '已开启'
         : '还差一步';
     final storageValue = settings.phoneStorage

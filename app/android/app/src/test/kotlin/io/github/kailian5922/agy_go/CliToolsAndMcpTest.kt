@@ -770,4 +770,85 @@ class CliToolsAndMcpTest {
         assertFalse(checkoutDecision.allowed)
         assertTrue(prompted)
     }
+
+    @Test
+    fun bugAuditRegressionInvariants() {
+        // 1. Symlink-safe recursive delete MUST NOT delete files inside symlink targets.
+        val outer = Files.createTempDirectory("agy-symlink-safe-test").toFile()
+        val externalDir = File(outer, "external_storage").apply { mkdirs() }
+        val preciousFile = File(externalDir, "photo.jpg").apply { writeText("keep-me") }
+        val runtimeDir = File(outer, "runtime").apply { mkdirs() }
+        val innerFile = File(runtimeDir, "temp.txt").apply { writeText("delete-me") }
+        val symlink = File(runtimeDir, "手机存储").toPath()
+        Files.createSymbolicLink(symlink, externalDir.toPath())
+        try {
+            AgyInstaller.deleteRecursivelyNoFollow(runtimeDir)
+            assertFalse(runtimeDir.exists())
+            assertFalse(innerFile.exists())
+            assertTrue(externalDir.isDirectory)
+            assertTrue(preciousFile.isFile)
+            assertEquals("keep-me", preciousFile.readText())
+        } finally {
+            AgyInstaller.deleteRecursivelyNoFollow(outer)
+        }
+
+        // 2. Strict loopback Origin validation blocks prefix-spoofed domains.
+        assertTrue(PhoneMcpServer.isAllowedOrigin(null))
+        assertTrue(PhoneMcpServer.isAllowedOrigin("http://127.0.0.1:45678"))
+        assertTrue(PhoneMcpServer.isAllowedOrigin("http://localhost"))
+        assertTrue(PhoneMcpServer.isAllowedOrigin("http://[::1]:9000"))
+        assertFalse(PhoneMcpServer.isAllowedOrigin("http://localhost.evil.com"))
+        assertFalse(PhoneMcpServer.isAllowedOrigin("http://127.0.0.1.attacker.test"))
+        assertFalse(PhoneMcpServer.isAllowedOrigin("http://localhost@evil.com"))
+        assertFalse(PhoneMcpServer.isAllowedOrigin("https://localhost"))
+
+        // 3. dumpsys window displays `Display: mDisplayId=<N>` parsing works for virtual displays.
+        val windowDisplaysDump = """
+            WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+              Display: mDisplayId=0 (organized)
+                mCurrentFocus=Window{111 u0 io.github.kailian5922.agy_go/io.github.kailian5922.agy_go.MainActivity}
+              Display: mDisplayId=3 (organized)
+                mCurrentFocus=Window{222 u0 tv.danmaku.bili/tv.danmaku.bili.MainActivityV2}
+        """.trimIndent()
+        assertEquals(
+            "io.github.kailian5922.agy_go",
+            RutoUiXmlParser.parseForegroundPackageForDisplay(windowDisplaysDump, 0),
+        )
+        assertEquals(
+            "tv.danmaku.bili",
+            RutoUiXmlParser.parseForegroundPackageForDisplay(windowDisplaysDump, 3),
+        )
+
+        // 4. High-severity payment & password nodes past node #48 are still captured in ambient snippet.
+        val manyNodesXml = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">""")
+            for (i in 0 until 60) {
+                append("""<node index="$i" text="普通列表项 $i" content-desc="" class="android.widget.TextView" package="com.demo.shop" clickable="false" scrollable="false" focused="false" password="false" bounds="[0,${i * 20}][1000,${i * 20 + 18}]" />""")
+            }
+            append("""<node index="60" text="确认付款" content-desc="" class="android.widget.Button" package="com.demo.shop" clickable="true" scrollable="false" focused="false" password="false" bounds="[100,2100][900,2220]" />""")
+            append("""<node index="61" text="" content-desc="" class="android.widget.EditText" package="com.demo.shop" clickable="true" scrollable="false" focused="false" password="true" bounds="[100,1900][900,2000]" />""")
+            append("</hierarchy>")
+        }
+        val (_, ambient) = RutoUiXmlParser.extractSafetySnippetsFromXml(manyNodesXml, tapX = 50, tapY = 5)
+        assertTrue(ambient.contains("确认付款"))
+        assertTrue(ambient.contains("password"))
+
+        // 5. SafetyGate invokes onApprovalFinished even when an approval times out.
+        var finishedId: String? = null
+        var requestedId: String? = null
+        val timeoutGate = SafetyGate(
+            onApprovalRequested = { req -> requestedId = req.id },
+            onApprovalFinished = { id -> finishedId = id },
+        ).apply { mode = SafetyGate.Mode.CONFIRM_ALL }
+        val timedOut = timeoutGate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "点击测试",
+            foregroundPackage = "com.example.app",
+            timeoutSeconds = 1,
+        )
+        assertFalse(timedOut.allowed)
+        assertTrue(requestedId != null)
+        assertEquals(requestedId, finishedId)
+    }
 }

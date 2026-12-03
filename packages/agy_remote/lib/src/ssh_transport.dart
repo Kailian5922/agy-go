@@ -31,6 +31,19 @@ final class SshHostKeyException extends AcpTransportException {
 typedef UnknownHostKeyCallback =
     FutureOr<bool> Function(String keyType, String fingerprint);
 
+/// Captured stdout, stderr, and exit code from a one-shot remote SSH command.
+class SshCommandOutput {
+  const SshCommandOutput({
+    required this.stdout,
+    required this.stderr,
+    required this.exitCode,
+  });
+
+  final String stdout;
+  final String stderr;
+  final int exitCode;
+}
+
 /// Holds a live SSH connection and its `agy acp` stdio transport.
 class SshAcpConnection {
   SshAcpConnection._({
@@ -60,18 +73,45 @@ class SshAcpConnection {
   Future<String> fetchQuotaJson({
     Duration timeout = const Duration(seconds: 30),
   }) async {
+    final out = await fetchQuotaOutput(timeout: timeout);
+    return out.stdout;
+  }
+
+  /// Runs `agy -p /usage --output-format json` and returns stdout, stderr, and exitCode.
+  Future<SshCommandOutput> fetchQuotaOutput({
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
     final cmd = buildRemoteQuotaCommand(agyCommand);
     final session = await sshClient.execute(cmd).timeout(timeout);
-    final chunks = BytesBuilder(copy: false);
-    const maxBytes = 512 * 1024;
+    final outChunks = BytesBuilder(copy: false);
+    final errChunks = BytesBuilder(copy: false);
+    const maxOutBytes = 512 * 1024;
+    const maxErrBytes = 64 * 1024;
     try {
-      await session.stdout.forEach((chunk) {
-        if (chunks.length < maxBytes) {
-          final remaining = maxBytes - chunks.length;
-          chunks.add(chunk.length <= remaining ? chunk : chunk.sublist(0, remaining));
-        }
-      }).timeout(timeout);
-      return utf8.decode(chunks.takeBytes(), allowMalformed: true);
+      await Future.wait<void>([
+        session.stdout.forEach((chunk) {
+          if (outChunks.length < maxOutBytes) {
+            final remaining = maxOutBytes - outChunks.length;
+            outChunks.add(
+              chunk.length <= remaining ? chunk : chunk.sublist(0, remaining),
+            );
+          }
+        }),
+        session.stderr.forEach((chunk) {
+          if (errChunks.length < maxErrBytes) {
+            final remaining = maxErrBytes - errChunks.length;
+            errChunks.add(
+              chunk.length <= remaining ? chunk : chunk.sublist(0, remaining),
+            );
+          }
+        }),
+        session.done,
+      ]).timeout(timeout);
+      return SshCommandOutput(
+        stdout: utf8.decode(outChunks.takeBytes(), allowMalformed: true),
+        stderr: utf8.decode(errChunks.takeBytes(), allowMalformed: true),
+        exitCode: session.exitCode ?? 0,
+      );
     } finally {
       session.close();
     }
@@ -202,9 +242,9 @@ class SshAcpConnection {
     var cwd = config.workingDirectory?.trim() ?? '';
     if (cwd.isEmpty || cwd == '~') {
       try {
-        final rawHome = await client.run('printf %s "\$HOME"').timeout(
-          const Duration(seconds: 8),
-        );
+        final rawHome = await client
+            .run('printf %s "\$HOME"', stderr: false)
+            .timeout(const Duration(seconds: 8));
         final resolved = utf8.decode(rawHome, allowMalformed: true).trim();
         cwd = resolved.isNotEmpty ? resolved : '/';
       } catch (_) {
@@ -212,9 +252,9 @@ class SshAcpConnection {
       }
     } else if (cwd.startsWith('~/')) {
       try {
-        final rawHome = await client.run('printf %s "\$HOME"').timeout(
-          const Duration(seconds: 8),
-        );
+        final rawHome = await client
+            .run('printf %s "\$HOME"', stderr: false)
+            .timeout(const Duration(seconds: 8));
         final resolved = utf8.decode(rawHome, allowMalformed: true).trim();
         if (resolved.isNotEmpty) {
           cwd = '$resolved/${cwd.substring(2)}';

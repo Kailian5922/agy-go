@@ -21,6 +21,8 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
 /**
  * Pure geometry helpers for placing the out-of-app floating ask bar beside the docked orb
@@ -449,6 +451,34 @@ internal class FloatingAskBarView(
         val text = input.text?.toString()?.trim().orEmpty()
         if (text.isEmpty() || blocked || sending) return
         listener.onSend(text)
+    }
+
+    private var backCallback: Any? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { listener.onClose() }
+            backCallback = cb
+            try {
+                findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    cb,
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backCallback as? OnBackInvokedCallback)?.let { cb ->
+                try {
+                    findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb)
+                } catch (_: Throwable) {}
+            }
+            backCallback = null
+        }
+        super.onDetachedFromWindow()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

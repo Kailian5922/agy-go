@@ -64,6 +64,8 @@ class LineStreamAcpTransport extends AcpTransport {
   late final StreamController<Map<String, Object?>> _incoming;
   late final StreamController<String> _stderr;
   final List<Map<String, Object?>> _earlyIncoming = <Map<String, Object?>>[];
+  final List<(Object, StackTrace?)> _earlyIncomingErrors =
+      <(Object, StackTrace?)>[];
   final List<String> _earlyStderr = <String>[];
   bool _earlyIncomingDone = false;
   StreamSubscription<List<int>>? _inSub;
@@ -84,24 +86,20 @@ class LineStreamAcpTransport extends AcpTransport {
       maxBytes: _maxLineBytes,
       onLine: _handleLine,
       onOverflow: () {
-        if (!_incoming.isClosed) {
-          _incoming.addError(
-            AcpProtocolException(
-              'Incoming NDJSON frame exceeded $_maxLineBytes bytes',
-            ),
-          );
-        }
+        _emitIncomingError(
+          AcpProtocolException(
+            'Incoming NDJSON frame exceeded $_maxLineBytes bytes',
+          ),
+        );
       },
     );
     _inSub = _inputBytes.listen(
       stdoutSplitter.addChunk,
       onError: (Object error, StackTrace stack) {
-        if (!_incoming.isClosed) {
-          _incoming.addError(
-            AcpTransportException('Transport read failed', cause: error),
-            stack,
-          );
-        }
+        _emitIncomingError(
+          AcpTransportException('Transport read failed', cause: error),
+          stack,
+        );
       },
       onDone: () {
         stdoutSplitter.finish();
@@ -139,6 +137,15 @@ class LineStreamAcpTransport extends AcpTransport {
     }
   }
 
+  void _emitIncomingError(Object error, [StackTrace? stack]) {
+    if (_incoming.isClosed) return;
+    if (_incoming.hasListener) {
+      _incoming.addError(error, stack);
+    } else if (_earlyIncomingErrors.length < 16) {
+      _earlyIncomingErrors.add((error, stack));
+    }
+  }
+
   void _flushEarlyIncoming() {
     if (_incoming.isClosed) return;
     if (_earlyIncoming.isNotEmpty) {
@@ -146,6 +153,15 @@ class LineStreamAcpTransport extends AcpTransport {
       _earlyIncoming.clear();
       for (final frame in buffered) {
         if (!_incoming.isClosed) _incoming.add(frame);
+      }
+    }
+    if (_earlyIncomingErrors.isNotEmpty) {
+      final bufferedErrors = List<(Object, StackTrace?)>.from(
+        _earlyIncomingErrors,
+      );
+      _earlyIncomingErrors.clear();
+      for (final (error, stack) in bufferedErrors) {
+        if (!_incoming.isClosed) _incoming.addError(error, stack);
       }
     }
     if (_earlyIncomingDone && !_incoming.isClosed) {

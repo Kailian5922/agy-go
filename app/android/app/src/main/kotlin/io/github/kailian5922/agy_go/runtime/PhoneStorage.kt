@@ -80,16 +80,16 @@ object PhoneStorage {
     }
 
     /**
-     * Synchronizes the `~/手机存储` shortcut symlink in the active home directory.
-     * - Native Bionic mode: `${homeDir}/手机存储` -> `/storage/emulated/0`
-     * - PRoot mode: `${rootfsDir}/root/手机存储` -> `/sdcard` (when rootfs exists)
+     * Synchronizes the `~/手机存储` shortcut symlink in [homeDir] (`${homeDir}/手机存储 -> /storage/emulated/0`).
+     * PRoot bind-mounts `homeDir` directly onto `/root` (alongside `/storage` and `$root:/sdcard`),
+     * so any legacy symlink inside `${rootfsDir}/root` is removed rather than recreated.
      */
     fun syncShortcuts(homeDir: File, rootfsDir: File, enabled: Boolean) {
         syncOneSymlink(File(homeDir, SHORTCUT_NAME), hostRoot(), enabled)
         if (rootfsDir.isDirectory) {
             val prootRoot = File(rootfsDir, "root")
             if (prootRoot.isDirectory) {
-                syncOneSymlink(File(prootRoot, SHORTCUT_NAME), GUEST_PATH, enabled)
+                syncOneSymlink(File(prootRoot, SHORTCUT_NAME), GUEST_PATH, false)
             }
         }
     }

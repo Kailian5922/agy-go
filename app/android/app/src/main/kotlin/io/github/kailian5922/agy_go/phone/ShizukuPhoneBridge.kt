@@ -7,6 +7,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
 import android.util.Base64
 import android.view.Display
 import android.view.Surface
@@ -232,6 +233,16 @@ class ShizukuPhoneBridge(private val appContext: Context) {
             lastErrorMessage = "尚未获得 Shizuku 授权（请先点击「请求 Shizuku 授权」）"
             return null
         }
+        // Shizuku UserService ServiceConnection callbacks are delivered on the Main Looper;
+        // blocking latch.await on the Main Thread would always deadlock until timeout.
+        val isMainThread = try {
+            Looper.myLooper() != null && Looper.myLooper() == Looper.getMainLooper()
+        } catch (_: Throwable) {
+            false
+        }
+        if (isMainThread) {
+            return null
+        }
 
         val latch: CountDownLatch
         val shouldInitiateBind: Boolean
@@ -248,6 +259,8 @@ class ShizukuPhoneBridge(private val appContext: Context) {
             }
         }
 
+        var initiatedArgs: Shizuku.UserServiceArgs? = null
+        var initiatedConn: ServiceConnection? = null
         if (shouldInitiateBind) {
             try {
                 val component = ComponentName(appContext.packageName, RutoShizukuUserService::class.java.name)
@@ -264,58 +277,106 @@ class ShizukuPhoneBridge(private val appContext: Context) {
 
                 val conn = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                        if (service != null && service.pingBinder()) {
-                            boundService = IRutoControlService.Stub.asInterface(service)
-                            lastErrorMessage = null
+                        val accepted = synchronized(bindLock) {
+                            if (activeConnection !== this) return@synchronized false
+                            if (service != null && service.pingBinder()) {
+                                boundService = IRutoControlService.Stub.asInterface(service)
+                                lastErrorMessage = null
+                            }
+                            if (pendingBindLatch.compareAndSet(latch, null)) {
+                                latch.countDown()
+                            } else {
+                                pendingBindLatch.getAndSet(null)?.countDown()
+                            }
+                            true
                         }
-                        pendingBindLatch.getAndSet(null)?.countDown()
-                        notifyStateChanged()
+                        if (accepted) {
+                            notifyStateChanged()
+                        }
                     }
 
                     override fun onServiceDisconnected(name: ComponentName?) {
-                        clearBoundService()
-                        notifyStateChanged()
+                        val wasActive = synchronized(bindLock) {
+                            if (activeConnection !== this) return@synchronized false
+                            clearBoundServiceLocked()
+                            true
+                        }
+                        if (wasActive) {
+                            notifyStateChanged()
+                        }
                     }
                 }
-                activeServiceArgs = args
-                activeConnection = conn
+                synchronized(bindLock) {
+                    activeServiceArgs = args
+                    activeConnection = conn
+                }
+                initiatedArgs = args
+                initiatedConn = conn
                 Shizuku.bindUserService(args, conn)
             } catch (t: Throwable) {
                 lastErrorMessage = "bindUserService 失败: ${t.javaClass.simpleName}: ${t.message}"
                 clearBoundService()
-                pendingBindLatch.getAndSet(null)?.countDown()
+                latch.countDown()
                 return null
             }
         }
 
-        try {
-            val completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!completed) {
-                lastErrorMessage = "绑定 Shizuku UserService 超时（请确认 Shizuku 版本 ≥ v11 且允许后台拉起）"
-            }
+        val completed = try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            false
+        }
+        if (!completed && !isServiceAlive()) {
+            lastErrorMessage = "绑定 Shizuku UserService 超时（请确认 Shizuku 版本 ≥ v11 且允许后台拉起）"
+            val staleToUnbind: Pair<Shizuku.UserServiceArgs, ServiceConnection>? = synchronized(bindLock) {
+                if (pendingBindLatch.compareAndSet(latch, null)) {
+                    latch.countDown()
+                }
+                if (initiatedConn != null && activeConnection === initiatedConn) {
+                    val pair = if (initiatedArgs != null) initiatedArgs to initiatedConn else null
+                    clearBoundServiceLocked()
+                    pair
+                } else {
+                    null
+                }
+            }
+            if (staleToUnbind != null) {
+                try {
+                    Shizuku.unbindUserService(staleToUnbind.first, staleToUnbind.second, true)
+                } catch (_: Throwable) {}
+            }
         }
         return if (isServiceAlive()) boundService else null
     }
 
     fun disconnectService() {
-        val args = activeServiceArgs
-        val conn = activeConnection
-        clearBoundService()
-        if (args != null && conn != null) {
+        val pair = synchronized(bindLock) {
+            val args = activeServiceArgs
+            val conn = activeConnection
+            clearBoundServiceLocked()
+            if (args != null && conn != null) args to conn else null
+        }
+        if (pair != null) {
             try {
-                Shizuku.unbindUserService(args, conn, true)
+                Shizuku.unbindUserService(pair.first, pair.second, true)
             } catch (_: Throwable) {}
         }
         notifyStateChanged()
     }
 
     private fun clearBoundService() {
+        synchronized(bindLock) {
+            clearBoundServiceLocked()
+        }
+    }
+
+    private fun clearBoundServiceLocked() {
         boundService = null
         activeConnection = null
         activeServiceArgs = null
         cachedDisplays = emptyList()
+        pendingBindLatch.getAndSet(null)?.countDown()
     }
 
     // ── Display APIs ─────────────────────────────────────────────────────────────────
@@ -661,6 +722,11 @@ class ShizukuPhoneBridge(private val appContext: Context) {
             null
         }
         val needSwitch = originalImeId != myImeId
+        // Never temporarily switch the user's keyboard if we could not read their original IME
+        // to restore afterwards (falls back safely to clipboard paste).
+        if (needSwitch && originalImeId.isNullOrBlank()) {
+            return@synchronized false
+        }
         try {
             if (needSwitch) {
                 svc.setImeEnabled(myImeId, true)
@@ -670,10 +736,15 @@ class ShizukuPhoneBridge(private val appContext: Context) {
             for (i in 0 until 50) {
                 val inst = AgyPhoneInputMethodService.instance
                 if (inst != null && inst.hasActiveInputConnection()) {
-                    // Guard against accidentally typing into the main screen (display 0) when
-                    // targeting a background virtual display (displayId > 0).
+                    // Fail closed when targeting a virtual display (displayId > 0): only commit via
+                    // auxiliary IME if the IME is demonstrably bound to that exact displayId.
                     val boundDisplay = inst.currentDisplayId()
-                    if (displayId <= Display.DEFAULT_DISPLAY || boundDisplay != Display.DEFAULT_DISPLAY) {
+                    val displayOk = if (displayId > Display.DEFAULT_DISPLAY) {
+                        boundDisplay == displayId
+                    } else {
+                        boundDisplay <= Display.DEFAULT_DISPLAY
+                    }
+                    if (displayOk) {
                         readyIme = inst
                         break
                     }

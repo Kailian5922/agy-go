@@ -52,6 +52,7 @@ class RuntimeController private constructor(private val context: Context) {
     @Volatile private var process: AgyProcess? = null
 
     // Interactive OAuth login helper process (`agy acp --login`), if active.
+    private val loginLock = Any()
     @Volatile private var loginProcess: Process? = null
     @Volatile private var loginStdin: BufferedWriter? = null
 
@@ -267,7 +268,10 @@ class RuntimeController private constructor(private val context: Context) {
                 phase = "installing"
                 lastError = null
             }
-            prevProc?.stop()
+            if (prevProc != null) {
+                prevProc.stop()
+                AgyService.stopService(context)
+            }
             emitStatus()
 
             try {
@@ -386,8 +390,13 @@ class RuntimeController private constructor(private val context: Context) {
             }
             // Prepare PhoneController OUTSIDE RuntimeController.lock to avoid AB-BA deadlock.
             val phoneCtrl = io.github.kailian5922.agy_go.phone.PhoneController.get(context).prepareForEngineLaunch()
-            synchronized(lock) {
+            val stillStarting = synchronized(lock) {
                 phoneControlEnabled = phoneCtrl
+                phase == "starting" && useProot == (preferProot && installer.isProotInstalled())
+            }
+            if (!stillStarting) {
+                emitStatus()
+                return@execute
             }
             if (phoneStorageEnabled && !mountStorage) {
                 appendLog("[runtime] phone storage requested but permission not granted", "system")
@@ -456,8 +465,17 @@ class RuntimeController private constructor(private val context: Context) {
                     },
                 )
                 launchedProc = proc
-                synchronized(lock) {
-                    process = proc
+                val committed = synchronized(lock) {
+                    if (phase != "starting" || useProot != (preferProot && installer.isProotInstalled())) {
+                        false
+                    } else {
+                        process = proc
+                        true
+                    }
+                }
+                if (!committed) {
+                    emitStatus()
+                    return@execute
                 }
                 proc.start()
             } catch (e: Throwable) {
@@ -482,6 +500,7 @@ class RuntimeController private constructor(private val context: Context) {
 
     fun stop() {
         worker.execute {
+            stopLoginProcess()
             val prevProc = synchronized(lock) {
                 detachProcessLocked().also { refreshInstalledStateLocked() }
             }
@@ -493,6 +512,7 @@ class RuntimeController private constructor(private val context: Context) {
 
     fun reset(keepHome: Boolean) {
         worker.execute {
+            stopLoginProcess()
             val prevProc = synchronized(lock) { detachProcessLocked() }
             prevProc?.stop()
             installer.resetRuntime(keepHome = keepHome)
@@ -551,8 +571,11 @@ class RuntimeController private constructor(private val context: Context) {
                     }
                 }
                 val proc = pb.start()
-                loginProcess = proc
-                loginStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+                val stdinWriter = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+                synchronized(loginLock) {
+                    loginProcess = proc
+                    loginStdin = stdinWriter
+                }
                 appendLog("[auth] started agy acp --login", "system")
 
                 Thread({
@@ -568,6 +591,8 @@ class RuntimeController private constructor(private val context: Context) {
                                 }
                             }
                         }
+                    } catch (_: Exception) {
+                        // Stream closed when login process is cancelled or exits.
                     } finally {
                         val code = try {
                             if (proc.waitFor(5, TimeUnit.SECONDS)) proc.exitValue() else -1
@@ -587,7 +612,7 @@ class RuntimeController private constructor(private val context: Context) {
 
     fun submitOAuthCode(code: String) {
         worker.execute {
-            val stdin = loginStdin ?: return@execute
+            val stdin = synchronized(loginLock) { loginStdin } ?: return@execute
             val sanitized = code.replace(Regex("[\\r\\n]+"), "").trim()
             if (sanitized.isEmpty()) return@execute
             try {
@@ -634,6 +659,8 @@ class RuntimeController private constructor(private val context: Context) {
             }
 
             var proc: Process? = null
+            var outReader: Thread? = null
+            var errReader: Thread? = null
             try {
                 installer.ensureDirectories()
                 val cmd = if (useProot) {
@@ -677,16 +704,17 @@ class RuntimeController private constructor(private val context: Context) {
                     }
                 }
 
-                proc = pb.start()
+                val started = pb.start()
+                proc = started
                 try {
-                    proc.outputStream.close()
+                    started.outputStream.close()
                 } catch (_: Exception) {}
 
-                val stdoutBuf = StringBuilder()
-                val stderrBuf = StringBuilder()
-                val outReader = Thread({
+                val stdoutBuf = StringBuffer()
+                val stderrBuf = StringBuffer()
+                outReader = Thread({
                     try {
-                        BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { r ->
+                        BufferedReader(InputStreamReader(started.inputStream, Charsets.UTF_8)).use { r ->
                             val chunk = CharArray(4096)
                             while (true) {
                                 val n = r.read(chunk)
@@ -697,10 +725,13 @@ class RuntimeController private constructor(private val context: Context) {
                             }
                         }
                     } catch (_: Exception) {}
-                }, "agy-quota-stdout")
-                val errReader = Thread({
+                }, "agy-quota-stdout").apply {
+                    isDaemon = true
+                    start()
+                }
+                errReader = Thread({
                     try {
-                        BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8)).use { r ->
+                        BufferedReader(InputStreamReader(started.errorStream, Charsets.UTF_8)).use { r ->
                             val chunk = CharArray(2048)
                             while (true) {
                                 val n = r.read(chunk)
@@ -711,17 +742,16 @@ class RuntimeController private constructor(private val context: Context) {
                             }
                         }
                     } catch (_: Exception) {}
-                }, "agy-quota-stderr")
-                outReader.isDaemon = true
-                errReader.isDaemon = true
-                outReader.start()
-                errReader.start()
+                }, "agy-quota-stderr").apply {
+                    isDaemon = true
+                    start()
+                }
 
-                val finished = proc.waitFor(30, TimeUnit.SECONDS)
+                val finished = started.waitFor(30, TimeUnit.SECONDS)
                 if (!finished) {
-                    proc.destroyForcibly()
-                    runCatching { proc.inputStream.close() }
-                    runCatching { proc.errorStream.close() }
+                    started.destroyForcibly()
+                    runCatching { started.inputStream.close() }
+                    runCatching { started.errorStream.close() }
                     outReader.join(1000)
                     errReader.join(1000)
                     callback(Result.failure(IllegalStateException("查询额度超时（30 秒）")))
@@ -729,7 +759,9 @@ class RuntimeController private constructor(private val context: Context) {
                 }
                 outReader.join(2000)
                 errReader.join(2000)
-                val code = proc.exitValue()
+                if (outReader.isAlive) runCatching { started.inputStream.close() }
+                if (errReader.isAlive) runCatching { started.errorStream.close() }
+                val code = started.exitValue()
                 callback(
                     Result.success(
                         mapOf(
@@ -745,6 +777,12 @@ class RuntimeController private constructor(private val context: Context) {
                     proc?.destroyForcibly()
                 } catch (_: Exception) {}
                 callback(Result.failure(e))
+            } finally {
+                proc?.let { p ->
+                    runCatching { p.inputStream.close() }
+                    runCatching { p.errorStream.close() }
+                    runCatching { p.outputStream.close() }
+                }
             }
         }
     }
@@ -773,23 +811,32 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     private fun stopLoginProcess(expected: Process? = null) {
-        val current = loginProcess
-        if (expected != null && current !== expected) return
-        loginProcess = null
-        val stdin = loginStdin
-        loginStdin = null
+        val current: Process?
+        val stdin: BufferedWriter?
+        synchronized(loginLock) {
+            val existing = loginProcess
+            if (expected != null && existing !== expected) return
+            current = existing
+            stdin = loginStdin
+            loginProcess = null
+            loginStdin = null
+        }
         try {
             stdin?.close()
         } catch (_: Exception) {}
-        if (current != null && current.isAlive) {
-            try {
-                current.destroy()
-                if (!current.waitFor(1, TimeUnit.SECONDS)) {
-                    current.destroyForcibly()
+        if (current != null) {
+            if (current.isAlive) {
+                try {
+                    current.destroy()
+                    if (!current.waitFor(1, TimeUnit.SECONDS)) {
+                        current.destroyForcibly()
+                    }
+                } catch (_: Exception) {
+                    runCatching { current.destroyForcibly() }
                 }
-            } catch (_: Exception) {
-                runCatching { current.destroyForcibly() }
             }
+            runCatching { current.inputStream.close() }
+            runCatching { current.errorStream.close() }
         }
     }
 

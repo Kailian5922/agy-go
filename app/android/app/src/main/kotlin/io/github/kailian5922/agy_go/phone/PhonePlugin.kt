@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Flutter MethodChannel / EventChannel adapter (`agy/phone`, `agy/phone/events`) backed by the
@@ -46,18 +47,32 @@ class PhonePlugin(
     }
 
     @Volatile private var eventSink: EventChannel.EventSink? = null
+    @Volatile private var disposed: Boolean = false
 
     private val listener: (Map<String, Any?>) -> Unit = { event ->
-        mainHandler.post {
-            try {
-                eventSink?.success(event)
-            } catch (_: Throwable) {}
+        if (!disposed) {
+            mainHandler.post {
+                if (disposed) return@post
+                try {
+                    eventSink?.success(event)
+                } catch (_: Throwable) {}
+            }
         }
     }
 
     init {
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
+    }
+
+    private fun runOnPreviewExecutor(task: () -> Unit): Boolean {
+        if (previewExecutor.isShutdown) return false
+        return try {
+            previewExecutor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
     }
 
     /** Called by MainActivity.onResume() so returning from Accessibility Settings updates immediately. */
@@ -72,7 +87,7 @@ class PhonePlugin(
         result: MethodChannel.Result,
     ) {
         val registry = textureRegistry
-        if (registry == null || displayId <= 0) {
+        if (disposed || registry == null || displayId <= 0) {
             result.success(null)
             return
         }
@@ -109,23 +124,26 @@ class PhonePlugin(
         producer.setCallback(
             object : TextureRegistry.SurfaceProducer.Callback {
                 override fun onSurfaceAvailable() {
-                    if (binding.released) return
+                    if (disposed || binding.released) return
                     producer.setSize(binding.width, binding.height)
                     val surface = try {
                         producer.surface
                     } catch (_: Throwable) {
                         null
                     } ?: return
-                    previewExecutor.execute {
-                        if (!binding.released) {
+                    runOnPreviewExecutor {
+                        if (!disposed && !binding.released) {
                             controller.shizuku.setDisplaySurface(binding.displayId, surface)
                         }
                     }
                 }
 
                 override fun onSurfaceCleanup() {
-                    previewExecutor.execute {
-                        controller.shizuku.setDisplaySurface(binding.displayId, null)
+                    if (binding.released) return
+                    runOnPreviewExecutor {
+                        if (!binding.released && previewTextures[textureId] === binding) {
+                            controller.shizuku.setDisplaySurface(binding.displayId, null)
+                        }
                     }
                 }
             },
@@ -139,8 +157,8 @@ class PhonePlugin(
             result.error("PREVIEW_SURFACE_FAILED", e.message, null)
             return
         }
-        previewExecutor.execute {
-            if (!binding.released) {
+        runOnPreviewExecutor {
+            if (!disposed && !binding.released) {
                 controller.shizuku.setDisplaySurface(displayId, surface)
             }
         }
@@ -157,11 +175,16 @@ class PhonePlugin(
         val binding = previewTextures.remove(textureId) ?: return
         binding.released = true
         runCatching { binding.producer.setCallback(null) }
-        previewExecutor.execute {
+        val scheduled = runOnPreviewExecutor {
             controller.shizuku.setDisplaySurface(binding.displayId, null)
+            mainHandler.post {
+                runCatching { binding.producer.release() }
+            }
         }
-        mainHandler.post {
-            runCatching { binding.producer.release() }
+        if (!scheduled) {
+            mainHandler.post {
+                runCatching { binding.producer.release() }
+            }
         }
     }
 
@@ -237,7 +260,7 @@ class PhonePlugin(
                     } else {
                         gestureDownTimes[displayId] ?: SystemClock.uptimeMillis()
                     }
-                    previewExecutor.execute {
+                    runOnPreviewExecutor {
                         controller.shizuku.injectTouchMotion(x, y, action, downTime, displayId)
                     }
                 }
@@ -328,14 +351,17 @@ class PhonePlugin(
     }
 
     fun dispose() {
-        for (textureId in previewTextures.keys.toList()) {
-            detachDisplayPreviewInternal(textureId)
-        }
+        disposed = true
         controller.removeListener(listener)
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null
+        // Clear pending status/event callbacks BEFORE scheduling preview detach + producer.release(),
+        // so producer.release() runs on Main Thread right after setDisplaySurface(null) finishes.
         mainHandler.removeCallbacksAndMessages(null)
+        for (textureId in previewTextures.keys.toList()) {
+            detachDisplayPreviewInternal(textureId)
+        }
         previewExecutor.shutdown()
     }
 

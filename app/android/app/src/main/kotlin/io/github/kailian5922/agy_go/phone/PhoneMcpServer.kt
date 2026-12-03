@@ -2,6 +2,9 @@ package io.github.kailian5922.agy_go.phone
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -9,6 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
@@ -111,9 +115,11 @@ class PhoneMcpServer(
                 } catch (_: Exception) {
                     break
                 }
+                activeSockets.add(client)
                 try {
                     pool.execute { handleHttp(client) }
                 } catch (_: RejectedExecutionException) {
+                    activeSockets.remove(client)
                     try {
                         writeHttp(client.getOutputStream(), 503, "Service Unavailable", """{"error":"server_busy"}""")
                     } catch (_: Throwable) {}
@@ -369,13 +375,8 @@ class PhoneMcpServer(
             (p > 0 && (h == "127.0.0.1:$p" || h == "localhost:$p" || h == "[::1]:$p"))
     }
 
-    private fun isAllowedOriginHeader(origin: String?): Boolean {
-        if (origin.isNullOrBlank()) return true
-        val o = origin.trim().lowercase(Locale.ROOT)
-        return o.startsWith("http://127.0.0.1") ||
-            o.startsWith("http://localhost") ||
-            o.startsWith("http://[::1]")
-    }
+    internal fun isAllowedOriginHeader(origin: String?): Boolean =
+        isAllowedOrigin(origin)
 
     private fun constantTimeEquals(actual: String?, expected: String): Boolean {
         if (actual == null) return false
@@ -466,6 +467,20 @@ class PhoneMcpServer(
             shizuku?.getDisplayDimensions(displayId)?.let { return it }
         }
         return try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            if (wm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val b = wm.maximumWindowMetrics.bounds
+                    if (b.width() > 0 && b.height() > 0) return b.width() to b.height()
+                } else {
+                    val realMetrics = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    wm.defaultDisplay?.getRealMetrics(realMetrics)
+                    if (realMetrics.widthPixels > 0 && realMetrics.heightPixels > 0) {
+                        return realMetrics.widthPixels to realMetrics.heightPixels
+                    }
+                }
+            }
             val dm = context.resources?.displayMetrics
             val w = dm?.widthPixels ?: 1080
             val h = dm?.heightPixels ?: 2400
@@ -607,11 +622,7 @@ class PhoneMcpServer(
             "phone_list_apps",
             "phone_list_displays",
         )
-        val focusedPassword = toolName == "phone_input_text" &&
-            displayId == 0 &&
-            initialA11y?.isFocusedNodePassword() == true
         val rawInputText = if (toolName == "phone_input_text") args.optStringSafe("text", "") else ""
-        val summary = describeToolCall(toolName, args, redactInput = focusedPassword, resolvedTarget = resolvedLaunchTarget)
 
         val normalized = args.optBoolean("normalized", false)
         val dims = if (normalized || toolName in setOf("phone_screenshot", "phone_get_screen")) {
@@ -651,7 +662,7 @@ class PhoneMcpServer(
             if (!skipSnippet) {
                 if (displayId == 0 && initialA11y != null) {
                     initialA11y.readSafetySnippets(resolvedTapX, resolvedTapY)
-                } else if (backend == ActiveBackend.SHIZUKU && isMutating) {
+                } else if (backend == ActiveBackend.SHIZUKU) {
                     shizuku?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY) ?: ("" to "")
                 } else {
                     "" to ""
@@ -660,6 +671,12 @@ class PhoneMcpServer(
                 "" to ""
             }
         }
+        val focusedPassword = toolName == "phone_input_text" && (
+            (displayId == 0 && initialA11y?.isFocusedNodePassword() == true) ||
+                rawTargetSnippet.contains("password", ignoreCase = true) ||
+                rawTargetSnippet.contains("密码")
+            )
+        val summary = describeToolCall(toolName, args, redactInput = focusedPassword, resolvedTarget = resolvedLaunchTarget)
         val targetSnippet = buildString {
             if (rawTargetSnippet.isNotEmpty()) append(rawTargetSnippet)
             if (rawInputText.isNotEmpty()) {
@@ -702,12 +719,13 @@ class PhoneMcpServer(
                 backend == ActiveBackend.SHIZUKU -> shizuku?.getForegroundPackage(displayId)
                 else -> svc?.foregroundPackage()
             }
-            if (fgPkg != null && postFgPkg != null && postFgPkg != fgPkg &&
+            val changedToOther = fgPkg != null && postFgPkg != null && postFgPkg != fgPkg &&
                 (isMutating || SafetyGate.isProtectedPackage(postFgPkg))
-            ) {
+            val becameProtected = fgPkg == null && SafetyGate.isProtectedPackage(postFgPkg)
+            if (changedToOther || becameProtected) {
                 onAudit(toolName, "$summary (前台应用已切换至 $postFgPkg，已拒绝)", "denied")
                 return toolText(
-                    "Action aborted fail-closed: foreground app changed from $fgPkg to $postFgPkg during confirmation.",
+                    "Action aborted fail-closed: foreground app changed from ${fgPkg ?: "unknown"} to $postFgPkg during confirmation.",
                     isError = true,
                 )
             }
@@ -1373,6 +1391,20 @@ class PhoneMcpServer(
             "phone_create_display",
             "phone_release_display",
         )
+
+        internal fun isAllowedOrigin(origin: String?): Boolean {
+            if (origin.isNullOrBlank()) return true
+            val uri = try {
+                URI(origin.trim())
+            } catch (_: Throwable) {
+                return false
+            }
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+            if (scheme != "http") return false
+            if (!uri.userInfo.isNullOrEmpty()) return false
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+            return host == "127.0.0.1" || host == "localhost" || host == "[::1]"
+        }
 
         private fun generateToken(): String {
             val bytes = ByteArray(24)

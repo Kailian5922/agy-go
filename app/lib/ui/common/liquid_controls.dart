@@ -193,6 +193,8 @@ class LiquidDragPhysics extends ChangeNotifier {
       if ((_value - clamped).abs() <= span * 0.025) {
         release();
       }
+    } else {
+      release();
     }
     _ensureTicking();
   }
@@ -639,20 +641,38 @@ class _LiquidToggleState extends State<LiquidToggle>
     );
   }
 
+  bool _reconcileScheduled = false;
+
   @override
   void didUpdateWidget(LiquidToggle oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value && !_isDragging) {
+    if (!_isDragging) {
       final target = widget.value ? 1.0 : 0.0;
       _dragFraction = target;
       _lastHalf = widget.value;
       if ((_physics.targetValue - target).abs() > 1e-4) {
         _physics.animateToValue(
           target,
-          withDroplet: !AppMotion.reduced(context),
+          withDroplet:
+              oldWidget.value != widget.value && !AppMotion.reduced(context),
         );
       }
     }
+  }
+
+  void _scheduleControlledReconcile() {
+    if (_reconcileScheduled) return;
+    _reconcileScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reconcileScheduled = false;
+      if (!mounted || _isDragging) return;
+      final target = widget.value ? 1.0 : 0.0;
+      if ((_physics.targetValue - target).abs() > 1e-4) {
+        _dragFraction = target;
+        _lastHalf = widget.value;
+        _physics.animateToValue(target, withDroplet: false);
+      }
+    });
   }
 
   @override
@@ -669,6 +689,7 @@ class _LiquidToggleState extends State<LiquidToggle>
         HapticFeedback.selectionClick();
       }
       cb(next);
+      _scheduleControlledReconcile();
     }
   }
 

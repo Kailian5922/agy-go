@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
@@ -27,6 +28,7 @@ import android.view.inputmethod.InputMethodManager
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.phone.AgyAccessibilityService
 import io.github.kailian5922.agy_go.phone.PhoneController
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -48,6 +50,7 @@ class PetOverlayService : Service() {
 
     private var hostContext: Context? = null
     private var hostWindowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    private var hostA11yRef: WeakReference<AgyAccessibilityService>? = null
     private var windowManager: WindowManager? = null
 
     private var petView: StarlingOverlayView? = null
@@ -61,6 +64,7 @@ class PetOverlayService : Service() {
     private var askCurrentLine: String? = null
     private var askFreshLine: String = "新对话"
     private var askRequestSeq: Long = 0L
+    private var askDismissedAtMs: Long = 0L
 
     private var menuView: FloatingMenuView? = null
     private var bubbleView: FloatingBubbleView? = null
@@ -250,6 +254,7 @@ class PetOverlayService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         removeAllWindows(immediate = true)
         hostContext = null
+        hostA11yRef = null
         windowManager = null
         if (activeInstance === this) activeInstance = null
         isShowing = false
@@ -310,8 +315,10 @@ class PetOverlayService : Service() {
             notifyStatusChanged()
             return
         }
-        if (petView != null && hostWindowType != resolved.second) {
-            removeAllWindows()
+        val a11yHostChanged = hostWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY &&
+            hostA11yRef?.get() !== AgyAccessibilityService.instance
+        if (petView != null && (hostWindowType != resolved.second || a11yHostChanged)) {
+            removeAllWindows(immediate = true)
         }
         if (petView == null) {
             attachOrb(resolved.first, resolved.second)
@@ -328,6 +335,11 @@ class PetOverlayService : Service() {
         val wm = ctx.getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
         hostContext = ctx
         hostWindowType = winType
+        hostA11yRef = if (winType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            AgyAccessibilityService.instance?.let(::WeakReference)
+        } else {
+            null
+        }
         windowManager = wm
 
         val density = ctx.resources.displayMetrics.density
@@ -419,7 +431,7 @@ class PetOverlayService : Service() {
                     } else if (!longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
                         if (askView != null) {
                             dismissAskBar()
-                        } else {
+                        } else if (SystemClock.uptimeMillis() - askDismissedAtMs >= 250L) {
                             openAskBar(fresh = false)
                         }
                     }
@@ -449,15 +461,14 @@ class PetOverlayService : Service() {
         val orb = petParams ?: return
         dismissMenu()
         dismissBubble()
-        dismissAskBar()
+        dismissAskBar(recordDismiss = false)
 
         askFresh = fresh
         askSessionId = null
         askCurrentLine = null
         askFreshLine = "新对话 · AGY Go"
 
-        val screenW = ctx.resources.displayMetrics.widthPixels
-        val screenH = ctx.resources.displayMetrics.heightPixels
+        val (screenW, screenH) = screenSize(ctx)
         val gap = ctx.dpPx(8f)
         val margin = ctx.dpPx(10f)
         val barW = FloatingAskPlace.barWidth(
@@ -664,16 +675,24 @@ class PetOverlayService : Service() {
         }
     }
 
-    private fun dismissAskBar() {
+    private fun dismissAskBar(immediate: Boolean = false, recordDismiss: Boolean = true) {
         askRequestSeq++
         mainHandler.removeCallbacks(saveDraftRunnable)
-        askView?.let { v ->
-            askDraft = v.input.text?.toString() ?: askDraft
+        val view = askView
+        if (view != null) {
+            if (recordDismiss) {
+                askDismissedAtMs = SystemClock.uptimeMillis()
+            }
+            askDraft = view.input.text?.toString() ?: askDraft
             getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putString(K_ASK_DRAFT, askDraft)
                 .apply()
-            safeRemoveView(v)
+            try {
+                val imm = view.context.getSystemService(InputMethodManager::class.java)
+                imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            } catch (_: Throwable) {}
+            safeRemoveView(view, immediate)
         }
         askView = null
         askParams = null
@@ -695,7 +714,7 @@ class PetOverlayService : Service() {
             "打开 AGY Go" to { bringAppToFront(prefill = null) },
         )
         if (PhoneController.get(this).enabled) {
-            items.add("紧急停止手机操控" to { PhoneController.get(this).emergencyStop() })
+            items.add("紧急停止手机操控" to { PhoneController.get(applicationContext).emergencyStopAsync {} })
         }
         items.add(
             "隐藏悬浮球" to {
@@ -710,8 +729,7 @@ class PetOverlayService : Service() {
         val view = FloatingMenuView(ctx, items) { dismissMenu() }
         val menuW = ctx.dpPx(176f)
         val (_, menuH) = view.measureForWidth(menuW)
-        val screenW = ctx.resources.displayMetrics.widthPixels
-        val screenH = ctx.resources.displayMetrics.heightPixels
+        val (screenW, screenH) = screenSize(ctx)
         val pos = FloatingAskPlace.barPosition(
             screenWidth = screenW,
             screenHeight = screenH,
@@ -746,8 +764,8 @@ class PetOverlayService : Service() {
         } catch (_: Throwable) {}
     }
 
-    private fun dismissMenu() {
-        menuView?.let(::safeRemoveView)
+    private fun dismissMenu(immediate: Boolean = false) {
+        menuView?.let { v -> safeRemoveView(v, immediate) }
         menuView = null
     }
 
@@ -842,8 +860,7 @@ class PetOverlayService : Service() {
         key: String,
         autoDismissMs: Long?,
     ) {
-        val screenW = ctx.resources.displayMetrics.widthPixels
-        val screenH = ctx.resources.displayMetrics.heightPixels
+        val (screenW, screenH) = screenSize(ctx)
         val bubbleW = FloatingAskPlace.barWidth(
             screenWidth = screenW,
             orbLeft = orb.x,
@@ -896,17 +913,53 @@ class PetOverlayService : Service() {
         } catch (_: Throwable) {}
     }
 
-    private fun dismissBubble() {
+    private fun dismissBubble(immediate: Boolean = false) {
         bubbleAutoDismiss?.let { mainHandler.removeCallbacks(it) }
         bubbleAutoDismiss = null
-        bubbleView?.let(::safeRemoveView)
+        bubbleView?.let { v -> safeRemoveView(v, immediate) }
         bubbleView = null
         activeBubbleKey = null
     }
 
     private fun repositionSubWindows() {
-        if (askView != null) {
-            openAskBar(fresh = askFresh)
+        val currentAsk = askView
+        val currentLp = askParams
+        val ctx = hostContext
+        val orb = petParams
+        if (currentAsk != null && currentLp != null && ctx != null && orb != null) {
+            val (screenW, screenH) = screenSize(ctx)
+            val gap = ctx.dpPx(8f)
+            val margin = ctx.dpPx(10f)
+            val barW = FloatingAskPlace.barWidth(
+                screenWidth = screenW,
+                orbLeft = orb.x,
+                orbRight = orb.x + orb.width,
+                dockedRight = dockedRight,
+                gap = gap,
+                margin = margin,
+                minWidth = ctx.dpPx(250f),
+                maxWidth = ctx.dpPx(360f),
+            )
+            val (_, barH) = currentAsk.measureForWidth(barW)
+            val pos = FloatingAskPlace.barPosition(
+                screenWidth = screenW,
+                screenHeight = screenH,
+                orbLeft = orb.x,
+                orbRight = orb.x + orb.width,
+                orbCenterY = orb.y + orb.height / 2,
+                dockedRight = dockedRight,
+                barWidth = barW,
+                barHeight = barH,
+                gap = gap,
+                margin = margin,
+                topInset = ctx.dpPx(34f),
+                bottomInset = ctx.dpPx(24f),
+            )
+            currentLp.width = barW
+            currentLp.x = pos.x
+            currentLp.y = pos.y
+            askRestY = pos.y
+            safeUpdateView(currentAsk, currentLp)
         } else if (bubbleView != null) {
             val prevKey = activeBubbleKey
             dismissBubble()
@@ -932,12 +985,13 @@ class PetOverlayService : Service() {
         longPressRunnable?.let { mainHandler.removeCallbacks(it) }
         longPressRunnable = null
         mainHandler.removeCallbacks(saveDraftRunnable)
-        dismissAskBar()
-        dismissMenu()
-        dismissBubble()
+        dismissAskBar(immediate = immediate, recordDismiss = false)
+        dismissMenu(immediate = immediate)
+        dismissBubble(immediate = immediate)
         petView?.let { v -> safeRemoveView(v, immediate) }
         petView = null
         petParams = null
+        hostA11yRef = null
         isShowing = false
     }
 

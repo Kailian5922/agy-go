@@ -13,6 +13,7 @@ import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.abs
 
 /**
@@ -60,6 +61,7 @@ private class VirtualDisplayPlatformView(
         Thread(r, "agy-vdisplay-touch").apply { isDaemon = true }
     }
 
+    @Volatile private var disposed: Boolean = false
     @Volatile private var gestureDownTime: Long = 0L
     @Volatile private var boundSurface: Surface? = null
     @Volatile private var contentLeft: Float = 0f
@@ -71,9 +73,20 @@ private class VirtualDisplayPlatformView(
         isOpaque = true
         surfaceTextureListener = this@VirtualDisplayPlatformView
         setOnTouchListener { view, event ->
+            if (disposed) return@setOnTouchListener false
             view.parent?.requestDisallowInterceptTouchEvent(true)
             handleTouch(view, event)
             true
+        }
+    }
+
+    private fun runOnTouchExecutor(task: () -> Unit): Boolean {
+        if (touchExecutor.isShutdown) return false
+        return try {
+            touchExecutor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
         }
     }
 
@@ -110,7 +123,7 @@ private class VirtualDisplayPlatformView(
     }
 
     private fun handleTouch(view: View, event: MotionEvent) {
-        if (displayId <= 0 || view.width <= 0 || view.height <= 0) return
+        if (disposed || displayId <= 0 || view.width <= 0 || view.height <= 0) return
         val action = event.actionMasked
         if (action != MotionEvent.ACTION_DOWN &&
             action != MotionEvent.ACTION_MOVE &&
@@ -129,27 +142,42 @@ private class VirtualDisplayPlatformView(
             gestureDownTime = SystemClock.uptimeMillis()
         }
         val downTime = gestureDownTime
-        touchExecutor.execute {
-            bridge.injectTouchMotion(scaledX, scaledY, action, downTime, displayId)
+        runOnTouchExecutor {
+            if (!disposed) {
+                bridge.injectTouchMotion(scaledX, scaledY, action, downTime, displayId)
+            }
         }
     }
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        if (disposed) return
         st.setDefaultBufferSize(logicalWidth, logicalHeight)
         updateTransformMatrix(width, height)
         if (displayId <= 0) return
         val surface = Surface(st)
         val old = boundSurface
         boundSurface = surface
-        touchExecutor.execute {
-            bridge.setDisplaySurface(displayId, surface)
+        val scheduled = runOnTouchExecutor {
+            if (!disposed) {
+                bridge.setDisplaySurface(displayId, surface)
+            } else {
+                try {
+                    surface.release()
+                } catch (_: Throwable) {}
+            }
             try {
                 old?.release()
             } catch (_: Throwable) {}
         }
+        if (!scheduled) {
+            boundSurface = null
+            runCatching { surface.release() }
+            runCatching { old?.release() }
+        }
     }
 
     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+        if (disposed) return
         // Android's TextureView resets the SurfaceTexture buffer size on layout changes;
         // re-assert the full logical virtual display resolution so frames never crop.
         st.setDefaultBufferSize(logicalWidth, logicalHeight)
@@ -159,42 +187,53 @@ private class VirtualDisplayPlatformView(
     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
         val old = boundSurface
         boundSurface = null
-        if (displayId > 0) {
-            touchExecutor.execute {
+        if (displayId > 0 && old != null) {
+            val scheduled = runOnTouchExecutor {
                 bridge.setDisplaySurface(displayId, null)
                 try {
-                    old?.release()
+                    old.release()
+                } catch (_: Throwable) {}
+                try {
+                    st.release()
                 } catch (_: Throwable) {}
             }
-        } else {
-            try {
-                old?.release()
-            } catch (_: Throwable) {}
+            if (scheduled) {
+                // We release the SurfaceTexture ourselves after VirtualDisplay detaches it.
+                return false
+            }
         }
+        try {
+            old?.release()
+        } catch (_: Throwable) {}
         return true
     }
 
     override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
-        st.setDefaultBufferSize(logicalWidth, logicalHeight)
+        if (!disposed) {
+            st.setDefaultBufferSize(logicalWidth, logicalHeight)
+        }
     }
 
     override fun getView(): View = textureView
 
     override fun dispose() {
+        disposed = true
+        textureView.setOnTouchListener(null)
         textureView.surfaceTextureListener = null
         val old = boundSurface
         boundSurface = null
-        if (displayId > 0) {
-            touchExecutor.execute {
+        if (displayId > 0 && old != null) {
+            val scheduled = runOnTouchExecutor {
                 bridge.setDisplaySurface(displayId, null)
                 try {
-                    old?.release()
+                    old.release()
                 } catch (_: Throwable) {}
             }
+            if (!scheduled) {
+                runCatching { old.release() }
+            }
         } else {
-            try {
-                old?.release()
-            } catch (_: Throwable) {}
+            runCatching { old?.release() }
         }
         touchExecutor.shutdown()
     }

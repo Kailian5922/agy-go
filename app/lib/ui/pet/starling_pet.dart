@@ -226,14 +226,23 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay> {
     final mood = ref.watch(petMoodProvider);
     final size = MediaQuery.sizeOf(context);
 
+    final maxRight = math.max(8.0, size.width - 72);
+    final maxBottom = math.max(76.0, size.height - 150);
+    final clampedRight = _right.clamp(8.0, maxRight);
+    final clampedBottom = _bottom.clamp(76.0, maxBottom);
+    final isLeftHalf = clampedRight > (size.width - 72) / 2;
+
     return Positioned(
-      right: _right.clamp(8.0, math.max(8.0, size.width - 72)),
-      bottom: _bottom.clamp(76.0, math.max(76.0, size.height - 150)),
+      right: isLeftHalf ? null : clampedRight,
+      left: isLeftHalf
+          ? (size.width - 54 - clampedRight).clamp(8.0, maxRight)
+          : null,
+      bottom: clampedBottom,
       child: GestureDetector(
         onPanUpdate: (details) {
           setState(() {
-            _right -= details.delta.dx;
-            _bottom -= details.delta.dy;
+            _right = (_right - details.delta.dx).clamp(8.0, maxRight);
+            _bottom = (_bottom - details.delta.dy).clamp(76.0, maxBottom);
           });
         },
         onTap: () => setState(() => _showLabel = !_showLabel),
@@ -241,7 +250,9 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay> {
           MaterialPageRoute<void>(builder: (_) => const PetSettingsPage()),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: isLeftHalf
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.end,
           children: [
             if (_showLabel) _PetStatusPill(mood: mood),
             StarlingAvatar(mood: mood, size: 54),

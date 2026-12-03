@@ -77,16 +77,38 @@ String normalizeToolPath(String rawPath, {String? baseCwd}) {
   // Handle leading `../` chains (e.g. `../../../../../../storage/emulated/0/...`).
   if (p.startsWith('../')) {
     var rest = p;
+    var upCount = 0;
     while (rest.startsWith('../')) {
       rest = rest.substring(3);
+      upCount++;
     }
     if (rest.isEmpty) return '/';
+    final cleanBase = baseCwd?.trim().replaceAll(RegExp(r'/{2,}'), '/');
+    final hasBase = cleanBase != null && cleanBase.isNotEmpty;
+    final baseDepth = hasBase
+        ? cleanBase.split('/').where((s) => s.isNotEmpty).length
+        : 0;
     final firstSeg = rest.split('/').first;
-    if (_kRootSegments.contains(firstSeg)) {
+    final isSystemMountRoot =
+        const {
+          'storage',
+          'sdcard',
+          'mnt',
+          'system',
+          'vendor',
+          'product',
+          'apex',
+          'proc',
+          'Users',
+        }.contains(firstSeg) ||
+        rest.startsWith('data/user/') ||
+        rest.startsWith('data/data/') ||
+        rest.startsWith('data/local/');
+    if (_kRootSegments.contains(firstSeg) &&
+        (!hasBase || upCount >= baseDepth || (isSystemMountRoot && upCount >= 2))) {
       return _normalizePosix('/$rest');
     }
-    if (baseCwd != null && baseCwd.trim().isNotEmpty) {
-      final cleanBase = baseCwd.trim().replaceAll(RegExp(r'/{2,}'), '/');
+    if (hasBase) {
       return _normalizePosix('$cleanBase/$p');
     }
     return _normalizePosix(rest);

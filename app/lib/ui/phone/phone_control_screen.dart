@@ -295,7 +295,8 @@ class PhoneControlScreen extends ConsumerWidget {
                 if (phone.shizukuRunning) {
                   final ok = await ctrl.requestShizukuPermission();
                   if (!context.mounted) return;
-                  if (phone.shizukuReady) {
+                  final ready = ref.read(phoneControlProvider).shizukuReady;
+                  if (ready) {
                     showBriefNotice(context, 'Shizuku 特权引擎已就绪');
                   } else if (!ok) {
                     showBriefNotice(context, '未能拉起 Shizuku 授权，请确认 Shizuku 版本 ≥ v11');

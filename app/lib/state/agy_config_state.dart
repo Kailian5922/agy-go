@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:acp_client/acp_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'hosts_state.dart';
 import 'runtime_state.dart';
 import 'workspaces_state.dart';
 
@@ -640,21 +641,25 @@ class AgyConfigState {
 /// - Lifecycle Hooks (`~/.gemini/config/hooks.json`, `<workspace>/.agents/hooks.json`)
 /// - Plugins (`~/.gemini/config/plugins`, `<workspace>/.agents/plugins`, `plugins.json`, `config.json`)
 class AgyConfigController extends Notifier<AgyConfigState> {
+  int _reloadGen = 0;
+
   @override
   AgyConfigState build() {
     final home = ref.watch(
       localRuntimeProvider.select((s) => s.status.homePath),
     );
-    final cwd = ref.watch(effectiveWorkingDirProvider);
-    unawaited(_reload(home, cwd));
+    final isLocal = ref.watch(hostsProvider.select((h) => h.active.isLocal));
+    final cwd = isLocal ? ref.watch(effectiveWorkingDirProvider) : '';
+    unawaited(_reload(home, cwd, isLocal: isLocal));
     return AgyConfigState(
       settingsPath: _settingsPathFor(home),
       globalMemoryPath: _globalMemoryPathFor(home),
-      workspaceMemoryPath: _workspaceMemoryPathFor(cwd),
+      workspaceMemoryPath: cwd.isNotEmpty ? _workspaceMemoryPathFor(cwd) : '',
       globalHooksPath: _globalHooksPathFor(home),
-      workspaceHooksPath: _workspaceHooksPathFor(cwd),
+      workspaceHooksPath: cwd.isNotEmpty ? _workspaceHooksPathFor(cwd) : '',
       globalPluginsJsonPath: _globalPluginsJsonPathFor(home),
-      workspacePluginsJsonPath: _workspacePluginsJsonPathFor(cwd),
+      workspacePluginsJsonPath:
+          cwd.isNotEmpty ? _workspacePluginsJsonPathFor(cwd) : '',
       globalConfigJsonPath: _globalConfigJsonPathFor(home),
     );
   }
@@ -697,24 +702,30 @@ class AgyConfigController extends Notifier<AgyConfigState> {
 
   Future<void> refresh() async {
     final home = ref.read(localRuntimeProvider).status.homePath;
-    final cwd = ref.read(effectiveWorkingDirProvider);
-    await _reload(home, cwd);
+    final isLocal = ref.read(hostsProvider).active.isLocal;
+    final cwd = isLocal ? ref.read(effectiveWorkingDirProvider) : '';
+    await _reload(home, cwd, isLocal: isLocal);
   }
 
-  Future<void> _reload(String? home, String cwd) async {
+  Future<void> _reload(String? home, String cwd, {required bool isLocal}) async {
+    final gen = ++_reloadGen;
     final root = _resolveHome(home);
-    final cleanCwd = _trimSlash(cwd);
+    final cleanCwd = isLocal && cwd.trim().isNotEmpty ? _trimSlash(cwd) : '';
     final settingsPath = _settingsPathFor(home);
     final mcpConfigPath = _mcpConfigPathFor(home);
     final globalConfigPath = _globalConfigJsonPathFor(home);
     final globalMemPath = _globalMemoryPathFor(home);
-    final wsMemPath = _workspaceMemoryPathFor(cleanCwd);
+    final wsMemPath =
+        cleanCwd.isNotEmpty ? _workspaceMemoryPathFor(cleanCwd) : '';
     final globalHooksPath = _globalHooksPathFor(home);
-    final wsHooksPath = _workspaceHooksPathFor(cleanCwd);
+    final wsHooksPath =
+        cleanCwd.isNotEmpty ? _workspaceHooksPathFor(cleanCwd) : '';
     final globalPluginsJsonPath = _globalPluginsJsonPathFor(home);
-    final wsPluginsJsonPath = _workspacePluginsJsonPathFor(cleanCwd);
+    final wsPluginsJsonPath =
+        cleanCwd.isNotEmpty ? _workspacePluginsJsonPathFor(cleanCwd) : '';
 
     final map = await _readJsonMapAt(settingsPath);
+    if (!ref.mounted || _reloadGen != gen) return;
     final permRules = AgyPermissionRules.fromJson(map['permissions']);
     final mcpsByName = <String, AgyMcpServerEntry>{};
 
@@ -739,18 +750,21 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     final mcps = mcpsByName.values.toList();
 
     final globalMem = await _safeReadText(globalMemPath);
-    final wsMem = await _safeReadText(wsMemPath);
+    final wsMem = wsMemPath.isNotEmpty ? await _safeReadText(wsMemPath) : '';
     final skills = await _scanSkills(root, cleanCwd);
     final customAgents = await _scanCustomAgents(root, cleanCwd);
 
     final globalHooksMap = await _readJsonMapAt(globalHooksPath);
-    final wsHooksMap = await _readJsonMapAt(wsHooksPath);
+    final wsHooksMap = wsHooksPath.isNotEmpty
+        ? await _readJsonMapAt(wsHooksPath)
+        : const <String, Object?>{};
     final hooks = <AgyHookEntry>[
-      ...AgyHookEntry.parseHooksMap(
-        wsHooksMap,
-        scope: 'workspace',
-        filePath: wsHooksPath,
-      ),
+      if (wsHooksPath.isNotEmpty)
+        ...AgyHookEntry.parseHooksMap(
+          wsHooksMap,
+          scope: 'workspace',
+          filePath: wsHooksPath,
+        ),
       ...AgyHookEntry.parseHooksMap(
         globalHooksMap,
         scope: 'global',
@@ -761,7 +775,9 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     final globalConfigMap = await _readJsonMapAt(globalConfigPath);
     final pluginOverrides = _readPluginOverrides(globalConfigMap);
     final globalPluginsJsonMap = await _readJsonMapAt(globalPluginsJsonPath);
-    final wsPluginsJsonMap = await _readJsonMapAt(wsPluginsJsonPath);
+    final wsPluginsJsonMap = wsPluginsJsonPath.isNotEmpty
+        ? await _readJsonMapAt(wsPluginsJsonPath)
+        : const <String, Object?>{};
     final plugins = await _scanPlugins(
       homeRoot: root,
       cwd: cleanCwd,
@@ -771,7 +787,7 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     );
 
     const encoder = JsonEncoder.withIndent('  ');
-    if (!ref.mounted) return;
+    if (!ref.mounted || _reloadGen != gen) return;
     state = AgyConfigState(
       loaded: true,
       settingsPath: settingsPath,
@@ -1164,7 +1180,8 @@ class AgyConfigController extends Notifier<AgyConfigState> {
   Future<void> addPermissionRule(String listName, String rule) async {
     final clean = rule.trim();
     if (clean.isEmpty) return;
-    final current = state.permissionRules;
+    final map = await _readSettingsMap();
+    final current = AgyPermissionRules.fromJson(map['permissions']);
     final next = switch (listName) {
       'allow' => current.copyWith(
         allow: {...current.allow, clean}.toList(),
@@ -1177,13 +1194,13 @@ class AgyConfigController extends Notifier<AgyConfigState> {
       ),
       _ => current,
     };
-    final map = await _readSettingsMap();
     map['permissions'] = next.toJson();
     await _writeSettingsMap(map);
   }
 
   Future<void> removePermissionRule(String listName, String rule) async {
-    final current = state.permissionRules;
+    final map = await _readSettingsMap();
+    final current = AgyPermissionRules.fromJson(map['permissions']);
     final next = switch (listName) {
       'allow' => current.copyWith(
         allow: current.allow.where((r) => r != rule).toList(),
@@ -1196,7 +1213,6 @@ class AgyConfigController extends Notifier<AgyConfigState> {
       ),
       _ => current,
     };
-    final map = await _readSettingsMap();
     map['permissions'] = next.toJson();
     await _writeSettingsMap(map);
   }

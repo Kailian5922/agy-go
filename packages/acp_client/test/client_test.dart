@@ -827,5 +827,95 @@ void main() {
       expect(linkRes, isA<AcpResourceLinkBlock>());
       expect((linkRes as AcpResourceLinkBlock).name, 'spec.pdf');
     });
+
+    test('AcpJsonRpcPeer.close() still closes underlying transport after peer EOF', () async {
+      final incomingCtrl = StreamController<Map<String, Object?>>.broadcast();
+      var transportClosed = 0;
+      final transport = _SpyAcpTransport(
+        incoming: incomingCtrl.stream,
+        onClose: () async {
+          transportClosed++;
+        },
+      );
+      final peer = AcpJsonRpcPeer(transport);
+
+      // Remote peer reaches EOF before local close() is called.
+      await incomingCtrl.close();
+      await Future<void>.delayed(Duration.zero);
+      expect(peer.isClosed, isTrue);
+      expect(transportClosed, 0);
+
+      // Local close() must still tear down the underlying transport once.
+      await peer.close();
+      expect(transportClosed, 1);
+      await peer.close();
+      expect(transportClosed, 1);
+    });
+
+    test('ChatTranscript.applyUpdates() preserves user image and resource attachments alongside coalesced text', () {
+      const img = AcpImageBlock(mimeType: 'image/png', data: 'AAAA', uri: 'file:///tmp/a.png');
+      const link = AcpResourceLinkBlock(uri: 'file:///tmp/spec.md', name: 'spec.md');
+
+      final t = const ChatTranscript().applyUpdates(const [
+        UserMessageChunkUpdate(AcpTextBlock('Check ')),
+        UserMessageChunkUpdate(AcpTextBlock('these files')),
+        UserMessageChunkUpdate(img),
+        UserMessageChunkUpdate(link),
+      ]);
+
+      expect(t.items.length, 1);
+      final user = t.items.first as UserTranscriptItem;
+      expect(user.text, 'Check these files');
+      expect(user.attachments.length, 2);
+      expect(user.attachments[0], isA<AcpImageBlock>());
+      expect(user.attachments[1], isA<AcpResourceLinkBlock>());
+    });
+
+    test('LineStreamAcpTransport replays early incoming errors when listener attaches later', () async {
+      final input = StreamController<List<int>>();
+      final transport = LineStreamAcpTransport(
+        kind: 'test',
+        inputBytes: input.stream,
+        writeBytes: (_) async {},
+        onClose: () async {},
+        maxLineBytes: 16,
+      );
+
+      // Overflow arrives BEFORE anyone listens to transport.incoming.
+      input.add(List<int>.filled(64, 65));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      final errors = <Object>[];
+      final sub = transport.incoming.listen((_) {}, onError: errors.add);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(errors, isNotEmpty);
+      expect(errors.first, isA<AcpProtocolException>());
+
+      await sub.cancel();
+      await transport.close();
+      await input.close();
+    });
   });
+}
+
+class _SpyAcpTransport extends AcpTransport {
+  _SpyAcpTransport({
+    required this.incoming,
+    required Future<void> Function() onClose,
+  }) : _onClose = onClose;
+
+  @override
+  final Stream<Map<String, Object?>> incoming;
+
+  final Future<void> Function() _onClose;
+
+  @override
+  String get kind => 'spy';
+
+  @override
+  Future<void> send(Map<String, Object?> message) async {}
+
+  @override
+  Future<void> close() => _onClose();
 }

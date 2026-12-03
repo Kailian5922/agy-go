@@ -97,25 +97,71 @@ Future<String?> showSessionSearch(
     transitionDuration: AppMotion.of(context, AppMotion.standard),
     reverseTransitionDuration: AppMotion.of(context, AppMotion.quick),
     pageBuilder: (_, _, _) => SessionSearchPage(archivedOnly: archivedOnly),
-    transitionsBuilder: (_, animation, _, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
+    transitionsBuilder: (_, animation, _, child) =>
+        _SessionSearchTransition(animation: animation, child: child),
+  ),
+);
+
+class _SessionSearchTransition extends StatefulWidget {
+  const _SessionSearchTransition({
+    required this.animation,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  State<_SessionSearchTransition> createState() =>
+      _SessionSearchTransitionState();
+}
+
+class _SessionSearchTransitionState extends State<_SessionSearchTransition> {
+  late CurvedAnimation _curved;
+
+  @override
+  void initState() {
+    super.initState();
+    _curved = CurvedAnimation(
+      parent: widget.animation,
+      curve: AppMotion.enter,
+      reverseCurve: AppMotion.exit,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _SessionSearchTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      _curved.dispose();
+      _curved = CurvedAnimation(
+        parent: widget.animation,
         curve: AppMotion.enter,
         reverseCurve: AppMotion.exit,
       );
-      return FadeTransition(
-        opacity: curved,
-        child: SlideTransition(
-          position: Tween(
-            begin: const Offset(0, 0.02),
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
-        ),
-      );
-    },
-  ),
-);
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _curved,
+      child: SlideTransition(
+        position: Tween(
+          begin: const Offset(0, 0.02),
+          end: Offset.zero,
+        ).animate(_curved),
+        child: widget.child,
+      ),
+    );
+  }
+}
 
 class SessionSearchPage extends ConsumerStatefulWidget {
   const SessionSearchPage({super.key, this.archivedOnly = false});
