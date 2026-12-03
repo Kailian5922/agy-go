@@ -23,8 +23,8 @@ Google [Antigravity CLI (`agy`)](https://github.com/google-antigravity/antigravi
   - 内置标准 MCP Streamable HTTP 服务（`PhoneMcpServer.kt`，Bearer 鉴权），自动通过 ACP `mcpServers` 与官方 `~/.gemini/config/mcp_config.json` 挂载给本机 `agy`，无需修改引擎二进制。
   - **双后端与多虚拟屏**：支持 Shizuku 特权 `UserService`（含 `VirtualDisplay` 后台虚拟屏并发运行、独立隔离输入法、全帧 GPU 实时画面预览与一键接管）与原生 Android 无障碍自动切换。
   - `SafetyGate` 三档确认 + 金融/支付/密码应用及敏感关键词强制拦截 + 紧急停止按钮 + 审计日志。
-- **原创双形态像素风桌宠「极其喵」与桌面悬浮输入**
-  - **原创双形态 12 动作像素图集**：内置 `504×864`（7 列 × 12 行 `72×72` 最近邻像素帧）正常蓝紫形态与炫彩星光形态（高思考自动切换炫彩形态**默认关闭**，可在「极其喵」设置页按需开启并调整小/中/大尺寸）。
+- **双形态像素风桌宠「极其喵」与桌面悬浮输入**
+  - **双形态 12 动作像素图集**：内置 `504×864`（7 列 × 12 行 `72×72` 最近邻像素帧）正常蓝紫形态与炫彩星光形态（高思考自动切换炫彩形态**默认关闭**，可在「极其喵」设置页按需开启并调整小/中/大尺寸）。
   - **实时状态联动与打断恢复**：完整覆盖待命、巡逻漫步、思考中、7 帧敲代码情绪循环（专注 / 眨眼 / 沉思 / 小开心）、完成庆祝、待确认提醒、指挥子代理、打扫压缩上下文、出错/重试晕眩、抱小星枕打盹、拎起、连戳 5 下委屈等 12 种动作；采用分层状态机，无论拖拽拎起缓落、连戳委屈还是任务被中途停止/打断，结束后均准确恢复当前最新实时状态。
   - **App 内底部胶囊吸附（Perch）**：默认站在聊天页底部最上方可见胶囊（输入框 / 思考与权限条 / 排队条 / 虚拟屏条 / 告警与审批卡）的上沿靠左 1/4 处，随键盘同帧平滑抬升、跨条抛物线小跳、自动避让「回到底部」按钮、打开 `/` 或 `@` 面板时自动淡出让位，并为消息流底部预留高度不遮正文。
   - **Android 应用外桌面悬浮窗与「问一句」悬浮输入**：支持标准悬浮窗权限与无障碍免额外权限双通道；默认右侧 62% 处停靠、甩手左右贴边吸附、拖拽至底部中央「×」快速隐藏、空闲 10 秒原地淡化至 60% 省电；单击弹出「问一句」悬浮输入条（支持发往当前对话/并发新对话与停止），长按打开快捷菜单，并同步弹出手机操控审批气泡与后台回复提醒。
@@ -71,5 +71,5 @@ bash runtime/build-rootfs.sh arm64-v8a
 ## 致谢与许可
 
 - 本项目以 [GNU AGPL-3.0](LICENSE) 协议开源。
-- 雾面/液态玻璃 UI 架构、主题参考并适配自 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）、[Ruto-GLM](https://github.com/iamr0s/Ruto-GLM)（Apache-2.0）等开源项目；无壁纸主页极光与点阵波浪背景移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT），详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。所有 DSH Go 保留所有权利的品牌与吉祥物素材均未引入。桌宠「极其喵」（形象、像素图集、动作与交互）为作者原创，与 DSH Go 无关。
+- 雾面/液态玻璃 UI 架构、主题参考并适配自 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）、[Ruto-GLM](https://github.com/iamr0s/Ruto-GLM)（Apache-2.0）等开源项目；无壁纸主页极光与点阵波浪背景移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT），详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。所有 DSH Go 保留所有权利的品牌与吉祥物素材均未引入。桌宠「极其喵」的角色形象源自网络上广泛流传的 AI 生成形象（无明确版权归属）；本项目基于该形象二次创作，双形态像素图集（AI 辅助绘制）、动画、状态切换与交互均由 AGY Go 作者制作，与 DSH Go 无关。
 - AGY Go 是非官方社区客户端，严格运行未经修改的 Google 官方 Antigravity CLI 二进制，并通过官方支持的 ACP 协议、无头 CLI（`agy -p`）与标准扩展机制（MCP / Skills / Custom Agents / Hooks / Plugins / `GEMINI.md`）交互，不提供裸模型反向代理、不提取或共享用户凭据，与 Google 无隶属关系。
