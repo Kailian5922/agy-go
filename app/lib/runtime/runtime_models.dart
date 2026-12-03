@@ -133,9 +133,12 @@ class RuntimeStatus {
     this.token,
     this.error,
     this.authMode = 'oauth',
+    this.oauthLoggedIn = false,
     this.remoteControlPhase = RemoteControlPhase.stopped,
     this.remoteControlUrl,
     this.remoteControlError,
+    this.remoteControlWarning,
+    this.remoteControlLogs = const [],
   });
 
   const RuntimeStatus.initial() : this(phase: RuntimePhase.notInstalled);
@@ -144,6 +147,10 @@ class RuntimeStatus {
     final prootInst =
         raw['prootInstalled'] == true || raw['prootAvailable'] == true;
     final nativeInst = raw['nativeInstalled'] == true;
+    final rcLogsRaw = raw['remoteControlLogs'];
+    final rcLogs = rcLogsRaw is List
+        ? rcLogsRaw.whereType<String>().toList()
+        : const <String>[];
     return RuntimeStatus(
       phase: RuntimePhase.parse(raw['phase']),
       abi: raw['abi'] as String? ?? 'unknown',
@@ -175,9 +182,12 @@ class RuntimeStatus {
       token: raw['token'] as String?,
       error: raw['error'] as String?,
       authMode: raw['authMode'] as String? ?? 'oauth',
+      oauthLoggedIn: raw['oauthLoggedIn'] == true,
       remoteControlPhase: RemoteControlPhase.parse(raw['remoteControlPhase']),
       remoteControlUrl: raw['remoteControlUrl'] as String?,
       remoteControlError: raw['remoteControlError'] as String?,
+      remoteControlWarning: raw['remoteControlWarning'] as String?,
+      remoteControlLogs: rcLogs,
     );
   }
 
@@ -210,9 +220,12 @@ class RuntimeStatus {
   final String? token;
   final String? error;
   final String authMode;
+  final bool oauthLoggedIn;
   final RemoteControlPhase remoteControlPhase;
   final String? remoteControlUrl;
   final String? remoteControlError;
+  final String? remoteControlWarning;
+  final List<String> remoteControlLogs;
 
   bool get isRunning =>
       phase == RuntimePhase.running && port != null && token != null;

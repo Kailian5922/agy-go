@@ -116,6 +116,8 @@ class RemoteControlState {
     this.phase = RemoteControlPhase.stopped,
     this.url,
     this.error,
+    this.warning,
+    this.logs = const [],
     this.isLocal = true,
     this.hostLabel = '本机引擎',
     this.usedFallbackDaemon = false,
@@ -125,6 +127,8 @@ class RemoteControlState {
   final RemoteControlPhase phase;
   final String? url;
   final String? error;
+  final String? warning;
+  final List<String> logs;
   final bool isLocal;
   final String hostLabel;
   final bool usedFallbackDaemon;
@@ -141,6 +145,9 @@ class RemoteControlState {
     bool clearUrl = false,
     String? error,
     bool clearError = false,
+    String? warning,
+    bool clearWarning = false,
+    List<String>? logs,
     bool? isLocal,
     String? hostLabel,
     bool? usedFallbackDaemon,
@@ -149,6 +156,8 @@ class RemoteControlState {
     phase: phase ?? this.phase,
     url: clearUrl ? null : (url ?? this.url),
     error: clearError ? null : (error ?? this.error),
+    warning: clearWarning ? null : (warning ?? this.warning),
+    logs: logs ?? this.logs,
     isLocal: isLocal ?? this.isLocal,
     hostLabel: hostLabel ?? this.hostLabel,
     usedFallbackDaemon: usedFallbackDaemon ?? this.usedFallbackDaemon,
@@ -193,6 +202,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
             phase: s.status.remoteControlPhase,
             url: s.status.remoteControlUrl,
             error: s.status.remoteControlError,
+            warning: s.status.remoteControlWarning,
+            logs: s.status.remoteControlLogs,
           ),
         ),
       );
@@ -200,6 +211,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
         phase: rc.phase,
         url: rc.url,
         error: rc.error,
+        warning: rc.warning,
+        logs: rc.logs,
         isLocal: true,
         hostLabel: hostLabel,
       );
@@ -403,6 +416,9 @@ class RemoteControlController extends Notifier<RemoteControlState> {
         clearUrl: status.remoteControlUrl == null,
         error: status.remoteControlError,
         clearError: status.remoteControlError == null,
+        warning: status.remoteControlWarning,
+        clearWarning: status.remoteControlWarning == null,
+        logs: status.remoteControlLogs,
       );
       return;
     }

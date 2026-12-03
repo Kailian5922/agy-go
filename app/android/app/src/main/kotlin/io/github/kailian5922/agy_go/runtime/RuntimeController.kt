@@ -55,7 +55,9 @@ class RuntimeController private constructor(private val context: Context) {
     @Volatile private var remoteControlPhase: String = "stopped"
     @Volatile private var remoteControlUrl: String? = null
     @Volatile private var remoteControlError: String? = null
+    @Volatile private var remoteControlWarning: String? = null
     @Volatile private var remoteControlProcess: AgyRemoteControlProcess? = null
+    private val remoteControlLogRing = ArrayDeque<String>(MAX_RC_LOG_LINES)
 
     // Interactive OAuth login helper process (`agy acp --login`), if active.
     private val loginLock = Any()
@@ -81,6 +83,7 @@ class RuntimeController private constructor(private val context: Context) {
         val storageGranted = PhoneStorage.isGranted(context)
         val nativeInfo = installer.installedInfo(forProot = false)
         val prootInfo = installer.installedInfo(forProot = true)
+        val rcLogs = synchronized(remoteControlLogRing) { remoteControlLogRing.toList() }
         mapOf(
             "phase" to phase,
             "abi" to installer.primaryAbi(),
@@ -111,9 +114,12 @@ class RuntimeController private constructor(private val context: Context) {
             "token" to token,
             "error" to lastError,
             "authMode" to authConfig.mode,
+            "oauthLoggedIn" to AgyAuthHelper.hasOAuthCredentials(installer.homeDir),
             "remoteControlPhase" to remoteControlPhase,
             "remoteControlUrl" to remoteControlUrl,
             "remoteControlError" to remoteControlError,
+            "remoteControlWarning" to remoteControlWarning,
+            "remoteControlLogs" to rcLogs,
         )
     }
 
@@ -612,6 +618,8 @@ class RuntimeController private constructor(private val context: Context) {
                 remoteControlPhase = "starting"
                 remoteControlUrl = null
                 remoteControlError = null
+                remoteControlWarning = null
+                synchronized(remoteControlLogRing) { remoteControlLogRing.clear() }
                 currentAuth = authConfig
                 mountStorage = phoneStorageEnabled && PhoneStorage.isGranted(context)
                 binds = extraWorkspaceBinds
@@ -635,6 +643,7 @@ class RuntimeController private constructor(private val context: Context) {
                     listener = object : AgyRemoteControlProcess.Listener {
                         override fun onLog(line: String, stream: String) {
                             appendLog(line, stream)
+                            appendRemoteControlLog("[$stream] $line")
                         }
 
                         override fun onReady(url: String) {
@@ -652,42 +661,37 @@ class RuntimeController private constructor(private val context: Context) {
                             val active = synchronized(lock) {
                                 if (remoteControlProcess !== proc) return@synchronized false
                                 remoteControlUrl = url
+                                remoteControlWarning = null
                                 true
                             }
                             if (active) emitStatus()
                         }
 
-                        override fun onError(message: String) {
-                            val toStop = synchronized(lock) {
-                                if (remoteControlProcess !== proc) return@synchronized null
-                                remoteControlProcess = null
-                                remoteControlPhase = "error"
-                                remoteControlUrl = null
-                                remoteControlError = message
-                                proc
+                        override fun onWarning(message: String?) {
+                            val changed = synchronized(lock) {
+                                if (remoteControlProcess !== proc) return@synchronized false
+                                if (remoteControlWarning == message) return@synchronized false
+                                remoteControlWarning = message
+                                true
                             }
-                            if (toStop != null) {
-                                worker.execute {
-                                    toStop.stop()
-                                    AgyService.setRemoteControlActive(context, false)
-                                    emitStatus()
-                                }
-                            }
+                            if (changed) emitStatus()
                         }
 
                         override fun onExit(code: Int, expected: Boolean, lastError: String?) {
                             appendLog("[remote-control] exited (code=$code, expected=$expected)", "system")
+                            appendRemoteControlLog("[system] exited (code=$code, expected=$expected)")
                             val wasActive = synchronized(lock) {
                                 if (remoteControlProcess !== proc) return@synchronized false
                                 remoteControlProcess = null
                                 remoteControlUrl = null
+                                remoteControlWarning = null
                                 if (expected) {
                                     remoteControlPhase = "stopped"
                                     remoteControlError = null
                                 } else {
                                     remoteControlPhase = "error"
                                     remoteControlError = lastError
-                                        ?: "Remote Control 隧道已退出（exit $code），请确认已在「本机引擎」登录 Google 账号。"
+                                        ?: "Remote Control 隧道已退出（exit $code），请查看下方隧道日志或确认 Google 登录状态。"
                                 }
                                 true
                             }
@@ -715,12 +719,14 @@ class RuntimeController private constructor(private val context: Context) {
             } catch (e: Throwable) {
                 val msg = e.message ?: e.javaClass.simpleName
                 appendLog("[remote-control] start failed: $msg", "error")
+                appendRemoteControlLog("[error] start failed: $msg")
                 val wasActive = synchronized(lock) {
                     if (launchedProc != null && remoteControlProcess !== launchedProc) return@synchronized false
                     remoteControlProcess = null
                     remoteControlPhase = "error"
                     remoteControlUrl = null
                     remoteControlError = msg
+                    remoteControlWarning = null
                     true
                 }
                 if (wasActive) {
@@ -738,6 +744,42 @@ class RuntimeController private constructor(private val context: Context) {
             AgyService.setRemoteControlActive(context, false)
             appendLog("[remote-control] stopped", "system")
             emitStatus()
+        }
+    }
+
+    fun cleanConversations(
+        sessionIds: List<String>,
+        onlyEmpty: Boolean,
+        callback: (Result<Map<String, Any?>>) -> Unit,
+    ) {
+        quotaWorker.execute {
+            try {
+                val (currentAuth, useProot) = synchronized(lock) {
+                    authConfig to (preferProot && installer.isProotAvailable())
+                }
+                val res = ConversationCleaner.clean(
+                    context = context,
+                    installer = installer,
+                    authConfig = currentAuth,
+                    useProot = useProot,
+                    sessionIds = sessionIds,
+                    onlyEmpty = onlyEmpty,
+                )
+                callback(
+                    Result.success(
+                        mapOf(
+                            "requested" to res.requested,
+                            "cleanedCount" to res.cleanedIds.size,
+                            "cleanedIds" to res.cleanedIds,
+                            "skippedNonEmpty" to res.skippedNonEmpty,
+                            "cliExitCode" to res.cliExitCode,
+                            "output" to res.output,
+                        ),
+                    ),
+                )
+            } catch (e: Throwable) {
+                callback(Result.failure(e))
+            }
         }
     }
 
@@ -762,6 +804,7 @@ class RuntimeController private constructor(private val context: Context) {
                         guestEnv = listOf(
                             "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
                             "NO_BROWSER=1",
+                            "GEMINI_FORCE_FILE_STORAGE=true",
                         ),
                         guestArgs = listOf(installer.resolveProotAgyGuestPath(), "acp", "--login"),
                     )
@@ -779,6 +822,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["GEMINI_FORCE_FILE_STORAGE"] = "true"
                     env["SSH_CONNECTION"] = "127.0.0.1 0 127.0.0.1 22"
                     env["NO_BROWSER"] = "1"
                     if (useProot) {
@@ -817,6 +861,7 @@ class RuntimeController private constructor(private val context: Context) {
                         appendLog("[auth] login process finished (code=$code)", "system")
                         emit(mapOf("type" to "oauthDone", "exitCode" to code))
                         stopLoginProcess(expected = proc)
+                        emitStatus()
                     }
                 }, "agy-oauth-reader").apply { isDaemon = true }.start()
             } catch (e: Throwable) {
@@ -1072,7 +1117,15 @@ class RuntimeController private constructor(private val context: Context) {
         remoteControlPhase = "stopped"
         remoteControlUrl = null
         remoteControlError = null
+        remoteControlWarning = null
         return current
+    }
+
+    private fun appendRemoteControlLog(formatted: String) {
+        synchronized(remoteControlLogRing) {
+            if (remoteControlLogRing.size >= MAX_RC_LOG_LINES) remoteControlLogRing.removeFirst()
+            remoteControlLogRing.addLast(formatted)
+        }
     }
 
     private fun refreshInstalledStateLocked() {
@@ -1103,6 +1156,7 @@ class RuntimeController private constructor(private val context: Context) {
 
     companion object {
         private const val MAX_LOG_LINES = 400
+        private const val MAX_RC_LOG_LINES = 30
         private const val PREFS_NAME = "agy_runtime_prefs"
         private const val K_PREFER_PROOT = "prefer_proot"
         private const val K_PHONE_STORAGE = "phone_storage"

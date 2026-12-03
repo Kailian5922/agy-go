@@ -157,6 +157,16 @@ class RuntimePlugin(
                 controller.stopRemoteControl()
                 result.success(null)
             }
+            "cleanConversations" -> {
+                val ids = call.argument<List<String>>("sessionIds") ?: emptyList()
+                val onlyEmpty = call.argument<Boolean>("onlyEmpty") ?: true
+                controller.cleanConversations(ids, onlyEmpty) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("CLEAN_CONVERSATIONS_FAILED", it.message, null) }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }

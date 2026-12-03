@@ -1,13 +1,19 @@
 import 'dart:async';
 
+import 'package:acp_client/acp_client.dart';
 import 'package:agy_go/runtime/runtime_channel.dart';
 import 'package:agy_go/runtime/runtime_models.dart';
+import 'package:agy_go/state/chat_state.dart';
 import 'package:agy_go/state/commands_state.dart';
+import 'package:agy_go/state/connection_state.dart';
 import 'package:agy_go/state/remote_control_state.dart';
 import 'package:agy_go/state/runtime_state.dart';
+import 'package:agy_go/state/sessions_state.dart';
 import 'package:agy_go/state/settings_state.dart';
+import 'package:agy_go/ui/engine/engine_screen.dart';
 import 'package:agy_go/ui/features/all_features_page.dart';
 import 'package:agy_go/ui/shell/sessions_drawer.dart';
+import 'package:agy_go/ui/system/keep_alive_screen.dart';
 import 'package:agy_go/ui/theme/theme.dart';
 import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,6 +69,17 @@ class _FakeRuntimeChannel extends RuntimeChannel {
 
   @override
   Future<void> setPreferProot(bool enabled) async {}
+
+  @override
+  Future<Map<String, Object?>> cleanConversations(
+    List<String> sessionIds, {
+    bool onlyEmpty = true,
+  }) async => {
+    'requested': sessionIds.length,
+    'cleanedCount': sessionIds.length,
+    'cleanedIds': sessionIds,
+    'skippedNonEmpty': 0,
+  };
 
   @override
   Future<void> startRemoteControl() async {
@@ -191,12 +208,18 @@ void main() {
       final st = RuntimeStatus.fromMap({
         'phase': 'running',
         'nativeInstalled': true,
+        'oauthLoggedIn': true,
         'remoteControlPhase': 'running',
         'remoteControlUrl': 'https://antigravity.google.com/r/inst-1',
+        'remoteControlWarning': 'netlinkrib warning',
+        'remoteControlLogs': ['[rc-log] line1', '[rc-log] line2'],
       });
+      expect(st.oauthLoggedIn, isTrue);
       expect(st.remoteControlPhase, RemoteControlPhase.running);
       expect(st.isRemoteControlRunning, isTrue);
       expect(st.remoteControlUrl, 'https://antigravity.google.com/r/inst-1');
+      expect(st.remoteControlWarning, 'netlinkrib warning');
+      expect(st.remoteControlLogs, ['[rc-log] line1', '[rc-log] line2']);
     });
 
     test('/remote-control and /web resolve in built-in slash command catalog', () {
@@ -277,7 +300,130 @@ void main() {
     });
   });
 
-  group('Remote Control UI widgets', () {
+  group('Empty session leak prevention & cleanup', () {
+    test('startNewChat repeated back-and-forth with existing chat never creates extra empty sessions', () async {
+      final (clientTransport, agentTransport) = MemoryAcpTransport.pair();
+      final client = AcpClient(clientTransport);
+      final agent = AcpJsonRpcPeer(agentTransport);
+      addTearDown(() async {
+        await client.close();
+        await agent.close();
+      });
+
+      var newSessionCalls = 0;
+      agent.onRequest('initialize', (_) async => {
+        'protocolVersion': 1,
+        'agentCapabilities': {
+          'loadSession': true,
+          'sessionCapabilities': {'list': {}, 'close': {}},
+        },
+      });
+      agent.onRequest('session/list', (_) async => {
+        'sessions': [
+          {
+            'sessionId': 'existing-real-1',
+            'cwd': '/ws',
+            'title': '真实历史对话',
+          },
+          {
+            'sessionId': 'empty-untitled-1',
+            'cwd': '/ws',
+            'title': 'Untitled Conversation',
+          },
+          {
+            'sessionId': 'empty-blank-2',
+            'cwd': '/ws',
+            'title': '',
+          },
+        ],
+      });
+      agent.onRequest('session/new', (_) async {
+        newSessionCalls++;
+        return {
+          'sessionId': 'draft-$newSessionCalls',
+          'configOptions': [
+            {
+              'id': 'model',
+              'name': 'Model',
+              'type': 'select',
+              'category': 'model',
+              'currentValue': 'gemini-4-argon',
+              'options': [
+                {'value': 'gemini-4-argon', 'name': 'Gemini 4 Argon'},
+              ],
+            },
+          ],
+        };
+      });
+      agent.onRequest('session/load', (p) async => {
+        'sessionId': p['sessionId'],
+        'configOptions': [
+          {
+            'id': 'model',
+            'name': 'Model',
+            'type': 'select',
+            'category': 'model',
+            'currentValue': 'gemini-4-argon',
+            'options': [
+              {'value': 'gemini-4-argon', 'name': 'Gemini 4 Argon'},
+            ],
+          },
+        ],
+      });
+
+      final init = await client.initialize();
+      final conn = HostConnection(
+        host: const HostRef.local(),
+        label: '本机引擎',
+        client: client,
+        initResult: init,
+        defaultCwd: '/ws',
+      );
+      final fakeRuntime = _FakeRuntimeChannel();
+      addTearDown(fakeRuntime.dispose);
+
+      final container = ProviderContainer(
+        overrides: [
+          runtimeChannelProvider.overrideWithValue(fakeRuntime),
+          activeConnectionProvider.overrideWith(() => _StaticConn(conn)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(activeConnectionProvider, (_, _) {});
+      container.listen(sessionsProvider, (_, _) {});
+      container.listen(chatProvider, (_, _) {});
+      await container.read(activeConnectionProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      // Initial cold boot creates at most 1 pre-warm draft when cache is empty.
+      expect(newSessionCalls, 1);
+
+      // Now open New Chat, switch to existing chat, tap New Chat, switch back — 5 times!
+      for (var i = 0; i < 5; i++) {
+        container.read(sessionsProvider.notifier).selectSession('existing-real-1');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        container.read(chatProvider.notifier).startNewChat();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      // MUST STILL BE 1 — zero empty `Untitled Conversation` leaks!
+      expect(newSessionCalls, 1);
+
+      // Verify empty untitled candidate detection & cleanup protects real chat.
+      final empty = container.read(sessionsProvider.notifier).findEmptyUntitledSessions();
+      expect(empty.map((s) => s.sessionId).toSet(), {'empty-untitled-1', 'empty-blank-2'});
+
+      final res = await container.read(sessionsProvider.notifier).cleanEmptySessions();
+      expect(res.cleanedCount, 2);
+      expect(
+        container.read(sessionsProvider).sessions.map((s) => s.sessionId).toList(),
+        ['existing-real-1'],
+      );
+    });
+  });
+
+  group('Remote Control, EngineScreen & KeepAliveScreen UI widgets', () {
     testWidgets('SessionsDrawer renders WebModeButton without overflow on narrow width and taps straight into Custom Tabs when running', (tester) async {
       final fake = _FakeRuntimeChannel(
         initial: const RuntimeStatus(
@@ -358,5 +504,71 @@ void main() {
       );
       expect(find.text('官方网页版'), findsOneWidget);
     });
+
+    testWidgets('EngineScreen renders signed-in Google badge and single-line 更新 CLI button without overflow', (tester) async {
+      final fake = _FakeRuntimeChannel(
+        initial: const RuntimeStatus(
+          phase: RuntimePhase.running,
+          port: 37881,
+          token: 'tok',
+          nativeInstalled: true,
+          nativeVersion: '1.5.21',
+          installedVersion: '1.5.21',
+          oauthLoggedIn: true,
+        ),
+      );
+      addTearDown(fake.dispose);
+
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            activeConnectionProvider.overrideWith(() => _StaticConn(null)),
+          ],
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: const EngineScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('更新 CLI'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('已登录 Google 账号'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('已登录 Google 账号'), findsOneWidget);
+      expect(find.text('重新授权 / 切换账号'), findsOneWidget);
+    });
+
+    testWidgets('KeepAliveScreen displays Shizuku deep keep-alive section', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: const KeepAliveScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Shizuku 深度保活（推荐）'), findsOneWidget);
+    });
   });
+}
+
+class _StaticConn extends ActiveConnectionController {
+  _StaticConn(this._conn);
+  final HostConnection? _conn;
+
+  @override
+  Future<HostConnection?> build() async => _conn;
 }

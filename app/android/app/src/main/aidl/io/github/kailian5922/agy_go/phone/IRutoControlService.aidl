@@ -37,4 +37,5 @@ interface IRutoControlService {
     String getLastError() = 22;
     boolean setDisplayImePolicy(int displayId, int imePolicy) = 23;
     boolean pasteTextViaClipboard(String text, boolean clearFirst, int displayId) = 24;
+    String applyPackageKeepAlive(String packageName, int appUid, boolean disablePhantomProcKiller) = 25;
 }

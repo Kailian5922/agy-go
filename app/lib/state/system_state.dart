@@ -81,11 +81,71 @@ class AppReleaseInfo {
   final bool isNewer;
 }
 
+class ShizukuKeepAliveStep {
+  const ShizukuKeepAliveStep({
+    required this.id,
+    required this.label,
+    required this.ok,
+    this.detail = '',
+  });
+
+  factory ShizukuKeepAliveStep.fromMap(Map<Object?, Object?> raw) =>
+      ShizukuKeepAliveStep(
+        id: raw['id'] as String? ?? '',
+        label: raw['label'] as String? ?? '',
+        ok: raw['ok'] == true,
+        detail: raw['detail'] as String? ?? '',
+      );
+
+  final String id;
+  final String label;
+  final bool ok;
+  final String detail;
+}
+
+class ShizukuKeepAliveResult {
+  const ShizukuKeepAliveResult({
+    required this.ok,
+    this.passedCount = 0,
+    this.totalCount = 0,
+    this.error,
+    this.steps = const [],
+    this.appliedAt,
+  });
+
+  factory ShizukuKeepAliveResult.fromMap(Map<Object?, Object?> raw) {
+    final rawSteps = raw['steps'];
+    final steps = rawSteps is List
+        ? rawSteps
+              .whereType<Map<Object?, Object?>>()
+              .map(ShizukuKeepAliveStep.fromMap)
+              .toList()
+        : const <ShizukuKeepAliveStep>[];
+    return ShizukuKeepAliveResult(
+      ok: raw['ok'] == true,
+      passedCount: (raw['passedCount'] as num?)?.toInt() ?? 0,
+      totalCount: (raw['totalCount'] as num?)?.toInt() ?? steps.length,
+      error: raw['error'] as String?,
+      steps: steps,
+      appliedAt: DateTime.now(),
+    );
+  }
+
+  final bool ok;
+  final int passedCount;
+  final int totalCount;
+  final String? error;
+  final List<ShizukuKeepAliveStep> steps;
+  final DateTime? appliedAt;
+}
+
 class SystemToolsState {
   const SystemToolsState({
     this.device = const DeviceSystemInfo(),
     this.checkingUpdate = false,
     this.installingUpdate = false,
+    this.applyingShizukuKeepAlive = false,
+    this.shizukuKeepAliveResult,
     this.latestRelease,
     this.updateError,
   });
@@ -93,6 +153,8 @@ class SystemToolsState {
   final DeviceSystemInfo device;
   final bool checkingUpdate;
   final bool installingUpdate;
+  final bool applyingShizukuKeepAlive;
+  final ShizukuKeepAliveResult? shizukuKeepAliveResult;
   final AppReleaseInfo? latestRelease;
   final String? updateError;
 
@@ -100,6 +162,8 @@ class SystemToolsState {
     DeviceSystemInfo? device,
     bool? checkingUpdate,
     bool? installingUpdate,
+    bool? applyingShizukuKeepAlive,
+    ShizukuKeepAliveResult? shizukuKeepAliveResult,
     AppReleaseInfo? latestRelease,
     String? updateError,
     bool clearError = false,
@@ -107,6 +171,10 @@ class SystemToolsState {
     device: device ?? this.device,
     checkingUpdate: checkingUpdate ?? this.checkingUpdate,
     installingUpdate: installingUpdate ?? this.installingUpdate,
+    applyingShizukuKeepAlive:
+        applyingShizukuKeepAlive ?? this.applyingShizukuKeepAlive,
+    shizukuKeepAliveResult:
+        shizukuKeepAliveResult ?? this.shizukuKeepAliveResult,
     latestRelease: latestRelease ?? this.latestRelease,
     updateError: clearError ? null : (updateError ?? this.updateError),
   );
@@ -151,6 +219,54 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       await _channel.invokeMethod<bool>('openVendorBackgroundSettings');
     } on MissingPluginException {
       // Non-Android environment.
+    }
+  }
+
+  Future<ShizukuKeepAliveResult> applyShizukuKeepAlive({
+    bool disablePhantomProcKiller = true,
+  }) async {
+    if (state.applyingShizukuKeepAlive) {
+      return state.shizukuKeepAliveResult ??
+          const ShizukuKeepAliveResult(ok: false, error: '正在执行 Shizuku 保活…');
+    }
+    state = state.copyWith(applyingShizukuKeepAlive: true);
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'applyShizukuKeepAlive',
+        {'disablePhantomProcKiller': disablePhantomProcKiller},
+      );
+      final parsed = raw != null
+          ? ShizukuKeepAliveResult.fromMap(raw)
+          : const ShizukuKeepAliveResult(ok: false, error: '未收到 Shizuku 返回结果');
+      if (ref.mounted) {
+        state = state.copyWith(
+          applyingShizukuKeepAlive: false,
+          shizukuKeepAliveResult: parsed,
+        );
+      }
+      await refreshDeviceInfo();
+      return parsed;
+    } on MissingPluginException {
+      const res = ShizukuKeepAliveResult(
+        ok: false,
+        error: '仅支持在 Android 设备上执行 Shizuku 保活',
+      );
+      if (ref.mounted) {
+        state = state.copyWith(
+          applyingShizukuKeepAlive: false,
+          shizukuKeepAliveResult: res,
+        );
+      }
+      return res;
+    } catch (e) {
+      final res = ShizukuKeepAliveResult(ok: false, error: '$e');
+      if (ref.mounted) {
+        state = state.copyWith(
+          applyingShizukuKeepAlive: false,
+          shizukuKeepAliveResult: res,
+        );
+      }
+      return res;
     }
   }
 

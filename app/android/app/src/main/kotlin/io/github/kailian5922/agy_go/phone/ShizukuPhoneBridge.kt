@@ -841,9 +841,71 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         }
     }
 
+    /**
+     * Applies standard Android background keep-alive exemptions strictly to AGY Go itself
+     * via the authorized Shizuku UserService (Doze whitelist, AppOps background allow,
+     * active standby bucket, netpolicy background network whitelist, and optional Android 12+
+     * phantom-process monitor disable).
+     */
+    fun applySelfKeepAlive(disablePhantomProcKiller: Boolean = false): Map<String, Any?> {
+        val st = status()
+        if (!st.running || !st.permissionGranted) {
+            return mapOf(
+                "ok" to false,
+                "error" to if (!st.installed) {
+                    "尚未安装 Shizuku"
+                } else if (!st.running) {
+                    "Shizuku 服务未启动，请先在 Shizuku App 中启动"
+                } else {
+                    "尚未授予 AGY Go Shizuku 权限"
+                },
+            )
+        }
+        val svc = ensureService() ?: return mapOf(
+            "ok" to false,
+            "error" to (lastErrorMessage ?: "连接 Shizuku 服务超时"),
+        )
+        return try {
+            val raw = svc.applyPackageKeepAlive(
+                appContext.packageName,
+                android.os.Process.myUid(),
+                disablePhantomProcKiller,
+            )
+            val json = JSONObject(raw)
+            val stepsArr = json.optJSONArray("steps")
+            val stepsList = buildList {
+                if (stepsArr != null) {
+                    for (i in 0 until stepsArr.length()) {
+                        val item = stepsArr.optJSONObject(i) ?: continue
+                        add(
+                            mapOf(
+                                "id" to item.optString("id"),
+                                "label" to item.optString("label"),
+                                "ok" to item.optBoolean("ok"),
+                                "detail" to item.optString("detail"),
+                            ),
+                        )
+                    }
+                }
+            }
+            mapOf(
+                "ok" to json.optBoolean("ok"),
+                "passedCount" to json.optInt("passedCount"),
+                "totalCount" to json.optInt("totalCount"),
+                "error" to json.optString("error").takeIf { it.isNotEmpty() },
+                "steps" to stepsList,
+            )
+        } catch (t: Throwable) {
+            mapOf(
+                "ok" to false,
+                "error" to (t.message ?: t.javaClass.simpleName),
+            )
+        }
+    }
+
     companion object {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val REQ_SHIZUKU_PERMISSION = 49201
-        private const val USER_SERVICE_VERSION = 3
+        private const val USER_SERVICE_VERSION = 4
     }
 }

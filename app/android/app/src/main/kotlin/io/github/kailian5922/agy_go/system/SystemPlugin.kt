@@ -181,6 +181,19 @@ class SystemPlugin(
                 val opened = openVendorAutostartSettings()
                 result.success(opened)
             }
+            "applyShizukuKeepAlive" -> {
+                val disablePhantom = call.argument<Boolean>("disablePhantomProcKiller") ?: false
+                thread(name = "agy-shizuku-keepalive", isDaemon = true) {
+                    val outcome = runCatching {
+                        io.github.kailian5922.agy_go.phone.PhoneController.get(context)
+                            .shizuku
+                            .applySelfKeepAlive(disablePhantomProcKiller = disablePhantom)
+                    }.getOrElse { e ->
+                        mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName))
+                    }
+                    mainHandler.post { result.success(outcome) }
+                }
+            }
             "shareBytes" -> {
                 val bytes = call.argument<ByteArray>("bytes")
                 val filename = call.argument<String>("filename") ?: "agy-share.png"

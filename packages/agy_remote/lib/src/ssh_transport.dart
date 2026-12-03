@@ -99,6 +99,27 @@ class SshAcpConnection {
     return _execBounded(cmd, timeout: timeout);
   }
 
+  /// Cleans the specified conversation IDs on the remote SSH host via `agy conversations clean -y`.
+  Future<SshCommandOutput> cleanRemoteConversations(
+    List<String> sessionIds, {
+    Duration timeout = const Duration(seconds: 25),
+  }) {
+    final safe = sessionIds
+        .map((id) => id.trim())
+        .where((id) => RegExp(r'^[A-Za-z0-9_-]{8,128}$').hasMatch(id))
+        .toSet()
+        .toList();
+    if (safe.isEmpty) {
+      return Future.value(
+        const SshCommandOutput(stdout: '', stderr: '', exitCode: 0),
+      );
+    }
+    return _execBounded(
+      buildRemoteCleanConversationsCommand(agyCommand, safe),
+      timeout: timeout,
+    );
+  }
+
   Future<SshCommandOutput> _execBounded(
     String cmd, {
     required Duration timeout,
@@ -441,5 +462,19 @@ class SshAcpConnection {
         'rm -f "\$PID_FILE"; '
         'fi; '
         'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" remote-control status </dev/null 2>&1';
+  }
+
+  /// Builds a POSIX-safe command to delete conversation IDs on an SSH host via `agy conversations clean -y`.
+  static String buildRemoteCleanConversationsCommand(
+    String agyCommand,
+    List<String> safeSessionIds,
+  ) {
+    final trimmed = _sanitizeAgyCommand(agyCommand);
+    final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    final args = safeSessionIds
+        .map((id) => "'${id.replaceAll("'", "'\\''")}'")
+        .join(' ');
+    return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
+        'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 $quoted conversations clean -y $args </dev/null 2>&1';
   }
 }

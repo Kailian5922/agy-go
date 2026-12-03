@@ -33,39 +33,55 @@ class AgyRemoteControlProcessTest {
     }
 
     @Test
-    fun detectRemoteControlError_mapsAuthPolicyApiKeyAndUnsupportedCli() {
-        assertNotNull(
-            AgyRemoteControlProcess.detectRemoteControlError(
-                "not signed in: run `agy`, sign in, then run `agy remote-control start`",
+    fun detectRemoteControlWarning_handlesNetlinkPolicyAuthAndIgnoresNonRcCliLines() {
+        val netlink = AgyRemoteControlProcess.detectRemoteControlWarning(
+            "E1130 00:23:49.475084 897 mesh_routing.go:1414] HandleIncomingHandshake failed: route ip+net: netlinkrib: permission denied",
+        )
+        assertNotNull(netlink)
+        assertFalse(netlink!!.debounceOnStartup)
+        assertTrue(netlink.message.contains("v1.5.21"))
+
+        val notSignedIn = AgyRemoteControlProcess.detectRemoteControlWarning(
+            "not signed in: run `agy`, sign in, then run `agy remote-control start`",
+        )
+        assertNotNull(notSignedIn)
+        assertFalse(notSignedIn!!.debounceOnStartup)
+
+        val policyOff = AgyRemoteControlProcess.detectRemoteControlWarning(
+            "[RemoteControl] Staying disconnected: remote-control-setting-enabled Mendel flag is off",
+        )
+        assertNotNull(policyOff)
+        assertTrue(policyOff!!.debounceOnStartup)
+        assertTrue(policyOff.message.contains("Remote Control"))
+
+        // Lines emitted by co-running non-RC `agy` / `agy acp` sessions MUST be ignored.
+        assertNull(
+            AgyRemoteControlProcess.detectRemoteControlWarning(
+                "[RemoteControl] Session toggle is off, staying disconnected",
             ),
         )
-        assertTrue(
-            AgyRemoteControlProcess.detectRemoteControlError(
-                "[RemoteControl] Staying disconnected: remote-control-setting-enabled Mendel flag is off",
-            )!!.contains("Remote Control"),
-        )
-        assertTrue(
-            AgyRemoteControlProcess.detectRemoteControlError(
-                "Remote control is not supported with GEMINI_API_KEY",
-            )!!.contains("API Key"),
-        )
-        assertTrue(
-            AgyRemoteControlProcess.detectRemoteControlError(
-                "Error: unknown command \"remote-control\" for \"agy\"",
-            )!!.contains("更新"),
+        assertNull(
+            AgyRemoteControlProcess.detectRemoteControlWarning(
+                "[RemoteControl] CLI launched without --remote-control, staying disconnected",
+            ),
         )
         assertNull(
-            AgyRemoteControlProcess.detectRemoteControlError(
+            AgyRemoteControlProcess.detectRemoteControlWarning(
                 "Headless auth: authenticated as user@example.com",
             ),
         )
     }
 
     @Test
-    fun detectRemoteControlReady_ignoresDisconnectedAndRecognizesConnected() {
+    fun detectRemoteControlReady_recognizesWebRtcAndSignalingAndIgnoresDisconnected() {
         assertTrue(
             AgyRemoteControlProcess.detectRemoteControlReady(
                 "[RemoteControl] RemoteControlEnabled value: true",
+            ),
+        )
+        assertTrue(
+            AgyRemoteControlProcess.detectRemoteControlReady(
+                "TransportMultiplexer upgraded to authenticated WebRTC DataChannel",
             ),
         )
         assertTrue(

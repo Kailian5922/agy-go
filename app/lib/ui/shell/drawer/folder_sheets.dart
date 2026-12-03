@@ -21,9 +21,9 @@ const _groupMargin = EdgeInsets.fromLTRB(
 
 // ── 对话列表 ─────────────────────────────────────────────────────────────────
 
-enum DrawerViewAction { newFolder, manageFolders, select, archived }
+enum DrawerViewAction { newFolder, manageFolders, select, archived, cleanEmpty }
 
-/// Sort (applies at once), then 新建文件夹 / 管理文件夹 / 已归档 / 多选.
+/// Sort (applies at once), then 新建文件夹 / 管理文件夹 / 已归档 / 清理空对话 / 多选.
 Future<DrawerViewAction?> showDrawerViewSheet(BuildContext context) =>
     showAppSheet<DrawerViewAction>(
       context,
@@ -92,6 +92,14 @@ class DrawerViewSheet extends ConsumerWidget {
                 title: '已归档',
                 onTap: () =>
                     Navigator.of(context).pop(DrawerViewAction.archived),
+              ),
+              ListPageRow(
+                icon: AppIcons.clearAll,
+                title: '清理空对话',
+                subtitle: '一键清除未发消息的 Untitled 空会话',
+                chevron: false,
+                onTap: () =>
+                    Navigator.of(context).pop(DrawerViewAction.cleanEmpty),
               ),
               ListPageRow(
                 icon: AppIcons.multiSelect,

@@ -59,7 +59,58 @@ Future<void> openDrawerViewOptions(
       );
     case DrawerViewAction.select:
       ref.read(drawerSelectionProvider.notifier).start();
+    case DrawerViewAction.cleanEmpty:
+      await cleanEmptySessionsFlow(context, ref);
   }
+}
+
+/// Finds and permanently cleans all empty `Untitled Conversation` sessions (0 messages).
+Future<int> cleanEmptySessionsFlow(BuildContext context, WidgetRef ref) async {
+  final busyIds = ref.read(chatProvider).runningSessionIds;
+  final candidates = ref
+      .read(sessionsProvider.notifier)
+      .findEmptyUntitledSessions(busyIds: busyIds);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (candidates.isEmpty) {
+    _toast(messenger, '没有发现未发消息的空对话');
+    return 0;
+  }
+  final confirmed = await showAppDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text('清理 ${candidates.length} 个空对话？'),
+      content: const Text(
+        '将清理所有无标题且未发消息的空会话（Untitled Conversation），并同步从 agy 磁盘记录中移除，有实际内容的对话会被自动跳过保护。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(d, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(d, true),
+          child: const Text('立即清理'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return 0;
+
+  final res = await ref
+      .read(sessionsProvider.notifier)
+      .cleanEmptySessions(busyIds: busyIds);
+  if (!context.mounted) return res.cleanedCount;
+  if (res.cleanedCount > 0) {
+    final skipNote = res.skippedNonEmpty > 0
+        ? '（已自动跳过 ${res.skippedNonEmpty} 个含历史记录的对话）'
+        : '';
+    _toast(messenger, '已清理 ${res.cleanedCount} 个空对话$skipNote');
+  } else if (res.skippedNonEmpty > 0) {
+    _toast(messenger, '检测到这些会话包含实际历史记录，已全部保留');
+  } else {
+    _toast(messenger, '没有可清理的空对话');
+  }
+  return res.cleanedCount;
 }
 
 /// 新建文件夹, filing [sessionIds] into it. Returns the new folder's id.

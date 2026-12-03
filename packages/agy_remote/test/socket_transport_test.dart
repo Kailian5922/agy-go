@@ -203,6 +203,15 @@ void main() {
       final status = SshAcpConnection.buildRemoteControlStatusCommand('agy');
       expect(status, contains('remote-control status'));
       expect(status, contains('AGY_GO_RC_FALLBACK_RUNNING'));
+
+      final clean = SshAcpConnection.buildRemoteCleanConversationsCommand(
+        "/opt/my'bin/agy",
+        ['conv-11111111', 'conv-22222222'],
+      );
+      expect(
+        clean,
+        contains("'/opt/my'\\''bin/agy' conversations clean -y 'conv-11111111' 'conv-22222222'"),
+      );
     });
   });
 }

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../runtime/runtime_models.dart';
 import '../../state/chat_state.dart';
 import '../../state/remote_control_state.dart';
+import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -14,6 +15,7 @@ import '../common/list_page_row.dart';
 import '../common/overview_card.dart';
 import '../common/status_dot.dart';
 import '../engine/engine_screen.dart';
+import '../shell/drawer/drawer_actions.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 
@@ -135,6 +137,7 @@ class _RemoteControlBody extends ConsumerStatefulWidget {
 
 class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
   bool _launching = false;
+  bool _showLogs = false;
 
   @override
   void initState() {
@@ -207,6 +210,15 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     final colors = DshColors.of(context);
     final rc = ref.watch(remoteControlProvider);
     final chatBusy = ref.watch(chatProvider.select((c) => c.isBusy));
+    final runningIds = ref.watch(
+      chatProvider.select((c) => c.runningSessionIds),
+    );
+    // Watch sessions list so empty-count updates immediately after cleanup.
+    ref.watch(sessionsProvider.select((s) => s.sessions.length));
+    final emptyCount = ref
+        .read(sessionsProvider.notifier)
+        .findEmptyUntitledSessions(busyIds: runningIds)
+        .length;
     final apiKeyMode = ref.watch(
       settingsProvider.select((s) => s.authMode == LocalAuthMode.geminiApiKey),
     );
@@ -226,6 +238,8 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         : '${rc.hostLabel} · 远端守护服务';
 
     final urlLabel = rc.effectiveUrl.replaceFirst(RegExp(r'^https://'), '');
+    final logsExpanded =
+        _showLogs || rc.error != null || rc.warning != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -267,25 +281,11 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GlassSurface(
-              tier: GlassTier.card,
-              borderRadius: AppShape.radiusMd,
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(AppIcons.warning, size: 18, color: colors.warning),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '当前原生对话正在生成中。由于 agy acp 与 Remote Control 共享磁盘会话历史，建议等本轮完成后再在网页版操作同一对话，或先在网页版开启新对话。',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            child: _NoticeBanner(
+              icon: AppIcons.warning,
+              iconColor: colors.warning,
+              message:
+                  '当前原生对话正在生成中。由于 agy acp 与 Remote Control 共享磁盘会话历史，建议等本轮完成后再在网页版操作同一对话，或先在网页版开启新对话。',
             ),
           ),
         ],
@@ -293,7 +293,9 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _IssueCard(
+            child: _NoticeBanner(
+              icon: AppIcons.error,
+              iconColor: colors.danger,
               message:
                   '当前本机引擎使用 Gemini API Key 模式。官方 Remote Control 网页版仅支持 Google 账号 OAuth 登录。',
               actionLabel: '前往本机引擎切换认证',
@@ -304,9 +306,23 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _IssueCard(
+            child: _NoticeBanner(
+              icon: AppIcons.error,
+              iconColor: colors.danger,
               message: err,
               actionLabel: rc.isLocal ? '前往本机引擎检查安装与登录' : null,
+              onAction: rc.isLocal ? _openEngineSettings : null,
+            ),
+          ),
+        ] else if (rc.warning case final warn?) ...[
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _NoticeBanner(
+              icon: AppIcons.warning,
+              iconColor: colors.warning,
+              message: warn,
+              actionLabel: rc.isLocal ? '前往本机引擎检查更新/登录' : null,
               onAction: rc.isLocal ? _openEngineSettings : null,
             ),
           ),
@@ -350,6 +366,13 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               subtitle: '发给电脑或平板浏览器，远程操控当前主机的 agy',
               onTap: () => unawaited(_copyLink()),
             ),
+            if (emptyCount > 0)
+              ListPageRow(
+                icon: AppIcons.clearAll,
+                title: '清理 $emptyCount 个空对话',
+                subtitle: '移除未发消息的 Untitled Conversation，保持网页版列表整洁',
+                onTap: () => unawaited(cleanEmptySessionsFlow(context, ref)),
+              ),
             ListPageRow(
               icon: AppIcons.refresh,
               title: '刷新隧道状态',
@@ -360,6 +383,13 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
                       ref.read(remoteControlProvider.notifier).refreshStatus(),
                     ),
             ),
+            if (rc.logs.isNotEmpty)
+              ListPageRow(
+                icon: AppIcons.terminal,
+                title: logsExpanded ? '收起隧道诊断日志' : '查看隧道诊断日志',
+                subtitle: '最近 ${rc.logs.length} 条 agy remote-control 输出',
+                onTap: () => setState(() => _showLogs = !logsExpanded),
+              ),
             if (rc.isRunning || rc.isStarting)
               ListPageRow(
                 icon: AppIcons.stop,
@@ -370,11 +400,60 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               ),
           ],
         ),
+        if (logsExpanded && rc.logs.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: GlassSurface(
+              tier: GlassTier.card,
+              borderRadius: AppShape.radiusMd,
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '隧道日志',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: rc.logs.join('\n')),
+                          );
+                          if (context.mounted) {
+                            showBriefNotice(context, '已复制隧道诊断日志');
+                          }
+                        },
+                        child: const Text('复制'),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: colors.codeWellBg,
+                      borderRadius: AppShape.radiusSm,
+                    ),
+                    child: SelectableText(
+                      rc.logs.skip(rc.logs.length > 10 ? rc.logs.length - 10 : 0).join('\n'),
+                      style: AppType.monoLabel(color: colors.codeWellFg),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Text(
-            '说明：官方网页版通过 Chrome Custom Tabs 复用手机 Chrome 的 Google 登录态，点左上角 × 返回 AGY Go 时会自动刷新历史会话列表。',
+            '说明：官方网页版通过 Chrome Custom Tabs 复用手机 Chrome 的 Google 登录态，点左上角 × 返回 AGY Go 时会自动刷新历史会话列表。若切后台断流，可在「保活与更新」开启 Shizuku 深度保活。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.textTertiary,
             ),
@@ -385,13 +464,17 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
   }
 }
 
-class _IssueCard extends StatelessWidget {
-  const _IssueCard({
+class _NoticeBanner extends StatelessWidget {
+  const _NoticeBanner({
+    required this.icon,
+    required this.iconColor,
     required this.message,
     this.actionLabel,
     this.onAction,
   });
 
+  final IconData icon;
+  final Color iconColor;
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -400,7 +483,6 @@ class _IssueCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final colors = DshColors.of(context);
     return GlassSurface(
       tier: GlassTier.card,
       borderRadius: AppShape.radiusMd,
@@ -411,7 +493,7 @@ class _IssueCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(AppIcons.error, size: 18, color: colors.danger),
+              Icon(icon, size: 18, color: iconColor),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(

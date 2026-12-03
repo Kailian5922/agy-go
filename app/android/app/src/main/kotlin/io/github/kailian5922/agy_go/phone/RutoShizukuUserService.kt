@@ -1167,6 +1167,76 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
     }
 
+    override fun applyPackageKeepAlive(
+        packageName: String?,
+        appUid: Int,
+        disablePhantomProcKiller: Boolean,
+    ): String {
+        val pkg = packageName?.trim().orEmpty()
+        if (!SAFE_PACKAGE_REGEX.matches(pkg)) {
+            return JSONObject().put("ok", false).put("error", "Invalid package name").toString()
+        }
+        val steps = org.json.JSONArray()
+
+        fun runStep(id: String, label: String, cmd: List<String>) {
+            val out = execString(cmd, timeoutSec = 6)
+            val ok = out != null
+            steps.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("label", label)
+                    .put("ok", ok)
+                    .put("detail", (out ?: "").trim().take(160)),
+            )
+        }
+
+        runStep(
+            "doze_whitelist",
+            "Doze 电池优化白名单",
+            listOf("dumpsys", "deviceidle", "whitelist", "+$pkg"),
+        )
+        runStep(
+            "appops_bg",
+            "允许后台运行 (RUN_IN_BACKGROUND)",
+            listOf("cmd", "appops", "set", pkg, "RUN_IN_BACKGROUND", "allow"),
+        )
+        runStep(
+            "appops_any_bg",
+            "解除后台限制 (RUN_ANY_IN_BACKGROUND)",
+            listOf("cmd", "appops", "set", pkg, "RUN_ANY_IN_BACKGROUND", "allow"),
+        )
+        runStep(
+            "standby_active",
+            "设为活跃待机桶 (standby-bucket active)",
+            listOf("am", "set-standby-bucket", pkg, "active"),
+        )
+        if (appUid > 10000) {
+            runStep(
+                "netpolicy_whitelist",
+                "后台联网白名单 (netpolicy)",
+                listOf("cmd", "netpolicy", "add", "restrict-background-whitelist", appUid.toString()),
+            )
+        }
+        if (disablePhantomProcKiller) {
+            runStep(
+                "phantom_procs",
+                "停用子进程限制（防杀 agy 子进程）",
+                listOf("settings", "put", "global", "settings_enable_monitor_phantom_procs", "false"),
+            )
+        }
+
+        var passed = 0
+        for (i in 0 until steps.length()) {
+            if (steps.getJSONObject(i).optBoolean("ok")) passed++
+        }
+        return JSONObject()
+            .put("ok", passed > 0)
+            .put("passedCount", passed)
+            .put("totalCount", steps.length())
+            .put("steps", steps)
+            .toString()
+    }
+
     private fun execString(cmd: List<String>, timeoutSec: Long = 5): String? {
         val bytes = execBytes(cmd, timeoutSec) ?: return null
         return String(bytes, Charsets.UTF_8)
@@ -1228,6 +1298,7 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     companion object {
+        private val SAFE_PACKAGE_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_.]*$")
         private const val INJECT_MODE_WAIT_FOR_FINISH = 2
         private const val VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH = 1 shl 6
         private const val VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT = 1 shl 7

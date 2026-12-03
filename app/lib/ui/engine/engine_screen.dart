@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../runtime/runtime_models.dart';
+import '../../state/chat_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/settings_state.dart';
 import '../common/brief_notice.dart';
@@ -56,9 +57,15 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
   Widget build(BuildContext context) {
     final runtime = ref.watch(localRuntimeProvider);
     final settings = ref.watch(settingsProvider);
+    final authRequired = ref.watch(chatProvider.select((c) => c.authRequired));
     _syncFromSettings(settings);
 
     final st = runtime.status;
+    final isGoogleSignedIn =
+        st.oauthLoggedIn ||
+        (st.isRunning &&
+            !authRequired &&
+            settings.authMode == LocalAuthMode.oauth);
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
 
@@ -79,6 +86,19 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
       RuntimePhase.stopping => '正在停止…',
       RuntimePhase.error => st.error ?? '引擎启动异常',
     };
+
+    Widget singleLineLabel(String text) => FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, maxLines: 1, softWrap: false),
+    );
+    final compactOutlined = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+    );
+    final compactFilled = FilledButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+    );
 
     return AppPage.list(
       title: '本机引擎',
@@ -142,23 +162,19 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           child: Row(
-            spacing: 10,
+            spacing: 8,
             children: [
               Expanded(
                 child: st.phase == RuntimePhase.running
                     ? OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 44),
-                        ),
+                        style: compactOutlined,
                         onPressed: () =>
                             ref.read(localRuntimeProvider.notifier).stop(),
-                        icon: const Icon(AppIcons.stop, size: 17),
-                        label: const Text('停止'),
+                        icon: const Icon(AppIcons.stop, size: 16),
+                        label: singleLineLabel('停止'),
                       )
                     : FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 44),
-                        ),
+                        style: compactFilled,
                         onPressed: st.phase.isBusy
                             ? null
                             : () {
@@ -176,9 +192,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                           st.installedVersion == null
                               ? AppIcons.download
                               : AppIcons.play,
-                          size: 17,
+                          size: 16,
                         ),
-                        label: Text(
+                        label: singleLineLabel(
                           st.installedVersion == null
                               ? (settings.localRuntimeMode ==
                                         LocalRuntimeMode.proot
@@ -190,31 +206,33 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               ),
               Expanded(
                 child: FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 44),
-                  ),
+                  style: compactFilled,
                   onPressed: st.phase.isBusy
                       ? null
                       : () => ref
                             .read(localRuntimeProvider.notifier)
                             .installOrUpdate(),
-                  icon: const Icon(AppIcons.download, size: 17),
-                  label: Text(st.installedVersion == null ? '检查源' : '更新/重装'),
+                  icon: const Icon(AppIcons.download, size: 16),
+                  label: singleLineLabel(
+                    st.installedVersion == null
+                        ? '下载安装'
+                        : runtime.updateCheck?.updateAvailable == true
+                        ? '升级 agy'
+                        : '更新 CLI',
+                  ),
                 ),
               ),
               if (st.installedVersion != null)
                 Expanded(
                   child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 44),
-                    ),
+                    style: compactOutlined,
                     onPressed: st.phase.isBusy
                         ? null
                         : () => ref
                               .read(localRuntimeProvider.notifier)
                               .reset(keepHome: true),
-                    icon: const Icon(AppIcons.restart, size: 17),
-                    label: const Text('重置'),
+                    icon: const Icon(AppIcons.restart, size: 16),
+                    label: singleLineLabel('重置'),
                   ),
                 ),
             ],
@@ -309,32 +327,78 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        Row(
+                          children: [
+                            StatusDot(
+                              tone: isGoogleSignedIn
+                                  ? StatusTone.ok
+                                  : StatusTone.warn,
+                              size: 7,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isGoogleSignedIn
+                                    ? '已登录 Google 账号'
+                                    : '尚未登录 Google 账号',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: isGoogleSignedIn
+                                      ? dsh.success
+                                      : dsh.warning,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
                         Text(
-                          '调用官方 `agy acp --login` 在系统浏览器完成 Google 账号授权，凭据仅存于本机应用私有目录。',
+                          isGoogleSignedIn
+                              ? '本机已保存 Google OAuth 凭据，可直接对话与启用官方网页版（Remote Control）；如需切换账号可点击下方重新授权。'
+                              : '调用官方 `agy acp --login` 在系统浏览器完成 Google 账号授权，凭据仅存于本机应用私有目录。',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: dsh.textTertiary,
                             height: 1.45,
                           ),
                         ),
                         const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: st.installedVersion == null
-                              ? null
-                              : () async {
-                                  await ref
-                                      .read(settingsProvider.notifier)
-                                      .setAuthConfig(
-                                        mode: LocalAuthMode.oauth,
-                                        apiKey: _apiKeyCtrl.text,
-                                        customBaseUrl: _baseUrlCtrl.text,
-                                      );
-                                  await ref
-                                      .read(localRuntimeProvider.notifier)
-                                      .startOAuthLogin();
-                                },
-                          icon: const Icon(AppIcons.openLink, size: 17),
-                          label: const Text('开始 Google 登录'),
-                        ),
+                        if (isGoogleSignedIn)
+                          FilledButton.tonalIcon(
+                            onPressed: st.installedVersion == null
+                                ? null
+                                : () async {
+                                    await ref
+                                        .read(settingsProvider.notifier)
+                                        .setAuthConfig(
+                                          mode: LocalAuthMode.oauth,
+                                          apiKey: _apiKeyCtrl.text,
+                                          customBaseUrl: _baseUrlCtrl.text,
+                                        );
+                                    await ref
+                                        .read(localRuntimeProvider.notifier)
+                                        .startOAuthLogin();
+                                  },
+                            icon: const Icon(AppIcons.openLink, size: 17),
+                            label: const Text('重新授权 / 切换账号'),
+                          )
+                        else
+                          FilledButton.icon(
+                            onPressed: st.installedVersion == null
+                                ? null
+                                : () async {
+                                    await ref
+                                        .read(settingsProvider.notifier)
+                                        .setAuthConfig(
+                                          mode: LocalAuthMode.oauth,
+                                          apiKey: _apiKeyCtrl.text,
+                                          customBaseUrl: _baseUrlCtrl.text,
+                                        );
+                                    await ref
+                                        .read(localRuntimeProvider.notifier)
+                                        .startOAuthLogin();
+                                  },
+                            icon: const Icon(AppIcons.openLink, size: 17),
+                            label: const Text('开始 Google 登录'),
+                          ),
                         if (runtime.pendingOAuthUrl != null) ...[
                           const SizedBox(height: 12),
                           FilledButton.tonalIcon(
@@ -433,12 +497,17 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                   : (st.prootBundled ? '内置镜像待解压' : '未安装'),
               mono: true,
             ),
-            if (runtime.updateCheck != null)
-              InfoRow(
-                label: '官方最新',
-                value:
-                    '${runtime.updateCheck!.latestVersion}${runtime.updateCheck!.updateAvailable ? '（可更新）' : '（最新）'}',
-              ),
+            SettingsTile(
+              icon: AppIcons.checkUpdate,
+              tint: 0,
+              title: runtime.checkingUpdate ? '正在检查 agy 最新版本…' : '检查 agy 官方版本',
+              subtitle: runtime.updateCheck != null
+                  ? '官方最新 v${runtime.updateCheck!.latestVersion}${runtime.updateCheck!.updateAvailable ? "（可点击上方「升级 agy」更新）" : "（已是最新）"}'
+                  : '只检查版本号；上方「更新 CLI」会直接拉取并覆盖安装最新版 agy',
+              onTap: runtime.checkingUpdate
+                  ? null
+                  : () => ref.read(localRuntimeProvider.notifier).checkUpdate(),
+            ),
             InfoRow(label: '设备架构', value: st.abi, mono: true),
             if (st.workspacePath != null)
               InfoRow(label: '默认工作区', value: st.workspacePath!, mono: true),

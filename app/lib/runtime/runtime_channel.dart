@@ -197,6 +197,25 @@ class RuntimeChannel {
     }
   }
 
+  Future<Map<String, Object?>> cleanConversations(
+    List<String> sessionIds, {
+    bool onlyEmpty = true,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'cleanConversations',
+        {'sessionIds': sessionIds, 'onlyEmpty': onlyEmpty},
+      );
+      if (raw == null) return const {};
+      return {
+        for (final entry in raw.entries)
+          if (entry.key is String) entry.key! as String: entry.value,
+      };
+    } on MissingPluginException {
+      return const {'unsupported': true, 'cleanedCount': 0};
+    }
+  }
+
   Stream<RuntimeEvent> events() {
     try {
       return _events
