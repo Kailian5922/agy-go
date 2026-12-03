@@ -149,9 +149,9 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     required this.pill,
     this.accent = AppAccent.mist,
     this.glassStyle = GlassMaterialStyle.liquid,
-    this.glassTransparency = 0.58,
-    this.liquidDispersion = true,
-    this.liquidIntensity = 1.0,
+    this.glassTransparency = 1.0,
+    this.liquidDispersion = false,
+    this.liquidIntensity = 0.7,
   });
 
   /// 页面竖向渐变的顶 / 底。
@@ -212,9 +212,9 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     AppAccent accent, {
     bool blurEnabled = true,
     GlassMaterialStyle? glassStyle,
-    double glassTransparency = 0.58,
-    bool liquidDispersion = true,
-    double liquidIntensity = 1.0,
+    double glassTransparency = 1.0,
+    bool liquidDispersion = false,
+    double liquidIntensity = 0.7,
   }) {
     final style =
         glassStyle ??
@@ -412,9 +412,9 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     AppAccent accent, {
     bool blurEnabled = true,
     GlassMaterialStyle? glassStyle,
-    double glassTransparency = 0.58,
-    bool liquidDispersion = true,
-    double liquidIntensity = 1.0,
+    double glassTransparency = 1.0,
+    bool liquidDispersion = false,
+    double liquidIntensity = 0.7,
   }) {
     final style =
         glassStyle ??

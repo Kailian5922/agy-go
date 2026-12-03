@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -151,6 +152,85 @@ double resolvePerchFootX({
   return x.clamp(lo, hi);
 }
 
+/// Advances 极其喵's horizontal walk along the active perch by one frame [dt],
+/// reversing direction cleanly upon touching either perch/stage edge or any
+/// [PetAvoid] obstacle (at any frame rate / step size).
+///
+/// Returns `moved: false` if trapped with no room to move in either direction
+/// so callers can fall back to [PetMood.idle] instead of animating in place.
+({double x, bool facingRight, bool moved}) stepPerchWalk({
+  required double curX,
+  required bool facingRight,
+  required double dt,
+  required double perchWidth,
+  required double perchLeftInStage,
+  required double perchTopInStage,
+  required double petSize,
+  double? stageWidth,
+  List<Rect> avoidRectsInStage = const [],
+  double speed = PetPerchMetrics.walkSpeed,
+}) {
+  final (lo, hi) = perchHorizontalRange(
+    perchWidth: perchWidth,
+    petSize: petSize,
+    perchLeftInStage: perchLeftInStage,
+    stageWidth: stageWidth,
+  );
+  if (hi - lo <= 6.0 || dt <= 0.0) {
+    return (x: curX.clamp(lo, hi), facingRight: facingRight, moved: false);
+  }
+
+  final clampedCur = curX.clamp(lo, hi);
+  final step = speed * dt;
+  var dirRight = facingRight;
+
+  // Already flush against a boundary in our travel direction -> turn inward immediately.
+  if (dirRight && clampedCur >= hi - 0.5) {
+    dirRight = false;
+  } else if (!dirRight && clampedCur <= lo + 0.5) {
+    dirRight = true;
+  }
+
+  double tryStep(bool right) {
+    final bounded = (clampedCur + (right ? step : -step)).clamp(lo, hi);
+    return resolvePerchFootX(
+      desiredX: bounded,
+      perchWidth: perchWidth,
+      perchLeftInStage: perchLeftInStage,
+      perchTopInStage: perchTopInStage,
+      petSize: petSize,
+      stageWidth: stageWidth,
+      avoidRectsInStage: avoidRectsInStage,
+    );
+  }
+
+  var nextX = tryStep(dirRight);
+  final blockedForward = dirRight
+      ? (nextX <= clampedCur + 0.01)
+      : (nextX >= clampedCur - 0.01);
+
+  if (blockedForward) {
+    dirRight = !dirRight;
+    final bouncedX = tryStep(dirRight);
+    final blockedReverse = dirRight
+        ? (bouncedX <= clampedCur + 0.01)
+        : (bouncedX >= clampedCur - 0.01);
+    if (blockedReverse) {
+      return (x: clampedCur, facingRight: dirRight, moved: false);
+    }
+    nextX = bouncedX;
+  }
+
+  // Flip immediately on reaching either boundary so the sprite turns inward.
+  if (dirRight && nextX >= hi - 0.5) {
+    dirRight = false;
+  } else if (!dirRight && nextX <= lo + 0.5) {
+    dirRight = true;
+  }
+
+  return (x: nextX, facingRight: dirRight, moved: true);
+}
+
 /// Wraps the chat page so bottom capsules (`ComposerBar`, status strip, banners)
 /// register via [PetPerch], jump-to-bottom buttons register via [PetAvoid], and
 /// popovers (`/` slash menu, `@` mention picker) register via [PetCover].
@@ -180,8 +260,11 @@ class _PetStageState extends State<PetStage> {
       registry: _registry,
       child: NotificationListener<ScrollNotification>(
         onNotification: (n) {
-          if (n is ScrollStartNotification) {
-            _scrolling.value = true;
+          // Only track top-level chat list scrolls so transient nested
+          // scrollables (EditableText / popovers) cannot leave _scrolling stuck.
+          if (n.depth != 0) return false;
+          if (n is UserScrollNotification) {
+            _scrolling.value = n.direction != ScrollDirection.idle;
           } else if (n is ScrollEndNotification) {
             _scrolling.value = false;
           }
@@ -253,7 +336,8 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
   double _landSquash = 0.0;
   double _pokeBounce = 0.0;
   bool _facingRight = true;
-  bool _showLabel = false;
+  bool _walkBlocked = false;
+  double _keyboardInset = 0.0;
 
   Ticker? _physicsTicker;
   Duration _lastTick = Duration.zero;
@@ -271,10 +355,15 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
   @visibleForTesting
   double? get resolvedFootX => _spot == null ? null : _currentFootX(_spot!);
 
+  @visibleForTesting
+  bool get isFacingRight => _facingRight;
+
   @override
   void initState() {
     super.initState();
     widget.registry.addListener(_schedulePoll);
+    widget.scrolling?.addListener(_onScrollingChanged);
+    FocusManager.instance.addListener(_onFocusChanged);
     _schedulePoll();
   }
 
@@ -283,7 +372,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
     super.didChangeDependencies();
     // Re-poll when screen size or keyboard viewInsets change.
     MediaQuery.sizeOf(context);
-    MediaQuery.viewInsetsOf(context);
+    _keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     _schedulePoll();
   }
 
@@ -295,17 +384,31 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
       widget.registry.addListener(_schedulePoll);
       _schedulePoll();
     }
+    if (oldWidget.scrolling != widget.scrolling) {
+      oldWidget.scrolling?.removeListener(_onScrollingChanged);
+      widget.scrolling?.addListener(_onScrollingChanged);
+    }
   }
 
   @override
   void dispose() {
     widget.registry.removeListener(_schedulePoll);
+    widget.scrolling?.removeListener(_onScrollingChanged);
+    FocusManager.instance.removeListener(_onFocusChanged);
     widget.registry.occupied.value = null;
     widget.registry.leading.value = false;
     _hop.removeListener(_onHopTick);
     _hop.dispose();
     _physicsTicker?.dispose();
     super.dispose();
+  }
+
+  void _onScrollingChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onFocusChanged() {
+    if (mounted && _keyboardInset > 0) setState(() {});
   }
 
   void _onHopTick() {
@@ -440,6 +543,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         _spot = topmost;
         _avoids = avoids;
         _covered = covered;
+        _walkBlocked = false;
       });
     }
 
@@ -501,6 +605,10 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
   }
 
   bool get _isUserTypingInComposer {
+    if (!mounted || _keyboardInset <= 0) return false;
+    // Only pause strolling while the soft keyboard is actually open and an
+    // EditableText holds focus; retaining hidden focus after closing the
+    // keyboard should not freeze the pet.
     final focus = FocusManager.instance.primaryFocus;
     final ctx = focus?.context;
     if (ctx == null) return false;
@@ -575,39 +683,29 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         !_isUserTypingInComposer &&
         !(widget.scrolling?.value ?? false)) {
       // 2. Calm horizontal stroll bounded by the active perch capsule & stage
-      final (lo, hi) = perchHorizontalRange(
+      final cur = _activeFootX ?? _currentFootX(spot);
+      final step = stepPerchWalk(
+        curX: cur,
+        facingRight: _facingRight,
+        dt: dt,
         perchWidth: spot.rect.width,
-        petSize: petSize,
         perchLeftInStage: spot.rect.left,
+        perchTopInStage: spot.rect.top,
+        petSize: petSize,
         stageWidth: stageW,
+        avoidRectsInStage: _avoids,
       );
-      if (hi - lo > 6.0) {
-        final cur = _activeFootX ?? _currentFootX(spot);
-        var next =
-            cur + (_facingRight ? 1.0 : -1.0) * PetPerchMetrics.walkSpeed * dt;
-        if (next <= lo) {
-          next = lo;
-          _facingRight = true;
-        } else if (next >= hi) {
-          next = hi;
-          _facingRight = false;
-        }
-        final resolved = resolvePerchFootX(
-          desiredX: next,
-          perchWidth: spot.rect.width,
-          perchLeftInStage: spot.rect.left,
-          perchTopInStage: spot.rect.top,
-          petSize: petSize,
-          stageWidth: stageW,
-          avoidRectsInStage: _avoids,
-        );
-        // Bounce direction cleanly if stepping into an avoid zone (e.g. jump pill).
-        if ((resolved - next).abs() > 2.0) {
-          _facingRight = !_facingRight;
-        }
-        _activeFootX = resolved;
+      if (step.moved) {
+        _activeFootX = step.x;
+        _facingRight = step.facingRight;
+        _walkBlocked = false;
+        changed = true;
+      } else if (!_walkBlocked) {
+        _walkBlocked = true;
         changed = true;
       }
+    } else if (_walkBlocked && action.effectiveMood != PetMood.walk) {
+      _walkBlocked = false;
     }
 
     if (_landSquash > 0) {
@@ -647,6 +745,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
     final spot = _spot;
     final settings = ref.read(petSettingsProvider);
     final petSize = settings.petSizeDp.toDouble().clamp(48.0, 112.0);
+    _walkBlocked = false;
     if (spot != null && spot.rect.width > 1.0) {
       final finalX = _computeFootXFor(
         spot,
@@ -719,6 +818,9 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         !action.isDragging &&
         !action.isFalling &&
         !_covered;
+    if (!canWalk && _walkBlocked) {
+      _walkBlocked = false;
+    }
     _syncPhysicsTicker(
       reduced: reduced,
       canWalk: canWalk,
@@ -766,9 +868,25 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
               math.sin(math.pi * _hop.value) * PetPerchMetrics.hopHeight;
         }
 
+        final (walkLo, walkHi) = perchHorizontalRange(
+          perchWidth: spot.rect.width,
+          petSize: petSize,
+          perchLeftInStage: spot.rect.left,
+          stageWidth: stageW,
+        );
+        final canPhysicallyWalk = canWalk &&
+            !reduced &&
+            !_isUserTypingInComposer &&
+            !(widget.scrolling?.value ?? false) &&
+            (walkHi - walkLo > 6.0) &&
+            !_walkBlocked;
+        final displayMood =
+            (action.effectiveMood == PetMood.walk && !canPhysicallyWalk)
+                ? PetMood.idle
+                : action.effectiveMood;
+
         final baselineOffset = petSize * PetPerchMetrics.baselineOffsetFraction;
-        final flipX =
-            action.effectiveMood == PetMood.walk ? !_facingRight : false;
+        final flipX = displayMood == PetMood.walk ? !_facingRight : false;
 
         // Clamp rendered sprite center strictly inside stage horizontal & top bounds.
         final halfSprite = petSize / 2;
@@ -787,8 +905,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
             ? math.min(baselineOffset, minOffsetY)
             : rawOffsetY;
 
-        final hasBubble =
-            _showLabel || (_activeBubble != null && _bubbleRemainingSec > 0);
+        final hasBubble = _activeBubble != null && _bubbleRemainingSec > 0;
         final maxBubbleWidth = math.max(120.0, math.min(220.0, stageW - 16.0));
         final petCenterStageX = (spot.rect.left + renderedFootX)
             .clamp(8.0, math.max(8.0, stageW - 8.0));
@@ -848,6 +965,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
                         }
                         _fallVy = 0.0;
                         _bouncedOnce = false;
+                        _walkBlocked = false;
                         _activeFootX = renderedFootX;
                         _dragLiftY = math
                             .min(clampedDragLiftY + hopDy, -10.0)
@@ -889,7 +1007,6 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
                         ref.read(petActionProvider.notifier).recordTap();
                         setState(() {
                           _pokeBounce = 1.0;
-                          _showLabel = !_showLabel;
                         });
                       },
                       onLongPress: () => Navigator.of(context).push(
@@ -898,7 +1015,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
                         ),
                       ),
                       child: StarlingAvatar(
-                        mood: action.effectiveMood,
+                        mood: displayMood,
                         size: petSize,
                         isPrism: isPrism,
                         flipX: flipX,
@@ -910,9 +1027,9 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
                 ),
               ),
             ),
-            // Decoupled speech bubble / status pill — smoothly aligned inside
-            // stage bounds and pointer-transparent so it never shifts the pet
-            // or blocks touches.
+            // Decoupled speech bubble — smoothly aligned inside stage bounds,
+            // non-blurred liquid-sheen pill (no BackdropFilter layering), and
+            // pointer-transparent so it never shifts the pet or blocks touches.
             if (hasBubble)
               Align(
                 alignment: Alignment.topLeft,
@@ -931,18 +1048,12 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
                       ),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                        child: _showLabel
-                            ? PetStatusPill(
-                                mood: action.effectiveMood,
-                                isPrism: isPrism,
-                              )
-                            : PetMicroBubble(
-                                text: _activeBubble!,
-                                opacity: _bubbleRemainingSec < 0.35
-                                    ? (_bubbleRemainingSec / 0.35)
-                                        .clamp(0.0, 1.0)
-                                    : 1.0,
-                              ),
+                        child: PetMicroBubble(
+                          text: _activeBubble!,
+                          opacity: _bubbleRemainingSec < 0.35
+                              ? (_bubbleRemainingSec / 0.35).clamp(0.0, 1.0)
+                              : 1.0,
+                        ),
                       ),
                     ),
                   ),

@@ -13,7 +13,7 @@ class PetOverlayMoodMachineTest {
     fun defaultsToNormalFormAndStandardSize() {
         val machine = PetOverlayMoodMachine(clockMs = { 0L })
         assertFalse("Prism mode must default to OFF", machine.isPrism)
-        assertEquals(68, machine.sizeDp)
+        assertEquals(54, machine.sizeDp)
         assertEquals(OverlayMood.IDLE, machine.effectiveMood())
     }
 

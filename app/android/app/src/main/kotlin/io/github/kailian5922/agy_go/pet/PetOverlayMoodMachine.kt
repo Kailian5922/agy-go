@@ -263,7 +263,7 @@ class PetOverlayMoodMachine(
     }
 
     companion object {
-        const val DEFAULT_SIZE_DP = 68
+        const val DEFAULT_SIZE_DP = 54
         const val MIN_SIZE_DP = 48
         const val MAX_SIZE_DP = 112
         const val DEFAULT_POUT_MS = 3_800L

@@ -9,11 +9,20 @@ import 'package:agy_go/ui/pet/starling_pet.dart';
 import 'package:agy_go/ui/shell/home_shell.dart';
 import 'package:agy_go/ui/shell/quick_panel.dart';
 import 'package:agy_go/ui/shell/sessions_drawer.dart';
+import 'package:agy_go/ui/theme/theme.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _SeededPetActionController extends PetActionController {
+  _SeededPetActionController(this._initial);
+  final PetActionState _initial;
+
+  @override
+  PetActionState build() => _initial;
+}
 
 class _SeededChatController extends ChatController {
   _SeededChatController(this._initial);
@@ -867,11 +876,11 @@ void main() {
         await haloDrag.up();
         await tester.pump();
 
-        // 4. Tapping the pet inside HomeShell toggles PetStatusPill without moving StarlingAvatar.
+        // 4. Tapping the pet inside HomeShell does NOT show redundant PetStatusPill and does not move StarlingAvatar.
         final rectBeforeTap = tester.getRect(find.byType(StarlingAvatar));
         await tester.tap(find.byType(StarlingAvatar));
         await tester.pump();
-        expect(find.byType(PetStatusPill), findsOneWidget);
+        expect(find.byType(PetStatusPill), findsNothing);
         final rectAfterTap = tester.getRect(find.byType(StarlingAvatar));
         expect(rectAfterTap.left, closeTo(rectBeforeTap.left, 0.01));
         expect(rectAfterTap.right, closeTo(rectBeforeTap.right, 0.01));
@@ -912,6 +921,8 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
+
+        expect(const PetSettingsState().petSizeDp, 54);
 
         for (final sizeDp in [54, 68, 84]) {
           for (final pos in [0.05, 0.25, 0.50, 0.95]) {
@@ -955,9 +966,23 @@ void main() {
             expect(before.left, greaterThanOrEqualTo(0.0), reason: 'size=$sizeDp pos=$pos');
             expect(before.right, lessThanOrEqualTo(390.0), reason: 'size=$sizeDp pos=$pos');
 
-            // Tap to show wide PetStatusPill -> sprite MUST NOT shift and pill MUST stay on-screen!
-            await tester.tap(find.byType(StarlingAvatar));
-            await tester.pump();
+            // 3 rapid taps emit a PetMicroBubble (and never PetStatusPill) -> sprite MUST NOT shift and bubble stays on-screen with non-blurred GlassTier.pill!
+            for (var t = 0; t < 3; t++) {
+              await tester.tap(find.byType(StarlingAvatar));
+              await tester.pump(const Duration(milliseconds: 40));
+            }
+
+            expect(find.byType(PetStatusPill), findsNothing);
+            expect(find.byType(PetMicroBubble), findsOneWidget);
+
+            final bubbleGlass = tester.widget<GlassSurface>(
+              find.descendant(
+                of: find.byType(PetMicroBubble),
+                matching: find.byType(GlassSurface),
+              ),
+            );
+            expect(bubbleGlass.tier, GlassTier.pill);
+            expect(bubbleGlass.blur, isFalse);
 
             final after = tester.getRect(find.byType(StarlingAvatar));
             expect(after.left, closeTo(before.left, 0.01), reason: 'size=$sizeDp pos=$pos');
@@ -965,9 +990,9 @@ void main() {
             expect(after.left, greaterThanOrEqualTo(0.0));
             expect(after.right, lessThanOrEqualTo(390.0));
 
-            final pillRect = tester.getRect(find.byType(PetStatusPill));
-            expect(pillRect.left, greaterThanOrEqualTo(0.0), reason: 'pill left size=$sizeDp pos=$pos');
-            expect(pillRect.right, lessThanOrEqualTo(390.0), reason: 'pill right size=$sizeDp pos=$pos');
+            final bubbleRect = tester.getRect(find.byType(PetMicroBubble));
+            expect(bubbleRect.left, greaterThanOrEqualTo(0.0), reason: 'bubble left size=$sizeDp pos=$pos');
+            expect(bubbleRect.right, lessThanOrEqualTo(390.0), reason: 'bubble right size=$sizeDp pos=$pos');
           }
         }
 
@@ -1035,6 +1060,78 @@ void main() {
       },
     );
 
+    test('stepPerchWalk bounces cleanly off right/left edges and PetAvoid at 120fps without walking in place', () {
+      final (lo, hi) = perchHorizontalRange(
+        perchWidth: 366.0,
+        petSize: 54.0,
+        perchLeftInStage: 12.0,
+        stageWidth: 390.0,
+      );
+
+      // 1. Starting already flush at right edge facing right immediately turns left and moves left!
+      final atRight = stepPerchWalk(
+        curX: hi,
+        facingRight: true,
+        dt: 1 / 120,
+        perchWidth: 366.0,
+        perchLeftInStage: 12.0,
+        perchTopInStage: 700.0,
+        petSize: 54.0,
+        stageWidth: 390.0,
+      );
+      expect(atRight.moved, isTrue);
+      expect(atRight.facingRight, isFalse);
+      expect(atRight.x, lessThan(hi));
+
+      // 2. Walking right across 120fps steps hits right edge, reverses to left, and moves back left!
+      var x = hi - 5.0;
+      var facingRight = true;
+      for (var i = 0; i < 60; i++) {
+        final s = stepPerchWalk(
+          curX: x,
+          facingRight: facingRight,
+          dt: 1 / 120,
+          perchWidth: 366.0,
+          perchLeftInStage: 12.0,
+          perchTopInStage: 700.0,
+          petSize: 54.0,
+          stageWidth: 390.0,
+        );
+        expect(s.moved, isTrue);
+        x = s.x;
+        facingRight = s.facingRight;
+        expect(x, inInclusiveRange(lo, hi));
+      }
+      expect(facingRight, isFalse);
+      expect(x, lessThan(hi - 5.0));
+
+      // 3. Walking right into a PetAvoid obstacle at 120fps (0.25dp/frame) bounces left immediately!
+      const avoid = Rect.fromLTWH(175.0, 652.0, 40.0, 40.0);
+      var ax = 120.0;
+      var aRight = true;
+      var bounced = false;
+      for (var i = 0; i < 120; i++) {
+        final s = stepPerchWalk(
+          curX: ax,
+          facingRight: aRight,
+          dt: 1 / 120,
+          perchWidth: 366.0,
+          perchLeftInStage: 12.0,
+          perchTopInStage: 700.0,
+          petSize: 54.0,
+          stageWidth: 390.0,
+          avoidRectsInStage: const [avoid],
+        );
+        expect(s.moved, isTrue);
+        if (!s.facingRight) bounced = true;
+        ax = s.x;
+        aRight = s.facingRight;
+      }
+      expect(bounced, isTrue);
+      expect(aRight, isFalse);
+      expect(ax, lessThan(135.0));
+    });
+
     testWidgets('Reduced motion drag release settles immediately without freezing mid-air', (tester) async {
       final chatCtrl = _SeededChatController(
         const ChatState(isSending: true, livePhase: TurnLivePhase.working),
@@ -1087,5 +1184,111 @@ void main() {
       expect(container.read(petActionProvider).isFalling, isFalse);
       expect(container.read(petActionProvider).effectiveMood, PetMood.working);
     });
+
+    testWidgets(
+      'PetStage live walk bounces back from right edge and never animates walk in place while keyboard is open',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final keyboardInset = ValueNotifier<double>(0.0);
+        final focusNode = FocusNode();
+        addTearDown(keyboardInset.dispose);
+        addTearDown(focusNode.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              petSettingsProvider.overrideWith(
+                () => _SeededPetController(
+                  const PetSettingsState(
+                    showInApp: true,
+                    petSizeDp: 54,
+                    perchPosition: 0.90,
+                  ),
+                ),
+              ),
+              petActionProvider.overrideWith(
+                () => _SeededPetActionController(
+                  const PetActionState(
+                    baseMood: PetMood.idle,
+                    effectiveMood: PetMood.walk,
+                    overlayBaseMood: PetMood.idle,
+                    idleAutoMood: PetMood.walk,
+                  ),
+                ),
+              ),
+            ],
+            child: ValueListenableBuilder<double>(
+              valueListenable: keyboardInset,
+              builder: (_, kb, _) => AgyGoApp(
+                home: MediaQuery(
+                  data: MediaQueryData(
+                    size: const Size(390, 844),
+                    viewInsets: EdgeInsets.only(bottom: kb),
+                  ),
+                  child: Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body: PetStage(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: PetPerch(
+                            kind: PerchKind.composer,
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 56,
+                              child: TextField(focusNode: focusNode),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // Give TextField focus while keyboard is closed -> must still walk and turn around at right edge!
+        focusNode.requestFocus();
+        await tester.pump();
+
+        final layerState = tester.state<PetPerchLayerState>(
+          find.byType(PetPerchLayer),
+        );
+        final initialX = tester.getCenter(find.byType(StarlingAvatar)).dx;
+
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+
+        // Bounced off right edge -> now facing left and actually moved left!
+        expect(layerState.isFacingRight, isFalse);
+        expect(
+          tester.getCenter(find.byType(StarlingAvatar)).dx,
+          lessThan(initialX - 10.0),
+        );
+        expect(
+          tester.widget<StarlingAvatar>(find.byType(StarlingAvatar)).mood,
+          PetMood.walk,
+        );
+
+        // Open soft keyboard while TextField is focused -> switches visual mood to idle instead of walking in place!
+        keyboardInset.value = 300.0;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          tester.widget<StarlingAvatar>(find.byType(StarlingAvatar)).mood,
+          PetMood.idle,
+        );
+      },
+    );
   });
 }

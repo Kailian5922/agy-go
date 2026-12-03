@@ -168,7 +168,6 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
 
   double _right = 14.0;
   double _bottom = _perchBottom;
-  bool _showLabel = false;
   bool _facingRight = true;
 
   // Slow parachute fall physics + tactile micro-animations.
@@ -367,14 +366,7 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
             ? CrossAxisAlignment.start
             : CrossAxisAlignment.end,
         children: [
-          if (_showLabel)
-            IgnorePointer(
-              child: PetStatusPill(
-                mood: action.effectiveMood,
-                isPrism: isPrism,
-              ),
-            )
-          else if (_activeBubble != null && _bubbleRemainingSec > 0)
+          if (_activeBubble != null && _bubbleRemainingSec > 0)
             IgnorePointer(
               child: PetMicroBubble(
                 text: _activeBubble!,
@@ -410,7 +402,6 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
               ref.read(petActionProvider.notifier).recordTap();
               setState(() {
                 _pokeBounce = 1.0;
-                _showLabel = !_showLabel;
               });
             },
             onLongPress: () => Navigator.of(context).push(
@@ -439,29 +430,36 @@ class PetMicroBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Opacity(
-        opacity: opacity,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 210),
-          child: GlassSurface(
-            tier: GlassTier.chrome,
-            stadium: true,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
+    final clampedOpacity = opacity.clamp(0.0, 1.0);
+    // Use non-blurred liquid-sheen pill surface instead of a live BackdropFilter
+    // shader: floating pet bubbles live inside CompositedTransformFollower and
+    // fade out with opacity, where GPU backdrop refraction causes visible
+    // double-layering/offset artifacts.
+    Widget bubble = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 210),
+      child: GlassSurface(
+        tier: GlassTier.pill,
+        blur: false,
+        stadium: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),
       ),
+    );
+    if (clampedOpacity < 0.999) {
+      bubble = Opacity(opacity: clampedOpacity, child: bubble);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: bubble,
     );
   }
 }
@@ -561,7 +559,8 @@ class PetStatusPill extends ConsumerWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 220),
         child: GlassSurface(
-          tier: GlassTier.chrome,
+          tier: GlassTier.pill,
+          blur: false,
           stadium: true,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
