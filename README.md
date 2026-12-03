@@ -1,8 +1,63 @@
-# AGY Go
+<p align="center">
+  <img src="docs/logo.png" width="108" height="108" alt="AGY Go Logo" />
+</p>
 
-Google [Antigravity CLI (`agy`)](https://github.com/google-antigravity/antigravity-cli) 的 Android 手机客户端、本机运行环境与全功能助手。
+<h1 align="center">AGY Go</h1>
 
-## 核心能力
+<p align="center">
+  <b>Google <a href="https://github.com/google-antigravity/antigravity-cli">Antigravity CLI (<code>agy</code>)</a> 的 Android 手机客户端、本机运行环境与全功能助手</b><br />
+  <sub>Android mobile client &amp; on-device runtime for Google Antigravity CLI (<code>agy</code>) — ACP, SSH, MCP phone control, PRoot Ubuntu, Liquid Glass UI &amp; pixel pet</sub>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Kailian5922/agy-go/releases/latest"><img src="https://img.shields.io/github/v/release/Kailian5922/agy-go?style=flat-square&color=5E81F4&logo=github" alt="Latest Release" /></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20%7C%20arm64-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+ arm64" />
+  <img src="https://img.shields.io/badge/Flutter%20%26%20Kotlin-Native%20%2B%20PRoot-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter & Kotlin" />
+  <img src="https://img.shields.io/badge/Protocol-ACP%20%26%20MCP-8B5CF6?style=flat-square" alt="ACP & MCP" />
+  <a href="https://antigravity.google/terms/"><img src="https://img.shields.io/badge/ToS-Unmodified%20agy%20CLI-2BB673?style=flat-square" alt="ToS Compliant" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-lightgrey?style=flat-square" alt="AGPL-3.0" /></a>
+</p>
+
+---
+
+> **English Summary:** **AGY Go** is an unofficial open-source Android client and on-device runtime for Google **Antigravity CLI (`agy`)** — no root and no Termux required. It runs the **unmodified official `agy` binary** either natively on Android Bionic or inside an optional **PRoot Ubuntu 24.04** container, connects over **ACP (`agy acp`)** or **SSH**, manages **MCP / Skills / Custom Agents / Hooks / Plugins**, includes **Shizuku Virtual Display + Accessibility MCP phone control**, renders an Impeller **Liquid Glass + Prism Aurora** UI, and comes with a dual-form animated pixel pet (**极其喵**). Fully compliant with [Antigravity Terms of Service §6](https://antigravity.google/terms/).
+
+---
+
+## 📸 实机界面预览（Screenshots）
+
+| 极光主页与桌宠「极其喵」 | 模型选择与 5h / 周额度 | MCP 手机操控（Shizuku 虚拟屏） |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/01_home_aurora_pet.jpg" width="240" alt="极光主页与桌宠极其喵" /> | <img src="docs/screenshots/02_model_quota_sheet.jpg" width="240" alt="模型与额度面板" /> | <img src="docs/screenshots/03_phone_control_mcp.jpg" width="240" alt="MCP 手机操控" /> |
+| `Prism Aurora` 极光背景 + 液态玻璃 + 站立在输入胶囊上的「极其喵」 | 支持 Gemini / Claude 切换、思考深度与 5h / 周额度实时查看 | 内置 14 项 MCP 工具、Shizuku 特权虚拟屏与无障碍自动回退 |
+
+| 本机引擎（双模式无缝切换） | 双认证与双运行环境版本 | 外观与 Liquid Glass 液态玻璃 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/04_local_engine.jpg" width="240" alt="本机引擎双模式" /> | <img src="docs/screenshots/05_engine_auth_runtime.jpg" width="240" alt="认证与运行环境" /> | <img src="docs/screenshots/06_liquid_glass_appearance.jpg" width="240" alt="外观与液态玻璃" /> |
+| 原生 Bionic 与 PRoot Ubuntu 24.04 一键切换，支持手机存储挂载与保活 | 官方 Google OAuth / `GEMINI_API_KEY` 双认证与 CLI 一键升级 | Impeller GLSL 实时透镜折射、通透度、色散与折射强度调节 |
+
+---
+
+## 🐱 双形态像素桌宠「极其喵」（Pixel Pet Showcase）
+
+内置 **正常蓝紫形态** 与 **炫彩星光形态** 两套 `504×864`（7 列 × 12 行 `72×72` 最近邻像素帧）动画图集，随 Agent 实时状态自动切换 12 种动作，支持 App 内胶囊吸附、边缘转向避让，以及应用外桌面悬浮窗「问一句」快速提问：
+
+| 正常形态 · 巡逻漫步 | 正常形态 · 认真敲代码 | 正常形态 · 完成庆祝 | 正常形态 · 抱星枕打盹 | 炫彩形态 · 深度思考 | 炫彩形态 · 炫彩敲代码 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/pet/normal_walk.gif" width="110" alt="极其喵巡逻漫步" /> | <img src="docs/pet/normal_coding.gif" width="110" alt="极其喵敲代码" /> | <img src="docs/pet/normal_happy.gif" width="110" alt="极其喵庆祝" /> | <img src="docs/pet/normal_sleep.gif" width="110" alt="极其喵打盹" /> | <img src="docs/pet/prism_thinking.gif" width="110" alt="炫彩极其喵思考" /> | <img src="docs/pet/prism_coding.gif" width="110" alt="炫彩极其喵敲代码" /> |
+
+---
+
+## 📦 下载与安装（Download）
+
+前往 **[GitHub Releases](https://github.com/Kailian5922/agy-go/releases/latest)** 下载 Android `arm64-v8a` 安装包（Android 8.0+，免 Root，支持应用内「设置 › 检查应用更新」自动校验并覆盖升级）：
+
+- **`agy-go-arm64.apk`（标准版，推荐，~15 MB）**：默认以原生 Android Bionic 直接运行官方 `agy`，同时支持在应用内按需下载 PRoot Ubuntu 24.04 容器环境。
+- **`agy-go-arm64-proot.apk`（PRoot 离线版，~33 MB）**：APK 内已离线打包 PRoot 与完整 Ubuntu 24.04 arm64 rootfs，安装即用完整 Linux 工具链。
+
+---
+
+## ✨ 核心能力
 
 - **手机本机直接运行（Android 8+，`arm64-v8a` / `x86_64`，免 Root、免 Termux）**
   - **首次启动与随时切换双模式**：打开应用即提供「原生运行（Android Bionic）」与「PRoot Linux（Ubuntu 24.04 容器）」选择，后续可随时在「设置 › 本机运行模式」或「本机引擎」中自由切换，两种模式共享同一套 Google 登录态、工作区与扩展配置。
