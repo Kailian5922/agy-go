@@ -16,6 +16,7 @@ import '../shell/page_frame.dart';
 import '../system/keep_alive_screen.dart';
 import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import '../workspace/workspace_screen.dart';
 import '../workspace/workspaces_ui.dart';
 import 'settings_screen.dart';
@@ -47,6 +48,26 @@ class _SettingSearchEntry {
 }
 
 final _catalog = <_SettingSearchEntry>[
+  _SettingSearchEntry(
+    title: '官方网页版 (Remote Control)',
+    subtitle: '启动本机/SSH 远程隧道并通过 Chrome Custom Tabs 切换 Antigravity 网页版',
+    group: 'AI 与工作区',
+    icon: AppIcons.webConsole,
+    keywords: [
+      'web',
+      'remote-control',
+      'remote control',
+      'antigravity.google.com',
+      'chrome',
+      'browser',
+      '网页',
+      '网页版',
+      '官方网页版',
+      '远程控制',
+      '隧道',
+    ],
+    builder: (_) => const RemoteControlPage(),
+  ),
   _SettingSearchEntry(
     title: '认证与本机引擎（原生 / PRoot 运行模式）',
     subtitle: '安装官方 agy、在原生 Android 与 PRoot Ubuntu 容器间切换、Google 登录或 API Key',

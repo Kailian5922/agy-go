@@ -149,6 +149,14 @@ class RuntimePlugin(
                     }
                 }
             }
+            "startRemoteControl" -> {
+                controller.startRemoteControl()
+                result.success(null)
+            }
+            "stopRemoteControl" -> {
+                controller.stopRemoteControl()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

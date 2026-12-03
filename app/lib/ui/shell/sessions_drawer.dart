@@ -15,6 +15,7 @@ import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/remote_control_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/workspaces_state.dart';
@@ -28,6 +29,7 @@ import '../common/status_dot.dart';
 import '../remote/ssh_hosts_screen.dart';
 import '../share/share_screen.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import '../workspace/workspaces_ui.dart';
 import 'brand_mark.dart';
 import 'drawer/drawer_actions.dart';
@@ -50,7 +52,7 @@ Color sessionSelectionColor(BuildContext context) {
 }
 
 /// 1:1 port of DSH Go's left sessions drawer:
-/// - Brand lockup + sole primary-colored solid 「新对话」 pill (swaps to
+/// - Brand lockup + WebModeButton + sole primary-colored solid 「新对话」 pill (swaps to
 ///   [DrawerSelectionHeader] in multi-select)
 /// - [SessionSearchBar] 40dp glass pill
 /// - Single-row [WorkspaceSwitcher] (scope selector, NOT a nested tree) +
@@ -89,10 +91,21 @@ class SessionsDrawer extends ConsumerWidget {
       onClose();
     }
 
+    void openWebMode() {
+      unawaited(openOfficialWebUiFlow(context, ref, onBeforeOpen: onClose));
+    }
+
+    void manageWebMode() {
+      unawaited(showRemoteControlSheet(context));
+    }
+
     void manageWorkspaces() => onOpen(DrawerDestination.workspaces);
 
     final selecting = ref.watch(
       drawerSelectionProvider.select((s) => s != null),
+    );
+    final rcPhase = ref.watch(
+      remoteControlProvider.select((s) => s.phase),
     );
     // Keep unread tracking active while the drawer stays mounted with the shell.
     ref.listen(unreadSessionIdsProvider, (_, _) {});
@@ -140,10 +153,16 @@ class SessionsDrawer extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      WebModeButton(
+                        phase: rcPhase,
+                        onTap: openWebMode,
+                        onLongPress: manageWebMode,
+                      ),
+                      const SizedBox(width: 6),
                       NewChatButton(
                         onTap: newChat,
                         compact: NewChatButton.widthOf(context) >
-                            box.maxWidth - 72,
+                            box.maxWidth - 114,
                       ),
                     ],
                   ),
@@ -273,6 +292,92 @@ class SessionsDrawer extends ConsumerWidget {
       tier: GlassTier.sheet,
       borderRadius: radius,
       child: content,
+    );
+  }
+}
+
+/// 36dp circular glass switch button for official Antigravity Web UI (Remote Control).
+/// Tap opens/starts the web tunnel directly; long-press opens the tunnel management sheet.
+class WebModeButton extends StatelessWidget {
+  const WebModeButton({
+    super.key,
+    required this.phase,
+    required this.onTap,
+    this.onLongPress,
+  });
+
+  final RemoteControlPhase phase;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isRunning = phase == RemoteControlPhase.running;
+    final statusTone = switch (phase) {
+      RemoteControlPhase.running => StatusTone.ok,
+      RemoteControlPhase.starting => StatusTone.busy,
+      RemoteControlPhase.error => StatusTone.error,
+      RemoteControlPhase.stopped => null,
+    };
+    final tooltip = switch (phase) {
+      RemoteControlPhase.running => '切换到官方网页版（隧道运行中，长按管理）',
+      RemoteControlPhase.starting => '官方网页版隧道启动中…',
+      RemoteControlPhase.error => '官方网页版未就绪（点击查看原因）',
+      RemoteControlPhase.stopped => '切换到官方网页版（长按管理隧道）',
+    };
+
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: '官方网页版',
+        onTap: onTap,
+        onLongPress: onLongPress,
+        excludeSemantics: true,
+        child: Pressable(
+          child: SizedBox.square(
+            key: const ValueKey('drawer-web-mode-btn'),
+            dimension: 36,
+            child: Material(
+              color: isRunning
+                  ? scheme.primary.withValues(alpha: 0.14)
+                  : scheme.surfaceContainerHighest.withValues(alpha: 0.72),
+              shape: CircleBorder(
+                side: BorderSide(
+                  color: isRunning
+                      ? scheme.primary.withValues(alpha: 0.42)
+                      : scheme.outlineVariant.withValues(alpha: 0.6),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTap,
+                onLongPress: onLongPress,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(
+                      AppIcons.webConsole,
+                      size: 19,
+                      color: isRunning
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface,
+                    ),
+                    if (statusTone != null)
+                      Positioned(
+                        right: 5,
+                        top: 5,
+                        child: StatusDot(tone: statusTone, size: 6),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

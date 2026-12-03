@@ -17,6 +17,23 @@ enum RuntimePhase {
       this == installing || this == starting || this == stopping;
 }
 
+/// Lifecycle of the headless Antigravity Remote Control web tunnel.
+enum RemoteControlPhase {
+  stopped,
+  starting,
+  running,
+  error;
+
+  static RemoteControlPhase parse(Object? raw) =>
+      RemoteControlPhase.values.firstWhere(
+        (p) => p.name == raw,
+        orElse: () => RemoteControlPhase.stopped,
+      );
+
+  bool get isBusy => this == starting;
+  bool get isRunning => this == running;
+}
+
 class RuntimeProgress {
   const RuntimeProgress({
     required this.stage,
@@ -116,6 +133,9 @@ class RuntimeStatus {
     this.token,
     this.error,
     this.authMode = 'oauth',
+    this.remoteControlPhase = RemoteControlPhase.stopped,
+    this.remoteControlUrl,
+    this.remoteControlError,
   });
 
   const RuntimeStatus.initial() : this(phase: RuntimePhase.notInstalled);
@@ -155,6 +175,9 @@ class RuntimeStatus {
       token: raw['token'] as String?,
       error: raw['error'] as String?,
       authMode: raw['authMode'] as String? ?? 'oauth',
+      remoteControlPhase: RemoteControlPhase.parse(raw['remoteControlPhase']),
+      remoteControlUrl: raw['remoteControlUrl'] as String?,
+      remoteControlError: raw['remoteControlError'] as String?,
     );
   }
 
@@ -187,9 +210,15 @@ class RuntimeStatus {
   final String? token;
   final String? error;
   final String authMode;
+  final RemoteControlPhase remoteControlPhase;
+  final String? remoteControlUrl;
+  final String? remoteControlError;
 
   bool get isRunning =>
       phase == RuntimePhase.running && port != null && token != null;
+
+  bool get isRemoteControlRunning =>
+      remoteControlPhase == RemoteControlPhase.running;
 }
 
 class RuntimeUpdateCheck {

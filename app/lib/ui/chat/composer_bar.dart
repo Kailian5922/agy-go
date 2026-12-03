@@ -33,6 +33,7 @@ import '../features/agy_extensions_pages.dart';
 import '../shell/drawer_destination.dart';
 import '../shell/session_search_page.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import '../workspace/workspaces_ui.dart';
 import 'chat_content_opener.dart';
 import 'chat_header.dart';
@@ -349,6 +350,9 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
           await ref.read(sessionsProvider.notifier).renameSession(sid, nextTitle);
           if (mounted) showBriefNotice(context, '已重命名为「$nextTitle」');
         }
+      case 'remote-control' || 'web' || 'rc':
+        if (!mounted) return;
+        await showRemoteControlSheet(context);
       case 'phone':
         widget.onOpenDestination?.call(DrawerDestination.phone);
       case 'share' || 'export':

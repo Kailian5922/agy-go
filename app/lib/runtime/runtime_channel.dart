@@ -181,6 +181,22 @@ class RuntimeChannel {
     }
   }
 
+  Future<void> startRemoteControl() async {
+    try {
+      await _methods.invokeMethod<void>('startRemoteControl');
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
+  Future<void> stopRemoteControl() async {
+    try {
+      await _methods.invokeMethod<void>('stopRemoteControl');
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
   Stream<RuntimeEvent> events() {
     try {
       return _events

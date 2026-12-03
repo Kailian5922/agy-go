@@ -80,8 +80,29 @@ class SshAcpConnection {
   /// Runs `agy -p /usage --output-format json` and returns stdout, stderr, and exitCode.
   Future<SshCommandOutput> fetchQuotaOutput({
     Duration timeout = const Duration(seconds: 30),
+  }) => _execBounded(buildRemoteQuotaCommand(agyCommand), timeout: timeout);
+
+  /// Runs `agy remote-control <status|start|stop>` on the connected SSH host.
+  ///
+  /// For `start`, automatically falls back to a tracked `nohup agy remote-control serve`
+  /// process when the remote Linux host lacks `systemd` / `launchd` (e.g. Docker/WSL).
+  Future<SshCommandOutput> runRemoteControlCommand(
+    String action, {
+    Duration timeout = const Duration(seconds: 25),
+  }) {
+    final cmd = switch (action) {
+      'start' => buildRemoteControlStartCommand(agyCommand),
+      'stop' => buildRemoteControlStopCommand(agyCommand),
+      'status' => buildRemoteControlStatusCommand(agyCommand),
+      _ => throw ArgumentError.value(action, 'action', 'Expected start, stop, or status'),
+    };
+    return _execBounded(cmd, timeout: timeout);
+  }
+
+  Future<SshCommandOutput> _execBounded(
+    String cmd, {
+    required Duration timeout,
   }) async {
-    final cmd = buildRemoteQuotaCommand(agyCommand);
     final session = await sshClient.execute(cmd).timeout(timeout);
     final outChunks = BytesBuilder(copy: false);
     final errChunks = BytesBuilder(copy: false);
@@ -346,5 +367,79 @@ class SshAcpConnection {
     final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
     return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
         'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 $quoted -p /usage --output-format json </dev/null';
+  }
+
+  /// Builds a POSIX-safe command to start Antigravity Remote Control on an SSH host,
+  /// falling back to a PID-tracked `nohup agy remote-control serve` when systemd/launchd is absent.
+  static String buildRemoteControlStartCommand(String agyCommand) {
+    final trimmed = _sanitizeAgyCommand(agyCommand);
+    final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
+        'AGY_BIN=$quoted; '
+        'PID_FILE="\$HOME/.gemini/antigravity-cli/.agy-go-rc.pid"; '
+        'LOG_FILE="\$HOME/.gemini/antigravity-cli/.agy-go-rc.log"; '
+        'if [ -f "\$PID_FILE" ]; then '
+        'PID="\$(cat "\$PID_FILE" 2>/dev/null || true)"; '
+        'if [ -n "\$PID" ] && kill -0 "\$PID" 2>/dev/null && ps -p "\$PID" -o args= 2>/dev/null | grep -q "remote-control"; then '
+        'echo "AGY_GO_RC_FALLBACK_RUNNING pid=\$PID"; exit 0; '
+        'fi; '
+        'rm -f "\$PID_FILE"; '
+        'fi; '
+        'OUT="\$(AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" remote-control start </dev/null 2>&1)"; '
+        'RC=\$?; '
+        'printf "%s\\n" "\$OUT"; '
+        'if [ "\$RC" -eq 0 ]; then exit 0; fi; '
+        'case "\$OUT" in '
+        '*systemd*|*systemctl*|*dbus*|*D-Bus*|*launchd*|*launchctl*|*"service manager"*) '
+        'mkdir -p "\$HOME/.gemini/antigravity-cli"; '
+        ': > "\$LOG_FILE"; '
+        'nohup env AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" remote-control serve </dev/null >>"\$LOG_FILE" 2>&1 & '
+        'PID=\$!; '
+        'echo "\$PID" > "\$PID_FILE"; '
+        'sleep 2; '
+        'if kill -0 "\$PID" 2>/dev/null; then '
+        'echo "AGY_GO_RC_FALLBACK_STARTED pid=\$PID"; '
+        'cat "\$LOG_FILE" 2>/dev/null || true; '
+        'exit 0; '
+        'fi; '
+        'rm -f "\$PID_FILE"; '
+        'cat "\$LOG_FILE" 2>/dev/null || true; '
+        'exit 1 ;; '
+        '*) exit "\$RC" ;; '
+        'esac';
+  }
+
+  /// Builds a POSIX-safe command to stop Antigravity Remote Control (both OS daemon and fallback PID).
+  static String buildRemoteControlStopCommand(String agyCommand) {
+    final trimmed = _sanitizeAgyCommand(agyCommand);
+    final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
+        'AGY_BIN=$quoted; '
+        'PID_FILE="\$HOME/.gemini/antigravity-cli/.agy-go-rc.pid"; '
+        'if [ -f "\$PID_FILE" ]; then '
+        'PID="\$(cat "\$PID_FILE" 2>/dev/null || true)"; '
+        'if [ -n "\$PID" ] && kill -0 "\$PID" 2>/dev/null && ps -p "\$PID" -o args= 2>/dev/null | grep -q "remote-control"; then '
+        'kill "\$PID" 2>/dev/null || true; '
+        'fi; '
+        'rm -f "\$PID_FILE"; '
+        'fi; '
+        'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" remote-control stop </dev/null 2>&1 || true';
+  }
+
+  /// Builds a POSIX-safe command to inspect Antigravity Remote Control status on an SSH host.
+  static String buildRemoteControlStatusCommand(String agyCommand) {
+    final trimmed = _sanitizeAgyCommand(agyCommand);
+    final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
+        'AGY_BIN=$quoted; '
+        'PID_FILE="\$HOME/.gemini/antigravity-cli/.agy-go-rc.pid"; '
+        'if [ -f "\$PID_FILE" ]; then '
+        'PID="\$(cat "\$PID_FILE" 2>/dev/null || true)"; '
+        'if [ -n "\$PID" ] && kill -0 "\$PID" 2>/dev/null && ps -p "\$PID" -o args= 2>/dev/null | grep -q "remote-control"; then '
+        'echo "AGY_GO_RC_FALLBACK_RUNNING pid=\$PID"; exit 0; '
+        'fi; '
+        'rm -f "\$PID_FILE"; '
+        'fi; '
+        'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" remote-control status </dev/null 2>&1';
   }
 }

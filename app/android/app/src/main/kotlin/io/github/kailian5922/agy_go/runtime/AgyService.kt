@@ -34,6 +34,7 @@ class AgyService : Service() {
                 runtimeRunning = false
                 turnActive = false
                 phoneControlActive = false
+                remoteControlActive = false
                 isInForeground = false
                 startPending = false
                 releaseActiveTurnLocksLocked()
@@ -48,6 +49,7 @@ class AgyService : Service() {
                     runtimeRunning = false
                     turnActive = false
                     phoneControlActive = false
+                    remoteControlActive = false
                     startPending = false
                     releaseActiveTurnLocksLocked()
                     pending
@@ -63,11 +65,12 @@ class AgyService : Service() {
             }
             ACTION_SHUTDOWN_IDLE -> {
                 val (mustEnterForegroundFirst, stillNeeded, text) = synchronized(lockGuard) {
-                    val needed = runtimeRunning || turnActive || phoneControlActive
+                    val needed = runtimeRunning || turnActive || phoneControlActive || remoteControlActive
                     val pending = startPending && !isInForeground
                     if (!needed) startPending = false
                     val t = when {
                         phoneControlActive -> PHONE_ACTIVE_TEXT
+                        remoteControlActive -> REMOTE_CONTROL_ACTIVE_TEXT
                         runtimeRunning -> runtimeNotificationText
                         else -> TURN_ONLY_TEXT
                     }
@@ -95,6 +98,7 @@ class AgyService : Service() {
                         runtimeRunning = false
                         turnActive = false
                         phoneControlActive = false
+                        remoteControlActive = false
                         isInForeground = false
                         startPending = false
                         releaseActiveTurnLocksLocked()
@@ -142,6 +146,7 @@ class AgyService : Service() {
             runtimeRunning = false
             turnActive = false
             phoneControlActive = false
+            remoteControlActive = false
             isInForeground = false
             startPending = false
             releaseActiveTurnLocksLocked()
@@ -155,6 +160,7 @@ class AgyService : Service() {
             runtimeRunning = false
             turnActive = false
             phoneControlActive = false
+            remoteControlActive = false
             isInForeground = false
             startPending = false
             lastNotificationText = null
@@ -228,12 +234,14 @@ class AgyService : Service() {
         private const val DEFAULT_RUNTIME_TEXT = "On-device Antigravity CLI is active"
         private const val TURN_ONLY_TEXT = "模型任务后台运行中…"
         private const val PHONE_ACTIVE_TEXT = "手机操控 / 虚拟屏后台运行中…"
+        private const val REMOTE_CONTROL_ACTIVE_TEXT = "官方网页版远程隧道运行中…"
         private const val WAKE_LOCK_TIMEOUT_MS = 45L * 60L * 1000L
 
         private val lockGuard = Any()
         @Volatile private var runtimeRunning: Boolean = false
         @Volatile private var turnActive: Boolean = false
         @Volatile private var phoneControlActive: Boolean = false
+        @Volatile private var remoteControlActive: Boolean = false
         @Volatile private var isInForeground: Boolean = false
         @Volatile private var startPending: Boolean = false
         @Volatile private var runtimeNotificationText: String = DEFAULT_RUNTIME_TEXT
@@ -254,6 +262,7 @@ class AgyService : Service() {
                 runtimeRunning = false
                 when {
                     phoneControlActive -> PHONE_ACTIVE_TEXT
+                    remoteControlActive -> REMOTE_CONTROL_ACTIVE_TEXT
                     turnActive -> TURN_ONLY_TEXT
                     else -> null
                 }
@@ -284,10 +293,20 @@ class AgyService : Service() {
             updateLockState(context, nextPhoneActive = active)
         }
 
+        /**
+         * Holds ForegroundService + CPU/Wi-Fi locks while the on-device `agy remote-control serve`
+         * tunnel is running so Chrome Custom Tabs or a remote PC browser never loses connectivity
+         * when AGY Go moves behind the browser window.
+         */
+        fun setRemoteControlActive(context: Context, active: Boolean) {
+            updateLockState(context, nextRemoteControlActive = active)
+        }
+
         private fun updateLockState(
             context: Context,
             nextTurnActive: Boolean? = null,
             nextPhoneActive: Boolean? = null,
+            nextRemoteControlActive: Boolean? = null,
         ) {
             val appCtx = context.applicationContext ?: context
             val holdLocks: Boolean
@@ -297,10 +316,12 @@ class AgyService : Service() {
             synchronized(lockGuard) {
                 if (nextTurnActive != null) turnActive = nextTurnActive
                 if (nextPhoneActive != null) phoneControlActive = nextPhoneActive
-                holdLocks = turnActive || phoneControlActive
+                if (nextRemoteControlActive != null) remoteControlActive = nextRemoteControlActive
+                holdLocks = turnActive || phoneControlActive || remoteControlActive
                 shouldKeepService = runtimeRunning || holdLocks
                 notifText = when {
                     phoneControlActive -> PHONE_ACTIVE_TEXT
+                    remoteControlActive -> REMOTE_CONTROL_ACTIVE_TEXT
                     runtimeRunning -> runtimeNotificationText
                     else -> TURN_ONLY_TEXT
                 }
@@ -311,7 +332,12 @@ class AgyService : Service() {
                     releaseActiveTurnLocksLocked()
                 }
             }
-            if (shouldKeepService && (nextTurnActive == true || nextPhoneActive == true || textChanged)) {
+            if (shouldKeepService &&
+                (nextTurnActive == true ||
+                    nextPhoneActive == true ||
+                    nextRemoteControlActive == true ||
+                    textChanged)
+            ) {
                 launchOrUpdateService(appCtx, notifText)
             } else if (!shouldKeepService) {
                 stopServiceSafely(appCtx)

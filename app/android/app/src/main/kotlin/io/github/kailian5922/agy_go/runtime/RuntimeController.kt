@@ -51,6 +51,12 @@ class RuntimeController private constructor(private val context: Context) {
     @Volatile private var preferredWorkingDir: String? = null
     @Volatile private var process: AgyProcess? = null
 
+    // On-device headless Remote Control daemon (`agy remote-control serve`), if active.
+    @Volatile private var remoteControlPhase: String = "stopped"
+    @Volatile private var remoteControlUrl: String? = null
+    @Volatile private var remoteControlError: String? = null
+    @Volatile private var remoteControlProcess: AgyRemoteControlProcess? = null
+
     // Interactive OAuth login helper process (`agy acp --login`), if active.
     private val loginLock = Any()
     @Volatile private var loginProcess: Process? = null
@@ -105,6 +111,9 @@ class RuntimeController private constructor(private val context: Context) {
             "token" to token,
             "error" to lastError,
             "authMode" to authConfig.mode,
+            "remoteControlPhase" to remoteControlPhase,
+            "remoteControlUrl" to remoteControlUrl,
+            "remoteControlError" to remoteControlError,
         )
     }
 
@@ -159,6 +168,7 @@ class RuntimeController private constructor(private val context: Context) {
 
     fun setPreferProot(enabled: Boolean) {
         val prevProc: AgyProcess?
+        val prevRcProc: AgyRemoteControlProcess?
         val storageOn: Boolean
         val phoneCtrl: Boolean
         synchronized(lock) {
@@ -177,6 +187,7 @@ class RuntimeController private constructor(private val context: Context) {
             } else {
                 null
             }
+            prevRcProc = detachRemoteControlLocked()
             preferProot = enabled
             prefs.edit().putBoolean(K_PREFER_PROOT, enabled).apply()
             lastError = null
@@ -186,6 +197,10 @@ class RuntimeController private constructor(private val context: Context) {
         }
         emitStatus()
         worker.execute {
+            if (prevRcProc != null) {
+                prevRcProc.stop()
+                AgyService.setRemoteControlActive(context, false)
+            }
             if (prevProc != null) {
                 prevProc.stop()
                 AgyService.stopService(context)
@@ -256,9 +271,11 @@ class RuntimeController private constructor(private val context: Context) {
         worker.execute {
             val targetProot: Boolean
             val prevProc: AgyProcess?
+            val prevRcProc: AgyRemoteControlProcess?
             synchronized(lock) {
                 if (phase == "installing") return@execute
                 prevProc = if (phase == "running" || phase == "starting") detachProcessLocked() else null
+                prevRcProc = detachRemoteControlLocked()
                 if (forProot != null) {
                     preferProot = forProot
                     prefs.edit().putBoolean(K_PREFER_PROOT, forProot).apply()
@@ -267,6 +284,10 @@ class RuntimeController private constructor(private val context: Context) {
                 executionMode = if (targetProot) "proot" else "native_bionic"
                 phase = "installing"
                 lastError = null
+            }
+            if (prevRcProc != null) {
+                prevRcProc.stop()
+                AgyService.setRemoteControlActive(context, false)
             }
             if (prevProc != null) {
                 prevProc.stop()
@@ -501,9 +522,14 @@ class RuntimeController private constructor(private val context: Context) {
     fun stop() {
         worker.execute {
             stopLoginProcess()
-            val prevProc = synchronized(lock) {
-                detachProcessLocked().also { refreshInstalledStateLocked() }
+            val (prevProc, prevRcProc) = synchronized(lock) {
+                val p = detachProcessLocked()
+                val rc = detachRemoteControlLocked()
+                refreshInstalledStateLocked()
+                p to rc
             }
+            prevRcProc?.stop()
+            AgyService.setRemoteControlActive(context, false)
             prevProc?.stop()
             AgyService.stopService(context)
             emitStatus()
@@ -513,7 +539,11 @@ class RuntimeController private constructor(private val context: Context) {
     fun reset(keepHome: Boolean) {
         worker.execute {
             stopLoginProcess()
-            val prevProc = synchronized(lock) { detachProcessLocked() }
+            val (prevProc, prevRcProc) = synchronized(lock) {
+                detachProcessLocked() to detachRemoteControlLocked()
+            }
+            prevRcProc?.stop()
+            AgyService.setRemoteControlActive(context, false)
             prevProc?.stop()
             installer.resetRuntime(keepHome = keepHome)
             synchronized(lock) {
@@ -522,6 +552,191 @@ class RuntimeController private constructor(private val context: Context) {
             }
             AgyService.stopService(context)
             appendLog("[runtime] reset completed (keepHome=$keepHome)", "system")
+            emitStatus()
+        }
+    }
+
+    /**
+     * Starts a single managed on-device `agy remote-control serve` tunnel under [AgyService]
+     * so the user can open https://antigravity.google.com via Chrome Custom Tabs or from a PC.
+     */
+    fun startRemoteControl() {
+        worker.execute {
+            val useProot: Boolean
+            val currentAuth: AgyAuthHelper.AuthConfig
+            val mountStorage: Boolean
+            val binds: List<String>
+            val startDir: String?
+            synchronized(lock) {
+                if (remoteControlPhase == "running" && remoteControlProcess?.isAlive() == true) {
+                    emitStatus()
+                    return@execute
+                }
+                if (remoteControlPhase == "starting") {
+                    emitStatus()
+                    return@execute
+                }
+                if (phase == "installing") {
+                    remoteControlPhase = "error"
+                    remoteControlError = "正在安装或更新 Antigravity CLI，请稍后再试。"
+                    emitStatus()
+                    return@execute
+                }
+                if (authConfig.mode == AgyAuthHelper.MODE_GEMINI_API_KEY) {
+                    remoteControlPhase = "error"
+                    remoteControlUrl = null
+                    remoteControlError = "Remote Control 仅支持 Google 账号登录，请先在「本机引擎」切换为 Google 账号认证。"
+                    emitStatus()
+                    return@execute
+                }
+                val info = installer.installedInfo(forProot = preferProot)
+                if (info == null) {
+                    remoteControlPhase = "error"
+                    remoteControlUrl = null
+                    remoteControlError = if (preferProot) {
+                        "PRoot Ubuntu 环境尚未安装，请先在「本机引擎」安装并登录。"
+                    } else {
+                        "Antigravity CLI 尚未安装，请先在「本机引擎」安装并登录。"
+                    }
+                    emitStatus()
+                    return@execute
+                }
+                useProot = preferProot && installer.isProotInstalled()
+                if (!useProot && (!installer.agyBinary.exists() || !installer.agyBinary.canExecute())) {
+                    remoteControlPhase = "error"
+                    remoteControlUrl = null
+                    remoteControlError = "本机 agy 可执行文件缺失，请在「本机引擎」重新安装。"
+                    emitStatus()
+                    return@execute
+                }
+                remoteControlPhase = "starting"
+                remoteControlUrl = null
+                remoteControlError = null
+                currentAuth = authConfig
+                mountStorage = phoneStorageEnabled && PhoneStorage.isGranted(context)
+                binds = extraWorkspaceBinds
+                startDir = preferredWorkingDir
+            }
+
+            AgyService.setRemoteControlActive(context, true)
+            emitStatus()
+
+            var launchedProc: AgyRemoteControlProcess? = null
+            try {
+                lateinit var proc: AgyRemoteControlProcess
+                proc = AgyRemoteControlProcess(
+                    context = context,
+                    installer = installer,
+                    authConfig = currentAuth,
+                    useProot = useProot,
+                    phoneStorageMounted = mountStorage,
+                    extraWorkspaceBinds = binds,
+                    initialWorkingDir = startDir,
+                    listener = object : AgyRemoteControlProcess.Listener {
+                        override fun onLog(line: String, stream: String) {
+                            appendLog(line, stream)
+                        }
+
+                        override fun onReady(url: String) {
+                            val active = synchronized(lock) {
+                                if (remoteControlProcess !== proc) return@synchronized false
+                                remoteControlPhase = "running"
+                                remoteControlUrl = url
+                                remoteControlError = null
+                                true
+                            }
+                            if (active) emitStatus()
+                        }
+
+                        override fun onUrlUpdated(url: String) {
+                            val active = synchronized(lock) {
+                                if (remoteControlProcess !== proc) return@synchronized false
+                                remoteControlUrl = url
+                                true
+                            }
+                            if (active) emitStatus()
+                        }
+
+                        override fun onError(message: String) {
+                            val toStop = synchronized(lock) {
+                                if (remoteControlProcess !== proc) return@synchronized null
+                                remoteControlProcess = null
+                                remoteControlPhase = "error"
+                                remoteControlUrl = null
+                                remoteControlError = message
+                                proc
+                            }
+                            if (toStop != null) {
+                                worker.execute {
+                                    toStop.stop()
+                                    AgyService.setRemoteControlActive(context, false)
+                                    emitStatus()
+                                }
+                            }
+                        }
+
+                        override fun onExit(code: Int, expected: Boolean, lastError: String?) {
+                            appendLog("[remote-control] exited (code=$code, expected=$expected)", "system")
+                            val wasActive = synchronized(lock) {
+                                if (remoteControlProcess !== proc) return@synchronized false
+                                remoteControlProcess = null
+                                remoteControlUrl = null
+                                if (expected) {
+                                    remoteControlPhase = "stopped"
+                                    remoteControlError = null
+                                } else {
+                                    remoteControlPhase = "error"
+                                    remoteControlError = lastError
+                                        ?: "Remote Control 隧道已退出（exit $code），请确认已在「本机引擎」登录 Google 账号。"
+                                }
+                                true
+                            }
+                            if (!wasActive) return
+                            AgyService.setRemoteControlActive(context, false)
+                            emitStatus()
+                        }
+                    },
+                )
+                launchedProc = proc
+                val committed = synchronized(lock) {
+                    if (remoteControlPhase != "starting") {
+                        false
+                    } else {
+                        remoteControlProcess = proc
+                        true
+                    }
+                }
+                if (!committed) {
+                    AgyService.setRemoteControlActive(context, false)
+                    emitStatus()
+                    return@execute
+                }
+                proc.start()
+            } catch (e: Throwable) {
+                val msg = e.message ?: e.javaClass.simpleName
+                appendLog("[remote-control] start failed: $msg", "error")
+                val wasActive = synchronized(lock) {
+                    if (launchedProc != null && remoteControlProcess !== launchedProc) return@synchronized false
+                    remoteControlProcess = null
+                    remoteControlPhase = "error"
+                    remoteControlUrl = null
+                    remoteControlError = msg
+                    true
+                }
+                if (wasActive) {
+                    AgyService.setRemoteControlActive(context, false)
+                    emitStatus()
+                }
+            }
+        }
+    }
+
+    fun stopRemoteControl() {
+        worker.execute {
+            val prevRcProc = synchronized(lock) { detachRemoteControlLocked() }
+            prevRcProc?.stop()
+            AgyService.setRemoteControlActive(context, false)
+            appendLog("[remote-control] stopped", "system")
             emitStatus()
         }
     }
@@ -848,6 +1063,15 @@ class RuntimeController private constructor(private val context: Context) {
         }
         port = null
         token = null
+        return current
+    }
+
+    private fun detachRemoteControlLocked(): AgyRemoteControlProcess? {
+        val current = remoteControlProcess
+        remoteControlProcess = null
+        remoteControlPhase = "stopped"
+        remoteControlUrl = null
+        remoteControlError = null
         return current
     }
 
