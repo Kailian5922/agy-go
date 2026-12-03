@@ -68,8 +68,22 @@ bash tooling/build-apk.sh --release --abi arm64
 bash runtime/build-rootfs.sh arm64-v8a
 ```
 
+## 合规与服务条款说明
+
+AGY Go 严格遵循 Google Antigravity 服务条款（[antigravity.google/terms](https://antigravity.google/terms/)）第 6 条关于第三方客户端与扩展集成的明确约定：
+
+> *"However, running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party UI (e.g., via agent client protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt extensions)—is permitted."*
+
+- **AGY Go 的实现边界**：
+  - 仅运行**未经修改**的 Google 官方 `agy` 二进制，由用户自行通过官方登录流（`agy acp --login`）或个人 `GEMINI_API_KEY` 完成认证。
+  - 全部交互均通过官方支持的公开接口完成：ACP 协议（`agy acp`）、无头 CLI（如 `agy -p /usage --output-format json`）、官方远程控制（`agy remote-control`）及标准扩展机制（MCP / Skills / Custom Agents / Hooks / Plugins / `GEMINI.md`）。
+  - **不提取或复用 OAuth Token，不直连未公开内部接口，不提供裸模型反向代理，也不支持多账号池化或自动轮换**。
+- **用户侧使用须知**：
+  - 请仅使用个人合法账号在正常额度范围内使用，勿共享、池化或转售个人订阅权益，勿在官方运行时之外提取凭据调用。
+  - 按当前条款第 6 条说明，若触发 Antigravity 条款违规，限制仅针对 Antigravity 访问权限（并提供申诉恢复途径），不会影响您的 Google 主账号；如选择第三方模型，还需同时遵守对应模型提供商的服务条款（详见 [antigravity.google/terms](https://antigravity.google/terms/)）。
+
 ## 致谢与许可
 
 - 本项目以 [GNU AGPL-3.0](LICENSE) 协议开源。
 - 雾面/液态玻璃 UI 架构、主题参考并适配自 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）、[Ruto-GLM](https://github.com/iamr0s/Ruto-GLM)（Apache-2.0）等开源项目；无壁纸主页极光与点阵波浪背景移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT），详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。所有 DSH Go 保留所有权利的品牌与吉祥物素材均未引入。桌宠「极其喵」的角色形象源自网络上广泛流传的 AI 生成形象（无明确版权归属）；本项目基于该形象二次创作，双形态像素图集（AI 辅助绘制）、动画、状态切换与交互均由 AGY Go 作者制作，与 DSH Go 无关。
-- AGY Go 是非官方社区客户端，严格运行未经修改的 Google 官方 Antigravity CLI 二进制，并通过官方支持的 ACP 协议、无头 CLI（`agy -p`）与标准扩展机制（MCP / Skills / Custom Agents / Hooks / Plugins / `GEMINI.md`）交互，不提供裸模型反向代理、不提取或共享用户凭据，与 Google 无隶属关系。
+- AGY Go 是非官方社区客户端，与 Google 无隶属关系（详见上方「合规与服务条款说明」）。
