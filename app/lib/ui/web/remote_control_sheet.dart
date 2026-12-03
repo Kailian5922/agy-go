@@ -138,6 +138,8 @@ class _RemoteControlBody extends ConsumerStatefulWidget {
 class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
   bool _launching = false;
   bool _showLogs = false;
+  bool _scanningEmpty = false;
+  int? _scannedEmptyCount;
 
   @override
   void initState() {
@@ -149,7 +151,34 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
       } else {
         unawaited(ref.read(remoteControlProvider.notifier).refreshStatus());
       }
+      unawaited(_refreshEmptyCount());
     });
+  }
+
+  Future<void> _refreshEmptyCount() async {
+    if (_scanningEmpty) return;
+    setState(() => _scanningEmpty = true);
+    try {
+      final chat = ref.read(chatProvider);
+      final busyIds = {
+        ...chat.runningSessionIds,
+        if (chat.draftSessionId != null) chat.draftSessionId!,
+      };
+      final ids = await ref
+          .read(sessionsProvider.notifier)
+          .discoverEmptyConversationIds(busyIds: busyIds);
+      if (!mounted) return;
+      setState(() => _scannedEmptyCount = ids.length);
+    } finally {
+      if (mounted) setState(() => _scanningEmpty = false);
+    }
+  }
+
+  Future<void> _cleanEmpty() async {
+    await cleanEmptySessionsFlow(context, ref);
+    if (mounted) {
+      unawaited(_refreshEmptyCount());
+    }
   }
 
   Future<void> _startAndOpen({
@@ -239,12 +268,22 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     final runningIds = ref.watch(
       chatProvider.select((c) => c.runningSessionIds),
     );
+    final draftId = ref.watch(chatProvider.select((c) => c.draftSessionId));
     // Watch sessions list so empty-count updates immediately after cleanup.
     ref.watch(sessionsProvider.select((s) => s.sessions.length));
-    final emptyCount = ref
+    final busyAndDraftIds = {
+      ...runningIds,
+      ?draftId,
+    };
+    final memoryEmptyCount = ref
         .read(sessionsProvider.notifier)
-        .findEmptyUntitledSessions(busyIds: runningIds)
+        .findEmptyUntitledSessions(busyIds: busyAndDraftIds)
         .length;
+    final emptyCount = _scannedEmptyCount != null
+        ? (_scannedEmptyCount! > memoryEmptyCount
+              ? _scannedEmptyCount!
+              : memoryEmptyCount)
+        : memoryEmptyCount;
     final apiKeyMode = ref.watch(
       settingsProvider.select((s) => s.authMode == LocalAuthMode.geminiApiKey),
     );
@@ -443,12 +482,18 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               subtitle: '发给电脑或平板浏览器，远程操控当前主机的 agy',
               onTap: () => unawaited(_copyLink()),
             ),
-            if (emptyCount > 0)
+            if (emptyCount > 0 || rc.isLocal)
               ListPageRow(
                 icon: AppIcons.clearAll,
-                title: '清理 $emptyCount 个空对话',
-                subtitle: '移除未发消息的 Untitled Conversation，保持网页版列表整洁',
-                onTap: () => unawaited(cleanEmptySessionsFlow(context, ref)),
+                title: emptyCount > 0
+                    ? '清理 $emptyCount 个空对话'
+                    : '扫描并清理空对话',
+                subtitle: emptyCount > 0
+                    ? '移除本机与网页端未发消息的 Untitled Conversation，并同步刷新网页列表'
+                    : _scanningEmpty
+                    ? '正在扫描本机 agy 磁盘记录…'
+                    : '检查本机与网页端残留的 Untitled Conversation',
+                onTap: () => unawaited(_cleanEmpty()),
               ),
             ListPageRow(
               icon: AppIcons.refresh,

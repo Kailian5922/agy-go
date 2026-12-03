@@ -39,6 +39,9 @@ class _FakeRuntimeChannel extends RuntimeChannel {
   bool nextConfirmed = true;
   String? nextDeviceName = 'AGY-Go-Test';
   String? nextError;
+  List<String> diskEmptyIds = const [];
+  bool nextRestartedRemoteControl = false;
+  final List<List<String>> cleanedBatches = [];
 
   @override
   Future<RuntimeStatus> getStatus() async => _status;
@@ -73,15 +76,37 @@ class _FakeRuntimeChannel extends RuntimeChannel {
   Future<void> setPreferProot(bool enabled) async {}
 
   @override
+  Future<Map<String, Object?>> scanEmptyConversations({
+    List<String> excludeIds = const [],
+    List<String> knownNonEmptyIds = const [],
+  }) async {
+    final skip = {...excludeIds, ...knownNonEmptyIds};
+    final visible = [
+      for (final id in diskEmptyIds)
+        if (!skip.contains(id)) id,
+    ];
+    return {
+      'emptyIds': visible,
+      'totalDiscovered': diskEmptyIds.length,
+      'skippedNonEmpty': diskEmptyIds.length - visible.length,
+    };
+  }
+
+  @override
   Future<Map<String, Object?>> cleanConversations(
     List<String> sessionIds, {
     bool onlyEmpty = true,
-  }) async => {
-    'requested': sessionIds.length,
-    'cleanedCount': sessionIds.length,
-    'cleanedIds': sessionIds,
-    'skippedNonEmpty': 0,
-  };
+  }) async {
+    cleanedBatches.add(List<String>.from(sessionIds));
+    diskEmptyIds = diskEmptyIds.where((id) => !sessionIds.contains(id)).toList();
+    return {
+      'requested': sessionIds.length,
+      'cleanedCount': sessionIds.length,
+      'cleanedIds': sessionIds,
+      'skippedNonEmpty': 0,
+      'restartedRemoteControl': nextRestartedRemoteControl,
+    };
+  }
 
   @override
   Future<void> startRemoteControl() async {
@@ -441,6 +466,91 @@ void main() {
         ['existing-real-1'],
       );
     });
+
+    test('discoverEmptyConversationIds and cleanEmptySessions purge disk-only untitled chats missing from session/list', () async {
+      final (clientTransport, agentTransport) = MemoryAcpTransport.pair();
+      final client = AcpClient(clientTransport);
+      final agent = AcpJsonRpcPeer(agentTransport);
+      addTearDown(() async {
+        await client.close();
+        await agent.close();
+      });
+
+      agent.onRequest('initialize', (_) async => {
+        'protocolVersion': 1,
+        'agentCapabilities': {
+          'loadSession': true,
+          'sessionCapabilities': {'list': {}, 'close': {}},
+        },
+      });
+      // In-memory session/list ONLY returns the real titled conversation — 0 untitled sessions!
+      agent.onRequest('session/list', (_) async => {
+        'sessions': [
+          {
+            'sessionId': 'real-chat-0001',
+            'cwd': '/ws',
+            'title': 'Workspace File Summary And Purpose',
+          },
+        ],
+      });
+
+      final init = await client.initialize();
+      final conn = HostConnection(
+        host: const HostRef.local(),
+        label: '本机引擎',
+        client: client,
+        initResult: init,
+        defaultCwd: '/ws',
+      );
+      final fakeRuntime = _FakeRuntimeChannel()
+        ..diskEmptyIds = [
+          'disk-untitled-1111',
+          'disk-untitled-2222',
+          'disk-untitled-3333',
+          'real-chat-0001', // Should be filtered out via knownNonEmptyIds!
+        ]
+        ..nextRestartedRemoteControl = true;
+      addTearDown(fakeRuntime.dispose);
+
+      final container = ProviderContainer(
+        overrides: [
+          runtimeChannelProvider.overrideWithValue(fakeRuntime),
+          activeConnectionProvider.overrideWith(() => _StaticConn(conn)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(activeConnectionProvider, (_, _) {});
+      container.listen(sessionsProvider, (_, _) {});
+      await container.read(activeConnectionProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      // In-memory findEmptyUntitledSessions sees 0 (the old bug!)
+      expect(container.read(sessionsProvider.notifier).findEmptyUntitledSessions(), isEmpty);
+
+      // Full discovery finds all 3 disk-only empty conversations while protecting real-chat-0001.
+      final discovered = await container
+          .read(sessionsProvider.notifier)
+          .discoverEmptyConversationIds();
+      expect(
+        discovered.toSet(),
+        {'disk-untitled-1111', 'disk-untitled-2222', 'disk-untitled-3333'},
+      );
+
+      final res = await container
+          .read(sessionsProvider.notifier)
+          .cleanEmptySessions(candidateIds: discovered);
+      expect(res.cleanedCount, 3);
+      expect(res.restartedRemoteControl, isTrue);
+      expect(
+        fakeRuntime.cleanedBatches.single.toSet(),
+        {'disk-untitled-1111', 'disk-untitled-2222', 'disk-untitled-3333'},
+      );
+      expect(
+        container.read(sessionsProvider).sessions.map((s) => s.sessionId).toList(),
+        ['real-chat-0001'],
+      );
+    });
   });
 
   group('Remote Control, EngineScreen & KeepAliveScreen UI widgets', () {
@@ -455,7 +565,11 @@ void main() {
           remoteControlDeviceName: 'AGY-Go-Pixel-9',
           remoteControlUrl: 'https://antigravity.google.com/r/live-phone',
         ),
-      );
+      )..diskEmptyIds = [
+        'disk-untitled-aaaa',
+        'disk-untitled-bbbb',
+        'disk-untitled-cccc',
+      ];
       addTearDown(fake.dispose);
 
       final launched = <(Uri, bool)>[];
@@ -497,11 +611,12 @@ void main() {
       expect(launched.single.$1.toString(), 'https://antigravity.google.com/r/live-phone');
       expect(launched.single.$2, isFalse);
 
-      // Long press opens the Remote Control management sheet with device name & restart row.
+      // Long press opens the Remote Control management sheet with device name, disk empty count & restart row.
       await tester.longPress(btn);
       await tester.pumpAndSettle();
       expect(find.text('官方网页版'), findsOneWidget);
       expect(find.text('网页端机器名：AGY-Go-Pixel-9'), findsOneWidget);
+      expect(find.text('清理 3 个空对话'), findsOneWidget);
       expect(find.text('重启 Remote Control 隧道'), findsOneWidget);
       expect(find.text('停止 Remote Control 隧道'), findsOneWidget);
     });

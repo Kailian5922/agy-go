@@ -584,6 +584,16 @@ class SessionsController extends Notifier<SessionsState> {
     await _saveMeta();
   }
 
+  static bool _isUntitledRawTitle(String? raw) {
+    final clean = raw?.trim() ?? '';
+    if (clean.isEmpty) return true;
+    final lower = clean.toLowerCase();
+    return lower == 'untitled conversation' ||
+        lower == '(untitled)' ||
+        lower == 'untitled' ||
+        clean == '新对话';
+  }
+
   /// Returns true when [session] has no real title (blank or `Untitled Conversation`),
   /// has no user custom title, is not pinned, and is not currently active or busy.
   bool isUntitledEmptyCandidate(
@@ -595,10 +605,7 @@ class SessionsController extends Notifier<SessionsState> {
     if (busyIds.contains(id) || state.isPinned(id)) return false;
     final custom = state.customTitles[id]?.trim();
     if (custom != null && custom.isNotEmpty) return false;
-    final raw = session.title?.trim() ?? '';
-    return raw.isEmpty ||
-        raw.toLowerCase() == 'untitled conversation' ||
-        raw == '新对话';
+    return _isUntitledRawTitle(session.title);
   }
 
   List<AcpSessionInfo> findEmptyUntitledSessions({
@@ -608,25 +615,94 @@ class SessionsController extends Notifier<SessionsState> {
       if (isUntitledEmptyCandidate(s, busyIds: busyIds)) s,
   ];
 
-  /// Permanently purges empty untitled conversations (both from agy on disk via
-  /// `agy conversations clean` + `#1984` summary pruning and from AGY Go's list).
-  Future<({int cleanedCount, int skippedNonEmpty})> cleanEmptySessions({
+  /// Discovers all empty untitled conversation IDs across BOTH AGY Go's loaded
+  /// `session/list` state and on-disk Antigravity CLI / official Web UI storage
+  /// (`conversation_summaries.db`, `conversations/*.db`, protobuf summary maps,
+  /// and `agy conversations list`), including sessions previously hidden locally
+  /// or created outside AGY Go's current workspace scope.
+  Future<List<String>> discoverEmptyConversationIds({
     Set<String> busyIds = const {},
   }) async {
-    final candidates = findEmptyUntitledSessions(busyIds: busyIds);
-    if (candidates.isEmpty) {
-      return (cleanedCount: 0, skippedNonEmpty: 0);
+    final key = _prefsKey;
+    await _metaReady;
+    if (!ref.mounted || _prefsKey != key) return const [];
+
+    final excludeIds = <String>{
+      ...busyIds,
+      if (state.currentSessionId != null) state.currentSessionId!,
+      ...state.pinnedIds,
+      ...state.customTitles.keys,
+    };
+    final knownNonEmptyIds = <String>{
+      for (final s in state.sessions)
+        if (!_isUntitledRawTitle(s.title)) s.sessionId,
+    };
+
+    final discovered = <String>{
+      for (final s in findEmptyUntitledSessions(busyIds: busyIds)) s.sessionId,
+    };
+
+    final conn = ref.read(activeConnectionProvider).value;
+    if (conn == null || conn.isLocal) {
+      try {
+        final res = await ref
+            .read(runtimeChannelProvider)
+            .scanEmptyConversations(
+              excludeIds: excludeIds.toList(),
+              knownNonEmptyIds: knownNonEmptyIds.toList(),
+            );
+        if (res['unsupported'] != true) {
+          final rawIds = res['emptyIds'];
+          if (rawIds is List) {
+            for (final id in rawIds.whereType<String>()) {
+              final clean = id.trim();
+              if (clean.isNotEmpty &&
+                  !excludeIds.contains(clean) &&
+                  !knownNonEmptyIds.contains(clean)) {
+                discovered.add(clean);
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Fall back gracefully to in-memory candidates if native scan fails.
+      }
     }
-    final ids = [for (final s in candidates) s.sessionId];
+
+    return discovered.toList();
+  }
+
+  /// Permanently purges empty untitled conversations (both from agy on disk via
+  /// `agy conversations clean` + `#1984` summary / SQLite pruning and from AGY Go's list).
+  Future<({int cleanedCount, int skippedNonEmpty, bool restartedRemoteControl})>
+  cleanEmptySessions({
+    Set<String> busyIds = const {},
+    List<String>? candidateIds,
+  }) async {
+    final ids = candidateIds != null
+        ? candidateIds.toSet().toList()
+        : await discoverEmptyConversationIds(busyIds: busyIds);
+    if (ids.isEmpty) {
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: 0,
+        restartedRemoteControl: false,
+      );
+    }
     final key = _prefsKey;
     await _metaReady;
     if (!ref.mounted || _prefsKey != key) {
-      return (cleanedCount: 0, skippedNonEmpty: 0);
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: 0,
+        restartedRemoteControl: false,
+      );
     }
 
     final conn = ref.read(activeConnectionProvider).value;
     var targetIds = ids;
     var skippedNonEmpty = 0;
+    var restartedRemoteControl = false;
 
     if (conn == null || conn.isLocal) {
       final res = await ref
@@ -638,6 +714,7 @@ class SessionsController extends Notifier<SessionsState> {
           targetIds = cleanedRaw.whereType<String>().toList();
         }
         skippedNonEmpty = (res['skippedNonEmpty'] as num?)?.toInt() ?? 0;
+        restartedRemoteControl = res['restartedRemoteControl'] == true;
       }
     } else if (conn.sshConnection != null) {
       try {
@@ -646,12 +723,20 @@ class SessionsController extends Notifier<SessionsState> {
     }
 
     if (!ref.mounted || _prefsKey != key) {
-      return (cleanedCount: 0, skippedNonEmpty: skippedNonEmpty);
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: skippedNonEmpty,
+        restartedRemoteControl: restartedRemoteControl,
+      );
     }
 
     final removedSet = targetIds.toSet();
     if (removedSet.isEmpty) {
-      return (cleanedCount: 0, skippedNonEmpty: skippedNonEmpty);
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: skippedNonEmpty,
+        restartedRemoteControl: restartedRemoteControl,
+      );
     }
 
     if (conn != null && conn.initResult.capabilities.canDeleteSession) {
@@ -663,7 +748,11 @@ class SessionsController extends Notifier<SessionsState> {
     }
 
     if (!ref.mounted || _prefsKey != key) {
-      return (cleanedCount: 0, skippedNonEmpty: skippedNonEmpty);
+      return (
+        cleanedCount: 0,
+        skippedNonEmpty: skippedNonEmpty,
+        restartedRemoteControl: restartedRemoteControl,
+      );
     }
 
     for (final id in removedSet) {
@@ -699,7 +788,14 @@ class SessionsController extends Notifier<SessionsState> {
       ),
     );
     await _saveMeta();
-    return (cleanedCount: removedSet.length, skippedNonEmpty: skippedNonEmpty);
+    if (conn != null && ref.mounted && _prefsKey == key) {
+      unawaited(refresh());
+    }
+    return (
+      cleanedCount: removedSet.length,
+      skippedNonEmpty: skippedNonEmpty,
+      restartedRemoteControl: restartedRemoteControl,
+    );
   }
 
   Future<void> deleteSession(String sessionId) async {

@@ -197,6 +197,28 @@ class RuntimeChannel {
     }
   }
 
+  Future<Map<String, Object?>> scanEmptyConversations({
+    List<String> excludeIds = const [],
+    List<String> knownNonEmptyIds = const [],
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'scanEmptyConversations',
+        {
+          'excludeIds': excludeIds,
+          'knownNonEmptyIds': knownNonEmptyIds,
+        },
+      );
+      if (raw == null) return const {};
+      return {
+        for (final entry in raw.entries)
+          if (entry.key is String) entry.key! as String: entry.value,
+      };
+    } on MissingPluginException {
+      return const {'unsupported': true, 'emptyIds': <String>[]};
+    }
+  }
+
   Future<Map<String, Object?>> cleanConversations(
     List<String> sessionIds, {
     bool onlyEmpty = true,

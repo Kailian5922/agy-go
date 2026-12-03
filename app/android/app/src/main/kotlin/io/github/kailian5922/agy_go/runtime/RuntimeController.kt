@@ -786,15 +786,67 @@ class RuntimeController private constructor(private val context: Context) {
         }
     }
 
-    fun cleanConversations(
-        sessionIds: List<String>,
-        onlyEmpty: Boolean,
+    fun scanEmptyConversations(
+        excludeIds: List<String>,
+        knownNonEmptyIds: List<String>,
         callback: (Result<Map<String, Any?>>) -> Unit,
     ) {
         quotaWorker.execute {
             try {
                 val (currentAuth, useProot) = synchronized(lock) {
                     authConfig to (preferProot && installer.isProotAvailable())
+                }
+                val res = ConversationCleaner.scanEmptyConversations(
+                    context = context,
+                    installer = installer,
+                    authConfig = currentAuth,
+                    useProot = useProot,
+                    excludeIds = excludeIds.toSet(),
+                    knownNonEmptyIds = knownNonEmptyIds.toSet(),
+                )
+                callback(
+                    Result.success(
+                        mapOf(
+                            "emptyIds" to res.emptyIds,
+                            "totalDiscovered" to res.totalDiscovered,
+                            "skippedNonEmpty" to res.skippedNonEmpty,
+                        ),
+                    ),
+                )
+            } catch (e: Throwable) {
+                callback(Result.failure(e))
+            }
+        }
+    }
+
+    fun cleanConversations(
+        sessionIds: List<String>,
+        onlyEmpty: Boolean,
+        callback: (Result<Map<String, Any?>>) -> Unit,
+    ) {
+        quotaWorker.execute {
+            var restartedRemoteControl = false
+            try {
+                val (currentAuth, useProot, pausedRc) = synchronized(lock) {
+                    val rcRunning = remoteControlProcess?.isAlive() == true &&
+                        (remoteControlPhase == "running" || remoteControlPhase == "starting")
+                    val detachedRc = if (rcRunning && sessionIds.isNotEmpty()) {
+                        detachRemoteControlLocked()
+                    } else {
+                        null
+                    }
+                    Triple(
+                        authConfig,
+                        preferProot && installer.isProotAvailable(),
+                        detachedRc,
+                    )
+                }
+                if (pausedRc != null) {
+                    // Stop Remote Control daemon BEFORE pruning conversation_summaries.db and
+                    // agyhub_summaries_proto.pb so its in-memory summary cache cannot overwrite
+                    // our disk cleanup or keep serving stale Untitled Conversations to the Web UI.
+                    pausedRc.stop()
+                    restartedRemoteControl = true
                 }
                 val res = ConversationCleaner.clean(
                     context = context,
@@ -804,6 +856,9 @@ class RuntimeController private constructor(private val context: Context) {
                     sessionIds = sessionIds,
                     onlyEmpty = onlyEmpty,
                 )
+                if (restartedRemoteControl) {
+                    startRemoteControl()
+                }
                 callback(
                     Result.success(
                         mapOf(
@@ -813,10 +868,14 @@ class RuntimeController private constructor(private val context: Context) {
                             "skippedNonEmpty" to res.skippedNonEmpty,
                             "cliExitCode" to res.cliExitCode,
                             "output" to res.output,
+                            "restartedRemoteControl" to restartedRemoteControl,
                         ),
                     ),
                 )
             } catch (e: Throwable) {
+                if (restartedRemoteControl) {
+                    runCatching { startRemoteControl() }
+                }
                 callback(Result.failure(e))
             }
         }

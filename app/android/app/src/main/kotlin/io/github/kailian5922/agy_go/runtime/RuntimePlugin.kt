@@ -157,6 +157,16 @@ class RuntimePlugin(
                 controller.stopRemoteControl()
                 result.success(null)
             }
+            "scanEmptyConversations" -> {
+                val excludeIds = call.argument<List<String>>("excludeIds") ?: emptyList()
+                val knownNonEmptyIds = call.argument<List<String>>("knownNonEmptyIds") ?: emptyList()
+                controller.scanEmptyConversations(excludeIds, knownNonEmptyIds) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SCAN_EMPTY_FAILED", it.message, null) }
+                    }
+                }
+            }
             "cleanConversations" -> {
                 val ids = call.argument<List<String>>("sessionIds") ?: emptyList()
                 val onlyEmpty = call.argument<Boolean>("onlyEmpty") ?: true

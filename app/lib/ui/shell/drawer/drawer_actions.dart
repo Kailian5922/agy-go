@@ -64,23 +64,29 @@ Future<void> openDrawerViewOptions(
   }
 }
 
-/// Finds and permanently cleans all empty `Untitled Conversation` sessions (0 messages).
+/// Finds and permanently cleans all empty `Untitled Conversation` sessions (0 messages)
+/// across both AGY Go's list and on-disk `agy` / official Web UI storage.
 Future<int> cleanEmptySessionsFlow(BuildContext context, WidgetRef ref) async {
-  final busyIds = ref.read(chatProvider).runningSessionIds;
-  final candidates = ref
-      .read(sessionsProvider.notifier)
-      .findEmptyUntitledSessions(busyIds: busyIds);
+  final chat = ref.read(chatProvider);
+  final busyIds = {
+    ...chat.runningSessionIds,
+    if (chat.draftSessionId != null) chat.draftSessionId!,
+  };
   final messenger = ScaffoldMessenger.maybeOf(context);
-  if (candidates.isEmpty) {
+  final candidateIds = await ref
+      .read(sessionsProvider.notifier)
+      .discoverEmptyConversationIds(busyIds: busyIds);
+  if (!context.mounted) return 0;
+  if (candidateIds.isEmpty) {
     _toast(messenger, '没有发现未发消息的空对话');
     return 0;
   }
   final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (d) => AlertDialog(
-      title: Text('清理 ${candidates.length} 个空对话？'),
-      content: const Text(
-        '将清理所有无标题且未发消息的空会话（Untitled Conversation），并同步从 agy 磁盘记录中移除，有实际内容的对话会被自动跳过保护。',
+      title: Text('清理 ${candidateIds.length} 个空对话？'),
+      content: Text(
+        '已扫描应用列表与本机 agy / 官方网页版磁盘记录，共发现 ${candidateIds.length} 个未发消息的空会话（Untitled Conversation）。有实际对话内容、置顶或正在运行的会话会被自动跳过保护。',
       ),
       actions: [
         TextButton(
@@ -98,13 +104,14 @@ Future<int> cleanEmptySessionsFlow(BuildContext context, WidgetRef ref) async {
 
   final res = await ref
       .read(sessionsProvider.notifier)
-      .cleanEmptySessions(busyIds: busyIds);
+      .cleanEmptySessions(busyIds: busyIds, candidateIds: candidateIds);
   if (!context.mounted) return res.cleanedCount;
   if (res.cleanedCount > 0) {
     final skipNote = res.skippedNonEmpty > 0
         ? '（已自动跳过 ${res.skippedNonEmpty} 个含历史记录的对话）'
         : '';
-    _toast(messenger, '已清理 ${res.cleanedCount} 个空对话$skipNote');
+    final rcNote = res.restartedRemoteControl ? '，已自动刷新网页版隧道' : '';
+    _toast(messenger, '已清理 ${res.cleanedCount} 个空对话$skipNote$rcNote');
   } else if (res.skippedNonEmpty > 0) {
     _toast(messenger, '检测到这些会话包含实际历史记录，已全部保留');
   } else {
