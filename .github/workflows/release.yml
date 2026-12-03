@@ -1,0 +1,200 @@
+name: Publish GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+      title:
+        description: "Release title (defaults to 'AGY Go <tag>')"
+        required: false
+        default: ""
+        type: string
+      ci_run_id:
+        description: "Optional CI & Test APK run ID to reuse already-built APKs"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-standard:
+    if: ${{ inputs.ci_run_id == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Analyze & test Flutter app
+        run: |
+          cd app
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Build Android arm64 standard release APK
+        env:
+          AGY_KEYSTORE_BASE64: ${{ secrets.AGY_KEYSTORE_BASE64 }}
+          AGY_KEYSTORE_PASSWORD: ${{ secrets.AGY_KEYSTORE_PASSWORD }}
+          AGY_KEY_ALIAS: ${{ secrets.AGY_KEY_ALIAS }}
+          AGY_KEY_PASSWORD: ${{ secrets.AGY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${AGY_KEYSTORE_BASE64:-}" ]; then
+            export AGY_KEYSTORE_PATH="$RUNNER_TEMP/agy-signing.jks"
+            printf '%s' "$AGY_KEYSTORE_BASE64" | base64 -d > "$AGY_KEYSTORE_PATH"
+          fi
+          bash tooling/build-apk.sh --release --abi arm64
+          cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64.apk
+      - name: Upload standard release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-agy-go-arm64-apk
+          path: agy-go-arm64.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  build-proot:
+    if: ${{ inputs.ci_run_id == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build bundled PRoot Ubuntu 24.04 arm64 rootfs
+        run: bash runtime/build-rootfs.sh arm64-v8a
+      - name: Build Android arm64 PRoot release APK
+        env:
+          AGY_KEYSTORE_BASE64: ${{ secrets.AGY_KEYSTORE_BASE64 }}
+          AGY_KEYSTORE_PASSWORD: ${{ secrets.AGY_KEYSTORE_PASSWORD }}
+          AGY_KEY_ALIAS: ${{ secrets.AGY_KEY_ALIAS }}
+          AGY_KEY_PASSWORD: ${{ secrets.AGY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${AGY_KEYSTORE_BASE64:-}" ]; then
+            export AGY_KEYSTORE_PATH="$RUNNER_TEMP/agy-signing.jks"
+            printf '%s' "$AGY_KEYSTORE_BASE64" | base64 -d > "$AGY_KEYSTORE_PATH"
+          fi
+          bash tooling/build-apk.sh --release --abi arm64
+          cp app/build/app/outputs/flutter-apk/app-release.apk agy-go-arm64-proot.apk
+      - name: Upload PRoot release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-agy-go-arm64-proot-apk
+          path: agy-go-arm64-proot.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: [build-standard, build-proot]
+    if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download newly built standard APK
+        if: ${{ inputs.ci_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-agy-go-arm64-apk
+          path: release-assets
+
+      - name: Download newly built PRoot APK
+        if: ${{ inputs.ci_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-agy-go-arm64-proot-apk
+          path: release-assets
+
+      - name: Download APKs from existing CI run
+        if: ${{ inputs.ci_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CI_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "Invalid ci_run_id: $CI_RUN_ID" >&2
+            exit 1
+          fi
+          mkdir -p release-assets
+          gh run download "$CI_RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -n agy-go-arm64-test-apk -D release-assets
+          gh run download "$CI_RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -n agy-go-arm64-proot-test-apk -D release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ inputs.tag }}
+          REL_TITLE: ${{ inputs.title }}
+          TARGET_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REL_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid release tag: $REL_TAG" >&2
+            exit 1
+          fi
+          TITLE="${REL_TITLE:-AGY Go $REL_TAG}"
+          STD_APK="release-assets/agy-go-arm64.apk"
+          PROOT_APK="release-assets/agy-go-arm64-proot.apk"
+          test -f "$STD_APK"
+          test -f "$PROOT_APK"
+          STD_SHA="$(sha256sum "$STD_APK" | awk '{print $1}')"
+          STD_SIZE="$(du -h "$STD_APK" | awk '{print $1}')"
+          PROOT_SHA="$(sha256sum "$PROOT_APK" | awk '{print $1}')"
+          PROOT_SIZE="$(du -h "$PROOT_APK" | awk '{print $1}')"
+
+          cat <<EOF > release-notes.md
+          ## $TITLE
+
+          Google Antigravity CLI (\`agy\`) Android 手机客户端、本机运行环境与全功能助手。
+
+          ### 安装包选择（Android 8+ / \`arm64-v8a\`）
+
+          两个安装包使用相同包名（\`io.github.kailian5922.agy_go\`）与固定发布签名，可从旧测试包直接覆盖升级，并支持应用内「设置 › 检查应用更新」一键校验更新：
+
+          1. **标准版（推荐）— \`agy-go-arm64.apk\`（$STD_SIZE）**
+             - 默认原生运行 Android Bionic \`agy\`，同时支持应用内按需下载 PRoot Ubuntu 24.04 环境。
+             - SHA-256: \`$STD_SHA\`
+          2. **PRoot 离线版 — \`agy-go-arm64-proot.apk\`（$PROOT_SIZE）**
+             - 内置完整 PRoot + Ubuntu 24.04 arm64 rootfs，开箱即可使用 \`bash\` / \`apt\` / \`git\` / \`python3\` / \`node\` 容器环境。
+             - SHA-256: \`$PROOT_SHA\`
+
+          ### 核心特性
+
+          - **手机本机双模式运行（免 Root、免 Termux）**：原生 Android Bionic 与 PRoot Ubuntu 24.04 双模式自由切换，共享登录态与工作区；支持 Google OAuth 登录与 \`GEMINI_API_KEY\`；前台服务 + 回合级 WakeLock/WifiLock 后台不断流。
+          - **SSH 远程遥控与官方网页版**：\`dartssh2\` 直连远端 \`agy acp\`（指纹钉死），内置 \`agy remote-control\` 监督器与 Chrome Custom Tabs 跳转、工作区 SFTP 文件管理、虚拟化大文件/Diff 阅读器与 \`xterm\` 终端。
+          - **Antigravity 原生扩展全套管理**：支持 MCP 服务、Skills（\`SKILL.md\`）、\`GEMINI.md\` 规则、Custom Agents、Lifecycle Hooks 与 Plugins 插件可视化管理。
+          - **MCP 手机操控（Shizuku 虚拟屏 + 原生无障碍）**：内置 Bearer 鉴权 MCP 服务，支持 Shizuku \`VirtualDisplay\` 后台虚拟屏并发运行、独立隔离输入法、GPU 实时预览与一键接管，配备 \`SafetyGate\` 三档安全确认与紧急停止。
+          - **双形态像素桌宠「极其喵」与桌面悬浮输入**：12 种动作实时状态联动、App 内底部胶囊吸附（Perch）与边缘自动转向/防遮挡/拖拽优先，以及应用外桌面悬浮窗与「问一句」悬浮输入。
+          - **Liquid Glass 液态玻璃与 Prism Aurora 极光背景**：6 套 OKLCH 配色、Impeller GLSL 折射滤镜、60–120fps 水滴放大镜控件，默认开启液态玻璃（透明度 100%、关闭色散、折射强度 70%）、隐藏状态栏与流畅动效。
+          - **语音、分享回放、后台保活与自更新**：原生语音输入/朗读、自动脱敏分享卡与回放器、Shizuku 深度保活与国产 ROM 自启动引导，以及 GitHub Releases APK 应用内校验与自更新。
+          EOF
+
+          # Upload PRoot APK first and standard APK second so both legacy 0.2.0
+          # and 1.0.0+ in-app updaters select the standard arm64 APK.
+          gh release create "$REL_TAG" \
+            "$PROOT_APK#agy-go-arm64-proot.apk" \
+            "$STD_APK#agy-go-arm64.apk" \
+            -R "$GITHUB_REPOSITORY" \
+            --target "$TARGET_REF" \
+            --latest \
+            --title "$TITLE" \
+            --notes-file release-notes.md
