@@ -277,7 +277,7 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.pet,
               tint: SettingsHues.appearance,
-              title: '星灵桌宠',
+              title: '极其喵',
               value: Text(pet.showInApp ? '已显示' : '已隐藏'),
               onTap: () => _push(context, const PetSettingsPage()),
             ),
@@ -1825,7 +1825,7 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
               icon: AppIcons.overlayPermission,
               tint: SettingsHues.appearance,
               title: '显示在其他应用上层',
-              subtitle: '供星灵桌面悬浮球使用',
+              subtitle: '供极其喵桌面悬浮球使用',
               value: badge(pet.canDrawOverlays),
               onTap: () => ref
                   .read(petSettingsProvider.notifier)

@@ -243,7 +243,7 @@ class AllFeaturesPage extends ConsumerWidget {
             FeatureCard(
               icon: AppIcons.pet,
               tint: 2,
-              title: '星灵桌宠',
+              title: '极其喵',
               subtitle: '状态联动宠物与系统悬浮窗',
               onTap: () => _push(context, const PetSettingsPage()),
             ),

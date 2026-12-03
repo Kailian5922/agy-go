@@ -3,7 +3,7 @@ package io.github.kailian5922.agy_go.pet
 import kotlin.math.pow
 
 /**
- * Pure 12-mood catalog matching the v13 dual-form Gemini-chan pixel-art sprite
+ * Pure 12-mood catalog matching the v13 dual-form 极其喵 pixel-art sprite
  * atlases (`504x864`, 7 columns x 12 rows of `72x72` nearest-neighbor frames).
  */
 enum class OverlayMood(
@@ -164,7 +164,7 @@ class PetOverlayMoodMachine(
             poutUntilMs = null
         }
         // Any active mood or transition wakes the overlay from 10s idle dimming;
-        // repeated identical idle pushes do NOT reset the dim timer (matches DSH Go §2.7).
+        // repeated identical idle pushes do NOT reset the dim timer.
         if (changed || (baseMood != OverlayMood.IDLE && baseMood != OverlayMood.SLEEPING)) {
             lastActivityMs = now
         }
@@ -177,7 +177,7 @@ class PetOverlayMoodMachine(
 
     /**
      * Returns `true` after [IDLE_DIM_DELAY_MS] (10s) of calm resting in IDLE or
-     * SLEEPING with no active drag, glide, or user/agent event (DSH Go §2.7).
+     * SLEEPING with no active drag, glide, or user/agent event.
      */
     fun shouldDimIdle(hasActiveNotice: Boolean = false): Boolean {
         if (hasActiveNotice || isDragging || isGlidingToEdge) return false
@@ -269,14 +269,14 @@ class PetOverlayMoodMachine(
         const val DEFAULT_POUT_MS = 3_800L
         const val GLIDE_DURATION_MS = 360L
 
-        /** First-run dock: right edge, 62% down usable height (matches DSH Go `Dock.DEFAULT`). */
+        /** First-run dock: right edge, 62% down usable height. */
         const val DEFAULT_DOCK_RIGHT = true
         const val DEFAULT_DOCK_Y_FRACTION = 0.62f
 
         /** Horizontal release fling velocity (px/s) that throws the pet to the flicked side. */
         const val FLING_PX_PER_S = 1_200f
 
-        /** Calm idle duration before gently dimming to [IDLE_DIM_ALPHA] (DSH Go §2.7). */
+        /** Calm idle duration before gently dimming to [IDLE_DIM_ALPHA]. */
         const val IDLE_DIM_DELAY_MS = 10_000L
         const val IDLE_DIM_ALPHA = 0.60f
 

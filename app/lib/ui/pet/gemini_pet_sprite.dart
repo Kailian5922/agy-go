@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/pet_state.dart';
 import '../theme/theme.dart';
 
-/// Shared decoded texture cache for the v13 dual-form Gemini-chan pixel-art
+/// Shared decoded texture cache for the v13 dual-form 极其喵 pixel-art
 /// sprite atlases (`504×864`, 7 columns × 12 rows of `72×72` frames).
 class GeminiPetAtlasCache {
   GeminiPetAtlasCache._();
@@ -64,7 +64,7 @@ class GeminiPetAtlasCache {
   }
 }
 
-/// Crisp nearest-neighbor animated sprite widget rendering Gemini-chan across
+/// Crisp nearest-neighbor animated sprite widget rendering 极其喵 across
 /// all 12 moods in Normal or Prism form.
 class GeminiPixelSprite extends StatefulWidget {
   const GeminiPixelSprite({

@@ -10,7 +10,7 @@ import '../theme/theme.dart';
 import 'pet_perch.dart';
 import 'starling_pet.dart';
 
-/// Shared geometry and animation constants matching DSH Go's perch system.
+/// Shared geometry and animation constants.
 abstract final class PetPerchMetrics {
   /// Minimum inset from either rounded end of the active perch capsule.
   static const double endInset = 14.0;
@@ -30,7 +30,7 @@ abstract final class PetPerchMetrics {
   static const double maxLift = 150.0;
 
   /// Exact bottom-padding alignment measured from the v13 `72×72` sprite cells
-  /// so Gemini-chan's boots & star-pillow sit flush on the glass top edge.
+  /// so 极其喵's boots & star-pillow sit flush on the glass top edge.
   static const double baselineOffsetFraction = 0.075;
 }
 
@@ -74,7 +74,7 @@ double resolvePerchFootX({
 
   final halfBody = petSize * 0.34;
   for (final avoid in avoidRectsInStage) {
-    // Only step aside from controls that vertically overlap Gemini-chan's body.
+    // Only step aside from controls that vertically overlap 极其喵's body.
     if (avoid.bottom <= perchTopInStage - petSize ||
         avoid.top >= perchTopInStage + 4.0) {
       continue;
@@ -157,7 +157,7 @@ class _PetStageState extends State<PetStage> {
   }
 }
 
-/// Renders Gemini-chan glued via [CompositedTransformFollower] to the topmost
+/// Renders 极其喵 glued via [CompositedTransformFollower] to the topmost
 /// active [PetPerch] in [registry], handling parabolic hops between perches,
 /// avoid-zone stepping, cover fading, perch-bounded idle walks, and floaty
 /// drag-lift/landing interruption recovery.

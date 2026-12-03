@@ -15,7 +15,7 @@ import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 import 'gemini_pet_sprite.dart';
 
-/// Original animated dual-form pixel-art companion ("星灵 / Gemini-chan")
+/// Original animated dual-form pixel-art companion ("极其喵")
 /// backed by the v13 nearest-neighbor sprite atlases.
 class StarlingAvatar extends StatelessWidget {
   const StarlingAvatar({
@@ -453,7 +453,7 @@ class PetStatusPill extends ConsumerWidget {
       detail = mood.label;
     }
 
-    final prefix = isPrism ? '星灵✦' : '星灵';
+    final prefix = isPrism ? '极其喵✦' : '极其喵';
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
@@ -478,7 +478,7 @@ class PetStatusPill extends ConsumerWidget {
   }
 }
 
-/// Companion & desktop overlay settings page in DSH Go style.
+/// 极其喵 companion & desktop overlay settings page.
 class PetSettingsPage extends ConsumerStatefulWidget {
   const PetSettingsPage({super.key});
 
@@ -505,7 +505,7 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
     final dsh = DshColors.of(context);
 
     return AppPage.list(
-      title: '星灵桌宠',
+      title: '极其喵',
       subtitle: const Text('AGY Go 双形态像素桌宠与桌面悬浮球'),
       children: [
         Padding(
@@ -542,7 +542,7 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    '星灵 · ${_previewMood.label}',
+                                    '极其喵 · ${_previewMood.label}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.titleSmall,
@@ -600,7 +600,7 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
           ),
         ),
         SettingsSection(
-          title: '应用外悬浮输入（DSH Go 同款方案）',
+          title: '应用外悬浮输入',
           footer: const Text(
             '切出 AGY Go 到任意其他应用时，单击悬浮桌宠即可弹出输入框「问一句」并切换当前对话/新对话；长按打开快捷菜单；拖拽拎起松手后会自动柔和归位并恢复当前实时状态；待确认的手机操控也会以悬浮气泡弹出。',
           ),

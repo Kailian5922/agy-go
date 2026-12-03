@@ -1,8 +1,8 @@
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Vertical tier of a bottom chat capsule that Gemini-chan can stand on
-/// (modeled after DSH Go's `PetPerch` registry).
+/// Vertical tier of a bottom chat capsule that 极其喵 can stand on
+/// (perch registry).
 enum PerchKind {
   /// The main message composer capsule.
   composer,
@@ -131,7 +131,7 @@ Rect? _rectOf(BuildContext context, RenderBox stage, {double minSide = 0}) {
   }
 }
 
-/// Marks a bottom chat capsule whose top edge Gemini-chan can stand on.
+/// Marks a bottom chat capsule whose top edge 极其喵 can stand on.
 /// Outside a [PetPerchScope] (e.g. standalone widget tests), this is a zero-cost
 /// pass-through.
 class PetPerch extends StatefulWidget {
@@ -262,7 +262,7 @@ class _RenderPetLeader extends RenderProxyBox {
   }
 }
 
-/// Marks a floating control (e.g. jump-to-bottom button) that Gemini-chan
+/// Marks a floating control (e.g. jump-to-bottom button) that 极其喵
 /// steps aside from rather than standing over.
 class PetAvoid extends StatefulWidget {
   const PetAvoid({super.key, this.active = true, required this.child});
@@ -308,7 +308,7 @@ class PetAvoidState extends State<PetAvoid> {
 }
 
 /// Marks a floating popover (`/` slash palette, `@` mention picker) while open
-/// so Gemini-chan smoothly fades out and passes touches straight through.
+/// so 极其喵 smoothly fades out and passes touches straight through.
 class PetCover extends StatefulWidget {
   const PetCover({super.key, this.active = true, required this.child});
 

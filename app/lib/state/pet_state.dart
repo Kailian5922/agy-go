@@ -16,7 +16,7 @@ import 'runtime_state.dart';
 import 'sessions_state.dart';
 import 'workspaces_state.dart';
 
-/// All 12 animated actions present in the v13 dual-form Gemini-chan pixel atlas
+/// All 12 animated actions present in the v13 dual-form 极其喵 pixel atlas
 /// (`504×864`, 7 columns × 12 rows of `72×72` nearest-neighbor frames).
 enum PetMood {
   idle(
@@ -204,7 +204,7 @@ class PetSettingsState {
   final bool showSystemOverlay;
   final bool onlyOutsideApp;
 
-  /// Whether High/Max thinking effort automatically switches Gemini-chan to
+  /// Whether High/Max thinking effort automatically switches 极其喵 to
   /// the colorful Prism form. Defaults to `false` (always stays in Normal form
   /// unless the user explicitly turns this switch on).
   final bool enablePrismMode;
@@ -214,7 +214,7 @@ class PetSettingsState {
 
   /// Horizontal position along the active chat perch (0.0 left … 1.0 right).
   /// Defaults to `0.25` (left quarter, clear of right-side jump-to-bottom pill),
-  /// matching DSH Go's `PetPrefs.defaultPosition`.
+  ///.
   final double perchPosition;
 
   final bool canDrawOverlays;
@@ -905,7 +905,7 @@ final petMoodProvider = Provider<PetMood>((ref) {
 ///
 /// Layered resolution guarantees that whenever a physical gesture (`drag`,
 /// slow landing fall, 5-tap `pout`) or autonomous idle behavior (`walk`,
-/// `sleeping`) is interrupted or finishes, Gemini-chan ALWAYS resumes the
+/// `sleeping`) is interrupted or finishes, 极其喵 ALWAYS resumes the
 /// **current live underlying state** rather than a stale pre-drag snapshot.
 @immutable
 class PetActionState {
@@ -969,7 +969,7 @@ class PetActionState {
   );
 }
 
-/// Pure, clock-injectable layered state machine controlling Gemini-chan's
+/// Pure, clock-injectable layered state machine controlling 极其喵's
 /// action transitions, timed turn-completion celebrations, rapid-poke pouts,
 /// drag/fall interruptions, and autonomous idle walk/nap routines.
 class PetActionMachine {
@@ -1120,7 +1120,7 @@ class PetActionMachine {
     return _snapshot();
   }
 
-  /// User grabs and starts dragging Gemini-chan.
+  /// User grabs and starts dragging 极其喵.
   PetActionState beginDrag() {
     final t = now;
     _pruneExpired(t);
@@ -1133,7 +1133,7 @@ class PetActionMachine {
     return _snapshot();
   }
 
-  /// User releases Gemini-chan after dragging.
+  /// User releases 极其喵 after dragging.
   ///
   /// When [startSlowFall] is `true` (lifted above perch height), she stays in
   /// [PetMood.drag] while floating gently down until [finishLanding] is called.
@@ -1182,7 +1182,7 @@ class PetActionMachine {
     return _snapshot();
   }
 
-  /// Records a single user tap/poke on Gemini-chan.
+  /// Records a single user tap/poke on 极其喵.
   /// - Wakes her from autonomous `walk` / `sleeping`.
   /// - 5 rapid taps within [tapWindowDuration] triggers [PetMood.pout] for
   ///   [poutDuration] (unless an urgent agent mood is active).
@@ -1443,7 +1443,7 @@ final petOverlayBridgeProvider = Provider<void>((ref) {
 
 /// Extra bottom headroom (logical dp) reserved in `ChatList` above the composer
 /// dock whenever the in-app pet is visibly perched on a bottom capsule, so the
-/// last message line is never hidden behind Gemini-chan (matches DSH Go §2.2).
+/// last message line is never hidden behind 极其喵.
 class PetHeadroomController extends Notifier<double> {
   @override
   double build() => 0.0;

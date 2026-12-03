@@ -428,7 +428,7 @@ void main() {
     });
   });
 
-  group('Gemini-chan Pixel Sprite & UI widgets', () {
+  group('极其喵 Pixel Sprite & UI widgets', () {
     testWidgets('StarlingAvatar renders all 12 moods in both Normal and Prism forms', (tester) async {
       for (final isPrism in [false, true]) {
         for (final mood in PetMood.values) {
@@ -551,7 +551,7 @@ void main() {
     });
   });
 
-  group('DSH Go-style Perch snapping (PetStage / PetPerch / PetAvoid / PetCover)', () {
+  group('Perch snapping (PetStage / PetPerch / PetAvoid / PetCover)', () {
     test('resolvePerchFootX defaults to 25% left-quarter, clamps to capsule ends, and steps out of PetAvoid', () {
       expect(PetSettingsState.defaultPerchPosition, 0.25);
 

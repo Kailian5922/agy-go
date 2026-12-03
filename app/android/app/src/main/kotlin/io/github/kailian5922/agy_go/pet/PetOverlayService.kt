@@ -42,14 +42,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * DSH Go-style out-of-app floating Gemini-chan pixel-art pet + floating input bar ("问一句")
+ * out-of-app floating 极其喵 pixel-art pet + floating input bar ("问一句")
  * + inline approval/reply bubbles rendered over other apps via `TYPE_APPLICATION_OVERLAY`
  * (or `TYPE_ACCESSIBILITY_OVERLAY` when Phone Control Accessibility Service is already active,
  * requiring zero extra overlay permission).
  *
  * - Single tap pet: opens [FloatingAskBarView] right above the current app with soft keyboard focus.
  * - Long press pet: opens [FloatingMenuView] (问一句 / 打开 AGY Go / 紧急停止 / 隐藏悬浮球).
- * - Drag pet: lifts Gemini-chan (`drag` mood), glides smoothly to left/right edge on release,
+ * - Drag pet: lifts 极其喵 (`drag` mood), glides smoothly to left/right edge on release,
  *   and cleanly resumes the live underlying agent mood via [PetOverlayMoodMachine].
  * - Auto-hides while AGY Go is in foreground when `onlyOutsideApp` is enabled (default).
  */
@@ -611,7 +611,7 @@ class PetOverlayService : Service() {
                     hideDismissTarget()
                     val curSizePx = lp.width.coerceAtLeast((48 * density).roundToInt())
                     if (moved && overDismiss && event.actionMasked == MotionEvent.ACTION_UP) {
-                        // Dropped onto bottom-center 「×」 target (DSH Go §2.7): hide cleanly.
+                        // Dropped onto bottom-center 「×」 target: hide cleanly.
                         enabled = false
                         removeAllWindows()
                         callDart("overlayHiddenByUser", null) { _ -> }

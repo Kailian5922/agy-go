@@ -3,7 +3,7 @@
 AGY Go is licensed under the GNU Affero General Public License v3.0 (see [LICENSE](LICENSE)).
 This file lists third-party source code, fonts, and icons adapted or bundled in this repository.
 
-> Brand & mascot separation: No proprietary brand marks, launcher icons, whale graphics, or mascot packs from DSH Go (`ASSETS.md`) are included in AGY Go. AGY Go uses its own original geometric brand mark and Starling companion artwork.
+> Brand & mascot separation: No proprietary brand marks, launcher icons, whale graphics, or mascot packs from DSH Go (`ASSETS.md`) are included in AGY Go. AGY Go uses its own original geometric brand mark. The desktop pet 「极其喵」 (character design, pixel-art atlases, actions and interactions) is an original work by the AGY Go author and is unrelated to DSH Go.
 
 ## 1. DSH Go (AGPL-3.0)
 

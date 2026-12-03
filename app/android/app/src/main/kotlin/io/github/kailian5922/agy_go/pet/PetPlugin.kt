@@ -12,7 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * Bidirectional platform channel bridge (`agy/pet`) powering the out-of-app floating Starling orb,
- * DSH Go-style floating ask bar ("问一句"), and floating approval/reply bubbles.
+ * floating ask bar ("问一句"), and floating approval/reply bubbles.
  */
 class PetPlugin(
     private val context: Context,

@@ -249,7 +249,7 @@ final _catalog = <_SettingSearchEntry>[
     builder: (_) => const AppearancePage(),
   ),
   _SettingSearchEntry(
-    title: '星灵桌宠',
+    title: '极其喵',
     subtitle: '状态联动宠物与系统桌面悬浮球',
     group: '外观',
     icon: AppIcons.pet,

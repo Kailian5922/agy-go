@@ -6,13 +6,13 @@
 ┌─────────────────── Android App (Flutter + Kotlin) ───────────────────┐
 │ Flutter UI (app/lib/ui/)                                             │
 │   ├─ theme/     雾面玻璃、0.75px 细线、6 套主题色、中英双语、边到边   │
-│   ├─ shell/     三栏连续跟手手势外壳 + 悬浮星灵伙伴（DraggableInAppPet）│
+│   ├─ shell/     三栏连续跟手手势外壳 + 悬浮极其喵伙伴（DraggableInAppPet）│
 │   ├─ chat/      流式 Markdown、思考/工具折叠、Diff、审批卡、语音/朗读  │
 │   ├─ engine/    本机引擎一键安装/启停/更新/OAuth/API Key/脱敏日志     │
 │   ├─ workspace/ 本机文件系统 + SSH SFTP 文件浏览与在线编辑            │
 │   ├─ remote/    SSH 主机管理 + xterm 交互终端                        │
 │   ├─ phone/     MCP 手机操控管理、SafetyGate 三档确认与审计日志       │
-│   ├─ pet/       原创「星灵 Starling」App 内/系统桌面悬浮球设置        │
+│   ├─ pet/       原创「极其喵」App 内/系统桌面悬浮球设置        │
 │   ├─ share/     高分辨率 PNG 分享卡、脱敏 Markdown/JSON 导出与回放器  │
 │   └─ system/    国产 ROM 后台保活引导与 GitHub Releases APK 自更新    │
 │        │ Riverpod 3 (app/lib/state/)                                 │
@@ -59,6 +59,6 @@
 ## 4. 语音、桌宠、分享与系统集成
 
 - **语音（`VoicePlugin.kt`）**：调用 Android 原生 `SpeechRecognizer` 流式识别并回填至 `ComposerBar`，同时提供 `TextToSpeech` 回复朗读。
-- **原创伴侣星灵（`StarlingAvatar` + `PetOverlayService.kt`）**：纯代码绘制动画，无任何第三方受限版权素材；状态由 `petMoodProvider` 实时联动（思考、工具执行、等待确认、完成、休眠）。
+- **原创桌宠极其喵（`StarlingAvatar` + `PetOverlayService.kt`）**：纯代码绘制动画，无任何第三方受限版权素材；状态由 `petMoodProvider` 实时联动（思考、工具执行、等待确认、完成、休眠）。
 - **分享与回放（`ConversationExport` + `ShareScreen`）**：导出前自动正则脱敏 API Key / OAuth Token / 私钥 PEM，支持 `RepaintBoundary` 3x PNG 分享卡（经 `FileProvider` 调用系统分享）与 `agy-go-replay/v1` JSON 步进回放。
 - **后台保活与自更新（`SystemPlugin.kt` + `KeepAliveAndUpdateScreen`）**：识别小米/华为/荣耀/OPPO/vivo/三星 ROM 并提供省电豁免及厂商自启动直达，支持检查 GitHub Releases 最新 APK 并验证下载安装。

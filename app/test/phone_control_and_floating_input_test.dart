@@ -70,7 +70,7 @@ void main() {
     });
   });
 
-  group('Out-of-app floating ask bar Dart bridge (DSH Go scheme)', () {
+  group('Out-of-app floating ask bar Dart bridge', () {
     test('askTarget, askSend (current & fresh without interrupting background turn), askStop, and prefill work end-to-end', () async {
       final (clientTransport, agentTransport) = MemoryAcpTransport.pair();
       final client = AcpClient(clientTransport);
@@ -253,7 +253,7 @@ void main() {
       expect(find.text('启用应用外悬浮输入球'), findsOneWidget);
     });
 
-    testWidgets('PetSettingsPage shows DSH Go floating input controls and accessibility-overlay readiness', (tester) async {
+    testWidgets('PetSettingsPage shows floating input controls and accessibility-overlay readiness', (tester) async {
       const petState = PetSettingsState(
         showInApp: true,
         showSystemOverlay: true,
@@ -273,7 +273,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('应用外悬浮输入（DSH Go 同款方案）'), findsOneWidget);
+      expect(find.text('应用外悬浮输入'), findsOneWidget);
       expect(find.text('应用外桌面悬浮球与悬浮输入'), findsOneWidget);
       expect(find.text('已通过无障碍悬浮就绪（免额外悬浮窗权限）'), findsOneWidget);
       expect(find.text('仅在切出 AGY Go 后显示'), findsOneWidget);
