@@ -771,7 +771,7 @@ class AgyInstaller(private val context: Context) {
             readTimeout = 30_000
             instanceFollowRedirects = true
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "agy-go/0.2.0")
+            setRequestProperty("User-Agent", "agy-go/1.0.0")
         }
         try {
             val code = conn.responseCode
@@ -798,7 +798,7 @@ class AgyInstaller(private val context: Context) {
             connectTimeout = 25_000
             readTimeout = 90_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "agy-go/0.2.0")
+            setRequestProperty("User-Agent", "agy-go/1.0.0")
         }
         try {
             val code = conn.responseCode

@@ -1,7 +1,7 @@
 name: agy_go
 description: Android mobile client and on-device runtime for Google Antigravity CLI (agy).
 publish_to: none
-version: 0.2.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.10.0

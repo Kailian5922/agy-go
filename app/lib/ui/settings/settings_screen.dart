@@ -2045,49 +2045,66 @@ class _UpdateSheetBody extends ConsumerWidget {
                       padding: EdgeInsets.symmetric(vertical: 20),
                       child: Center(child: CircularProgressIndicator.adaptive()),
                     )
-                  else if (sys.updateError != null)
-                    Text(
-                      '检查失败：${sys.updateError}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: dsh.danger,
-                      ),
-                    )
-                  else if (rel != null) ...[
-                    Text(
-                      rel.isNewer ? '发现新版本 ${rel.tagName}' : '当前已是最新版本',
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    if (rel.releaseNotes.isNotEmpty) ...[
-                      const SizedBox(height: 8),
+                  else ...[
+                    if (sys.updateError != null) ...[
                       Text(
-                        rel.releaseNotes,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: dsh.textTertiary,
-                          height: 1.5,
+                        rel != null
+                            ? '操作失败：${sys.updateError}'
+                            : '检查失败：${sys.updateError}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: dsh.danger,
                         ),
                       ),
+                      const SizedBox(height: 12),
                     ],
-                    const SizedBox(height: 14),
-                    if (rel.isNewer && rel.apkUrl != null)
-                      FilledButton.icon(
-                        icon: sys.installingUpdate
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                    if (rel != null) ...[
+                      Text(
+                        rel.isNewer ? '发现新版本 ${rel.tagName}' : '当前已是最新版本',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      if (rel.releaseNotes.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          rel.releaseNotes,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: dsh.textTertiary,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      if (rel.isNewer && rel.apkUrl != null)
+                        FilledButton.icon(
+                          icon: sys.installingUpdate
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(AppIcons.download, size: 18),
+                          label: Text(
+                            sys.installingUpdate ? '下载安装中…' : '下载并安装更新',
+                          ),
+                          onPressed: sys.installingUpdate
+                              ? null
+                              : () => unawaited(
+                                  ref
+                                      .read(systemToolsProvider.notifier)
+                                      .downloadAndInstallUpdate(),
                                 ),
-                              )
-                            : const Icon(AppIcons.download, size: 18),
-                        label: Text(sys.installingUpdate ? '下载安装中…' : '下载并安装更新'),
-                        onPressed: sys.installingUpdate
-                            ? null
-                            : () => unawaited(
-                                ref
-                                    .read(systemToolsProvider.notifier)
-                                    .downloadAndInstallUpdate(),
-                              ),
-                      )
-                    else
+                        )
+                      else
+                        OutlinedButton.icon(
+                          icon: const Icon(AppIcons.refresh, size: 17),
+                          label: const Text('重新检查'),
+                          onPressed: () => unawaited(
+                            ref
+                                .read(systemToolsProvider.notifier)
+                                .checkAppUpdate(),
+                          ),
+                        ),
+                    ] else if (sys.updateError != null)
                       OutlinedButton.icon(
                         icon: const Icon(AppIcons.refresh, size: 17),
                         label: const Text('重新检查'),

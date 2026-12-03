@@ -154,7 +154,7 @@ class SystemPlugin(
                         "model" to Build.MODEL,
                         "sdkInt" to Build.VERSION.SDK_INT,
                         "ignoringBatteryOptimizations" to ignoringBattery,
-                        "versionName" to (pkgInfo.versionName ?: "0.2.0"),
+                        "versionName" to (pkgInfo.versionName ?: "1.0.0"),
                         "versionCode" to versionCode,
                     ),
                 )
@@ -639,7 +639,7 @@ class SystemPlugin(
                     connectTimeout = 20_000
                     readTimeout = 60_000
                     instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "agy-go/0.2.0")
+                    setRequestProperty("User-Agent", "agy-go/1.0.0")
                 }
                 val code = c.responseCode
                 if (code in 301..308 && code != 304) {
