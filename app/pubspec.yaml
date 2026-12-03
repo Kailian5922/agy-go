@@ -33,6 +33,7 @@ flutter:
   uses-material-design: true
   shaders:
     - shaders/liquid_glass.frag
+    - shaders/prism_aurora.frag
   fonts:
     - family: DshIcons
       fonts:

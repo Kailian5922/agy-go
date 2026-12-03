@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'feather.dart';
+import 'prism_aurora.dart';
 import 'surfaces.dart';
 
 /// Propagates the user's custom wallpaper image and opacity to every
@@ -32,8 +33,9 @@ class AppWallpaperScope extends InheritedWidget {
 }
 
 /// Full-screen Mist Glass backdrop: vertical low-chroma mist/night gradient plus
-/// two subtle ambient corner glows (and optional custom wallpaper under a mist scrim)
-/// so frosted chrome/sheet glass picks up soft colour.
+/// two subtle ambient corner glows (optional homepage flowing prism aurora in
+/// no-wallpaper mode, or custom wallpaper under a mist scrim) so frosted
+/// chrome/sheet glass picks up soft colour.
 class AppBackdrop extends StatelessWidget {
   const AppBackdrop({
     super.key,
@@ -41,6 +43,9 @@ class AppBackdrop extends StatelessWidget {
     this.glow = true,
     this.wallpaperPath,
     this.wallpaperOpacity,
+    this.prismAurora = false,
+    this.prismIntensity = 1.0,
+    this.prismDotOpacity = 1.0,
   });
 
   final Widget child;
@@ -48,13 +53,21 @@ class AppBackdrop extends StatelessWidget {
   final String? wallpaperPath;
   final double? wallpaperOpacity;
 
+  /// Enables the flowing bottom prism aurora & micro-dot wave field when no
+  /// custom wallpaper is active (used on the homepage).
+  final bool prismAurora;
+  final double prismIntensity;
+  final double prismDotOpacity;
+
   @override
   Widget build(BuildContext context) {
     final s = DshSurfaces.of(context);
+    final brightness = Theme.of(context).brightness;
     final scope = AppWallpaperScope.maybeOf(context);
     final resolvedPath = wallpaperPath ?? scope?.path;
     final resolvedOpacity = wallpaperOpacity ?? scope?.opacity ?? 0.22;
     final hasWallpaper = resolvedPath != null && resolvedPath.isNotEmpty;
+    final showPrismAurora = prismAurora && !hasWallpaper;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -66,13 +79,23 @@ class AppBackdrop extends StatelessWidget {
                   top: s.backdropTop,
                   bottom: s.backdropBottom,
                   glowPrimary: glow ? s.glowPrimary : null,
-                  glowSecondary: glow ? s.glowSecondary : null,
-                  liquidAura: glow && s.isLiquidGlass,
+                  glowSecondary:
+                      glow && !showPrismAurora ? s.glowSecondary : null,
+                  liquidAura: glow && s.isLiquidGlass && !showPrismAurora,
                 ),
               ),
             ),
           ),
         ),
+        if (showPrismAurora)
+          Positioned.fill(
+            child: PrismAuroraLayer(
+              accent: s.accent,
+              brightness: brightness,
+              intensity: prismIntensity,
+              dotOpacity: prismDotOpacity,
+            ),
+          ),
         if (hasWallpaper)
           Positioned.fill(
             child: IgnorePointer(

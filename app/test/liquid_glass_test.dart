@@ -607,4 +607,119 @@ void main() {
       },
     );
   });
+
+  group('Homepage flowing Prism Aurora (no-wallpaper mode)', () {
+    test('PrismAuroraPalette provides harmonized dark & light palettes for all accents', () {
+      for (final accent in AppAccent.presets) {
+        final light = PrismAuroraPalette.forAccent(accent, Brightness.light);
+        final dark = PrismAuroraPalette.forAccent(accent, Brightness.dark);
+        expect(light.primary.a, equals(1.0));
+        expect(dark.primary.a, equals(1.0));
+        expect(light, isNot(equals(dark)));
+      }
+    });
+
+    testWidgets(
+      'HomeShell mounts PrismAuroraLayer in no-wallpaper mode and unmounts it when custom wallpaper is active',
+      (tester) async {
+        // 1. No-wallpaper mode -> HomeShell renders PrismAuroraLayer.
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildDarkTheme(
+                accent: AppAccent.mist,
+                glassStyle: GlassMaterialStyle.liquid,
+              ),
+              home: AppWallpaperScope(
+                path: null,
+                opacity: 0.22,
+                child: HomeShell(
+                  chatBuilder: (_) => const Center(child: Text('home-body')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(find.byType(PrismAuroraLayer), findsOneWidget);
+        expect(find.byKey(const ValueKey('home-prism-aurora')), findsOneWidget);
+
+        // 2. Custom wallpaper active -> PrismAuroraLayer yields cleanly (0 GPU cost).
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildDarkTheme(
+                accent: AppAccent.mist,
+                glassStyle: GlassMaterialStyle.liquid,
+              ),
+              home: AppWallpaperScope(
+                path: '/tmp/user-bg.png',
+                opacity: 0.28,
+                child: HomeShell(
+                  chatBuilder: (_) => const Center(child: Text('home-body')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(PrismAuroraLayer), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'PrismAuroraLayer pauses cleanly under reduced motion and disabled TickerMode, and stays off on secondary AppPage backdrops',
+      (tester) async {
+        // Secondary AppPage does NOT activate homepage PrismAuroraLayer.
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: buildLightTheme(accent: AppAccent.amber),
+              home: AppPage.list(
+                title: '子页面',
+                children: const [Text('secondary')],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrismAuroraLayer), findsNothing);
+
+        // Reduced motion disables continuous ticks so pumpAndSettle finishes immediately.
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: MaterialApp(
+              theme: buildDarkTheme(accent: AppAccent.dusk),
+              home: const AppBackdrop(
+                prismAurora: true,
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrismAuroraLayer), findsOneWidget);
+
+        // Disabled TickerMode (e.g. covered by pushed route) also settles at 0fps.
+        await tester.pumpWidget(
+          TickerMode(
+            enabled: false,
+            child: MaterialApp(
+              theme: buildLightTheme(accent: AppAccent.turquoise),
+              home: const AppBackdrop(
+                prismAurora: true,
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PrismAuroraLayer), findsOneWidget);
+      },
+    );
+  });
 }

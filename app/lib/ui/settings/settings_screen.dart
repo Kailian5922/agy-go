@@ -815,7 +815,7 @@ class AppearancePage extends ConsumerWidget {
         SettingsSection(
           title: '全局背景壁纸',
           footer: const Text(
-            '自定义图片会在主页、设置及全部子页面全局生效，液态玻璃顶栏、抽屉和输入框会实时折射并柔化壁纸色彩。',
+            '无壁纸模式下主页自动启用棱镜流光背景；设置自定义图片后会在主页、设置及全部子页面全局生效，液态玻璃会实时折射并柔化壁纸色彩。',
           ),
           children: [
             SettingsTile(
@@ -824,7 +824,7 @@ class AppearancePage extends ConsumerWidget {
               title: settings.wallpaperPath != null ? '更换背景壁纸' : '选择背景壁纸',
               subtitle: settings.wallpaperPath != null
                   ? settings.wallpaperPath!.split('/').last
-                  : '从手机相册选择一张图片作为全局背景',
+                  : '当前为无壁纸模式（主页已启用棱镜流光）；点此选择图片',
               onTap: () async {
                 final picked = await ref
                     .read(systemToolsProvider.notifier)
@@ -989,6 +989,15 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
                               (wallpaper!.opacity * 1.15).clamp(0.18, 0.65),
                             ),
                             errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          )
+                        else
+                          PrismAuroraLayer(
+                            accent: accent,
+                            brightness: theme.brightness,
+                            heightFactor: 1.0,
+                            intensity: 0.92,
+                            dotOpacity: 0.85,
+                            animate: false,
                           ),
                         CustomPaint(
                           painter: _PreviewPatternPainter(

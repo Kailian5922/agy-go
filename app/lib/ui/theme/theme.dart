@@ -10,6 +10,7 @@ export 'motion.dart';
 export 'oklch.dart';
 export 'page_transitions.dart';
 export 'palette.dart';
+export 'prism_aurora.dart';
 export 'semantic_colors.dart';
 export 'shapes.dart';
 export 'sheet_recede.dart';

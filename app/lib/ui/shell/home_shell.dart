@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/chat_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
@@ -225,6 +226,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final sessionId = ref.watch(
       sessionsProvider.select((s) => s.currentSessionId),
     );
+    final hasMessages = ref.watch(
+      chatProvider.select((c) => c.transcript.items.isNotEmpty),
+    );
     final quickPanelOn = ref.watch(
       settingsProvider.select((s) => s.quickPanelSwipe),
     );
@@ -277,6 +281,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: dshSystemOverlay(Theme.of(context).brightness),
         child: AppBackdrop(
+          prismAurora: true,
+          prismIntensity: hasMessages ? 0.56 : 1.0,
+          prismDotOpacity: hasMessages ? 0.42 : 1.0,
           child: Scaffold(
             backgroundColor: Colors.transparent,
             resizeToAvoidBottomInset: false,
