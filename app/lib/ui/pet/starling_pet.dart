@@ -306,9 +306,9 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
               : CrossAxisAlignment.end,
           children: [
             if (_showLabel)
-              _PetStatusPill(mood: action.effectiveMood, isPrism: isPrism)
+              PetStatusPill(mood: action.effectiveMood, isPrism: isPrism)
             else if (_activeBubble != null && _bubbleRemainingSec > 0)
-              _PetMicroBubble(
+              PetMicroBubble(
                 text: _activeBubble!,
                 opacity: _bubbleRemainingSec < 0.35
                     ? (_bubbleRemainingSec / 0.35).clamp(0.0, 1.0)
@@ -329,8 +329,8 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
   }
 }
 
-class _PetMicroBubble extends StatelessWidget {
-  const _PetMicroBubble({required this.text, required this.opacity});
+class PetMicroBubble extends StatelessWidget {
+  const PetMicroBubble({super.key, required this.text, required this.opacity});
 
   final String text;
   final double opacity;
@@ -364,8 +364,8 @@ class _PetMicroBubble extends StatelessWidget {
   }
 }
 
-class _PetStatusPill extends ConsumerWidget {
-  const _PetStatusPill({required this.mood, required this.isPrism});
+class PetStatusPill extends ConsumerWidget {
+  const PetStatusPill({super.key, required this.mood, required this.isPrism});
 
   final PetMood mood;
   final bool isPrism;
@@ -678,7 +678,7 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
               icon: AppIcons.pet,
               tint: 2,
               title: '在 App 内显示悬浮伙伴',
-              subtitle: '支持拎起缓落、连戳委屈、自动巡逻，单击查看状态，长按进入本页',
+              subtitle: '默认踩在输入框/状态栏最上沿，随键盘跟随，支持拎起缓落、连戳委屈与自动巡逻',
               value: pet.showInApp,
               onChanged: (v) =>
                   ref.read(petSettingsProvider.notifier).setShowInApp(v),

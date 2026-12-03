@@ -184,12 +184,15 @@ bool isHighThinkingEffort(String? raw) {
 }
 
 class PetSettingsState {
+  static const double defaultPerchPosition = 0.25;
+
   const PetSettingsState({
     this.showInApp = true,
     this.showSystemOverlay = false,
     this.onlyOutsideApp = true,
     this.enablePrismMode = false,
     this.petSizeDp = 68,
+    this.perchPosition = defaultPerchPosition,
     this.canDrawOverlays = false,
     this.canUseAccessibilityOverlay = false,
     this.permissionMode = 'none',
@@ -209,6 +212,11 @@ class PetSettingsState {
   /// Preferred pet display size in logical dp (supported presets: 54 / 68 / 84).
   final int petSizeDp;
 
+  /// Horizontal position along the active chat perch (0.0 left … 1.0 right).
+  /// Defaults to `0.25` (left quarter, clear of right-side jump-to-bottom pill),
+  /// matching DSH Go's `PetPrefs.defaultPosition`.
+  final double perchPosition;
+
   final bool canDrawOverlays;
   final bool canUseAccessibilityOverlay;
 
@@ -226,6 +234,7 @@ class PetSettingsState {
     bool? onlyOutsideApp,
     bool? enablePrismMode,
     int? petSizeDp,
+    double? perchPosition,
     bool? canDrawOverlays,
     bool? canUseAccessibilityOverlay,
     String? permissionMode,
@@ -237,6 +246,7 @@ class PetSettingsState {
     onlyOutsideApp: onlyOutsideApp ?? this.onlyOutsideApp,
     enablePrismMode: enablePrismMode ?? this.enablePrismMode,
     petSizeDp: petSizeDp ?? this.petSizeDp,
+    perchPosition: perchPosition ?? this.perchPosition,
     canDrawOverlays: canDrawOverlays ?? this.canDrawOverlays,
     canUseAccessibilityOverlay:
         canUseAccessibilityOverlay ?? this.canUseAccessibilityOverlay,
@@ -255,6 +265,7 @@ class PetController extends Notifier<PetSettingsState> {
   static const _kOnlyOutside = 'agy.pet.onlyOutsideApp';
   static const _kEnablePrism = 'agy.pet.enablePrismMode';
   static const _kSizeDp = 'agy.pet.sizeDp';
+  static const _kPerchPos = 'agy.pet.perchPosition';
 
   @override
   PetSettingsState build() {
@@ -456,6 +467,9 @@ class PetController extends Notifier<PetSettingsState> {
       // when explicitly enabled by the user.
       final enablePrism = prefs.getBool(_kEnablePrism) ?? false;
       final sizeDp = (prefs.getInt(_kSizeDp) ?? 68).clamp(48, 112);
+      final perchPos =
+          (prefs.getDouble(_kPerchPos) ?? PetSettingsState.defaultPerchPosition)
+              .clamp(0.05, 0.95);
       final status = await _fetchNativeStatus();
       final pendingPrefill = await _takePendingPrefill();
       if (!ref.mounted) return;
@@ -470,6 +484,7 @@ class PetController extends Notifier<PetSettingsState> {
         onlyOutsideApp: onlyOutside,
         enablePrismMode: enablePrism,
         petSizeDp: sizeDp,
+        perchPosition: perchPos,
         canDrawOverlays: canDraw,
         canUseAccessibilityOverlay: canA11y,
         permissionMode: mode,
@@ -498,6 +513,14 @@ class PetController extends Notifier<PetSettingsState> {
     state = state.copyWith(showInApp: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kInApp, enabled);
+  }
+
+  Future<void> setPerchPosition(double fraction) async {
+    final clamped = fraction.clamp(0.05, 0.95);
+    if ((state.perchPosition - clamped).abs() < 0.002) return;
+    state = state.copyWith(perchPosition: clamped);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kPerchPos, clamped);
   }
 
   Future<void> setEnablePrismMode(bool enabled) async {
@@ -1417,3 +1440,21 @@ final petOverlayBridgeProvider = Provider<void>((ref) {
         ),
   );
 });
+
+/// Extra bottom headroom (logical dp) reserved in `ChatList` above the composer
+/// dock whenever the in-app pet is visibly perched on a bottom capsule, so the
+/// last message line is never hidden behind Gemini-chan (matches DSH Go §2.2).
+class PetHeadroomController extends Notifier<double> {
+  @override
+  double build() => 0.0;
+
+  void set(double dp) {
+    final clean = dp < 0.5 ? 0.0 : dp;
+    if ((state - clean).abs() > 0.5) {
+      state = clean;
+    }
+  }
+}
+
+final petHeadroomProvider =
+    NotifierProvider<PetHeadroomController, double>(PetHeadroomController.new);

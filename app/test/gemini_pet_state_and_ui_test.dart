@@ -3,6 +3,8 @@ import 'package:agy_go/app.dart';
 import 'package:agy_go/state/chat_state.dart';
 import 'package:agy_go/state/pet_state.dart';
 import 'package:agy_go/state/phone_state.dart';
+import 'package:agy_go/ui/pet/pet_perch.dart';
+import 'package:agy_go/ui/pet/pet_stage.dart';
 import 'package:agy_go/ui/pet/starling_pet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +36,11 @@ class _SeededPetController extends PetController {
   @override
   Future<void> setPetSizeDp(int sizeDp) async {
     state = state.copyWith(petSizeDp: sizeDp.clamp(48, 112));
+  }
+
+  @override
+  Future<void> setPerchPosition(double fraction) async {
+    state = state.copyWith(perchPosition: fraction.clamp(0.05, 0.95));
   }
 }
 
@@ -541,6 +548,167 @@ void main() {
       }
       expect(container.read(petActionProvider).isFalling, isFalse);
       expect(container.read(petActionProvider).effectiveMood, PetMood.compacting);
+    });
+  });
+
+  group('DSH Go-style Perch snapping (PetStage / PetPerch / PetAvoid / PetCover)', () {
+    test('resolvePerchFootX defaults to 25% left-quarter, clamps to capsule ends, and steps out of PetAvoid', () {
+      expect(PetSettingsState.defaultPerchPosition, 0.25);
+
+      // Left-quarter on a 360dp composer capsule -> 90dp (inside [lo, hi]).
+      final quarterX = resolvePerchFootX(
+        desiredX: 360.0 * PetSettingsState.defaultPerchPosition,
+        perchWidth: 360.0,
+        perchLeftInStage: 12.0,
+        perchTopInStage: 500.0,
+        petSize: 68.0,
+      );
+      expect(quarterX, closeTo(90.0, 0.01));
+
+      // Clamps cleanly inside rounded ends (endInset 14 + halfBody 23.12 = 37.12).
+      final clampedLeft = resolvePerchFootX(
+        desiredX: 0.0,
+        perchWidth: 360.0,
+        perchLeftInStage: 12.0,
+        perchTopInStage: 500.0,
+        petSize: 68.0,
+      );
+      expect(clampedLeft, greaterThan(35.0));
+
+      // Steps aside when a jump-to-bottom pill overlaps desired X on the right.
+      final avoided = resolvePerchFootX(
+        desiredX: 300.0,
+        perchWidth: 360.0,
+        perchLeftInStage: 12.0,
+        perchTopInStage: 500.0,
+        petSize: 68.0,
+        avoidRectsInStage: const [Rect.fromLTWH(290.0, 452.0, 44.0, 44.0)],
+      );
+      expect(avoided, lessThan(260.0));
+    });
+
+    testWidgets('PetStage snaps to topmost perch (composer -> strip -> composer), fades on PetCover, and snaps back on drag release', (tester) async {
+      final showStrip = ValueNotifier<bool>(false);
+      final showCover = ValueNotifier<bool>(false);
+      final chatCtrl = _SeededChatController(
+        const ChatState(isSending: true, livePhase: TurnLivePhase.working),
+      );
+      addTearDown(showStrip.dispose);
+      addTearDown(showCover.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatProvider.overrideWith(() => chatCtrl),
+            petSettingsProvider.overrideWith(
+              () => _SeededPetController(const PetSettingsState(showInApp: true)),
+            ),
+          ],
+          child: AgyGoApp(
+            home: Scaffold(
+              body: PetStage(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ValueListenableBuilder<bool>(
+                          valueListenable: showCover,
+                          builder: (_, covered, _) => covered
+                              ? const PetCover(
+                                  child: SizedBox(height: 80),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: showStrip,
+                          builder: (_, stripOn, _) => stripOn
+                              ? const Padding(
+                                  padding: EdgeInsets.only(bottom: 6),
+                                  child: PetPerch(
+                                    kind: PerchKind.strip,
+                                    child: SizedBox(height: 36),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                        const PetPerch(
+                          kind: PerchKind.composer,
+                          child: SizedBox(height: 56),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final layerState = tester.state<PetPerchLayerState>(
+        find.byType(PetPerchLayer),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PetPerchLayer)),
+      );
+
+      // Starts perched on the main composer capsule at left-quarter (~25%) & reserves headroom.
+      expect(layerState.activePerchKind, PerchKind.composer);
+      expect(container.read(petHeadroomProvider), greaterThan(40.0));
+
+      // Activity strip appears above composer -> hops smoothly to PerchKind.strip!
+      showStrip.value = true;
+      await tester.pump();
+      await tester.pump();
+      expect(layerState.activePerchKind, PerchKind.strip);
+
+      // Opening `/` or `@` popover (PetCover) hides pet & zeroes headroom.
+      showCover.value = true;
+      await tester.pump();
+      await tester.pump();
+      expect(layerState.isCovered, isTrue);
+      expect(container.read(petHeadroomProvider), 0.0);
+
+      // Closing popover & collapsing strip hops back cleanly to PerchKind.composer!
+      showCover.value = false;
+      showStrip.value = false;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(layerState.isCovered, isFalse);
+      expect(layerState.activePerchKind, PerchKind.composer);
+
+      // Drag right + lift above perch, switch agent mood mid-drag -> lands on perch with updated position & live mood!
+      final petCenter = tester.getCenter(find.byType(StarlingAvatar));
+      final gesture = await tester.startGesture(petCenter);
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      await gesture.moveBy(const Offset(180, -80));
+      await tester.pump();
+      expect(container.read(petActionProvider).effectiveMood, PetMood.drag);
+
+      chatCtrl.setStateForTest(
+        const ChatState(
+          isSending: true,
+          livePhase: TurnLivePhase.retrying,
+        ),
+      );
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(container.read(petActionProvider).isFalling, isTrue);
+
+      for (var i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(container.read(petActionProvider).isFalling, isFalse);
+      expect(container.read(petActionProvider).effectiveMood, PetMood.error);
+      expect(container.read(petSettingsProvider).perchPosition, greaterThan(0.35));
     });
   });
 }

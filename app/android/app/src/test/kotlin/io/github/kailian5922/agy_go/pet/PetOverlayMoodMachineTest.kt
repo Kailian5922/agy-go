@@ -141,4 +141,73 @@ class PetOverlayMoodMachineTest {
             assertEquals("$name height must be 864 (12 x 72)", 864, height)
         }
     }
+
+    @Test
+    fun dshGoDefaultDockAndFlingEdgeSnapMatchSpec() {
+        assertTrue(PetOverlayMoodMachine.DEFAULT_DOCK_RIGHT)
+        assertEquals(0.62f, PetOverlayMoodMachine.DEFAULT_DOCK_Y_FRACTION, 0.001f)
+
+        // Slow release snaps to nearer edge.
+        assertFalse(PetOverlayMoodMachine.resolveDockSide(x = 120, width = 140, screenWidth = 1080, velocityX = 0f))
+        assertTrue(PetOverlayMoodMachine.resolveDockSide(x = 680, width = 140, screenWidth = 1080, velocityX = 0f))
+
+        // Fast horizontal flick overrides current half and throws to flicked edge.
+        assertTrue(PetOverlayMoodMachine.resolveDockSide(x = 120, width = 140, screenWidth = 1080, velocityX = 1600f))
+        assertFalse(PetOverlayMoodMachine.resolveDockSide(x = 800, width = 140, screenWidth = 1080, velocityX = -1500f))
+    }
+
+    @Test
+    fun dismissTargetHitDetectionAndTenSecondIdleDimming() {
+        val (cx, cy) = PetOverlayMoodMachine.dismissTargetCenter(
+            screenWidth = 1080,
+            screenHeight = 2400,
+            targetSizePx = 140,
+            bottomGapPx = 120,
+        )
+        assertEquals(540, cx)
+        assertEquals(2210, cy)
+        assertTrue(
+            PetOverlayMoodMachine.isOverDismissTarget(
+                petX = cx - 70,
+                petY = cy - 70,
+                petW = 140,
+                petH = 140,
+                targetCenterX = cx,
+                targetCenterY = cy,
+                hitRadiusPx = 120,
+            ),
+        )
+        assertFalse(
+            PetOverlayMoodMachine.isOverDismissTarget(
+                petX = 0,
+                petY = 500,
+                petW = 140,
+                petH = 140,
+                targetCenterX = cx,
+                targetCenterY = cy,
+                hitRadiusPx = 120,
+            ),
+        )
+
+        var now = 1_000L
+        val machine = PetOverlayMoodMachine(clockMs = { now })
+        assertFalse(machine.shouldDimIdle())
+
+        // Repeated identical idle pushes must NOT extend the 10s dim timer.
+        now += 6_000L
+        machine.updateBaseMood("idle")
+        assertFalse(machine.shouldDimIdle())
+        now += 4_000L
+        assertTrue(machine.shouldDimIdle())
+
+        // Active notice or user interaction immediately wakes from dimming.
+        assertFalse(machine.shouldDimIdle(hasActiveNotice = true))
+        machine.recordUserInteraction()
+        assertFalse(machine.shouldDimIdle())
+
+        // Active agent mood never dims even after 30s.
+        machine.updateBaseMood("working")
+        now += 30_000L
+        assertFalse(machine.shouldDimIdle())
+    }
 }

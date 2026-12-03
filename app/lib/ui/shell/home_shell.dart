@@ -319,7 +319,6 @@ class _HomeShellState extends ConsumerState<HomeShell>
                     ),
                   ),
                 ),
-                const StarlingPetOverlay(),
                 Positioned.fill(
                   child: RawGestureDetector(
                     behavior: HitTestBehavior.deferToChild,

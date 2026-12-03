@@ -30,6 +30,7 @@ import '../common/sheet_navigator.dart';
 import '../common/smooth_size.dart';
 import '../features/agy_customizations_pages.dart';
 import '../features/agy_extensions_pages.dart';
+import '../pet/pet_perch.dart';
 import '../shell/drawer_destination.dart';
 import '../shell/session_search_page.dart';
 import '../theme/theme.dart';
@@ -616,9 +617,10 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
             children: [
               // Floating `/` SlashPalette (matches or argument hint)
               if (slashContent != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: _FloatingPopover(
+                PetCover(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _FloatingPopover(
                     child: switch (slashContent) {
                       SlashPaletteMatches(:final commands, :final typed) =>
                         commands.isEmpty
@@ -732,53 +734,58 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                     },
                   ),
                 ),
+                ),
 
               // Floating `@` workspace file mention picker
               if (_mentionQuery != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: _FloatingPopover(
-                    child: mentionLoading
-                        ? Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Text(
-                              '正在扫描当前工作区文件…',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: dsh.textTertiary,
+                PetCover(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _FloatingPopover(
+                      child: mentionLoading
+                          ? Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Text(
+                                '正在扫描当前工作区文件…',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: dsh.textTertiary,
+                                ),
+                              ),
+                            )
+                          : mentionMatches.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Text(
+                                '当前工作区暂无匹配文件',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: dsh.textTertiary,
+                                ),
+                              ),
+                            )
+                          : ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 240),
+                              child: ListView.builder(
+                                shrinkWrap: true,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                                itemCount: mentionMatches.length,
+                                itemBuilder: (ctx, i) {
+                                  final item = mentionMatches[i];
+                                  return ListPageRow(
+                                    icon: item.isDirectory
+                                        ? AppIcons.folder
+                                        : AppIcons.file,
+                                    title: item.isDirectory
+                                        ? '${item.relativePath}/'
+                                        : item.relativePath,
+                                    chevron: false,
+                                    onTap: () => _pickMention(item),
+                                  );
+                                },
                               ),
                             ),
-                          )
-                        : mentionMatches.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Text(
-                              '当前工作区暂无匹配文件',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: dsh.textTertiary,
-                              ),
-                            ),
-                          )
-                        : ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 240),
-                            child: ListView.builder(
-                              shrinkWrap: true,
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              itemCount: mentionMatches.length,
-                              itemBuilder: (ctx, i) {
-                                final item = mentionMatches[i];
-                                return ListPageRow(
-                                  icon: item.isDirectory
-                                      ? AppIcons.folder
-                                      : AppIcons.file,
-                                  title: item.isDirectory
-                                      ? '${item.relativePath}/'
-                                      : item.relativePath,
-                                  chevron: false,
-                                  onTap: () => _pickMention(item),
-                                );
-                              },
-                            ),
-                          ),
+                    ),
                   ),
                 ),
 
@@ -786,33 +793,36 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
               if (voice.isListening || voice.partialTranscript.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: GlassSurface(
-                    tier: GlassTier.chrome,
-                    stadium: true,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            AppIcons.voice,
-                            size: 16,
-                            color: scheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              voice.partialTranscript.isNotEmpty
-                                  ? voice.partialTranscript
-                                  : '正在聆听语音输入…',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
+                  child: PetPerch(
+                    kind: PerchKind.dock,
+                    child: GlassSurface(
+                      tier: GlassTier.chrome,
+                      stadium: true,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              AppIcons.voice,
+                              size: 16,
+                              color: scheme.primary,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                voice.partialTranscript.isNotEmpty
+                                    ? voice.partialTranscript
+                                    : '正在聆听语音输入…',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -822,94 +832,100 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
               if (queued.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (idx, msg) in queued.indexed)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: GlassSurface(
-                            tier: GlassTier.chrome,
-                            stadium: true,
-                            child: SizedBox(
-                              height: 34,
-                              child: Row(
-                                children: [
-                                  const SizedBox(width: 10),
-                                  Icon(
-                                    AppIcons.queued,
-                                    size: 14,
-                                    color: scheme.primary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '排队 #${idx + 1}',
-                                    style: theme.textTheme.labelSmall?.copyWith(
+                  child: PetPerch(
+                    kind: PerchKind.dock,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (idx, msg) in queued.indexed)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: GlassSurface(
+                              tier: GlassTier.chrome,
+                              stadium: true,
+                              child: SizedBox(
+                                height: 34,
+                                child: Row(
+                                  children: [
+                                    const SizedBox(width: 10),
+                                    Icon(
+                                      AppIcons.queued,
+                                      size: 14,
                                       color: scheme.primary,
-                                      fontWeight: FontWeight.w600,
                                     ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      msg,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall,
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '排队 #${idx + 1}',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () {
-                                      HapticFeedback.lightImpact();
-                                      unawaited(
-                                        ref
-                                            .read(chatProvider.notifier)
-                                            .sendQueuedNow(idx),
-                                      );
-                                    },
-                                    behavior: HitTestBehavior.opaque,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      decoration: ShapeDecoration(
-                                        color: scheme.primary.withValues(
-                                          alpha: 0.14,
-                                        ),
-                                        shape: const StadiumBorder(),
-                                      ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
                                       child: Text(
-                                        '立即发送',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: scheme.primary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                        msg,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall,
                                       ),
                                     ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () => ref
-                                        .read(chatProvider.notifier)
-                                        .removeQueuedMessage(idx),
-                                    behavior: HitTestBehavior.opaque,
-                                    child: const SizedBox.square(
-                                      dimension: 32,
-                                      child: Icon(AppIcons.close, size: 14),
+                                    GestureDetector(
+                                      onTap: () {
+                                        HapticFeedback.lightImpact();
+                                        unawaited(
+                                          ref
+                                              .read(chatProvider.notifier)
+                                              .sendQueuedNow(idx),
+                                        );
+                                      },
+                                      behavior: HitTestBehavior.opaque,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: ShapeDecoration(
+                                          color: scheme.primary.withValues(
+                                            alpha: 0.14,
+                                          ),
+                                          shape: const StadiumBorder(),
+                                        ),
+                                        child: Text(
+                                          '立即发送',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: scheme.primary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                    GestureDetector(
+                                      onTap: () => ref
+                                          .read(chatProvider.notifier)
+                                          .removeQueuedMessage(idx),
+                                      behavior: HitTestBehavior.opaque,
+                                      child: const SizedBox.square(
+                                        dimension: 32,
+                                        child: Icon(AppIcons.close, size: 14),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
 
               // Main 28dp chrome-glass composer capsule
-              GlassSurface(
+              PetPerch(
+                kind: PerchKind.composer,
+                child: GlassSurface(
                 tier: GlassTier.chrome,
                 borderRadius: AppShape.radiusXl,
                 child: Padding(
@@ -1173,6 +1189,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                     ],
                   ),
                 ),
+              ),
               ),
             ],
           ),

@@ -21,6 +21,8 @@ import '../../state/settings_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/status_dot.dart';
 import '../engine/engine_screen.dart';
+import '../pet/pet_perch.dart';
+import '../pet/pet_stage.dart';
 import '../phone/phone_control_screen.dart';
 import '../phone/virtual_display_preview_page.dart';
 import '../shell/sessions_drawer.dart';
@@ -319,6 +321,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         bottomPad +
         ((chat.isBusy || chat.hasPlan) ? 142.0 : 122.0);
     final dockReserve = _measuredDockHeight ?? fallbackDock;
+    final petHeadroom = ref.watch(petHeadroomProvider);
 
     final headerTitle = hasSession
         ? (chat.title?.isNotEmpty == true
@@ -328,290 +331,325 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     : '当前对话'))
         : 'AGY Go';
 
-    return Stack(
-      children: [
-        // Main scrolling message stream or empty state
-        Positioned.fill(
-          child: NotificationListener<ScrollMetricsNotification>(
-            onNotification: _handleScrollMetricsNotification,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _handleScrollNotification,
-              child: ChatList(
-                scrollController: _scrollController,
-                bottomInset: dockReserve,
-                onPickSuggestion: (prompt) => unawaited(_submitPrompt(prompt)),
-                onEditDraft: (text) {
-                  _composerController.value = TextEditingValue(
-                    text: text,
-                    selection: TextSelection.collapsed(offset: text.length),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-
-        // Floating top chrome-glass header with live-ticking turn health sync
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: _LiveChatHeader(
-            title: headerTitle,
-            detail: selectedWs?.displayTitle,
-            scrolledUnder: chat.hasItems ? _scrolledUnder : null,
-            hasSession: hasSession,
-            narrow: narrow,
-            onOpenDrawer: widget.onOpenDrawer,
-            onTitleTap: hasSession
-                ? () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SessionDetailPage(),
-                    ),
-                  )
-                : () => showHostSwitcherSheet(context, ref),
-            onNewChat: hasSession
-                ? () => ref.read(chatProvider.notifier).startNewChat()
-                : null,
-          ),
-        ),
-
-        // Floating bottom composer dock with fade, approval cards, and jump-to-bottom pill
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (chat.hasItems)
-                ValueListenableBuilder<({bool show, bool unread})>(
-                  valueListenable: _jumpPill,
-                  builder: (context, pill, _) {
-                    if (!pill.show) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: pill.unread
-                          ? GlassSurface(
-                              tier: GlassTier.chrome,
-                              stadium: true,
-                              style: DshSurfaces.of(context).chrome.copyWith(
-                                hairline: Theme.of(
-                                  context,
-                                ).colorScheme.primary.withValues(alpha: 0.45),
-                              ),
-                              onTap: _jumpToBottom,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      AppIcons.scrollToBottom,
-                                      size: 15,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      '新内容',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelMedium
-                                          ?.copyWith(
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          : SizedBox.square(
-                              dimension: 40,
-                              child: GlassSurface(
-                                tier: GlassTier.chrome,
-                                circle: true,
-                                onTap: _jumpToBottom,
-                                child: Center(
-                                  child: Icon(
-                                    AppIcons.scrollToBottom,
-                                    size: 18,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurface,
-                                  ),
-                                ),
-                              ),
-                            ),
+    return PetStage(
+      child: Stack(
+        children: [
+          // Main scrolling message stream or empty state
+          Positioned.fill(
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: _handleScrollMetricsNotification,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _handleScrollNotification,
+                child: ChatList(
+                  scrollController: _scrollController,
+                  bottomInset: dockReserve + petHeadroom,
+                  onPickSuggestion: (prompt) =>
+                      unawaited(_submitPrompt(prompt)),
+                  onEditDraft: (text) {
+                    _composerController.value = TextEditingValue(
+                      text: text,
+                      selection: TextSelection.collapsed(offset: text.length),
                     );
                   },
                 ),
-              _DockHeightObserver(
-                onHeightChanged: (h) {
-                  if (!mounted) return;
-                  if (_measuredDockHeight == null ||
-                      (_measuredDockHeight! - h).abs() > 1.0) {
-                    setState(() => _measuredDockHeight = h);
-                    if (_pinnedToBottom) _scheduleFollowBottom();
-                  }
-                },
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: BottomFade(height: bottomPad + 96),
+              ),
+            ),
+          ),
+
+          // Floating top chrome-glass header with live-ticking turn health sync
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: _LiveChatHeader(
+              title: headerTitle,
+              detail: selectedWs?.displayTitle,
+              scrolledUnder: chat.hasItems ? _scrolledUnder : null,
+              hasSession: hasSession,
+              narrow: narrow,
+              onOpenDrawer: widget.onOpenDrawer,
+              onTitleTap: hasSession
+                  ? () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SessionDetailPage(),
                       ),
-                    ),
-                    Padding(
-                      padding: EdgeInsets.only(
-                        bottom: keyboardInset > 0 ? keyboardInset : bottomPad,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (chat.error != null)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: AppSpace.floatingWidth,
-                                  ),
-                                  child: GlassSurface(
-                                    tier: GlassTier.card,
-                                    borderRadius: AppShape.radiusLg,
-                                    style: DshSurfaces.of(context).card
-                                        .copyWith(
-                                          hairline: DshColors.of(
-                                            context,
-                                          ).danger.withValues(alpha: 0.45),
-                                        ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
+                    )
+                  : () => showHostSwitcherSheet(context, ref),
+              onNewChat: hasSession
+                  ? () => ref.read(chatProvider.notifier).startNewChat()
+                  : null,
+            ),
+          ),
+
+          // Floating bottom composer dock with fade, approval cards, and jump-to-bottom pill
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (chat.hasItems)
+                  ValueListenableBuilder<({bool show, bool unread})>(
+                    valueListenable: _jumpPill,
+                    builder: (context, pill, _) {
+                      if (!pill.show) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: PetAvoid(
+                          child: pill.unread
+                              ? GlassSurface(
+                                  tier: GlassTier.chrome,
+                                  stadium: true,
+                                  style: DshSurfaces.of(context).chrome
+                                      .copyWith(
+                                        hairline: Theme.of(context)
+                                            .colorScheme
+                                            .primary
+                                            .withValues(alpha: 0.45),
                                       ),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            AppIcons.error,
-                                            size: 18,
-                                            color: DshColors.of(context).danger,
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              chat.error!,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(
-                                                    color: DshColors.of(
-                                                      context,
-                                                    ).danger,
-                                                  ),
+                                  onTap: _jumpToBottom,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          AppIcons.scrollToBottom,
+                                          size: 15,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.primary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '新内容',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelMedium
+                                              ?.copyWith(
+                                                color: Theme.of(
+                                                  context,
+                                                ).colorScheme.primary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : SizedBox.square(
+                                  dimension: 40,
+                                  child: GlassSurface(
+                                    tier: GlassTier.chrome,
+                                    circle: true,
+                                    onTap: _jumpToBottom,
+                                    child: Center(
+                                      child: Icon(
+                                        AppIcons.scrollToBottom,
+                                        size: 18,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      );
+                    },
+                  ),
+                _DockHeightObserver(
+                  onHeightChanged: (h) {
+                    if (!mounted) return;
+                    if (_measuredDockHeight == null ||
+                        (_measuredDockHeight! - h).abs() > 1.0) {
+                      setState(() => _measuredDockHeight = h);
+                      if (_pinnedToBottom) _scheduleFollowBottom();
+                    }
+                  },
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: BottomFade(height: bottomPad + 96),
+                        ),
+                      ),
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: keyboardInset > 0 ? keyboardInset : bottomPad,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (chat.error != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  6,
+                                ),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: AppSpace.floatingWidth,
+                                    ),
+                                    child: PetPerch(
+                                      kind: PerchKind.banner,
+                                      child: GlassSurface(
+                                        tier: GlassTier.card,
+                                        borderRadius: AppShape.radiusLg,
+                                        style: DshSurfaces.of(context).card
+                                            .copyWith(
+                                              hairline: DshColors.of(
+                                                context,
+                                              ).danger.withValues(alpha: 0.45),
                                             ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 10,
                                           ),
-                                          if (chat.authRequired)
-                                            TextButton(
-                                              onPressed: () =>
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute<void>(
-                                                      builder: (_) =>
-                                                          const EngineScreen(),
-                                                    ),
-                                                  ),
-                                              child: const Text('去认证'),
-                                            ),
-                                        ],
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                AppIcons.error,
+                                                size: 18,
+                                                color: DshColors.of(
+                                                  context,
+                                                ).danger,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  chat.error!,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color: DshColors.of(
+                                                          context,
+                                                        ).danger,
+                                                      ),
+                                                ),
+                                              ),
+                                              if (chat.authRequired)
+                                                TextButton(
+                                                  onPressed: () =>
+                                                      Navigator.of(
+                                                        context,
+                                                      ).push(
+                                                        MaterialPageRoute<void>(
+                                                          builder: (_) =>
+                                                              const EngineScreen(),
+                                                        ),
+                                                      ),
+                                                  child: const Text('去认证'),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          for (final prompt in phoneApprovals)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: AppSpace.floatingWidth,
-                                  ),
-                                  child: PhoneApprovalCard(
-                                    prompt: prompt,
-                                    onApprove: () => ref
-                                        .read(phoneControlProvider.notifier)
-                                        .resolveApproval(
-                                          prompt.id,
-                                          approved: true,
-                                        ),
-                                    onDeny: () => ref
-                                        .read(phoneControlProvider.notifier)
-                                        .resolveApproval(
-                                          prompt.id,
-                                          approved: false,
-                                        ),
+                            for (final prompt in phoneApprovals)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  8,
+                                ),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: AppSpace.floatingWidth,
+                                    ),
+                                    child: PetPerch(
+                                      kind: PerchKind.banner,
+                                      child: PhoneApprovalCard(
+                                        prompt: prompt,
+                                        onApprove: () => ref
+                                            .read(phoneControlProvider.notifier)
+                                            .resolveApproval(
+                                              prompt.id,
+                                              approved: true,
+                                            ),
+                                        onDeny: () => ref
+                                            .read(phoneControlProvider.notifier)
+                                            .resolveApproval(
+                                              prompt.id,
+                                              approved: false,
+                                            ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          for (final perm in chat.permissions)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: AppSpace.floatingWidth,
-                                  ),
-                                  child: PermissionCard(
-                                    pending: perm,
-                                    onSelect: (optId) => ref
-                                        .read(chatProvider.notifier)
-                                        .respondPermission(perm, optId),
-                                    onCancel: () => ref
-                                        .read(chatProvider.notifier)
-                                        .respondPermission(perm, null),
-                                    onAllowAllForChat: (allowId) => ref
-                                        .read(chatProvider.notifier)
-                                        .respondPermission(
-                                          perm,
-                                          allowId,
-                                          allowAllForChat: true,
-                                        ),
+                            for (final perm in chat.permissions)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  8,
+                                ),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: AppSpace.floatingWidth,
+                                    ),
+                                    child: PetPerch(
+                                      kind: PerchKind.banner,
+                                      child: PermissionCard(
+                                        pending: perm,
+                                        onSelect: (optId) => ref
+                                            .read(chatProvider.notifier)
+                                            .respondPermission(perm, optId),
+                                        onCancel: () => ref
+                                            .read(chatProvider.notifier)
+                                            .respondPermission(perm, null),
+                                        onAllowAllForChat: (allowId) => ref
+                                            .read(chatProvider.notifier)
+                                            .respondPermission(
+                                              perm,
+                                              allowId,
+                                              allowAllForChat: true,
+                                            ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
+                            const TurnAlertBanner(),
+                            const _ActiveVirtualDisplayStrip(),
+                            const _ComposerStatusRow(),
+                            ComposerBar(
+                              controller: _composerController,
+                              enabled: connected,
+                              isBusy: chat.isBusy,
+                              onOpenDestination: widget.onOpenDestination,
+                              onSend: _submitPrompt,
+                              onCancel: () =>
+                                  ref.read(chatProvider.notifier).cancel(),
                             ),
-                          const TurnAlertBanner(),
-                          const _ActiveVirtualDisplayStrip(),
-                          const _ComposerStatusRow(),
-                          ComposerBar(
-                            controller: _composerController,
-                            enabled: connected,
-                            isBusy: chat.isBusy,
-                            onOpenDestination: widget.onOpenDestination,
-                            onSend: _submitPrompt,
-                            onCancel: () =>
-                                ref.read(chatProvider.notifier).cancel(),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -910,13 +948,16 @@ class _ComposerStatusRow extends ConsumerWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
-          child: Row(
-            children: [
-              if (showActivity)
-                const Expanded(child: ActivityStrip(inline: true)),
-              if (showActivity && showPerm) const SizedBox(width: 8),
-              if (showPerm) const PermissionStatusPill(inline: true),
-            ],
+          child: PetPerch(
+            kind: PerchKind.strip,
+            child: Row(
+              children: [
+                if (showActivity)
+                  const Expanded(child: ActivityStrip(inline: true)),
+                if (showActivity && showPerm) const SizedBox(width: 8),
+                if (showPerm) const PermissionStatusPill(inline: true),
+              ],
+            ),
           ),
         ),
       ),
@@ -1030,70 +1071,74 @@ class _ActiveVirtualDisplayStrip extends ConsumerWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
-          child: displays.length == 1
-              ? buildSinglePill(displays.first)
-              : SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < displays.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 8),
-                        GlassSurface(
-                          key: ValueKey(
-                            'chat-vdisplay-pill-${displays[i].displayId}',
-                          ),
-                          tier: GlassTier.chrome,
-                          stadium: true,
-                          style: DshSurfaces.of(context).chrome.copyWith(
-                            hairline: scheme.primary.withValues(alpha: 0.38),
-                          ),
-                          onTap: () => unawaited(
-                            openVirtualDisplayPreview(
-                              context,
-                              displays,
-                              preferredDisplayId: displays[i].displayId,
+          child: PetPerch(
+            kind: PerchKind.dock,
+            child: displays.length == 1
+                ? buildSinglePill(displays.first)
+                : SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < displays.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          GlassSurface(
+                            key: ValueKey(
+                              'chat-vdisplay-pill-${displays[i].displayId}',
                             ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 7,
+                            tier: GlassTier.chrome,
+                            stadium: true,
+                            style: DshSurfaces.of(context).chrome.copyWith(
+                              hairline: scheme.primary.withValues(alpha: 0.38),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const StatusDot(
-                                  tone: StatusTone.busy,
-                                  size: 6.5,
-                                ),
-                                const SizedBox(width: 6),
-                                Icon(
-                                  AppIcons.preview,
-                                  size: 13,
-                                  color: scheme.primary,
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  '虚拟屏 #${displays[i].displayId}',
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    color: scheme.onSurface,
-                                    fontWeight: FontWeight.w600,
+                            onTap: () => unawaited(
+                              openVirtualDisplayPreview(
+                                context,
+                                displays,
+                                preferredDisplayId: displays[i].displayId,
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 7,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const StatusDot(
+                                    tone: StatusTone.busy,
+                                    size: 6.5,
                                   ),
-                                ),
-                                const SizedBox(width: 3),
-                                Icon(
-                                  AppIcons.disclosure,
-                                  size: 12,
-                                  color: scheme.primary,
-                                ),
-                              ],
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    AppIcons.preview,
+                                    size: 13,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '虚拟屏 #${displays[i].displayId}',
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          color: scheme.onSurface,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Icon(
+                                    AppIcons.disclosure,
+                                    size: 12,
+                                    color: scheme.primary,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );

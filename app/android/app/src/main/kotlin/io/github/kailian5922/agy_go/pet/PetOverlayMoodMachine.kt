@@ -142,6 +142,7 @@ class PetOverlayMoodMachine(
         private set
 
     private var poutUntilMs: Long? = null
+    private var lastActivityMs: Long = clockMs()
 
     fun effectiveMood(): OverlayMood {
         pruneExpired(clockMs())
@@ -156,11 +157,33 @@ class PetOverlayMoodMachine(
         pruneExpired(now)
         val parsed = OverlayMood.fromWire(wire)
         // Never allow a transient physical wire mood to pollute baseMood.
-        baseMood = if (parsed == OverlayMood.DRAG) OverlayMood.IDLE else parsed
+        val nextBase = if (parsed == OverlayMood.DRAG) OverlayMood.IDLE else parsed
+        val changed = nextBase != baseMood
+        baseMood = nextBase
         if (baseMood.isUrgentAgentMood) {
             poutUntilMs = null
         }
+        // Any active mood or transition wakes the overlay from 10s idle dimming;
+        // repeated identical idle pushes do NOT reset the dim timer (matches DSH Go §2.7).
+        if (changed || (baseMood != OverlayMood.IDLE && baseMood != OverlayMood.SLEEPING)) {
+            lastActivityMs = now
+        }
         return effectiveMood()
+    }
+
+    fun recordUserInteraction() {
+        lastActivityMs = clockMs()
+    }
+
+    /**
+     * Returns `true` after [IDLE_DIM_DELAY_MS] (10s) of calm resting in IDLE or
+     * SLEEPING with no active drag, glide, or user/agent event (DSH Go §2.7).
+     */
+    fun shouldDimIdle(hasActiveNotice: Boolean = false): Boolean {
+        if (hasActiveNotice || isDragging || isGlidingToEdge) return false
+        val eff = effectiveMood()
+        if (eff != OverlayMood.IDLE && eff != OverlayMood.SLEEPING) return false
+        return (clockMs() - lastActivityMs) >= IDLE_DIM_DELAY_MS
     }
 
     fun updateAppearance(isPrism: Boolean? = null, sizeDp: Int? = null): Boolean {
@@ -176,34 +199,42 @@ class PetOverlayMoodMachine(
                 changed = true
             }
         }
+        if (changed) lastActivityMs = clockMs()
         return changed
     }
 
     fun beginDrag(): OverlayMood {
-        pruneExpired(clockMs())
+        val now = clockMs()
+        pruneExpired(now)
         isDragging = true
         isGlidingToEdge = false
+        lastActivityMs = now
         return effectiveMood()
     }
 
     fun endDrag(glidingToEdge: Boolean): OverlayMood {
-        pruneExpired(clockMs())
+        val now = clockMs()
+        pruneExpired(now)
         if (!isDragging) return effectiveMood()
         isDragging = false
         isGlidingToEdge = glidingToEdge
+        lastActivityMs = now
         return effectiveMood()
     }
 
     fun finishGlide(): OverlayMood {
-        pruneExpired(clockMs())
+        val now = clockMs()
+        pruneExpired(now)
         isDragging = false
         isGlidingToEdge = false
+        lastActivityMs = now
         return effectiveMood()
     }
 
     fun triggerPout(durationMs: Long = DEFAULT_POUT_MS): OverlayMood {
         val now = clockMs()
         pruneExpired(now)
+        lastActivityMs = now
         if (!baseMood.isUrgentAgentMood && !isDragging && !isGlidingToEdge) {
             poutUntilMs = now + durationMs.coerceAtLeast(500L)
         }
@@ -214,6 +245,7 @@ class PetOverlayMoodMachine(
         isDragging = false
         isGlidingToEdge = false
         poutUntilMs = null
+        lastActivityMs = clockMs()
         return effectiveMood()
     }
 
@@ -236,6 +268,57 @@ class PetOverlayMoodMachine(
         const val MAX_SIZE_DP = 112
         const val DEFAULT_POUT_MS = 3_800L
         const val GLIDE_DURATION_MS = 360L
+
+        /** First-run dock: right edge, 62% down usable height (matches DSH Go `Dock.DEFAULT`). */
+        const val DEFAULT_DOCK_RIGHT = true
+        const val DEFAULT_DOCK_Y_FRACTION = 0.62f
+
+        /** Horizontal release fling velocity (px/s) that throws the pet to the flicked side. */
+        const val FLING_PX_PER_S = 1_200f
+
+        /** Calm idle duration before gently dimming to [IDLE_DIM_ALPHA] (DSH Go §2.7). */
+        const val IDLE_DIM_DELAY_MS = 10_000L
+        const val IDLE_DIM_ALPHA = 0.60f
+
+        /**
+         * Resolves which screen edge the pet docks to (`true` = right, `false` = left):
+         * fast horizontal flick throws to the flicked side; gentle drop snaps to nearer edge.
+         */
+        fun resolveDockSide(
+            x: Int,
+            width: Int,
+            screenWidth: Int,
+            velocityX: Float = 0f,
+        ): Boolean {
+            if (kotlin.math.abs(velocityX) >= FLING_PX_PER_S) {
+                return velocityX > 0f
+            }
+            val center = x + width / 2f
+            return center >= screenWidth / 2f
+        }
+
+        /** Center `(cx, cy)` of the bottom-center 「×」 dismiss target shown while dragging. */
+        fun dismissTargetCenter(
+            screenWidth: Int,
+            screenHeight: Int,
+            targetSizePx: Int,
+            bottomGapPx: Int,
+        ): Pair<Int, Int> = (screenWidth / 2) to (screenHeight - bottomGapPx - targetSizePx / 2)
+
+        /** Whether the pet's center lies within [hitRadiusPx] of the bottom-center 「×」 target. */
+        fun isOverDismissTarget(
+            petX: Int,
+            petY: Int,
+            petW: Int,
+            petH: Int,
+            targetCenterX: Int,
+            targetCenterY: Int,
+            hitRadiusPx: Int,
+        ): Boolean {
+            val dx = (petX + petW / 2 - targetCenterX).toLong()
+            val dy = (petY + petH / 2 - targetCenterY).toLong()
+            return dx * dx + dy * dy <= hitRadiusPx.toLong() * hitRadiusPx.toLong()
+        }
 
         fun easeOutCubic(rawFraction: Float): Float {
             val t = rawFraction.coerceIn(0f, 1f)

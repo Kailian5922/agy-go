@@ -25,6 +25,7 @@ import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
@@ -78,11 +79,12 @@ class PetOverlayService : Service() {
 
     private var menuView: FloatingMenuView? = null
     private var bubbleView: FloatingBubbleView? = null
+    private var dismissTargetView: DismissTargetView? = null
     private var activeBubbleKey: String? = null
     private var bubbleAutoDismiss: Runnable? = null
 
-    private var dockedRight: Boolean = true
-    private var dockYFraction: Float = 0.34f
+    private var dockedRight: Boolean = PetOverlayMoodMachine.DEFAULT_DOCK_RIGHT
+    private var dockYFraction: Float = PetOverlayMoodMachine.DEFAULT_DOCK_Y_FRACTION
     private var askDraft: String = ""
     private var longPressRunnable: Runnable? = null
     private var glideRunnable: Runnable? = null
@@ -127,6 +129,18 @@ class PetOverlayService : Service() {
         }
     }
 
+    private fun hasActiveNoticeWindow(): Boolean =
+        askView != null || menuView != null || bubbleView != null || pendingApprovalCount > 0
+
+    private fun syncIdleDimAlpha(view: StarlingOverlayView?): Boolean {
+        val dimmed = moodMachine.shouldDimIdle(hasActiveNotice = hasActiveNoticeWindow())
+        val targetAlpha = if (dimmed) PetOverlayMoodMachine.IDLE_DIM_ALPHA else 1.0f
+        if (view != null && view.alpha != targetAlpha) {
+            view.alpha = targetAlpha
+        }
+        return dimmed
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
             if (!shouldTickAnimation()) return
@@ -135,12 +149,17 @@ class PetOverlayService : Service() {
             lastFrameTickMs = now
             val effective = moodMachine.effectiveMood()
             val view = petView
+            val dimmed = syncIdleDimAlpha(view)
             if (view != null) {
                 view.applyMoodState(effective, moodMachine.isPrism)
-                view.advanceClock(dtMs)
+                if (!dimmed) {
+                    view.advanceClock(dtMs)
+                }
             }
-            val nextDelay = computeNextFrameDelayMs(effective, view)
-            mainHandler.postDelayed(this, nextDelay)
+            if (!dimmed) {
+                val nextDelay = computeNextFrameDelayMs(effective, view)
+                mainHandler.postDelayed(this, nextDelay)
+            }
         }
     }
 
@@ -158,13 +177,15 @@ class PetOverlayService : Service() {
     private fun updateTickerState() {
         mainHandler.removeCallbacks(ticker)
         val effective = moodMachine.effectiveMood()
-        petView?.applyMoodState(effective, moodMachine.isPrism)
-        if (shouldTickAnimation()) {
+        val view = petView
+        view?.applyMoodState(effective, moodMachine.isPrism)
+        val dimmed = syncIdleDimAlpha(view)
+        if (shouldTickAnimation() && !dimmed) {
             lastFrameTickMs = SystemClock.uptimeMillis()
             mainHandler.post(ticker)
         } else {
             lastFrameTickMs = 0L
-            petView?.invalidate()
+            view?.invalidate()
         }
     }
 
@@ -263,8 +284,8 @@ class PetOverlayService : Service() {
         super.onCreate()
         activeInstance = this
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        dockedRight = prefs.getBoolean(K_DOCK_RIGHT, true)
-        dockYFraction = prefs.getFloat(K_DOCK_Y, 0.34f).coerceIn(0.12f, 0.84f)
+        dockedRight = prefs.getBoolean(K_DOCK_RIGHT, PetOverlayMoodMachine.DEFAULT_DOCK_RIGHT)
+        dockYFraction = prefs.getFloat(K_DOCK_Y, PetOverlayMoodMachine.DEFAULT_DOCK_Y_FRACTION).coerceIn(0.12f, 0.84f)
         askDraft = prefs.getString(K_ASK_DRAFT, "").orEmpty()
         moodMachine.updateBaseMood(currentMood)
         moodMachine.updateAppearance(isPrism = currentIsPrism, sizeDp = currentSizeDp)
@@ -499,9 +520,16 @@ class PetOverlayService : Service() {
         var touchY = 0f
         var moved = false
         var longPressed = false
+        var overDismiss = false
+        var velocityTracker: VelocityTracker? = null
+        val dismissSizePx = (52 * density).roundToInt()
+        val dismissBottomGapPx = (48 * density).roundToInt()
+        val dismissHitRadiusPx = (46 * density).roundToInt()
         val lpRunnable = Runnable {
             if (!moved && !destroying) {
                 longPressed = true
+                moodMachine.recordUserInteraction()
+                updateTickerState()
                 openQuickMenu()
             }
         }
@@ -514,16 +542,22 @@ class PetOverlayService : Service() {
                     if (moodMachine.isGlidingToEdge) {
                         moodMachine.finishGlide()
                     }
+                    moodMachine.recordUserInteraction()
+                    updateTickerState()
+                    velocityTracker?.recycle()
+                    velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                     startX = lp.x
                     startY = lp.y
                     touchX = event.rawX
                     touchY = event.rawY
                     moved = false
                     longPressed = false
+                    overDismiss = false
                     mainHandler.postDelayed(lpRunnable, 430L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    velocityTracker?.addMovement(event)
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
@@ -533,6 +567,7 @@ class PetOverlayService : Service() {
                             dismissMenu()
                             val dragMood = moodMachine.beginDrag()
                             view.applyMoodState(dragMood, moodMachine.isPrism)
+                            showDismissTarget(ctx, dismissSizePx, dismissBottomGapPx)
                             updateTickerState()
                         }
                     }
@@ -540,16 +575,56 @@ class PetOverlayService : Service() {
                         lp.x = startX + dx
                         lp.y = startY + dy
                         safeUpdateView(view, lp)
+                        val (curScreenW, curScreenH) = screenSize(ctx)
+                        val (cx, cy) = PetOverlayMoodMachine.dismissTargetCenter(
+                            screenWidth = curScreenW,
+                            screenHeight = curScreenH,
+                            targetSizePx = dismissSizePx,
+                            bottomGapPx = dismissBottomGapPx,
+                        )
+                        val curSizePx = lp.width.coerceAtLeast((48 * density).roundToInt())
+                        val nextOver = PetOverlayMoodMachine.isOverDismissTarget(
+                            petX = lp.x,
+                            petY = lp.y,
+                            petW = curSizePx,
+                            petH = curSizePx,
+                            targetCenterX = cx,
+                            targetCenterY = cy,
+                            hitRadiusPx = dismissHitRadiusPx,
+                        )
+                        if (nextOver != overDismiss) {
+                            overDismiss = nextOver
+                            dismissTargetView?.setHighlighted(nextOver)
+                        }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     mainHandler.removeCallbacks(lpRunnable)
+                    val velocityX = velocityTracker?.let { vt ->
+                        vt.addMovement(event)
+                        vt.computeCurrentVelocity(1000)
+                        vt.xVelocity
+                    } ?: 0f
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    hideDismissTarget()
                     val curSizePx = lp.width.coerceAtLeast((48 * density).roundToInt())
-                    if (moved) {
+                    if (moved && overDismiss && event.actionMasked == MotionEvent.ACTION_UP) {
+                        // Dropped onto bottom-center 「×」 target (DSH Go §2.7): hide cleanly.
+                        enabled = false
+                        removeAllWindows()
+                        callDart("overlayHiddenByUser", null) { _ -> }
+                        notifyStatusChanged()
+                        stopSelf()
+                    } else if (moved) {
                         val (curScreenW, curScreenH) = screenSize(ctx)
-                        val center = lp.x + curSizePx / 2
-                        dockedRight = center >= curScreenW / 2
+                        dockedRight = PetOverlayMoodMachine.resolveDockSide(
+                            x = lp.x,
+                            width = curSizePx,
+                            screenWidth = curScreenW,
+                            velocityX = if (event.actionMasked == MotionEvent.ACTION_UP) velocityX else 0f,
+                        )
                         val targetX = if (dockedRight) curScreenW - curSizePx - margin else margin
                         val targetY = lp.y.coerceIn(
                             margin * 4,
@@ -569,6 +644,8 @@ class PetOverlayService : Service() {
                         view.applyMoodState(restored, moodMachine.isPrism)
                         updateTickerState()
                     } else if (!longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
+                        moodMachine.recordUserInteraction()
+                        updateTickerState()
                         if (askView != null) {
                             dismissAskBar()
                         } else if (SystemClock.uptimeMillis() - askDismissedAtMs >= 250L) {
@@ -1120,6 +1197,41 @@ class PetOverlayService : Service() {
         startActivity(open)
     }
 
+    private fun showDismissTarget(ctx: Context, sizePx: Int, bottomGapPx: Int) {
+        if (dismissTargetView != null) return
+        val wm = windowManager ?: return
+        val (screenW, screenH) = screenSize(ctx)
+        val (cx, cy) = PetOverlayMoodMachine.dismissTargetCenter(
+            screenWidth = screenW,
+            screenHeight = screenH,
+            targetSizePx = sizePx,
+            bottomGapPx = bottomGapPx,
+        )
+        val view = DismissTargetView(ctx)
+        val lp = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            hostWindowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = cx - sizePx / 2
+            y = cy - sizePx / 2
+        }
+        try {
+            wm.addView(view, lp)
+            dismissTargetView = view
+        } catch (_: Throwable) {}
+    }
+
+    private fun hideDismissTarget(immediate: Boolean = false) {
+        dismissTargetView?.let { v -> safeRemoveView(v, immediate) }
+        dismissTargetView = null
+    }
+
     private fun removeAllWindows(immediate: Boolean = false) {
         mainHandler.removeCallbacks(ticker)
         cancelEdgeGlide()
@@ -1127,6 +1239,7 @@ class PetOverlayService : Service() {
         longPressRunnable?.let { mainHandler.removeCallbacks(it) }
         longPressRunnable = null
         mainHandler.removeCallbacks(saveDraftRunnable)
+        hideDismissTarget(immediate = immediate)
         dismissAskBar(immediate = immediate, recordDismiss = false)
         dismissMenu(immediate = immediate)
         dismissBubble(immediate = immediate)
@@ -1135,6 +1248,53 @@ class PetOverlayService : Service() {
         petParams = null
         hostA11yRef = null
         isShowing = false
+    }
+
+    private class DismissTargetView(context: Context) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        private var highlighted = false
+
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f * density
+        }
+        private val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.WHITE
+        }
+
+        fun setHighlighted(active: Boolean) {
+            if (highlighted != active) {
+                highlighted = active
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val baseR = min(width, height) * (if (highlighted) 0.46f else 0.40f)
+            bgPaint.color = if (highlighted) {
+                Color.argb(220, 239, 68, 68)
+            } else {
+                Color.argb(170, 24, 28, 38)
+            }
+            strokePaint.color = if (highlighted) {
+                Color.argb(230, 255, 255, 255)
+            } else {
+                Color.argb(140, 255, 255, 255)
+            }
+            canvas.drawCircle(cx, cy, baseR, bgPaint)
+            canvas.drawCircle(cx, cy, baseR, strokePaint)
+            val arm = baseR * 0.34f
+            canvas.drawLine(cx - arm, cy - arm, cx + arm, cy + arm, crossPaint)
+            canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, crossPaint)
+        }
     }
 
     private fun safeUpdateView(view: View, lp: WindowManager.LayoutParams) {
