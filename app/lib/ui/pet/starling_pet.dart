@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:acp_client/acp_client.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -47,6 +48,95 @@ class StarlingAvatar extends StatelessWidget {
       landSquash: landSquash,
       pokeBounce: pokeBounce,
       showShadow: showShadow,
+    );
+  }
+}
+
+/// Pan recognizer with a tight drag slop strictly below `HomeShell`'s
+/// left-drawer (`8dp`) and right quick-panel (`touchSlop`) thresholds so
+/// dragging 极其喵 in any direction (horizontal, vertical, or diagonal) always
+/// wins the gesture arena instead of sliding open the side panels, while still
+/// preserving comfortable tap and long-press tolerance.
+class PetPanGestureRecognizer extends PanGestureRecognizer {
+  PetPanGestureRecognizer({super.debugOwner});
+
+  static const double maxDragSlop = 6.0;
+
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) {
+    final hitSlop = computeHitSlop(pointerDeviceKind, gestureSettings);
+    final slop = math.min(maxDragSlop, hitSlop);
+    return globalDistanceMoved.abs() > slop;
+  }
+}
+
+/// Opaque, forgiving touch target for 极其喵 that pairs [PetPanGestureRecognizer]
+/// with tap and long-press recognition.
+class PetGestureTarget extends StatelessWidget {
+  const PetGestureTarget({
+    super.key,
+    required this.onDragStart,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+    required this.onDragCancel,
+    required this.onTap,
+    required this.onLongPress,
+    this.hitPadding = const EdgeInsets.fromLTRB(10, 10, 10, 0),
+    required this.child,
+  });
+
+  final GestureDragStartCallback onDragStart;
+  final GestureDragUpdateCallback onDragUpdate;
+  final GestureDragEndCallback onDragEnd;
+  final GestureDragCancelCallback onDragCancel;
+  final GestureTapCallback onTap;
+  final GestureLongPressCallback onLongPress;
+  final EdgeInsets hitPadding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: <Type, GestureRecognizerFactory>{
+        PetPanGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<PetPanGestureRecognizer>(
+              () => PetPanGestureRecognizer(debugOwner: this),
+              (PetPanGestureRecognizer instance) {
+                instance
+                  ..onStart = onDragStart
+                  ..onUpdate = onDragUpdate
+                  ..onEnd = onDragEnd
+                  ..onCancel = onDragCancel
+                  ..dragStartBehavior = DragStartBehavior.down
+                  ..onlyAcceptDragOnThreshold = true
+                  ..gestureSettings = gestureSettings;
+              },
+            ),
+        TapGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              () => TapGestureRecognizer(debugOwner: this),
+              (TapGestureRecognizer instance) {
+                instance
+                  ..onTap = onTap
+                  ..gestureSettings = gestureSettings;
+              },
+            ),
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(debugOwner: this),
+              (LongPressGestureRecognizer instance) {
+                instance
+                  ..onLongPress = onLongPress
+                  ..gestureSettings = gestureSettings;
+              },
+            ),
+      },
+      child: Padding(padding: hitPadding, child: child),
     );
   }
 }
@@ -208,15 +298,19 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
   }
 
   void _handleDragEndOrCancel() {
-    final lifted = _bottom > _perchBottom + _liftFallThreshold;
+    final reduced = AppMotion.reduced(context);
+    final lifted = !reduced && _bottom > _perchBottom + _liftFallThreshold;
     if (lifted) {
       _fallVy = 10.0;
       _bouncedOnce = false;
       ref.read(petActionProvider.notifier).endDrag(startSlowFall: true);
     } else {
+      if (reduced && _bottom > _perchBottom) {
+        _bottom = _perchBottom;
+      }
       _fallVy = 0.0;
       _bouncedOnce = false;
-      _landSquash = 0.65;
+      _landSquash = reduced ? 0.0 : 0.65;
       ref.read(petActionProvider.notifier).endDrag(startSlowFall: false);
     }
     setState(() {});
@@ -267,54 +361,62 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
           ? (size.width - _petSize - clampedRight).clamp(8.0, maxRight)
           : null,
       bottom: clampedBottom,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onPanStart: (_) {
-          _fallVy = 0.0;
-          _bouncedOnce = false;
-          ref.read(petActionProvider.notifier).beginDrag();
-        },
-        onPanUpdate: (details) {
-          setState(() {
-            _right = (_right - details.delta.dx).clamp(8.0, maxRight);
-            _bottom = (_bottom - details.delta.dy).clamp(76.0, maxBottom);
-            if (details.delta.dx.abs() > 0.5) {
-              _facingRight = details.delta.dx > 0;
-            }
-          });
-        },
-        onPanEnd: (_) => _handleDragEndOrCancel(),
-        onPanCancel: () {
-          if (ref.read(petActionProvider).isDragging) {
-            _handleDragEndOrCancel();
-          }
-        },
-        onTap: () {
-          ref.read(petActionProvider.notifier).recordTap();
-          setState(() {
-            _pokeBounce = 1.0;
-            _showLabel = !_showLabel;
-          });
-        },
-        onLongPress: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const PetSettingsPage()),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: isLeftHalf
-              ? CrossAxisAlignment.start
-              : CrossAxisAlignment.end,
-          children: [
-            if (_showLabel)
-              PetStatusPill(mood: action.effectiveMood, isPrism: isPrism)
-            else if (_activeBubble != null && _bubbleRemainingSec > 0)
-              PetMicroBubble(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: isLeftHalf
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.end,
+        children: [
+          if (_showLabel)
+            IgnorePointer(
+              child: PetStatusPill(
+                mood: action.effectiveMood,
+                isPrism: isPrism,
+              ),
+            )
+          else if (_activeBubble != null && _bubbleRemainingSec > 0)
+            IgnorePointer(
+              child: PetMicroBubble(
                 text: _activeBubble!,
                 opacity: _bubbleRemainingSec < 0.35
                     ? (_bubbleRemainingSec / 0.35).clamp(0.0, 1.0)
                     : 1.0,
               ),
-            StarlingAvatar(
+            ),
+          PetGestureTarget(
+            hitPadding: const EdgeInsets.all(6),
+            onDragStart: (_) {
+              _fallVy = 0.0;
+              _bouncedOnce = false;
+              ref.read(petActionProvider.notifier).beginDrag();
+              setState(() {});
+            },
+            onDragUpdate: (details) {
+              setState(() {
+                _right = (_right - details.delta.dx).clamp(8.0, maxRight);
+                _bottom = (_bottom - details.delta.dy).clamp(76.0, maxBottom);
+                if (details.delta.dx.abs() > 0.5) {
+                  _facingRight = details.delta.dx > 0;
+                }
+              });
+            },
+            onDragEnd: (_) => _handleDragEndOrCancel(),
+            onDragCancel: () {
+              if (ref.read(petActionProvider).isDragging) {
+                _handleDragEndOrCancel();
+              }
+            },
+            onTap: () {
+              ref.read(petActionProvider.notifier).recordTap();
+              setState(() {
+                _pokeBounce = 1.0;
+                _showLabel = !_showLabel;
+              });
+            },
+            onLongPress: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const PetSettingsPage()),
+            ),
+            child: StarlingAvatar(
               mood: action.effectiveMood,
               size: _petSize,
               isPrism: isPrism,
@@ -322,8 +424,8 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
               landSquash: _landSquash,
               pokeBounce: _pokeBounce,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -6,6 +6,10 @@ import 'package:agy_go/state/phone_state.dart';
 import 'package:agy_go/ui/pet/pet_perch.dart';
 import 'package:agy_go/ui/pet/pet_stage.dart';
 import 'package:agy_go/ui/pet/starling_pet.dart';
+import 'package:agy_go/ui/shell/home_shell.dart';
+import 'package:agy_go/ui/shell/quick_panel.dart';
+import 'package:agy_go/ui/shell/sessions_drawer.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -709,6 +713,379 @@ void main() {
       expect(container.read(petActionProvider).isFalling, isFalse);
       expect(container.read(petActionProvider).effectiveMood, PetMood.error);
       expect(container.read(petSettingsProvider).perchPosition, greaterThan(0.35));
+    });
+
+    test('perchHorizontalRange and resolveMaxLiftAbovePerch clamp strictly inside stage bounds', () {
+      // Zero-inset perch with large 84dp pet on 390dp stage keeps full sprite inside [4, 386].
+      final (lo, hi) = perchHorizontalRange(
+        perchWidth: 390.0,
+        petSize: 84.0,
+        perchLeftInStage: 0.0,
+        stageWidth: 390.0,
+      );
+      expect(lo - 42.0, greaterThanOrEqualTo(4.0));
+      expect(hi + 42.0, lessThanOrEqualTo(386.0));
+
+      // Stale wide landscape perch (776dp) on a narrow 360dp stage stays inside 360dp!
+      final (narrowLo, narrowHi) = perchHorizontalRange(
+        perchWidth: 776.0,
+        petSize: 68.0,
+        perchLeftInStage: 12.0,
+        stageWidth: 360.0,
+      );
+      expect(12.0 + narrowLo - 34.0, greaterThanOrEqualTo(4.0));
+      expect(12.0 + narrowHi + 34.0, lessThanOrEqualTo(356.0));
+
+      // Perch high on screen (e.g. keyboard open) caps upward lift so head stays below top safe inset.
+      final cappedLift = resolveMaxLiftAbovePerch(
+        perchTopInStage: 160.0,
+        petSize: 68.0,
+        topSafeInset: 44.0,
+      );
+      // spriteTop = 160 + 68*0.075 - cappedLift - 68 >= 48
+      expect(160.0 + 68.0 * PetPerchMetrics.baselineOffsetFraction - cappedLift - 68.0, closeTo(48.0, 0.01));
+      expect(cappedLift, lessThan(PetPerchMetrics.maxLift));
+
+      // Extreme cramped perch returns 0 lift (never negative).
+      expect(
+        resolveMaxLiftAbovePerch(
+          perchTopInStage: 80.0,
+          petSize: 68.0,
+          topSafeInset: 44.0,
+        ),
+        0.0,
+      );
+    });
+
+    testWidgets(
+      'Dragging pet horizontally right/left inside HomeShell (with Android 8dp touchSlop) wins over SessionsDrawer and QuickPanel while swiping elsewhere still opens them',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final chatCtrl = _SeededChatController(const ChatState());
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              chatProvider.overrideWith(() => chatCtrl),
+              petSettingsProvider.overrideWith(
+                () => _SeededPetController(
+                  const PetSettingsState(
+                    showInApp: true,
+                    perchPosition: 0.50,
+                  ),
+                ),
+              ),
+            ],
+            child: AgyGoApp(
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(390, 844),
+                  gestureSettings: DeviceGestureSettings(touchSlop: 8.0),
+                ),
+                child: HomeShell(
+                  chatBuilder: (_) => const PetStage(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.all(12),
+                        child: PetPerch(
+                          kind: PerchKind.composer,
+                          child: SizedBox(width: double.infinity, height: 56),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(PetPerchLayer)),
+        );
+
+        bool isDrawerVisible() =>
+            find.byType(SessionsDrawer).evaluate().isNotEmpty;
+
+        bool isQuickPanelVisible() =>
+            find.byType(QuickPanel).evaluate().isNotEmpty;
+
+        expect(isDrawerVisible(), isFalse);
+        expect(isQuickPanelVisible(), isFalse);
+
+        // 1. Drag pet RIGHT in realistic small 2dp steps -> pet drags, left SessionsDrawer stays closed!
+        final startRight = tester.getCenter(find.byType(StarlingAvatar));
+        final rightDrag = await tester.startGesture(startRight);
+        for (var i = 0; i < 40; i++) {
+          await rightDrag.moveBy(const Offset(2, 0));
+          await tester.pump();
+        }
+        expect(container.read(petActionProvider).effectiveMood, PetMood.drag);
+        expect(isDrawerVisible(), isFalse);
+        expect(isQuickPanelVisible(), isFalse);
+        final rectAfterRight = tester.getRect(find.byType(StarlingAvatar));
+        expect(rectAfterRight.center.dx, greaterThan(startRight.dx + 40));
+        expect(rectAfterRight.right, lessThanOrEqualTo(390.0));
+        await rightDrag.up();
+        await tester.pump();
+        expect(isDrawerVisible(), isFalse);
+
+        // 2. Drag pet LEFT in realistic small 2dp steps -> pet drags, right QuickPanel stays closed!
+        final startLeft = tester.getCenter(find.byType(StarlingAvatar));
+        final leftDrag = await tester.startGesture(startLeft);
+        for (var i = 0; i < 60; i++) {
+          await leftDrag.moveBy(const Offset(-2, 0));
+          await tester.pump();
+        }
+        expect(container.read(petActionProvider).effectiveMood, PetMood.drag);
+        expect(isDrawerVisible(), isFalse);
+        expect(isQuickPanelVisible(), isFalse);
+        final rectAfterLeft = tester.getRect(find.byType(StarlingAvatar));
+        expect(rectAfterLeft.center.dx, lessThan(startLeft.dx - 60));
+        expect(rectAfterLeft.left, greaterThanOrEqualTo(0.0));
+        await leftDrag.up();
+        await tester.pump();
+        expect(isQuickPanelVisible(), isFalse);
+
+        // 3. Touching slightly outside the sprite edge (within the 10dp hit halo) still drags the pet!
+        final avatarRect = tester.getRect(find.byType(StarlingAvatar));
+        final haloDrag = await tester.startGesture(
+          Offset(avatarRect.right + 7.0, avatarRect.center.dy),
+        );
+        for (var i = 0; i < 20; i++) {
+          await haloDrag.moveBy(const Offset(2, 0));
+          await tester.pump();
+        }
+        expect(container.read(petActionProvider).effectiveMood, PetMood.drag);
+        expect(isDrawerVisible(), isFalse);
+        await haloDrag.up();
+        await tester.pump();
+
+        // 4. Tapping the pet inside HomeShell toggles PetStatusPill without moving StarlingAvatar.
+        final rectBeforeTap = tester.getRect(find.byType(StarlingAvatar));
+        await tester.tap(find.byType(StarlingAvatar));
+        await tester.pump();
+        expect(find.byType(PetStatusPill), findsOneWidget);
+        final rectAfterTap = tester.getRect(find.byType(StarlingAvatar));
+        expect(rectAfterTap.left, closeTo(rectBeforeTap.left, 0.01));
+        expect(rectAfterTap.right, closeTo(rectBeforeTap.right, 0.01));
+        expect(isDrawerVisible(), isFalse);
+        expect(isQuickPanelVisible(), isFalse);
+
+        // 5. Swiping RIGHT away from the pet still opens the left SessionsDrawer!
+        final openDrawer = await tester.startGesture(const Offset(180, 300));
+        for (var i = 0; i < 30; i++) {
+          await openDrawer.moveBy(const Offset(4, 0));
+          await tester.pump();
+        }
+        expect(isDrawerVisible(), isTrue);
+        await openDrawer.up();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        // Close drawer by tapping scrim on the far right, then verify swiping LEFT away from pet still opens QuickPanel.
+        await tester.tapAt(const Offset(370, 300));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(isDrawerVisible(), isFalse);
+
+        final openQuick = await tester.startGesture(const Offset(240, 300));
+        for (var i = 0; i < 30; i++) {
+          await openQuick.moveBy(const Offset(-4, 0));
+          await tester.pump();
+        }
+        expect(isQuickPanelVisible(), isTrue);
+        await openQuick.up();
+        await tester.pump(const Duration(milliseconds: 500));
+      },
+    );
+
+    testWidgets(
+      'Pet sprite and bubbles never jump or clip off-screen at left/right/top edges across sizes',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        for (final sizeDp in [54, 68, 84]) {
+          for (final pos in [0.05, 0.25, 0.50, 0.95]) {
+            await tester.pumpWidget(
+              ProviderScope(
+                key: ValueKey('pet-bounds-$sizeDp-$pos'),
+                overrides: [
+                  chatProvider.overrideWith(() => _SeededChatController(const ChatState())),
+                  petSettingsProvider.overrideWith(
+                    () => _SeededPetController(
+                      PetSettingsState(
+                        showInApp: true,
+                        petSizeDp: sizeDp,
+                        perchPosition: pos,
+                      ),
+                    ),
+                  ),
+                ],
+                child: const AgyGoApp(
+                  home: Scaffold(
+                    body: PetStage(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: EdgeInsets.all(12),
+                          child: PetPerch(
+                            kind: PerchKind.composer,
+                            child: SizedBox(width: double.infinity, height: 56),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pump();
+            await tester.pump();
+
+            final before = tester.getRect(find.byType(StarlingAvatar));
+            expect(before.left, greaterThanOrEqualTo(0.0), reason: 'size=$sizeDp pos=$pos');
+            expect(before.right, lessThanOrEqualTo(390.0), reason: 'size=$sizeDp pos=$pos');
+
+            // Tap to show wide PetStatusPill -> sprite MUST NOT shift and pill MUST stay on-screen!
+            await tester.tap(find.byType(StarlingAvatar));
+            await tester.pump();
+
+            final after = tester.getRect(find.byType(StarlingAvatar));
+            expect(after.left, closeTo(before.left, 0.01), reason: 'size=$sizeDp pos=$pos');
+            expect(after.right, closeTo(before.right, 0.01), reason: 'size=$sizeDp pos=$pos');
+            expect(after.left, greaterThanOrEqualTo(0.0));
+            expect(after.right, lessThanOrEqualTo(390.0));
+
+            final pillRect = tester.getRect(find.byType(PetStatusPill));
+            expect(pillRect.left, greaterThanOrEqualTo(0.0), reason: 'pill left size=$sizeDp pos=$pos');
+            expect(pillRect.right, lessThanOrEqualTo(390.0), reason: 'pill right size=$sizeDp pos=$pos');
+          }
+        }
+
+        // Drag aggressively past left, right, and top edges while PetMicroBubble is showing -> always stays on screen!
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              chatProvider.overrideWith(() => _SeededChatController(const ChatState())),
+              petSettingsProvider.overrideWith(
+                () => _SeededPetController(
+                  const PetSettingsState(showInApp: true, petSizeDp: 68, perchPosition: 0.50),
+                ),
+              ),
+            ],
+            child: const AgyGoApp(
+              home: MediaQuery(
+                data: MediaQueryData(
+                  size: Size(390, 844),
+                  padding: EdgeInsets.only(top: 44),
+                ),
+                child: Scaffold(
+                  body: PetStage(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(12, 140, 12, 0),
+                        child: PetPerch(
+                          kind: PerchKind.composer,
+                          child: SizedBox(width: double.infinity, height: 56),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        final drag = await tester.startGesture(tester.getCenter(find.byType(StarlingAvatar)));
+        for (final delta in const [
+          Offset(-300, 0),
+          Offset(600, 0),
+          Offset(-150, -300),
+          Offset(-300, -150),
+        ]) {
+          await drag.moveBy(delta);
+          await tester.pump();
+          final rect = tester.getRect(find.byType(StarlingAvatar));
+          expect(rect.left, greaterThanOrEqualTo(0.0));
+          expect(rect.right, lessThanOrEqualTo(390.0));
+          expect(rect.top, greaterThanOrEqualTo(44.0));
+          expect(rect.bottom, lessThanOrEqualTo(844.0));
+          if (find.byType(PetMicroBubble).evaluate().isNotEmpty) {
+            final bubble = tester.getRect(find.byType(PetMicroBubble));
+            expect(bubble.left, greaterThanOrEqualTo(0.0));
+            expect(bubble.right, lessThanOrEqualTo(390.0));
+            expect(bubble.top, greaterThanOrEqualTo(0.0));
+          }
+        }
+        await drag.up();
+        await tester.pump();
+      },
+    );
+
+    testWidgets('Reduced motion drag release settles immediately without freezing mid-air', (tester) async {
+      final chatCtrl = _SeededChatController(
+        const ChatState(isSending: true, livePhase: TurnLivePhase.working),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatProvider.overrideWith(() => chatCtrl),
+            petSettingsProvider.overrideWith(
+              () => _SeededPetController(const PetSettingsState(showInApp: true)),
+            ),
+          ],
+          child: const AgyGoApp(
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: Size(390, 844),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: PetStage(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: PetPerch(
+                        kind: PerchKind.composer,
+                        child: SizedBox(width: double.infinity, height: 56),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PetPerchLayer)),
+      );
+      final drag = await tester.startGesture(tester.getCenter(find.byType(StarlingAvatar)));
+      await drag.moveBy(const Offset(0, -100));
+      await tester.pump();
+      expect(container.read(petActionProvider).effectiveMood, PetMood.drag);
+
+      await drag.up();
+      await tester.pump();
+      expect(container.read(petActionProvider).isFalling, isFalse);
+      expect(container.read(petActionProvider).effectiveMood, PetMood.working);
     });
   });
 }

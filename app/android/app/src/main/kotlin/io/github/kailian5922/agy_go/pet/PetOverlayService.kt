@@ -572,17 +572,17 @@ class PetOverlayService : Service() {
                         }
                     }
                     if (moved) {
-                        lp.x = startX + dx
-                        lp.y = startY + dy
-                        safeUpdateView(view, lp)
                         val (curScreenW, curScreenH) = screenSize(ctx)
+                        val curSizePx = lp.width.coerceAtLeast((48 * density).roundToInt())
+                        lp.x = (startX + dx).coerceIn(0, (curScreenW - curSizePx).coerceAtLeast(0))
+                        lp.y = (startY + dy).coerceIn(0, (curScreenH - curSizePx).coerceAtLeast(0))
+                        safeUpdateView(view, lp)
                         val (cx, cy) = PetOverlayMoodMachine.dismissTargetCenter(
                             screenWidth = curScreenW,
                             screenHeight = curScreenH,
                             targetSizePx = dismissSizePx,
                             bottomGapPx = dismissBottomGapPx,
                         )
-                        val curSizePx = lp.width.coerceAtLeast((48 * density).roundToInt())
                         val nextOver = PetOverlayMoodMachine.isOverDismissTarget(
                             petX = lp.x,
                             petY = lp.y,
@@ -1352,6 +1352,16 @@ class PetOverlayService : Service() {
             color = Color.WHITE
             style = Paint.Style.STROKE
             strokeWidth = 1.5f * density
+        }
+        private val exclusionRect = Rect()
+        private val exclusionList = listOf(exclusionRect)
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                exclusionRect.set(0, 0, right - left, bottom - top)
+                systemGestureExclusionRects = exclusionList
+            }
         }
 
         fun applyMoodState(nextMood: OverlayMood, nextPrism: Boolean) {

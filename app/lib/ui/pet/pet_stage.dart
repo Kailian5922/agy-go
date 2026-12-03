@@ -15,6 +15,10 @@ abstract final class PetPerchMetrics {
   /// Minimum inset from either rounded end of the active perch capsule.
   static const double endInset = 14.0;
 
+  /// Minimum clearance kept between the pet sprite's outer edge and the stage's
+  /// left/right boundaries so 极其喵 can never drift or clip off-screen.
+  static const double stageEdgeMargin = 4.0;
+
   /// Horizontal expansion on each side of a [PetAvoid] control (e.g. jump pill).
   static const double avoidGap = 8.0;
 
@@ -36,30 +40,77 @@ abstract final class PetPerchMetrics {
 
 /// Returns the valid horizontal `(lo, hi)` foot-center range in perch-local
 /// coordinates for a perch of [perchWidth] and sprite of [petSize].
+///
+/// When both [stageWidth] and [perchLeftInStage] are provided, also clamps the
+/// range so the full `petSize` sprite stays strictly within
+/// `[stageEdgeMargin, stageWidth - stageEdgeMargin]` in stage coordinates.
 (double, double) perchHorizontalRange({
   required double perchWidth,
   required double petSize,
+  double? perchLeftInStage,
+  double? stageWidth,
   double endInset = PetPerchMetrics.endInset,
+  double stageEdgeMargin = PetPerchMetrics.stageEdgeMargin,
 }) {
   final halfBody = petSize * 0.34;
-  final lo = endInset + halfBody;
-  final hi = perchWidth - endInset - halfBody;
+  var lo = endInset + halfBody;
+  var hi = perchWidth - endInset - halfBody;
   if (hi <= lo) {
     final mid = perchWidth / 2;
-    return (mid, mid);
+    lo = mid;
+    hi = mid;
+  }
+  if (stageWidth != null &&
+      perchLeftInStage != null &&
+      stageWidth.isFinite &&
+      stageWidth > 0) {
+    final halfSprite = petSize / 2;
+    final stageLo = (stageEdgeMargin + halfSprite) - perchLeftInStage;
+    final stageHi =
+        (stageWidth - stageEdgeMargin - halfSprite) - perchLeftInStage;
+    if (stageLo <= stageHi) {
+      lo = lo.clamp(stageLo, stageHi);
+      hi = hi.clamp(stageLo, stageHi);
+      if (hi < lo) {
+        final mid = (lo + hi) / 2;
+        lo = mid;
+        hi = mid;
+      }
+    } else {
+      final center = stageWidth / 2 - perchLeftInStage;
+      lo = center;
+      hi = center;
+    }
   }
   return (lo, hi);
 }
 
+/// Returns the maximum upward lift distance (logical dp, `>= 0`) above a perch
+/// at [perchTopInStage] so 极其喵's head never clips off the top of the stage
+/// or behind the status bar ([topSafeInset]).
+double resolveMaxLiftAbovePerch({
+  required double perchTopInStage,
+  required double petSize,
+  double topSafeInset = 0.0,
+  double maxLift = PetPerchMetrics.maxLift,
+}) {
+  final baselineOffset = petSize * PetPerchMetrics.baselineOffsetFraction;
+  final available =
+      perchTopInStage + baselineOffset - petSize - (topSafeInset + 4.0);
+  return available.clamp(0.0, maxLift);
+}
+
 /// Clamps [desiredX] (in perch-local coordinates) inside the perch's rounded
-/// ends and steps cleanly outside any overlapping [PetAvoid] rectangles
-/// (inflated by [avoidGap] on each side, picking the nearer valid side).
+/// ends (and stage viewport when [stageWidth] is supplied) and steps cleanly
+/// outside any overlapping [PetAvoid] rectangles (inflated by [avoidGap] on
+/// each side, picking the nearer valid side).
 double resolvePerchFootX({
   required double desiredX,
   required double perchWidth,
   required double perchLeftInStage,
   required double perchTopInStage,
   required double petSize,
+  double? stageWidth,
   List<Rect> avoidRectsInStage = const [],
   double endInset = PetPerchMetrics.endInset,
   double avoidGap = PetPerchMetrics.avoidGap,
@@ -67,6 +118,8 @@ double resolvePerchFootX({
   final (lo, hi) = perchHorizontalRange(
     perchWidth: perchWidth,
     petSize: petSize,
+    perchLeftInStage: perchLeftInStage,
+    stageWidth: stageWidth,
     endInset: endInset,
   );
   var x = desiredX.clamp(lo, hi);
@@ -182,6 +235,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
   bool _covered = false;
   bool _polling = false;
   Offset? _lastFootInStage;
+  Size? _stageSize;
 
   // Parabolic hop between stacked perches (e.g. composer <-> status strip).
   late final AnimationController _hop = AnimationController(
@@ -271,8 +325,10 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
     if (stageBox is! RenderBox || !stageBox.hasSize || !stageBox.attached) {
       return;
     }
+    _stageSize = stageBox.size;
 
     final settings = ref.read(petSettingsProvider);
+    final action = ref.read(petActionProvider);
     final spots = widget.registry.spots(stageBox);
     PerchSpot? topmost;
     for (final s in spots) {
@@ -308,31 +364,75 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         .read(petHeadroomProvider.notifier)
         .set((showPet && !covered) ? petSize * 0.82 : 0.0);
 
-    if (perchSwitched &&
-        topmost != null &&
-        oldSpot != null &&
-        _lastFootInStage != null) {
-      final newFootX = _computeFootXFor(
-        topmost,
-        avoids: avoids,
-        petSize: petSize,
-        positionFraction: settings.perchPosition,
-      );
-      final newFootInStage = topmost.rect.topLeft + Offset(newFootX, 0);
-      _hopFrom = _lastFootInStage! - newFootInStage;
-      if (AppMotion.reduced(context) ||
-          _hopFrom.distance < 1.0 ||
-          covered ||
-          !settings.showInApp) {
+    if (topmost == null && (action.isDragging || action.isFalling)) {
+      _dragLiftY = 0.0;
+      _fallVy = 0.0;
+      _bouncedOnce = false;
+      _activeFootX = null;
+      ref.read(petActionProvider.notifier).cancelTransient();
+    } else if (perchSwitched && topmost != null && oldSpot != null) {
+      if (action.isDragging) {
+        // Keep 极其喵 glued under the user's finger even if a strip/banner
+        // mounts or unmounts mid-drag.
         _hop.value = 1.0;
-      } else {
-        unawaited(_hop.forward(from: 0.0));
+        final (newLo, newHi) = perchHorizontalRange(
+          perchWidth: topmost.rect.width,
+          petSize: petSize,
+          perchLeftInStage: topmost.rect.left,
+          stageWidth: stageBox.size.width,
+        );
+        final curX = _activeFootX ??
+            _computeFootXFor(
+              oldSpot,
+              avoids: const [],
+              petSize: petSize,
+              positionFraction: settings.perchPosition,
+              stageWidth: stageBox.size.width,
+            );
+        _activeFootX =
+            (curX + oldSpot.rect.left - topmost.rect.left).clamp(newLo, newHi);
+        final topSafeInset = math.min(
+          MediaQuery.paddingOf(context).top,
+          stageBox.size.height * 0.25,
+        );
+        final newMaxLift = resolveMaxLiftAbovePerch(
+          perchTopInStage: topmost.rect.top,
+          petSize: petSize,
+          topSafeInset: topSafeInset,
+        );
+        _dragLiftY = (_dragLiftY + oldSpot.rect.top - topmost.rect.top)
+            .clamp(-newMaxLift, 0.0);
+      } else if (_lastFootInStage != null) {
+        final newFootX = _computeFootXFor(
+          topmost,
+          avoids: avoids,
+          petSize: petSize,
+          positionFraction: settings.perchPosition,
+          stageWidth: stageBox.size.width,
+        );
+        final newFootInStage = topmost.rect.topLeft + Offset(newFootX, 0);
+        _hopFrom = _lastFootInStage! - newFootInStage;
+        if (AppMotion.reduced(context) ||
+            _hopFrom.distance < 1.0 ||
+            covered ||
+            !settings.showInApp) {
+          _hop.value = 1.0;
+        } else {
+          unawaited(_hop.forward(from: 0.0));
+        }
+        // Clear local walk offset when hopping to a differently-sized perch.
+        if (!action.isFalling) {
+          _activeFootX = null;
+        }
       }
-      // Clear local walk offset when hopping to a differently-sized perch.
-      if (!ref.read(petActionProvider).isDragging &&
-          !ref.read(petActionProvider).isFalling) {
-        _activeFootX = null;
-      }
+    } else if (geometryChanged && topmost != null && _activeFootX != null) {
+      final (lo, hi) = perchHorizontalRange(
+        perchWidth: topmost.rect.width,
+        petSize: petSize,
+        perchLeftInStage: topmost.rect.left,
+        stageWidth: stageBox.size.width,
+      );
+      _activeFootX = _activeFootX!.clamp(lo, hi);
     }
 
     if (geometryChanged) {
@@ -350,6 +450,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         avoids: _avoids,
         petSize: petSize,
         positionFraction: settings.perchPosition,
+        stageWidth: stageBox.size.width,
       );
       _lastFootInStage = active.rect.topLeft + Offset(fx, 0);
     } else {
@@ -373,6 +474,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
     required List<Rect> avoids,
     required double petSize,
     required double positionFraction,
+    double? stageWidth,
   }) {
     final desired = _activeFootX ?? (spot.rect.width * positionFraction);
     return resolvePerchFootX(
@@ -381,6 +483,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
       perchLeftInStage: spot.rect.left,
       perchTopInStage: spot.rect.top,
       petSize: petSize,
+      stageWidth: stageWidth ?? _stageSize?.width,
       avoidRectsInStage: avoids,
     );
   }
@@ -393,6 +496,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
       avoids: _avoids,
       petSize: petSize,
       positionFraction: settings.perchPosition,
+      stageWidth: _stageSize?.width,
     );
   }
 
@@ -442,6 +546,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
     final settings = ref.read(petSettingsProvider);
     final petSize = settings.petSizeDp.toDouble().clamp(48.0, 112.0);
     final spot = _spot;
+    final stageW = _stageSize?.width;
     var changed = false;
 
     // 1. Slow floaty landing back down onto the active perch top edge
@@ -469,14 +574,17 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         !_covered &&
         !_isUserTypingInComposer &&
         !(widget.scrolling?.value ?? false)) {
-      // 2. Calm horizontal stroll bounded by the active perch capsule
+      // 2. Calm horizontal stroll bounded by the active perch capsule & stage
       final (lo, hi) = perchHorizontalRange(
         perchWidth: spot.rect.width,
         petSize: petSize,
+        perchLeftInStage: spot.rect.left,
+        stageWidth: stageW,
       );
       if (hi - lo > 6.0) {
         final cur = _activeFootX ?? _currentFootX(spot);
-        var next = cur + (_facingRight ? 1.0 : -1.0) * PetPerchMetrics.walkSpeed * dt;
+        var next =
+            cur + (_facingRight ? 1.0 : -1.0) * PetPerchMetrics.walkSpeed * dt;
         if (next <= lo) {
           next = lo;
           _facingRight = true;
@@ -490,6 +598,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
           perchLeftInStage: spot.rect.left,
           perchTopInStage: spot.rect.top,
           petSize: petSize,
+          stageWidth: stageW,
           avoidRectsInStage: _avoids,
         );
         // Bounce direction cleanly if stepping into an avoid zone (e.g. jump pill).
@@ -544,6 +653,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
         avoids: _avoids,
         petSize: petSize,
         positionFraction: settings.perchPosition,
+        stageWidth: _stageSize?.width,
       );
       _activeFootX = finalX;
       unawaited(
@@ -552,7 +662,9 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
             .setPerchPosition(finalX / spot.rect.width),
       );
     }
-    final liftedHigh = -_dragLiftY > PetPerchMetrics.liftFallThreshold;
+    final reduced = AppMotion.reduced(context);
+    final liftedHigh =
+        !reduced && -_dragLiftY > PetPerchMetrics.liftFallThreshold;
     if (liftedHigh) {
       _fallVy = 10.0;
       _bouncedOnce = false;
@@ -561,7 +673,7 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
       _dragLiftY = 0.0;
       _fallVy = 0.0;
       _bouncedOnce = false;
-      _landSquash = 0.65;
+      _landSquash = reduced ? 0.0 : 0.65;
       _activeFootX = null;
       ref.read(petActionProvider.notifier).endDrag(startSlowFall: false);
     }
@@ -613,112 +725,179 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
       isFalling: action.isFalling,
     );
 
-    final footX = _computeFootXFor(
-      spot,
-      avoids: _avoids,
-      petSize: petSize,
-      positionFraction: settings.perchPosition,
-    );
+    final mediaSize = MediaQuery.sizeOf(context);
+    final rawTopPadding = MediaQuery.paddingOf(context).top;
 
-    // Parabolic hop offset while transitioning between perches
-    var hopDx = 0.0;
-    var hopDy = 0.0;
-    if (_hop.isAnimating) {
-      final t = Curves.easeOutCubic.transform(_hop.value);
-      hopDx = _hopFrom.dx * (1.0 - t);
-      hopDy = _hopFrom.dy * (1.0 - t) -
-          math.sin(math.pi * _hop.value) * PetPerchMetrics.hopHeight;
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stageW = constraints.maxWidth.isFinite && constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : mediaSize.width;
+        final stageH =
+            constraints.maxHeight.isFinite && constraints.maxHeight > 0
+                ? constraints.maxHeight
+                : mediaSize.height;
+        _stageSize = Size(stageW, stageH);
 
-    final baselineOffset = petSize * PetPerchMetrics.baselineOffsetFraction;
-    final flipX = action.effectiveMood == PetMood.walk ? !_facingRight : false;
-    final alignRight = footX > spot.rect.width * 0.55;
+        final topSafeInset = math.min(rawTopPadding, stageH * 0.25);
+        final maxLift = resolveMaxLiftAbovePerch(
+          perchTopInStage: spot.rect.top,
+          petSize: petSize,
+          topSafeInset: topSafeInset,
+        );
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Align(
-          alignment: Alignment.topLeft,
-          child: CompositedTransformFollower(
-            link: spot.link,
-            showWhenUnlinked: false,
-            targetAnchor: Alignment.topLeft,
-            followerAnchor: Alignment.bottomCenter,
-            offset: Offset(
-              footX + hopDx,
-              baselineOffset + _dragLiftY + hopDy,
-            ),
-            child: IgnorePointer(
-              ignoring: _covered,
-              child: AnimatedOpacity(
-                opacity: _covered ? 0.0 : 1.0,
-                duration: AppMotion.of(
-                  context,
-                  const Duration(milliseconds: 160),
-                ),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onPanStart: (_) {
-                    _fallVy = 0.0;
-                    _bouncedOnce = false;
-                    _activeFootX = footX;
-                    _dragLiftY = -10.0;
-                    ref.read(petActionProvider.notifier).beginDrag();
-                  },
-                  onPanUpdate: (details) {
-                    final (lo, hi) = perchHorizontalRange(
-                      perchWidth: spot.rect.width,
-                      petSize: petSize,
-                    );
-                    setState(() {
-                      _activeFootX =
-                          ((_activeFootX ?? footX) + details.delta.dx)
-                              .clamp(lo, hi);
-                      _dragLiftY = (_dragLiftY + details.delta.dy)
-                          .clamp(-PetPerchMetrics.maxLift, 0.0);
-                      if (details.delta.dx.abs() > 0.5) {
-                        _facingRight = details.delta.dx > 0;
-                      }
-                    });
-                  },
-                  onPanEnd: (_) => _handleDragEndOrCancel(),
-                  onPanCancel: () {
-                    if (ref.read(petActionProvider).isDragging) {
-                      _handleDragEndOrCancel();
-                    }
-                  },
-                  onTap: () {
-                    ref.read(petActionProvider.notifier).recordTap();
-                    setState(() {
-                      _pokeBounce = 1.0;
-                      _showLabel = !_showLabel;
-                    });
-                  },
-                  onLongPress: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const PetSettingsPage(),
+        final footX = _computeFootXFor(
+          spot,
+          avoids: action.isDragging ? const [] : _avoids,
+          petSize: petSize,
+          positionFraction: settings.perchPosition,
+          stageWidth: stageW,
+        );
+
+        final clampedDragLiftY = _dragLiftY.clamp(-maxLift, 0.0);
+
+        // Parabolic hop offset while transitioning between perches
+        var hopDx = 0.0;
+        var hopDy = 0.0;
+        if (_hop.isAnimating) {
+          final t = Curves.easeOutCubic.transform(_hop.value);
+          hopDx = _hopFrom.dx * (1.0 - t);
+          hopDy = _hopFrom.dy * (1.0 - t) -
+              math.sin(math.pi * _hop.value) * PetPerchMetrics.hopHeight;
+        }
+
+        final baselineOffset = petSize * PetPerchMetrics.baselineOffsetFraction;
+        final flipX =
+            action.effectiveMood == PetMood.walk ? !_facingRight : false;
+
+        // Clamp rendered sprite center strictly inside stage horizontal & top bounds.
+        final halfSprite = petSize / 2;
+        final stageMinFootX =
+            (PetPerchMetrics.stageEdgeMargin + halfSprite) - spot.rect.left;
+        final stageMaxFootX =
+            (stageW - PetPerchMetrics.stageEdgeMargin - halfSprite) -
+                spot.rect.left;
+        final renderedFootX = stageMinFootX <= stageMaxFootX
+            ? (footX + hopDx).clamp(stageMinFootX, stageMaxFootX)
+            : (stageW / 2 - spot.rect.left);
+
+        final minOffsetY = (topSafeInset + 4.0 + petSize) - spot.rect.top;
+        final rawOffsetY = baselineOffset + clampedDragLiftY + hopDy;
+        final renderedOffsetY = rawOffsetY < minOffsetY
+            ? math.min(baselineOffset, minOffsetY)
+            : rawOffsetY;
+
+        final hasBubble =
+            _showLabel || (_activeBubble != null && _bubbleRemainingSec > 0);
+        final maxBubbleWidth = math.max(120.0, math.min(220.0, stageW - 16.0));
+        final petCenterStageX = (spot.rect.left + renderedFootX)
+            .clamp(8.0, math.max(8.0, stageW - 8.0));
+        final alignT = stageW > 16.0
+            ? ((petCenterStageX - 8.0) / (stageW - 16.0)).clamp(0.0, 1.0)
+            : 0.5;
+        final bubbleAnchor = Alignment(-1.0 + 2.0 * alignT, 1.0);
+        final bubbleOffsetX = petCenterStageX - spot.rect.left;
+        final rawBubbleBottomStageY =
+            spot.rect.top + renderedOffsetY - petSize;
+        final minBubbleBottomStageY = topSafeInset + 36.0;
+        final bubbleOffsetY =
+            math.max(rawBubbleBottomStageY, minBubbleBottomStageY) -
+                spot.rect.top;
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // Pet sprite & gesture target — anchored strictly to the sprite's
+            // own bottom-center so showing/hiding bubbles NEVER shifts the pet
+            // or pushes her off-screen.
+            Align(
+              alignment: Alignment.topLeft,
+              child: CompositedTransformFollower(
+                link: spot.link,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.topLeft,
+                followerAnchor: Alignment.bottomCenter,
+                offset: Offset(renderedFootX, renderedOffsetY),
+                child: IgnorePointer(
+                  ignoring: _covered,
+                  child: AnimatedOpacity(
+                    opacity: _covered ? 0.0 : 1.0,
+                    duration: AppMotion.of(
+                      context,
+                      const Duration(milliseconds: 160),
                     ),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: alignRight
-                        ? CrossAxisAlignment.end
-                        : CrossAxisAlignment.start,
-                    children: [
-                      if (_showLabel)
-                        PetStatusPill(
-                          mood: action.effectiveMood,
-                          isPrism: isPrism,
-                        )
-                      else if (_activeBubble != null &&
-                          _bubbleRemainingSec > 0)
-                        PetMicroBubble(
-                          text: _activeBubble!,
-                          opacity: _bubbleRemainingSec < 0.35
-                              ? (_bubbleRemainingSec / 0.35).clamp(0.0, 1.0)
-                              : 1.0,
+                    child: PetGestureTarget(
+                      onDragStart: (_) {
+                        final stageBox = context.findRenderObject();
+                        if (stageBox is RenderBox &&
+                            stageBox.hasSize &&
+                            stageBox.attached) {
+                          final liveRect = spot.perch.rectIn(stageBox);
+                          if (liveRect != null) {
+                            _spot = PerchSpot(spot.perch, liveRect);
+                          }
+                        }
+                        final curSpot = _spot ?? spot;
+                        final curMaxLift = resolveMaxLiftAbovePerch(
+                          perchTopInStage: curSpot.rect.top,
+                          petSize: petSize,
+                          topSafeInset: topSafeInset,
+                        );
+                        if (_hop.isAnimating) {
+                          _hop.value = 1.0;
+                        }
+                        _fallVy = 0.0;
+                        _bouncedOnce = false;
+                        _activeFootX = renderedFootX;
+                        _dragLiftY = math
+                            .min(clampedDragLiftY + hopDy, -10.0)
+                            .clamp(-curMaxLift, 0.0);
+                        ref.read(petActionProvider.notifier).beginDrag();
+                        setState(() {});
+                      },
+                      onDragUpdate: (details) {
+                        final curSpot = _spot ?? spot;
+                        final (lo, hi) = perchHorizontalRange(
+                          perchWidth: curSpot.rect.width,
+                          petSize: petSize,
+                          perchLeftInStage: curSpot.rect.left,
+                          stageWidth: stageW,
+                        );
+                        final curMaxLift = resolveMaxLiftAbovePerch(
+                          perchTopInStage: curSpot.rect.top,
+                          petSize: petSize,
+                          topSafeInset: topSafeInset,
+                        );
+                        setState(() {
+                          _activeFootX =
+                              ((_activeFootX ?? footX) + details.delta.dx)
+                                  .clamp(lo, hi);
+                          _dragLiftY = (_dragLiftY + details.delta.dy)
+                              .clamp(-curMaxLift, 0.0);
+                          if (details.delta.dx.abs() > 0.5) {
+                            _facingRight = details.delta.dx > 0;
+                          }
+                        });
+                      },
+                      onDragEnd: (_) => _handleDragEndOrCancel(),
+                      onDragCancel: () {
+                        if (ref.read(petActionProvider).isDragging) {
+                          _handleDragEndOrCancel();
+                        }
+                      },
+                      onTap: () {
+                        ref.read(petActionProvider.notifier).recordTap();
+                        setState(() {
+                          _pokeBounce = 1.0;
+                          _showLabel = !_showLabel;
+                        });
+                      },
+                      onLongPress: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PetSettingsPage(),
                         ),
-                      StarlingAvatar(
+                      ),
+                      child: StarlingAvatar(
                         mood: action.effectiveMood,
                         size: petSize,
                         isPrism: isPrism,
@@ -726,14 +905,52 @@ class PetPerchLayerState extends ConsumerState<PetPerchLayer>
                         landSquash: _landSquash,
                         pokeBounce: _pokeBounce,
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+            // Decoupled speech bubble / status pill — smoothly aligned inside
+            // stage bounds and pointer-transparent so it never shifts the pet
+            // or blocks touches.
+            if (hasBubble)
+              Align(
+                alignment: Alignment.topLeft,
+                child: CompositedTransformFollower(
+                  link: spot.link,
+                  showWhenUnlinked: false,
+                  targetAnchor: Alignment.topLeft,
+                  followerAnchor: bubbleAnchor,
+                  offset: Offset(bubbleOffsetX, bubbleOffsetY),
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: _covered ? 0.0 : 1.0,
+                      duration: AppMotion.of(
+                        context,
+                        const Duration(milliseconds: 160),
+                      ),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                        child: _showLabel
+                            ? PetStatusPill(
+                                mood: action.effectiveMood,
+                                isPrism: isPrism,
+                              )
+                            : PetMicroBubble(
+                                text: _activeBubble!,
+                                opacity: _bubbleRemainingSec < 0.35
+                                    ? (_bubbleRemainingSec / 0.35)
+                                        .clamp(0.0, 1.0)
+                                    : 1.0,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
