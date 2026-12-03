@@ -191,7 +191,7 @@ class PetSettingsState {
     this.showSystemOverlay = false,
     this.onlyOutsideApp = true,
     this.enablePrismMode = false,
-    this.petSizeDp = 68,
+    this.petSizeDp = 54,
     this.perchPosition = defaultPerchPosition,
     this.canDrawOverlays = false,
     this.canUseAccessibilityOverlay = false,
@@ -466,7 +466,7 @@ class PetController extends Notifier<PetSettingsState> {
       // Default OFF per user preference: Prism colorful form only activates
       // when explicitly enabled by the user.
       final enablePrism = prefs.getBool(_kEnablePrism) ?? false;
-      final sizeDp = (prefs.getInt(_kSizeDp) ?? 68).clamp(48, 112);
+      final sizeDp = (prefs.getInt(_kSizeDp) ?? 54).clamp(48, 112);
       final perchPos =
           (prefs.getDouble(_kPerchPos) ?? PetSettingsState.defaultPerchPosition)
               .clamp(0.05, 0.95);

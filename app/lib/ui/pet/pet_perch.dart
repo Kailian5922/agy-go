@@ -186,8 +186,12 @@ class PetPerchState extends State<PetPerch> {
     if (registry == null) return widget.child;
     return ValueListenableBuilder<bool>(
       valueListenable: registry.leading,
-      builder: (context, leading, child) =>
-          _PetLeader(link: link, active: leading, child: child),
+      builder: (context, leading, child) => _PetLeader(
+        link: link,
+        active: leading,
+        onLayoutChanged: registry.notifyGeometryChanged,
+        child: child,
+      ),
       child: widget.child,
     );
   }
@@ -196,14 +200,20 @@ class PetPerchState extends State<PetPerch> {
 /// Lightweight [CompositedTransformTarget] equivalent that only creates a
 /// [LeaderLayer] when the pet is active.
 class _PetLeader extends SingleChildRenderObjectWidget {
-  const _PetLeader({required this.link, required this.active, super.child});
+  const _PetLeader({
+    required this.link,
+    required this.active,
+    this.onLayoutChanged,
+    super.child,
+  });
 
   final LayerLink link;
   final bool active;
+  final VoidCallback? onLayoutChanged;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPetLeader(link, active);
+      _RenderPetLeader(link, active, onLayoutChanged);
 
   @override
   void updateRenderObject(
@@ -212,12 +222,13 @@ class _PetLeader extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..link = link
-      ..active = active;
+      ..active = active
+      ..onLayoutChanged = onLayoutChanged;
   }
 }
 
 class _RenderPetLeader extends RenderProxyBox {
-  _RenderPetLeader(this._link, this._active);
+  _RenderPetLeader(this._link, this._active, this._onLayoutChanged);
 
   LayerLink _link;
   set link(LayerLink value) {
@@ -234,6 +245,13 @@ class _RenderPetLeader extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  VoidCallback? _onLayoutChanged;
+  set onLayoutChanged(VoidCallback? value) {
+    _onLayoutChanged = value;
+  }
+
+  Size? _lastSize;
+
   @override
   bool get alwaysNeedsCompositing => _active;
 
@@ -241,6 +259,10 @@ class _RenderPetLeader extends RenderProxyBox {
   void performLayout() {
     super.performLayout();
     _link.leaderSize = size;
+    if (_lastSize != size) {
+      _lastSize = size;
+      _onLayoutChanged?.call();
+    }
   }
 
   @override

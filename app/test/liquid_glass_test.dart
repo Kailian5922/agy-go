@@ -99,12 +99,14 @@ void main() {
 
       final notifier = container.read(settingsProvider.notifier);
       expect(container.read(settingsProvider).glassStyle, GlassMaterialStyle.liquid);
-      expect(container.read(settingsProvider).glassTransparency, closeTo(0.58, 1e-6));
-      expect(container.read(settingsProvider).liquidDispersion, isTrue);
-      expect(container.read(settingsProvider).liquidIntensity, closeTo(1.0, 1e-6));
+      expect(container.read(settingsProvider).glassTransparency, closeTo(1.0, 1e-6));
+      expect(container.read(settingsProvider).liquidDispersion, isFalse);
+      expect(container.read(settingsProvider).liquidIntensity, closeTo(0.7, 1e-6));
+      expect(container.read(settingsProvider).hideStatusBar, isTrue);
+      expect(container.read(settingsProvider).fluidMotion, isTrue);
 
       await notifier.setGlassTransparency(0.85);
-      await notifier.setLiquidDispersion(false);
+      await notifier.setLiquidDispersion(true);
       await notifier.setLiquidIntensity(1.4);
       await notifier.setGlassStyle(GlassMaterialStyle.frosted);
 
@@ -112,7 +114,7 @@ void main() {
       expect(updated.glassStyle, GlassMaterialStyle.frosted);
       expect(updated.glassBlur, isTrue);
       expect(updated.glassTransparency, closeTo(0.85, 1e-6));
-      expect(updated.liquidDispersion, isFalse);
+      expect(updated.liquidDispersion, isTrue);
       expect(updated.liquidIntensity, closeTo(1.4, 1e-6));
 
       await notifier.setGlassBlur(false);
@@ -128,7 +130,7 @@ void main() {
       final reloaded = container2.read(settingsProvider);
       expect(reloaded.glassStyle, GlassMaterialStyle.solid);
       expect(reloaded.glassTransparency, closeTo(0.85, 1e-6));
-      expect(reloaded.liquidDispersion, isFalse);
+      expect(reloaded.liquidDispersion, isTrue);
       expect(reloaded.liquidIntensity, closeTo(1.4, 1e-6));
     });
   });

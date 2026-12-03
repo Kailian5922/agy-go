@@ -218,9 +218,9 @@ class AppSettings {
     this.themeMode = ThemeMode.system,
     this.accent = AppAccentId.mist,
     this.glassStyle = GlassMaterialStyle.liquid,
-    this.glassTransparency = 0.58,
-    this.liquidDispersion = true,
-    this.liquidIntensity = 1.0,
+    this.glassTransparency = 1.0,
+    this.liquidDispersion = false,
+    this.liquidIntensity = 0.7,
     this.fluidMotion = true,
     this.hideStatusBar = true,
     this.chatTextScale = 1.0,
@@ -464,12 +464,12 @@ class SettingsController extends Notifier<AppSettings> {
         themeMode: themeMode,
         accent: AppAccentId.parse(prefs.getString(_kAccent)),
         glassStyle: glassStyle,
-        glassTransparency: (prefs.getDouble(_kGlassTransparency) ?? 0.58).clamp(
+        glassTransparency: (prefs.getDouble(_kGlassTransparency) ?? 1.0).clamp(
           0.0,
           1.0,
         ),
-        liquidDispersion: prefs.getBool(_kLiquidDispersion) ?? true,
-        liquidIntensity: (prefs.getDouble(_kLiquidIntensity) ?? 1.0).clamp(
+        liquidDispersion: prefs.getBool(_kLiquidDispersion) ?? false,
+        liquidIntensity: (prefs.getDouble(_kLiquidIntensity) ?? 0.7).clamp(
           0.4,
           1.6,
         ),
