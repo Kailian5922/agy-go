@@ -108,9 +108,17 @@ build_android_runner() {
   mkdir -p "${OUT_ROOT}/jniLibs/arm64-v8a"
   local bin_path=""
 
+  # Bionic headers in NDK <= 27 define a legacy PAGE_MASK macro that collides with
+  # appine-engine's internal PAGE_MASK under -Werror. Opt into the NDK 28+ behavior
+  # consistently across all NDK versions, and align PT_LOAD segments for 16KB devices.
+  local cflags="${CFLAGS_aarch64_linux_android:+${CFLAGS_aarch64_linux_android} }-D__BIONIC_NO_PAGE_SIZE_MACRO"
+  local rustflags="${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:+${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS} }-C link-arg=-Wl,-z,max-page-size=16384"
+
   if command -v cargo-ndk >/dev/null 2>&1; then
     (
       cd "${RUNNER_DIR}"
+      CFLAGS_aarch64_linux_android="${cflags}" \
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${rustflags}" \
       cargo ndk -t arm64-v8a -p 30 -- build --profile android-release --bin appine-run
     )
     bin_path="${RUNNER_DIR}/target/aarch64-linux-android/android-release/appine-run"
@@ -136,7 +144,9 @@ build_android_runner() {
       cd "${RUNNER_DIR}"
       CC_aarch64_linux_android="${cc}" \
       AR_aarch64_linux_android="${ar}" \
+      CFLAGS_aarch64_linux_android="${cflags}" \
       CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${cc}" \
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${rustflags}" \
       cargo build --target aarch64-linux-android --profile android-release --bin appine-run
     )
     bin_path="${RUNNER_DIR}/target/aarch64-linux-android/android-release/appine-run"
