@@ -34,20 +34,26 @@
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## 2. 本机运行环境（原生 Bionic + 按需/内置 PRoot Linux 双模式）
+## 2. 本机运行环境（Appine Debian 13 默认 + 原生 Bionic + PRoot Ubuntu 三态并存）
 
-- **首次启动与随时切换**：首次打开 App 弹出「选择本机运行方式」面板（也在首页空状态提供快捷切换胶囊），后续可随时在「设置 › 本机运行模式」或 `EngineScreen` 中在原生与 PRoot 间切换；两者共享同一个 `HOME`（登录态、会话、MCP/Skills/Agents/Hooks/Plugins 均自动沿用）。
-- **默认模式（Android 原生 Bionic `arm64`）**：Google 官方自动更新器发布 `android_arm64` 原生 Bionic 二进制。配合 `minSdk = 26`、`targetSdk = 28`，`AgyInstaller.kt` 在首次启动时直接拉取、校验 SHA-512 并原子解压至 `filesDir/runtime/bin/agy`，冷启动快且免去大镜像门槛。
-- **PRoot Ubuntu 24.04 容器模式**：支持两种部署方式——① 若 APK 经 `bash runtime/build-rootfs.sh arm64-v8a` 预打包，则直接解压内置 `assets/runtime/rootfs.tar.xz` 与 `jniLibs`；② 默认轻量 APK 可在手机端**按需下载**（SHA-256 校验 Termux `proot`/`libtalloc`/`libandroid-shmem` 与官方 Ubuntu 24.04 Base 镜像，同步 Android `AndroidCAStore` 系统根证书至 `/etc/ssl/certs/ca-certificates.crt`，写入 `APT::Sandbox::User "root"`，再拉取 SHA-512 校验的官方 `linux_arm64`/`linux_amd64` `agy` 至 `rootfs/usr/local/bin/agy`）。
-- **后台不断任务**：`AgyService` 前台服务持有 `agy acp` 子进程并通过随机 24 字节令牌鉴权的 `127.0.0.1` 回环桥接给 Flutter，Activity 重建或切后台不断流。
+- **首次启动与三态平铺切换**：首次打开 App 弹出「选择本机运行方式」面板（也在首页空状态、设置与 `EngineScreen` 提供平铺三态切换：`Appine Debian` / `原生运行` / `PRoot Ubuntu`）；三者共享同一个宿主机 `HOME` 目录（Google 登录态、`settings.json`、`mcp_config.json`、会话 SQLite、Skills/Agents/Hooks/Plugins 均自动沿用，切换后端零重登）。
+- **默认模式（Appine Debian 13 `trixie`，Android 11+ `arm64-v8a`）**：
+  - 集成自固定版本 Git Submodule `third_party/appine`（`v1.4.0` / `ad9590ed`），通过极薄适配层 `runtime/appine/runner/`（`agy-appine-runner`）与最小增量补丁 `runtime/appine/patches/0001-host-fuse-and-import-file.patch` 构建无头可执行文件 `libappine_run.so`（仅依赖 `appine-kernel` + `appine-hal` + `appine-engine`，无 Zig/Ghostty/Vulkan 依赖）。
+  - 进程内用户态 Linux 内核 + ARM64 动态二进制翻译（DBT），免 Root、零 `ptrace` 开销；`AgyInstaller.kt` 拉取固定提交并 SHA-256 校验的 Debian 13 (`trixie`) arm64 镜像导入 Appine inode store，同时完全沿用现有官方 `linux_arm64` `agy` 下载与 SHA-512 校验流程。
+  - **宿主机 FUSE 直通挂载（策略 F2）**：`libappine_run.so` 在宿主机线程实现 Linux FUSE 7.x passthrough 守护，通过 `--bind` 将 `$homePath` 映射到 `/root` 与 `$homePath`（共享同一 FUSE 设备），并在开启手机存储挂载时映射 `/storage/emulated/0` 至 `/sdcard` 与 `/storage/emulated/0`，保证宿主机 Flutter / Kotlin 与容器内 `agy` 文件实时双向一致。
+  - **可独立演进与长期维护**：零依赖任何 Appine 在线服务；`agy-go` 本体（Kotlin/Flutter）只面向 `libappine_run.so` 的稳定 CLI 契约，升级上游只需运行 `runtime/upgrade-appine.sh` 并跑通 Rust/Kotlin/Flutter 测试；若上游停更可直接将 `.gitmodules` 指向自有 Fork 独立维护。
+- **原生模式（Android 原生 Bionic `arm64`）**：直接拉取并 SHA-512 校验 Google 官方 `android_arm64` 原生 Bionic `agy` 至 `filesDir/runtime/bin/agy`，体积最轻、路径直通，同时作为 Android 8–10（API < 30）设备的自动默认回退。
+- **PRoot Ubuntu 24.04 容器模式（完整保留兜底）**：支持内置镜像（`runtime/build-rootfs.sh`）或手机端按需下载；Appine 运行异常时可在 `EngineScreen` 一键切回 PRoot Ubuntu 兜底，且同样兼容 `x86_64` 模拟器。
+- **后台不断任务**：`AgyService` 前台服务持有 `agy acp`（或托管它的 `libappine_run.so` / `libproot.so`）子进程并通过随机 24 字节令牌鉴权的 `127.0.0.1` 回环桥接给 Flutter，Activity 重建或切后台不断流。
 
 ## 2B. 工作区与手机共享存储挂载（参考 DSH Go）
 
 - **存储权限策略（`PhoneStorage.kt`）**：配合 `targetSdk = 28` 与 `android:requestLegacyExternalStorage="true"`，优先通过标准运行时存储权限（`READ/WRITE_EXTERNAL_STORAGE`）授权，并在 Android 11+ 受限时提供「所有文件访问（`MANAGE_EXTERNAL_STORAGE`）」设置直达。
-- **双模式挂载与快捷入口**：
+- **三模式挂载与快捷入口**：
+  - **Appine Debian 13 模式**：通过 `libappine_run.so --bind` 建立宿主机 FUSE 直通挂载（`$homePath -> /root` & `$homePath`，`/storage/emulated/0 -> /sdcard` & `/storage/emulated/0` 及额外工作区目录），容器内创建 `/root/手机存储 -> /sdcard`。
   - **原生 Bionic 模式**：进程直通访问 `/storage/emulated/0`，自动同步创建 `HOME/手机存储 -> /storage/emulated/0` 软链。
   - **PRoot 容器模式**：启动 `proot` 时注入 `-b /storage/emulated/0:/sdcard -b /storage` 及额外已注册工作区目录绑定，并在容器内创建 `/root/手机存储 -> /sdcard`。
-- **托管工作区提示（`GuestWorkspaceSetup.kt`）**：在受控标记（`<!-- agy-go:managed`）保护下写入 `.gemini/GEMINI.md` 与 `AGENTS.md`，明确告知 `agy` 已挂载的手机存储路径与推荐输出目录 `/storage/emulated/0/Download/AGY-Go/`。
+- **托管工作区提示（`GuestWorkspaceSetup.kt`）**：在受控标记（`<!-- agy-go:managed`）保护下写入 `.gemini/GEMINI.md` 与 `AGENTS.md`，明确告知 `agy` 当前后端环境、已挂载的手机存储路径与推荐输出目录 `/storage/emulated/0/Download/AGY-Go/`。
 - **多工作区注册与 ACP `cwd` 绑定（`WorkspacesController` + `DirectoryBrowserPage`）**：按主机独立持久化多个工作区（置顶、分组、最近路径），抽屉和空状态随时切换；新建会话时将选中工作区的真实路径作为 `cwd` 传给 `agy acp` 的 `session/new`。
 
 ## 3. MCP 手机操控与官方自定义扩展

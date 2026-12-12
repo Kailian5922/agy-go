@@ -33,6 +33,16 @@ jobs:
           dart analyze
           dart test
 
+  appine-runner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Verify Appine kernel patch, Host-FUSE bridge, and E2E AArch64 ELF test
+        run: bash runtime/build-appine.sh --host-test
+
   android-test-apk:
     runs-on: ubuntu-latest
     steps:

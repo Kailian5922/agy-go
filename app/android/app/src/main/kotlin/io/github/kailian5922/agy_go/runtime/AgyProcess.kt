@@ -36,13 +36,37 @@ class AgyProcess(
     private val installer: AgyInstaller,
     private val authConfig: AgyAuthHelper.AuthConfig,
     private val executionPolicy: AgyAuthHelper.ExecutionPolicy,
-    private val useProot: Boolean,
+    private val backend: RuntimeBackend,
     private val phoneStorageMounted: Boolean,
     private val extraWorkspaceBinds: List<String>,
     private val phoneControlEnabled: Boolean,
     private val initialWorkingDir: String? = null,
     private val listener: Listener,
 ) {
+    constructor(
+        context: Context,
+        installer: AgyInstaller,
+        authConfig: AgyAuthHelper.AuthConfig,
+        executionPolicy: AgyAuthHelper.ExecutionPolicy,
+        useProot: Boolean,
+        phoneStorageMounted: Boolean,
+        extraWorkspaceBinds: List<String>,
+        phoneControlEnabled: Boolean,
+        initialWorkingDir: String? = null,
+        listener: Listener,
+    ) : this(
+        context = context,
+        installer = installer,
+        authConfig = authConfig,
+        executionPolicy = executionPolicy,
+        backend = if (useProot) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC,
+        phoneStorageMounted = phoneStorageMounted,
+        extraWorkspaceBinds = extraWorkspaceBinds,
+        phoneControlEnabled = phoneControlEnabled,
+        initialWorkingDir = initialWorkingDir,
+        listener = listener,
+    )
+
     interface Listener {
         fun onLog(line: String, stream: String)
         fun onReady(port: Int, token: String, executionMode: String)
@@ -62,7 +86,7 @@ class AgyProcess(
     val sessionToken: String = generateToken()
     var listenPort: Int = -1
         private set
-    var executionMode: String = if (useProot) "proot" else "native_bionic"
+    var executionMode: String = backend.wireValue
         private set
 
     private val clientLock = Any()
@@ -71,14 +95,21 @@ class AgyProcess(
     private val trackedSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val handshakeSlots = Semaphore(MAX_CONCURRENT_HANDSHAKES)
 
+    private fun resolveActiveBackend(): RuntimeBackend = when (backend) {
+        RuntimeBackend.APPINE -> if (installer.isAppineAvailable()) RuntimeBackend.APPINE else RuntimeBackend.NATIVE_BIONIC
+        RuntimeBackend.PROOT -> if (installer.isProotAvailable()) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC
+        RuntimeBackend.NATIVE_BIONIC -> RuntimeBackend.NATIVE_BIONIC
+    }
+
     fun start() {
+        val activeBackend = resolveActiveBackend()
         installer.ensureDirectories()
         AgyAuthHelper.applySettings(installer.homeDir, authConfig, executionPolicy)
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageMounted)
         GuestWorkspaceSetup.writeInstructions(
             homeDir = installer.homeDir,
             workspaceDir = installer.workspaceDir,
-            useProot = useProot && installer.isProotAvailable(),
+            backend = activeBackend,
             phoneStorageMounted = phoneStorageMounted,
             phoneControlEnabled = phoneControlEnabled,
         )
@@ -100,13 +131,13 @@ class AgyProcess(
                 installer.workspaceDir
             }
 
-            val cmd = buildCommand(acpLogFile)
+            val cmd = buildCommand(acpLogFile, activeBackend)
             val pb = ProcessBuilder(cmd).apply {
                 directory(startDir)
                 val env = environment()
                 env["HOME"] = installer.homeDir.absolutePath
                 env["USER"] = "agy"
-                env["SHELL"] = if (executionMode == "proot") "/bin/sh" else "/system/bin/sh"
+                env["SHELL"] = if (activeBackend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
                 env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
                 env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                 env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
@@ -117,11 +148,11 @@ class AgyProcess(
                 env["NO_PROXY"] = loopbackBypass
                 env["no_proxy"] = loopbackBypass
                 if (phoneStorageMounted) {
-                    env["AGY_PHONE_STORAGE"] = if (executionMode == "proot") PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
+                    env["AGY_PHONE_STORAGE"] = if (activeBackend.isLinuxContainer) PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
                 }
                 val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                 env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
-                if (executionMode == "proot") {
+                if (activeBackend == RuntimeBackend.PROOT) {
                     applyProotHostEnvironment(context, installer, env)
                 }
                 for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
@@ -257,35 +288,54 @@ class AgyProcess(
         return args
     }
 
-    private fun buildCommand(acpLogFile: File): List<String> {
-        if (useProot && installer.isProotAvailable()) {
-            executionMode = "proot"
-            val guestCwd = resolveProotGuestWorkdir(
-                requestedDir = initialWorkingDir,
-                homeDir = installer.homeDir,
-                phoneStorageMounted = phoneStorageMounted,
-            )
-            val extraGuestEnv = buildList {
-                for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
-                    add("$k=$v")
-                }
+    private fun buildCommand(acpLogFile: File, activeBackend: RuntimeBackend): List<String> {
+        executionMode = activeBackend.wireValue
+        val extraGuestEnv = buildList {
+            for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
+                add("$k=$v")
             }
-            return buildProotCommand(
-                installer = installer,
-                guestWorkDir = guestCwd,
-                phoneStorageMounted = phoneStorageMounted,
-                extraWorkspaceBinds = extraWorkspaceBinds,
-                guestEnv = extraGuestEnv,
-                guestArgs = buildList {
-                    add(installer.resolveProotAgyGuestPath())
-                    addAll(buildAcpArgs("/root/$ACP_LOG_REL_PATH"))
-                },
-            )
         }
-        executionMode = "native_bionic"
-        return buildList {
-            add(installer.agyBinary.absolutePath)
-            addAll(buildAcpArgs(acpLogFile.absolutePath))
+        return when (activeBackend) {
+            RuntimeBackend.APPINE -> {
+                val guestCwd = AppineRuntime.resolveGuestWorkdir(
+                    requestedDir = initialWorkingDir,
+                    homeDir = installer.homeDir,
+                    phoneStorageMounted = phoneStorageMounted,
+                )
+                buildAppineCommand(
+                    installer = installer,
+                    guestWorkDir = guestCwd,
+                    phoneStorageMounted = phoneStorageMounted,
+                    extraWorkspaceBinds = extraWorkspaceBinds,
+                    guestEnv = extraGuestEnv,
+                    guestArgs = buildList {
+                        add(AppineRuntime.GUEST_AGY_PATH)
+                        addAll(buildAcpArgs("/root/$ACP_LOG_REL_PATH"))
+                    },
+                )
+            }
+            RuntimeBackend.PROOT -> {
+                val guestCwd = resolveProotGuestWorkdir(
+                    requestedDir = initialWorkingDir,
+                    homeDir = installer.homeDir,
+                    phoneStorageMounted = phoneStorageMounted,
+                )
+                buildProotCommand(
+                    installer = installer,
+                    guestWorkDir = guestCwd,
+                    phoneStorageMounted = phoneStorageMounted,
+                    extraWorkspaceBinds = extraWorkspaceBinds,
+                    guestEnv = extraGuestEnv,
+                    guestArgs = buildList {
+                        add(installer.resolveProotAgyGuestPath())
+                        addAll(buildAcpArgs("/root/$ACP_LOG_REL_PATH"))
+                    },
+                )
+            }
+            RuntimeBackend.NATIVE_BIONIC -> buildList {
+                add(installer.agyBinary.absolutePath)
+                addAll(buildAcpArgs(acpLogFile.absolutePath))
+            }
         }
     }
 
@@ -730,6 +780,30 @@ class AgyProcess(
                 addAll(guestEnv)
                 addAll(guestArgs)
             }
+        }
+
+        fun buildAppineCommand(
+            installer: AgyInstaller,
+            guestWorkDir: String = "/root/workspace",
+            phoneStorageMounted: Boolean = false,
+            extraWorkspaceBinds: List<String> = emptyList(),
+            guestEnv: List<String> = emptyList(),
+            guestArgs: List<String>,
+            usePty: Boolean = false,
+        ): List<String> {
+            val runnerExe = installer.resolveAppineExecutable()?.absolutePath
+                ?: throw IllegalStateException("Appine 引擎缺失，请重新安装包含 Appine 的安装包或切换至 PRoot / 原生模式")
+            return AppineRuntime.buildCommand(
+                runnerExe = runnerExe,
+                storeDir = installer.appineStoreDir,
+                homeDir = installer.homeDir,
+                guestWorkDir = guestWorkDir,
+                phoneStorageMounted = phoneStorageMounted,
+                extraWorkspaceBinds = extraWorkspaceBinds,
+                guestEnv = guestEnv,
+                guestArgs = guestArgs,
+                usePty = usePty,
+            )
         }
 
         fun mergeNoProxy(existing: String?): String {

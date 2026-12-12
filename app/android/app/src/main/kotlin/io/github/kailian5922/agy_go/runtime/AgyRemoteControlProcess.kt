@@ -35,12 +35,32 @@ class AgyRemoteControlProcess(
     private val context: Context,
     private val installer: AgyInstaller,
     private val authConfig: AgyAuthHelper.AuthConfig,
-    private val useProot: Boolean,
+    private val backend: RuntimeBackend,
     private val phoneStorageMounted: Boolean,
     private val extraWorkspaceBinds: List<String>,
     private val initialWorkingDir: String? = null,
     private val listener: Listener,
 ) {
+    constructor(
+        context: Context,
+        installer: AgyInstaller,
+        authConfig: AgyAuthHelper.AuthConfig,
+        useProot: Boolean,
+        phoneStorageMounted: Boolean,
+        extraWorkspaceBinds: List<String>,
+        initialWorkingDir: String? = null,
+        listener: Listener,
+    ) : this(
+        context = context,
+        installer = installer,
+        authConfig = authConfig,
+        backend = if (useProot) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC,
+        phoneStorageMounted = phoneStorageMounted,
+        extraWorkspaceBinds = extraWorkspaceBinds,
+        initialWorkingDir = initialWorkingDir,
+        listener = listener,
+    )
+
     interface Listener {
         fun onLog(line: String, stream: String)
         fun onReady(url: String, confirmed: Boolean, deviceName: String?)
@@ -60,10 +80,17 @@ class AgyRemoteControlProcess(
     @Volatile private var lastImmediateWarning: String? = null
     private val readyEmitted = AtomicBoolean(false)
 
-    var executionMode: String = if (useProot) "proot" else "native_bionic"
+    var executionMode: String = backend.wireValue
         private set
 
+    private fun resolveActiveBackend(): RuntimeBackend = when (backend) {
+        RuntimeBackend.APPINE -> if (installer.isAppineAvailable()) RuntimeBackend.APPINE else RuntimeBackend.NATIVE_BIONIC
+        RuntimeBackend.PROOT -> if (installer.isProotAvailable()) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC
+        RuntimeBackend.NATIVE_BIONIC -> RuntimeBackend.NATIVE_BIONIC
+    }
+
     fun start() {
+        val activeBackend = resolveActiveBackend()
         installer.ensureDirectories()
         // Keep settings.json aligned with current authConfig (e.g., clear stale modelProvider).
         runCatching { AgyAuthHelper.applySettings(installer.homeDir, authConfig) }
@@ -81,7 +108,7 @@ class AgyRemoteControlProcess(
             installer.workspaceDir
         }
 
-        val cmd = buildCommand()
+        val cmd = buildCommand(activeBackend)
         val pb = ProcessBuilder(cmd).apply {
             directory(startDir)
             val devNull = File("/dev/null")
@@ -91,7 +118,7 @@ class AgyRemoteControlProcess(
             val env = environment()
             env["HOME"] = installer.homeDir.absolutePath
             env["USER"] = "agy"
-            env["SHELL"] = if (executionMode == "proot") "/bin/sh" else "/system/bin/sh"
+            env["SHELL"] = if (activeBackend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
             env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
             env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
             env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
@@ -104,11 +131,11 @@ class AgyRemoteControlProcess(
             env["no_proxy"] = loopbackBypass
             if (phoneStorageMounted) {
                 env["AGY_PHONE_STORAGE"] =
-                    if (executionMode == "proot") PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
+                    if (activeBackend.isLinuxContainer) PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
             }
             val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
             env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
-            if (executionMode == "proot") {
+            if (activeBackend == RuntimeBackend.PROOT) {
                 AgyProcess.applyProotHostEnvironment(context, installer, env)
             }
             for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
@@ -177,39 +204,59 @@ class AgyRemoteControlProcess(
         cleanupProcessOnly()
     }
 
-    private fun buildCommand(): List<String> {
-        if (useProot && installer.isProotAvailable()) {
-            executionMode = "proot"
-            val guestCwd = AgyProcess.resolveProotGuestWorkdir(
-                requestedDir = initialWorkingDir,
-                homeDir = installer.homeDir,
-                phoneStorageMounted = phoneStorageMounted,
-            )
-            val extraGuestEnv = buildList {
-                add("NO_BROWSER=1")
-                for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
-                    add("$k=$v")
-                }
+    private fun buildCommand(activeBackend: RuntimeBackend): List<String> {
+        executionMode = activeBackend.wireValue
+        val extraGuestEnv = buildList {
+            add("NO_BROWSER=1")
+            for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
+                add("$k=$v")
             }
-            return AgyProcess.buildProotCommand(
-                installer = installer,
-                guestWorkDir = guestCwd,
-                phoneStorageMounted = phoneStorageMounted,
-                extraWorkspaceBinds = extraWorkspaceBinds,
-                guestEnv = extraGuestEnv,
-                guestArgs = listOf(
-                    installer.resolveProotAgyGuestPath(),
-                    "remote-control",
-                    "serve",
-                ),
+        }
+        return when (activeBackend) {
+            RuntimeBackend.APPINE -> {
+                val guestCwd = AppineRuntime.resolveGuestWorkdir(
+                    requestedDir = initialWorkingDir,
+                    homeDir = installer.homeDir,
+                    phoneStorageMounted = phoneStorageMounted,
+                )
+                AgyProcess.buildAppineCommand(
+                    installer = installer,
+                    guestWorkDir = guestCwd,
+                    phoneStorageMounted = phoneStorageMounted,
+                    extraWorkspaceBinds = extraWorkspaceBinds,
+                    guestEnv = extraGuestEnv,
+                    guestArgs = listOf(
+                        AppineRuntime.GUEST_AGY_PATH,
+                        "remote-control",
+                        "serve",
+                    ),
+                )
+            }
+            RuntimeBackend.PROOT -> {
+                val guestCwd = AgyProcess.resolveProotGuestWorkdir(
+                    requestedDir = initialWorkingDir,
+                    homeDir = installer.homeDir,
+                    phoneStorageMounted = phoneStorageMounted,
+                )
+                AgyProcess.buildProotCommand(
+                    installer = installer,
+                    guestWorkDir = guestCwd,
+                    phoneStorageMounted = phoneStorageMounted,
+                    extraWorkspaceBinds = extraWorkspaceBinds,
+                    guestEnv = extraGuestEnv,
+                    guestArgs = listOf(
+                        installer.resolveProotAgyGuestPath(),
+                        "remote-control",
+                        "serve",
+                    ),
+                )
+            }
+            RuntimeBackend.NATIVE_BIONIC -> listOf(
+                installer.agyBinary.absolutePath,
+                "remote-control",
+                "serve",
             )
         }
-        executionMode = "native_bionic"
-        return listOf(
-            installer.agyBinary.absolutePath,
-            "remote-control",
-            "serve",
-        )
     }
 
     private fun pumpStream(stream: java.io.InputStream, label: String) {

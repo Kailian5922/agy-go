@@ -116,6 +116,98 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
 
     final runtime = ref.read(localRuntimeProvider).status;
     final cwd = ref.read(effectiveWorkingDirProvider);
+    final useAppineShell = runtime.executionMode == 'appine' &&
+        runtime.appineInstalled &&
+        (runtime.appineBinPath?.isNotEmpty ?? false) &&
+        (runtime.appineStorePath?.isNotEmpty ?? false);
+
+    if (useAppineShell) {
+      final home = runtime.homePath ?? '/data/local/tmp';
+      final storeDir = runtime.appineStorePath!;
+      final guestCwd = cwd.startsWith(home) ||
+              (runtime.phoneStorageMounted &&
+                  (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
+          ? cwd
+          : '/root/workspace';
+      _terminal.write('Appine Debian 13 终端 · 工作区: $guestCwd\r\n');
+      _terminal.write('已启用用户态 Linux 内核（GNU bash / apt 与 Linux 版 agy）。\r\n');
+      try {
+        if (!mounted || gen != _attachGen) return;
+        final args = <String>[
+          '--tier',
+          '1',
+          '--no-pty',
+          '--rootfs',
+          storeDir,
+          '--bind',
+          '$home:/root',
+          '--bind',
+          '$home:$home',
+          if (runtime.phoneStorageMounted) ...[
+            '--bind',
+            '${runtime.phoneStoragePath}:/sdcard',
+            '--bind',
+            '${runtime.phoneStoragePath}:${runtime.phoneStoragePath}',
+          ],
+          '--workdir',
+          guestCwd,
+          '--env',
+          'HOME=/root',
+          '--env',
+          'USER=root',
+          '--env',
+          'TERM=xterm-256color',
+          '--env',
+          'LANG=C.UTF-8',
+          '--env',
+          'SHELL=/bin/bash',
+          '--env',
+          'XDG_CONFIG_HOME=/root/.config',
+          '--env',
+          'XDG_CACHE_HOME=/root/.cache',
+          '--env',
+          'XDG_DATA_HOME=/root/.local/share',
+          '--env',
+          'AGY_CLI_DISABLE_AUTO_UPDATE=true',
+          '--env',
+          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin',
+          '--env',
+          'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
+          if (runtime.phoneStorageMounted) ...[
+            '--env',
+            'AGY_PHONE_STORAGE=/sdcard',
+          ],
+          '--',
+          '/bin/bash',
+        ];
+        final proc = await Process.start(runtime.appineBinPath!, args);
+        if (!mounted || gen != _attachGen) {
+          proc.kill();
+          return;
+        }
+        _localShell = proc;
+        _subs.add(
+          proc.stdout.listen((bytes) {
+            _terminal.write(
+              utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
+            );
+          }),
+        );
+        _subs.add(
+          proc.stderr.listen((bytes) {
+            _terminal.write(
+              utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
+            );
+          }),
+        );
+        _terminal.onOutput = (data) => _handleNonPtyOutput(proc, data);
+        return;
+      } catch (e) {
+        if (!mounted || gen != _attachGen) return;
+        _terminal.write('Appine 终端启动失败，回退至本机 Shell：$e\r\n');
+      }
+    }
+
     final useProotShell = runtime.executionMode == 'proot' &&
         runtime.prootInstalled &&
         (runtime.prootBinPath?.isNotEmpty ?? false) &&

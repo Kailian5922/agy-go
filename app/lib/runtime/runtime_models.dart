@@ -106,6 +106,13 @@ class RuntimeStatus {
   const RuntimeStatus({
     required this.phase,
     this.abi = 'unknown',
+    this.appineSupported = false,
+    this.appineBundled = false,
+    this.appineRootfsBundled = false,
+    this.appineInstalled = false,
+    this.appineVersion,
+    this.appineBinPath,
+    this.appineStorePath,
     this.nativeSupported = true,
     this.nativeInstalled = false,
     this.nativeVersion,
@@ -114,8 +121,9 @@ class RuntimeStatus {
     this.prootInstalled = false,
     this.prootAvailable = false,
     this.prootVersion,
+    this.preferredBackend = 'appine',
     this.preferProot = false,
-    this.executionMode = 'native_bionic',
+    this.executionMode = 'appine',
     this.installedVersion,
     this.workspacePath,
     this.homePath,
@@ -146,9 +154,14 @@ class RuntimeStatus {
   const RuntimeStatus.initial() : this(phase: RuntimePhase.notInstalled);
 
   factory RuntimeStatus.fromMap(Map<Object?, Object?> raw) {
+    final appineInst = raw['appineInstalled'] == true;
     final prootInst =
         raw['prootInstalled'] == true || raw['prootAvailable'] == true;
     final nativeInst = raw['nativeInstalled'] == true;
+    final preferProot = raw['preferProot'] == true;
+    final execMode = raw['executionMode'] as String? ??
+        (preferProot ? 'proot' : 'appine');
+    final prefBackend = raw['preferredBackend'] as String? ?? execMode;
     final rcLogsRaw = raw['remoteControlLogs'];
     final rcLogs = rcLogsRaw is List
         ? rcLogsRaw.whereType<String>().toList()
@@ -157,6 +170,13 @@ class RuntimeStatus {
     return RuntimeStatus(
       phase: RuntimePhase.parse(raw['phase']),
       abi: raw['abi'] as String? ?? 'unknown',
+      appineSupported: raw['appineSupported'] == true,
+      appineBundled: raw['appineBundled'] == true,
+      appineRootfsBundled: raw['appineRootfsBundled'] == true,
+      appineInstalled: appineInst,
+      appineVersion: raw['appineVersion'] as String?,
+      appineBinPath: raw['appineBinPath'] as String?,
+      appineStorePath: raw['appineStorePath'] as String?,
       nativeSupported: raw['nativeSupported'] == true,
       nativeInstalled: nativeInst,
       nativeVersion: raw['nativeVersion'] as String?,
@@ -165,8 +185,9 @@ class RuntimeStatus {
       prootInstalled: prootInst,
       prootAvailable: prootInst,
       prootVersion: raw['prootVersion'] as String?,
-      preferProot: raw['preferProot'] == true,
-      executionMode: raw['executionMode'] as String? ?? 'native_bionic',
+      preferredBackend: prefBackend,
+      preferProot: preferProot || prefBackend == 'proot',
+      executionMode: execMode,
       installedVersion: raw['installedVersion'] as String?,
       workspacePath: raw['workspacePath'] as String?,
       homePath: raw['homePath'] as String?,
@@ -199,6 +220,13 @@ class RuntimeStatus {
 
   final RuntimePhase phase;
   final String abi;
+  final bool appineSupported;
+  final bool appineBundled;
+  final bool appineRootfsBundled;
+  final bool appineInstalled;
+  final String? appineVersion;
+  final String? appineBinPath;
+  final String? appineStorePath;
   final bool nativeSupported;
   final bool nativeInstalled;
   final String? nativeVersion;
@@ -207,6 +235,7 @@ class RuntimeStatus {
   final bool prootInstalled;
   final bool prootAvailable;
   final String? prootVersion;
+  final String preferredBackend;
   final bool preferProot;
   final String executionMode;
   final String? installedVersion;
@@ -243,6 +272,15 @@ class RuntimeStatus {
 
   bool get isRemoteControlConfirmed =>
       isRemoteControlRunning && remoteControlConfirmed;
+
+  bool get isAnyLocalBackendSupported =>
+      appineSupported || nativeSupported || prootSupported;
+
+  String get executionModeDisplayLabel => switch (executionMode) {
+    'appine' => 'Appine Debian 13',
+    'proot' => 'PRoot Ubuntu',
+    _ => '原生 Bionic',
+  };
 }
 
 class RuntimeUpdateCheck {

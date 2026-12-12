@@ -115,7 +115,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
           prev.localRuntimeMode != next.localRuntimeMode) {
         unawaited(
           channel
-              .setPreferProot(next.localRuntimeMode == LocalRuntimeMode.proot)
+              .setRuntimeMode(next.localRuntimeMode.wireValue)
               .then((_) async {
                 if (!ref.mounted) return;
                 if (prev?.loaded != true && next.loaded && state.hydrated) {
@@ -163,9 +163,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         queuedMessages: settings.queuedBehavior.wireValue,
       );
       await channel.setPhoneStorage(settings.phoneStorage);
-      await channel.setPreferProot(
-        settings.localRuntimeMode == LocalRuntimeMode.proot,
-      );
+      await channel.setRuntimeMode(settings.localRuntimeMode.wireValue);
     }
 
     final syncedStatus = await channel.getStatus();
@@ -182,7 +180,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     final syncedStatus = state.status;
     if (settings.autoStartLocalEngine &&
         (settings.runtimeModeChosen ||
-            (!syncedStatus.nativeSupported && !syncedStatus.prootSupported)) &&
+            !syncedStatus.isAnyLocalBackendSupported) &&
         syncedStatus.phase == RuntimePhase.installed) {
       _autoStartTried = true;
       await start();
@@ -248,9 +246,9 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     final status = await channel.getStatus();
     if (!ref.mounted) return;
     state = state.copyWith(storage: storage, status: status);
-    // In PRoot mode bind mounts are fixed at launch; restart so new mounts apply immediately.
+    // In Appine and PRoot container modes bind mounts are fixed at launch; restart so new mounts apply immediately.
     if (status.phase == RuntimePhase.running &&
-        status.executionMode == 'proot') {
+        (status.executionMode == 'proot' || status.executionMode == 'appine')) {
       await stop();
       await start();
     }
@@ -264,7 +262,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     await ref.read(runtimeChannelProvider).install(mode: target.wireValue);
   }
 
-  /// Switches between Native Android Bionic and PRoot Ubuntu Linux modes,
+  /// Switches between Appine Debian 13, Native Android Bionic, and PRoot Ubuntu Linux modes,
   /// persisting the preference, refreshing engine status, and optionally
   /// installing or restarting the engine immediately.
   Future<void> switchRuntimeMode(
@@ -276,7 +274,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         .read(settingsProvider.notifier)
         .setLocalRuntimeMode(mode, markChosen: true);
     final channel = ref.read(runtimeChannelProvider);
-    await channel.setPreferProot(mode == LocalRuntimeMode.proot);
+    await channel.setRuntimeMode(mode.wireValue);
     final nextStatus = await channel.getStatus();
     if (!ref.mounted) return;
     state = state.copyWith(status: nextStatus);

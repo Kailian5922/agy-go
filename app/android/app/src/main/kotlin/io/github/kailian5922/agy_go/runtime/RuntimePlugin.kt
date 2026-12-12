@@ -54,12 +54,8 @@ class RuntimePlugin(
             "getLogs" -> result.success(controller.recentLogs())
             "install" -> {
                 val mode = call.argument<String>("mode")
-                val forProot = when (mode) {
-                    "proot" -> true
-                    "native_bionic", "native" -> false
-                    else -> null
-                }
-                controller.installOrUpdate(forProot = forProot)
+                val backend = RuntimeBackend.fromWireOrNull(mode)
+                controller.installOrUpdate(backend = backend)
                 result.success(null)
             }
             "checkUpdate" -> {
@@ -110,6 +106,11 @@ class RuntimePlugin(
                     allowNonWorkspaceAccess = allowNonWorkspaceAccess,
                     queuedMessages = queuedMessages,
                 )
+                result.success(null)
+            }
+            "setRuntimeMode" -> {
+                val raw = call.argument<String>("mode")
+                controller.setRuntimeBackend(RuntimeBackend.fromWire(raw))
                 result.success(null)
             }
             "setPreferProot" -> {

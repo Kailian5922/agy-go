@@ -6,13 +6,13 @@
 
 <p align="center">
   <b>Google <a href="https://github.com/google-antigravity/antigravity-cli">Antigravity CLI (<code>agy</code>)</a> 的 Android 手机客户端、本机运行环境与全功能助手</b><br />
-  <sub>Android mobile client &amp; on-device runtime for Google Antigravity CLI (<code>agy</code>) — ACP, SSH, MCP phone control, PRoot Ubuntu, Liquid Glass UI &amp; pixel pet</sub>
+  <sub>Android mobile client &amp; on-device runtime for Google Antigravity CLI (<code>agy</code>) — Appine Debian 13, Native Bionic, PRoot Ubuntu, ACP, SSH, MCP phone control, Liquid Glass UI &amp; pixel pet</sub>
 </p>
 
 <p align="center">
   <a href="https://github.com/Kailian5922/agy-go/releases/latest"><img src="https://img.shields.io/github/v/release/Kailian5922/agy-go?style=flat-square&color=5E81F4&logo=github" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20%7C%20arm64-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+ arm64" />
-  <img src="https://img.shields.io/badge/Flutter%20%26%20Kotlin-Native%20%2B%20PRoot-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter & Kotlin" />
+  <img src="https://img.shields.io/badge/Flutter%20%26%20Kotlin-Appine%20%2B%20Native%20%2B%20PRoot-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter & Kotlin" />
   <img src="https://img.shields.io/badge/Protocol-ACP%20%26%20MCP-8B5CF6?style=flat-square" alt="ACP & MCP" />
   <a href="https://antigravity.google/terms/"><img src="https://img.shields.io/badge/ToS-Unmodified%20agy%20CLI-2BB673?style=flat-square" alt="ToS Compliant" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-lightgrey?style=flat-square" alt="AGPL-3.0" /></a>
@@ -20,7 +20,7 @@
 
 ---
 
-> **English Summary:** **AGY Go** is an unofficial open-source Android client and on-device runtime for Google **Antigravity CLI (`agy`)** — no root and no Termux required. It runs the **unmodified official `agy` binary** either natively on Android Bionic or inside an optional **PRoot Ubuntu 24.04** container, connects over **ACP (`agy acp`)** or **SSH**, manages **MCP / Skills / Custom Agents / Hooks / Plugins**, includes **Shizuku Virtual Display + Accessibility MCP phone control**, renders an Impeller **Liquid Glass + Prism Aurora** UI, and comes with a dual-form animated pixel pet (**极其喵**). Fully compliant with [Antigravity Terms of Service §6](https://antigravity.google/terms/).
+> **English Summary:** **AGY Go** is an unofficial open-source Android client and on-device runtime for Google **Antigravity CLI (`agy`)** — no root and no Termux required. It runs the **unmodified official `agy` binary** across three switchable on-device backends — **Appine Linux (Debian 13 `trixie`, default)** with an in-process user-space Linux kernel and zero `ptrace` overhead, **Native Android Bionic**, and **PRoot Ubuntu 24.04** (one-tap fallback) — connects over **ACP (`agy acp`)** or **SSH**, manages **MCP / Skills / Custom Agents / Hooks / Plugins**, includes **Shizuku Virtual Display + Accessibility MCP phone control**, renders an Impeller **Liquid Glass + Prism Aurora** UI, and comes with a dual-form animated pixel pet (**极其喵**). Fully compliant with [Antigravity Terms of Service §6](https://antigravity.google/terms/).
 
 ---
 
@@ -60,14 +60,15 @@
 ## ✨ 核心能力
 
 - **手机本机直接运行（Android 8+，`arm64-v8a` / `x86_64`，免 Root、免 Termux）**
-  - **首次启动与随时切换双模式**：打开应用即提供「原生运行（Android Bionic）」与「PRoot Linux（Ubuntu 24.04 容器）」选择，后续可随时在「设置 › 本机运行模式」或「本机引擎」中自由切换，两种模式共享同一套 Google 登录态、工作区与扩展配置。
-  - **默认原生模式**：直接拉取并校验（SHA-512）Google 官方发布的 Android 原生 Bionic `agy` 二进制，由 Android 前台服务（`AgyService`）托管 `agy acp` 并通过随机令牌鉴权的 `127.0.0.1` 回环桥接给 Flutter，锁屏/切后台不断流。
-  - **PRoot Ubuntu 24.04 容器模式**：支持应用内按需下载（自动拉取并校验 Termux `proot`/`libtalloc`/`libandroid-shmem`、官方 Ubuntu 24.04 Base 镜像与官方 Linux 版 `agy`，同步系统 CA 证书与 `apt` 配置），也支持通过 `runtime/build-rootfs.sh` 离线打包进 APK，满足完整 `bash`/`apt`/`git`/`python3`/`node` 工具链与 `x86_64` 模拟器需求。
-  - 双认证支持：官方 Google OAuth 登录（`agy acp --login` 浏览器授权流）与 `GEMINI_API_KEY`（可选自定义 `GOOGLE_GEMINI_BASE_URL`）。
+  - **首次启动与三态平铺切换**：打开应用即提供「**Appine Linux（Debian 13，默认）**」「**原生运行（Android Bionic）**」「**PRoot Linux（Ubuntu 24.04，兜底）**」平铺三态选择，后续可随时在「设置 › 本机运行模式」或「本机引擎」中自由切换；三种模式共享同一套宿主机 `HOME`（Google 登录态、工作区、会话与 MCP / Skills / Agents / Hooks / Plugins 配置），切换后端零重登。
+  - **默认 Appine Debian 13 模式（Android 11+ `arm64-v8a`）**：基于 [Appine](https://github.com/mthli/appine)（通过固定提交 Git Submodule `third_party/appine` 引入）在应用进程内运行用户态 Linux 内核与 ARM64 动态二进制翻译（无头引擎 `libappine_run.so`），免 Root、零 `ptrace` 开销；自动拉取 SHA-256 校验的官方 Debian 13 (`trixie`) arm64 镜像与 SHA-512 校验的官方 `linux_arm64` `agy`，通过宿主机 FUSE 直通挂载 `$HOME` 与手机存储；零依赖任何 Appine 在线服务，且 Appine 运行异常时可在「本机引擎」一键切回 PRoot Ubuntu 兜底。
+  - **原生 Bionic 模式**：直接拉取并校验（SHA-512）Google 官方发布的 Android 原生 Bionic `agy` 二进制，体积最轻、路径直通，同时作为 Android 8–10（API < 30）设备的自动默认回退。
+  - **PRoot Ubuntu 24.04 容器模式（完整保留兜底）**：支持应用内按需下载（自动拉取并校验 Termux `proot`/`libtalloc`/`libandroid-shmem`、官方 Ubuntu 24.04 Base 镜像与官方 Linux 版 `agy`），也支持通过 `runtime/build-rootfs.sh` 离线打包进 APK，作为 Appine 之外的稳定兜底及 `x86_64` 模拟器运行方案。
+  - 前台保活与双认证：Android 前台服务（`AgyService`）托管 `agy acp` 并通过随机令牌鉴权的 `127.0.0.1` 回环桥接给 Flutter，锁屏/切后台不断流；支持官方 Google OAuth 登录（`agy acp --login` 浏览器授权流）与 `GEMINI_API_KEY`（可选自定义 `GOOGLE_GEMINI_BASE_URL`）。
 - **SSH 远程遥控与官方网页版（Remote Control）**
   - 基于 `dartssh2` 通过 SSH `exec` 直跑远端 `agy acp`（支持密码/私钥、Host Key 指纹钉死，远端无需开放额外端口），并在「本机引擎 / SSH 主机」之间一键切换。
   - **官方网页版快速切换**：内置 `agy remote-control` 守护监督器，支持一键注册设备并在侧边栏通过 Chrome Custom Tabs 直达官方 Web 会话页（`/r/<id>`）；支持扫描并清理空会话。
-  - 内置工作区文件管理器（本机文件系统 + SSH SFTP 浏览与在线编辑）、虚拟化大文件 / HTML / Diff 阅读器及 `xterm` 交互终端（SSH PTY + 本机原生 / PRoot Ubuntu Shell）。
+  - 内置工作区文件管理器（本机文件系统 + SSH SFTP 浏览与在线编辑）、虚拟化大文件 / HTML / Diff 阅读器及 `xterm` 交互终端（SSH PTY + Appine Debian 13 / PRoot Ubuntu / 本机原生 Shell）。
 - **Antigravity 原生自定义扩展全套管理**
   - **MCP 服务管理**：读写官方 `~/.gemini/config/mcp_config.json`，支持 Stdio / HTTP / SSE 配置与内置手机操控服务。
   - **Skills 与记忆规则**：扫描与新建 `SKILL.md` 技能、编辑全局与工作区 `GEMINI.md`。
@@ -85,7 +86,7 @@
   - **Android 应用外桌面悬浮窗与「问一句」悬浮输入**：支持标准悬浮窗权限与无障碍免额外权限双通道；默认右侧 62% 处停靠、甩手左右贴边吸附、拖拽至底部中央「×」快速隐藏、空闲 10 秒原地淡化至 60% 省电；单击弹出「问一句」悬浮输入条（支持发往当前对话/并发新对话与停止），长按打开快捷菜单，并同步弹出手机操控审批气泡与后台回复提醒。
 - **液态玻璃视觉、语音、分享回放与后台保活**
   - **Liquid Glass 光学与极光背景**：适配 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）三栏雾面/液态玻璃架构、6 套 OKLCH 配色、Impeller GLSL 折射色散滤镜与 60–120fps 水滴放大镜交互控件（`LiquidToggle` / `LiquidSlider` / `SegmentedPill`）；无壁纸主页内置 `Prism Aurora` 流动地平线体积极光与半调点阵波浪背景（着色器移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT））。
-  - **多工作区与手机存储挂载**：支持多工作区注册、置顶、分组、两步目录选择器，以及 Android 手机共享存储挂载（`PhoneStorage` + 原生 `~/手机存储` 软链 + PRoot `/sdcard` 绑定 + ACP `session/new` `cwd` 精确绑定）。
+  - **多工作区与手机存储挂载**：支持多工作区注册、置顶、分组、两步目录选择器，以及 Android 手机共享存储挂载（`PhoneStorage` + Appine Host-FUSE `/sdcard` 挂载 + 原生 `~/手机存储` 软链 + PRoot `/sdcard` 绑定 + ACP `session/new` `cwd` 精确绑定）。
   - **语音、分享卡与对话回放**：原生 Android `SpeechRecognizer` 语音转文字 + `TextToSpeech` 朗读；自动脱敏密钥/Token 的高分辨率 PNG 分享卡、Markdown 导出、JSON 回放包与内置回放器。
   - **后台保活与自更新**：Shizuku 深度保活 + 小米/华为/荣耀/OPPO/vivo/三星省电豁免与厂商自启动引导 + GitHub Releases APK 自更新。
 
@@ -95,32 +96,45 @@
 agy-go/
 ├── packages/acp_client/     # 纯 Dart Agent Client Protocol (ACP) JSON-RPC 2.0 客户端 + ChatTranscript 折叠器
 ├── packages/agy_remote/     # 传输层：Android 本机回环令牌桥接 + SSH exec `agy acp`（含指纹钉死）
-├── app/                     # Flutter Android 应用（Riverpod 3 + Liquid Glass UI + 双形态像素桌宠 / Perch 吸附 + Kotlin 原生运行时 / Shizuku 虚拟屏手机操控 / 悬浮窗 / 语音 / 保活更新）
-├── runtime/                 # 可选 PRoot Ubuntu 24.04 Linux 容器构建脚本（build-rootfs.sh）
+├── app/                     # Flutter Android 应用（Riverpod 3 + Liquid Glass UI + 双形态像素桌宠 / Perch 吸附 + Kotlin Appine/原生/PRoot 运行时 / Shizuku 虚拟屏手机操控 / 悬浮窗 / 语音 / 保活更新）
+├── third_party/appine/      # 固定提交的 Appine 上游 Git Submodule（v1.4.0 / ad9590ed，AGPL-3.0-or-later）
+├── runtime/                 # Appine 无头适配层（appine/runner + 最小增量补丁 + build-appine.sh / upgrade-appine.sh）与 PRoot Ubuntu 24.04 构建脚本（build-rootfs.sh）
 ├── tooling/                 # Android APK 打包脚本（build-apk.sh）
 ├── docs/architecture.md     # 完整架构设计文档
 ├── THIRD_PARTY_NOTICES.md   # 第三方开源组件与版权声明
-└── .github/workflows/ci.yml # Dart/Flutter 静态分析、单元测试、Android Gradle 单测与 APK 构建 CI
+└── .github/workflows/ci.yml # Dart/Flutter/Rust(Appine)/Android Gradle 静态分析、单元测试与 APK 构建 CI
 ```
 
 ## 快速构建与验证
 
 ```bash
-# 1. 纯 Dart 协议与传输包测试
+# 0. 初始化子模块（首次克隆或切换分支时）
+git submodule update --init --recursive
+
+# 1. Appine 最小内核补丁校验 + Host-FUSE 单元测试 + AArch64 ELF 端到端测试
+bash runtime/build-appine.sh --host-test
+
+# 2. 纯 Dart 协议与传输包测试
 (cd packages/acp_client && dart pub get && dart analyze && dart test)
 (cd packages/agy_remote && dart pub get && dart analyze && dart test)
 
-# 2. Flutter 应用静态检查与测试
+# 3. Flutter 应用静态检查与测试
 (cd app && flutter pub get && flutter analyze && flutter test)
 
-# 3. Android Kotlin 单元测试
+# 4. Android Kotlin 单元测试
 (cd app/android && ./gradlew :app:testDebugUnitTest)
 
-# 4. 构建 Android arm64 APK
+# 5. 交叉编译 Appine 无头运行器 libappine_run.so（需 Android NDK；可加 --with-rootfs 预打包 Debian 13）
+bash runtime/build-appine.sh
+
+# 6. 构建 Android arm64 APK
 bash tooling/build-apk.sh --release --abi arm64
 
-# 5.（可选）构建 PRoot Ubuntu 24.04 Linux 容器资产
+# 7.（可选）构建 PRoot Ubuntu 24.04 离线兜底容器资产
 bash runtime/build-rootfs.sh arm64-v8a
+
+# 8.（可选）升级固定的 Appine 上游版本并自动跑测试
+bash runtime/upgrade-appine.sh <tag-or-commit>
 ```
 
 ## 合规与服务条款说明
@@ -140,5 +154,6 @@ AGY Go 严格遵循 Google Antigravity 服务条款（[antigravity.google/terms]
 ## 致谢与许可
 
 - 本项目以 [GNU AGPL-3.0](LICENSE) 协议开源。
+- **Appine 运行时与 AGPL-3.0 许可证说明**：本项目通过 Git Submodule（`third_party/appine`，固定于 `v1.4.0` / `ad9590ed`）集成 [Appine](https://github.com/mthli/appine)（`AGPL-3.0-or-later`，Copyright © 2026 Matthew Lee）并将其内核/翻译引擎构建为独立无头可执行文件 `libappine_run.so`。由于 AGY Go 本身已采用 **GNU AGPL-3.0** 许可证，与 Appine 的 `AGPL-3.0-or-later` **完全兼容且无重许可冲突**；所有包含 `libappine_run.so` 的发行包及衍生修改均须继续遵守 AGPL-3.0 条款，保留版权与修改日期声明，并向分发对象提供对应完整源代码（包括 `third_party/appine`、`runtime/appine/patches/` 与 `runtime/appine/runner/`）。
 - 雾面/液态玻璃 UI 架构、主题参考并适配自 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）、[Ruto-GLM](https://github.com/iamr0s/Ruto-GLM)（Apache-2.0）等开源项目；无壁纸主页极光与点阵波浪背景移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT），详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。所有 DSH Go 保留所有权利的品牌与吉祥物素材均未引入。桌宠「极其喵」的角色形象源自网络上广泛流传的 AI 生成形象（无明确版权归属）；本项目基于该形象二次创作，双形态像素图集（AI 辅助绘制）、动画、状态切换与交互均由 AGY Go 作者制作，与 DSH Go 无关。
 - AGY Go 是非官方社区客户端，与 Google 无隶属关系（详见上方「合规与服务条款说明」）。

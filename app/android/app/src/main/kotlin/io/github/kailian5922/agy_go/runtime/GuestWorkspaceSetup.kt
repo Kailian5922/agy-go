@@ -18,13 +18,27 @@ object GuestWorkspaceSetup {
         useProot: Boolean,
         phoneStorageMounted: Boolean,
         phoneControlEnabled: Boolean,
+    ) = writeInstructions(
+        homeDir = homeDir,
+        workspaceDir = workspaceDir,
+        backend = if (useProot) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC,
+        phoneStorageMounted = phoneStorageMounted,
+        phoneControlEnabled = phoneControlEnabled,
+    )
+
+    fun writeInstructions(
+        homeDir: File,
+        workspaceDir: File,
+        backend: RuntimeBackend,
+        phoneStorageMounted: Boolean,
+        phoneControlEnabled: Boolean,
     ) {
-        val envDesc = if (useProot) {
-            "Ubuntu 24.04 Linux 环境（PRoot，免 Root）"
-        } else {
-            "Android 原生 Bionic 运行环境（免 Root、免 PRoot）"
+        val envDesc = when (backend) {
+            RuntimeBackend.APPINE -> "Debian 13 (trixie) Linux 环境（Appine 用户态内核 + ARM64 DBT，免 Root）"
+            RuntimeBackend.PROOT -> "Ubuntu 24.04 Linux 环境（PRoot，免 Root）"
+            RuntimeBackend.NATIVE_BIONIC -> "Android 原生 Bionic 运行环境（免 Root、免 PRoot）"
         }
-        val storageRoot = if (useProot) PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
+        val storageRoot = if (backend.isLinuxContainer) PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
 
         val storageBlock = if (phoneStorageMounted) {
             """
@@ -36,12 +50,14 @@ object GuestWorkspaceSetup {
             """.trimMargin()
         }
 
-        val toolEnvBlock = if (useProot) {
-            """
+        val toolEnvBlock = when (backend) {
+            RuntimeBackend.APPINE -> """
+            |- 当前处于 Appine Debian 13 (`trixie`) Linux 容器中，具备完整 GNU `bash`、glibc 2.41 与 `apt` 包管理（已预置 DNS `127.0.0.53`、系统 CA 证书与宿主机实时 FUSE 目录挂载），可按需安装 `git`、`python3`、`nodejs`/`npm`、`curl`、`ripgrep` 等工具。
+            """.trimMargin()
+            RuntimeBackend.PROOT -> """
             |- 当前处于 Ubuntu 24.04 PRoot Linux 容器中，具备完整 GNU `bash` 与 `apt` 包管理（已预置 `APT::Sandbox::User "root"` 与系统 CA 证书），可按需安装 `git`、`python3`、`nodejs`/`npm`、`curl`、`ripgrep` 等工具。
             """.trimMargin()
-        } else {
-            """
+            RuntimeBackend.NATIVE_BIONIC -> """
             |- 本机原生 Bionic 环境的终端命令通过 `PATH` 中的 `bash` 兼容垫片转交给 `/system/bin/sh`（Android mksh + toybox，支持 `ls`/`cat`/`cp`/`mv`/`rm`/`mkdir`/`find`/`grep`/`sed`/`head`/`tail`/`wc`/`tar`/`gzip`/`chmod`/`stat`/`sha256sum` 等标准 POSIX 命令），未预装 `git`/`python3`/`node`/`jq`/`rg`/`curl`；请使用标准 POSIX sh 语法。
             """.trimMargin()
         }

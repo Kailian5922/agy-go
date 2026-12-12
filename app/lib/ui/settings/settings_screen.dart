@@ -616,9 +616,12 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
             ),
             InfoRow(
               label: '运行模式',
-              value: st.executionMode == 'proot'
-                  ? 'PRoot (-b ${storage.hostPath}:${storage.guestPath})'
-                  : 'Android 原生 Bionic (直通 + ~/手机存储)',
+              value: switch (st.executionMode) {
+                'appine' =>
+                  'Appine Host-FUSE (${storage.hostPath} → ${storage.guestPath})',
+                'proot' => 'PRoot (-b ${storage.hostPath}:${storage.guestPath})',
+                _ => 'Android 原生 Bionic (直通 + ~/手机存储)',
+              },
             ),
             SettingsTile(
               icon: AppIcons.workspace,
@@ -1973,6 +1976,7 @@ class AboutPage extends ConsumerWidget {
           title: '开源与致谢',
           children: [
             const InfoRow(label: '开源协议', value: 'GNU AGPL-3.0'),
+            const InfoRow(label: 'Linux 用户态运行时', value: 'Appine (AGPL-3.0-or-later)'),
             const InfoRow(label: 'UI 与工作区参考', value: 'DSH Go (AGPL-3.0)'),
             const InfoRow(label: '图标与等宽字体', value: 'Phosphor (MIT) · JetBrains Mono'),
             SettingsTile(

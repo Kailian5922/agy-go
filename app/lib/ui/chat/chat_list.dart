@@ -95,14 +95,14 @@ class ChatList extends ConsumerWidget {
 
       ChatIdleAction? idle;
       Widget? modeSelector;
-      final wantProot = settings.localRuntimeMode == LocalRuntimeMode.proot;
+      final selectedMode = settings.localRuntimeMode;
       if (!connected && hosts.active.isLocal) {
         if (st.phase == RuntimePhase.notInstalled ||
             (st.phase == RuntimePhase.error && st.installedVersion == null)) {
-          modeSelector = SizedBox(
-            width: 248,
+          modeSelector = ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 336),
             child: SegmentedPill<LocalRuntimeMode>(
-              selected: settings.localRuntimeMode,
+              selected: selectedMode,
               onChanged: (mode) => unawaited(
                 ref.read(localRuntimeProvider.notifier).switchRuntimeMode(
                       mode,
@@ -111,32 +111,47 @@ class ChatList extends ConsumerWidget {
                     ),
               ),
               segments: const [
+                PillSegment(LocalRuntimeMode.appine, 'Appine Debian'),
                 PillSegment(LocalRuntimeMode.nativeBionic, '原生运行'),
                 PillSegment(LocalRuntimeMode.proot, 'PRoot Ubuntu'),
               ],
             ),
           );
-          idle = wantProot
-              ? ChatIdleAction(
-                  message:
-                      'PRoot Ubuntu 24.04 + Linux 版 agy 尚未安装（免 Root，含完整 bash/apt）',
-                  label: '一键安装 PRoot Ubuntu + agy',
-                  onTap: () => ref
-                      .read(localRuntimeProvider.notifier)
-                      .installOrUpdate(mode: LocalRuntimeMode.proot),
-                )
-              : ChatIdleAction(
-                  message: '本机 Antigravity CLI 尚未安装（免 Root、官方 arm64）',
-                  label: '一键安装官方 agy',
-                  onTap: () => ref
-                      .read(localRuntimeProvider.notifier)
-                      .installOrUpdate(mode: LocalRuntimeMode.nativeBionic),
-                );
+          idle = switch (selectedMode) {
+            LocalRuntimeMode.appine => ChatIdleAction(
+                message:
+                    'Appine Debian 13 + Linux 版 agy 尚未安装（免 Root、零 ptrace 开销，含完整 bash/apt）',
+                label: '一键安装 Appine Debian 13 + agy',
+                onTap: () => ref
+                    .read(localRuntimeProvider.notifier)
+                    .installOrUpdate(mode: LocalRuntimeMode.appine),
+              ),
+            LocalRuntimeMode.proot => ChatIdleAction(
+                message:
+                    'PRoot Ubuntu 24.04 + Linux 版 agy 尚未安装（经典兜底方案，含完整 bash/apt）',
+                label: '一键安装 PRoot Ubuntu + agy',
+                onTap: () => ref
+                    .read(localRuntimeProvider.notifier)
+                    .installOrUpdate(mode: LocalRuntimeMode.proot),
+              ),
+            LocalRuntimeMode.nativeBionic => ChatIdleAction(
+                message: '本机 Antigravity CLI 尚未安装（免 Root、官方 arm64）',
+                label: '一键安装官方 agy',
+                onTap: () => ref
+                    .read(localRuntimeProvider.notifier)
+                    .installOrUpdate(mode: LocalRuntimeMode.nativeBionic),
+              ),
+          };
         } else if (st.phase == RuntimePhase.installing) {
           idle = ChatIdleAction(
-            message: wantProot
-                ? '正在下载并配置 PRoot Ubuntu 24.04 与 Linux 版 agy…'
-                : '正在下载并校验 Google 官方 Antigravity CLI…',
+            message: switch (selectedMode) {
+              LocalRuntimeMode.appine =>
+                '正在下载并导入 Appine Debian 13 与 Linux 版 agy…',
+              LocalRuntimeMode.proot =>
+                '正在下载并配置 PRoot Ubuntu 24.04 与 Linux 版 agy…',
+              LocalRuntimeMode.nativeBionic =>
+                '正在下载并校验 Google 官方 Antigravity CLI…',
+            },
             label: '安装中…',
             onTap: null,
             progress: runtime.progress?.fraction,
@@ -146,7 +161,7 @@ class ChatList extends ConsumerWidget {
             st.phase == RuntimePhase.error) {
           idle = ChatIdleAction(
             message: st.error ??
-                '本机引擎已就绪（${wantProot ? 'PRoot Ubuntu' : '原生'} · ${st.installedVersion ?? ''}）',
+                '本机引擎已就绪（${selectedMode.shortLabel} · ${st.installedVersion ?? ''}）',
             label: '启动本机引擎',
             onTap: () => ref.read(localRuntimeProvider.notifier).start(),
           );
