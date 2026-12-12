@@ -39,11 +39,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
       - name: Verify Appine kernel patch, Host-FUSE bridge, and E2E AArch64 ELF test
         run: bash runtime/build-appine.sh --host-test
+      - name: Cross-compile libappine_run.so for Android arm64-v8a (API 30)
+        run: |
+          set -euo pipefail
+          bash runtime/build-appine.sh
+          file runtime/out/arm64-v8a/jniLibs/arm64-v8a/libappine_run.so
+          ls -lh runtime/out/arm64-v8a/jniLibs/arm64-v8a/libappine_run.so
+      - name: Upload libappine_run.so build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: appine-run-arm64
+          path: runtime/out/arm64-v8a/jniLibs/arm64-v8a/libappine_run.so
+          retention-days: 1
+          if-no-files-found: error
 
   android-test-apk:
+    needs: [appine-runner]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +119,16 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
-      - name: Build Android arm64 standard test APK (without bundled PRoot)
+      - name: Stage prebuilt Appine arm64 runner (libappine_run.so)
+        uses: actions/download-artifact@v4
+        with:
+          name: appine-run-arm64
+          path: runtime/out/arm64-v8a/jniLibs/arm64-v8a
+      - name: Ensure libappine_run.so executable bit
+        run: |
+          chmod +x runtime/out/arm64-v8a/jniLibs/arm64-v8a/libappine_run.so
+          ls -lh runtime/out/arm64-v8a/jniLibs/arm64-v8a/libappine_run.so
+      - name: Build Android arm64 standard test APK (Appine Engine + Native + On-Demand Debian 13 & PRoot)
         env:
           AGY_KEYSTORE_BASE64: ${{ secrets.AGY_KEYSTORE_BASE64 }}
           AGY_KEYSTORE_PASSWORD: ${{ secrets.AGY_KEYSTORE_PASSWORD }}
@@ -132,12 +157,13 @@ jobs:
           SHA="$(sha256sum agy-go-arm64.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64.apk | awk '{print $1}')"
           {
-            echo "### Android arm64 Standard Test APK (Native Bionic + On-Demand PRoot)"
+            echo "### Android arm64 Standard Test APK (Appine Engine + Native Bionic + On-Demand Debian 13 & PRoot)"
             echo "- Application ID: \`io.github.kailian5922.agy_go\`"
             echo "- File: \`agy-go-arm64.apk\`"
             echo "- Signing: \`$SIGNED_MODE\`"
             echo "- Size: \`$SIZE\`"
             echo "- SHA-256: \`$SHA\`"
+            echo "- Appine engine (\`libappine_run.so\`) bundled: \`true\` (Debian 13 rootfs on-demand)"
             echo "- PRoot Ubuntu bundled: \`false\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Run Android Kotlin unit tests
@@ -155,7 +181,7 @@ jobs:
           if-no-files-found: error
 
   android-proot-apk:
-    needs: [android-test-apk]
+    needs: [appine-runner, android-test-apk]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_proot != false }}
     runs-on: ubuntu-latest
     steps:
@@ -212,7 +238,14 @@ jobs:
           cache: true
       - name: Build bundled PRoot Ubuntu 24.04 arm64 rootfs
         run: bash runtime/build-rootfs.sh arm64-v8a
-      - name: Build Android arm64 PRoot test APK (with bundled Ubuntu 24.04 rootfs)
+      - name: Stage prebuilt Appine arm64 runner (libappine_run.so)
+        uses: actions/download-artifact@v4
+        with:
+          name: appine-run-arm64
+          path: runtime/out/arm64-v8a/jniLibs/arm64-v8a
+      - name: Ensure libappine_run.so executable bit
+        run: chmod +x runtime/out/arm64-v8a/jniLibs/arm64-v8a/libappine_run.so
+      - name: Build Android arm64 PRoot test APK (with Appine Engine + bundled Ubuntu 24.04 rootfs)
         env:
           AGY_KEYSTORE_BASE64: ${{ secrets.AGY_KEYSTORE_BASE64 }}
           AGY_KEYSTORE_PASSWORD: ${{ secrets.AGY_KEYSTORE_PASSWORD }}
@@ -241,12 +274,13 @@ jobs:
           SHA="$(sha256sum agy-go-arm64-proot.apk | awk '{print $1}')"
           SIZE="$(du -h agy-go-arm64-proot.apk | awk '{print $1}')"
           {
-            echo "### Android arm64 PRoot Test APK (Bundled Ubuntu 24.04 Rootfs + PRoot)"
+            echo "### Android arm64 PRoot Test APK (Appine Engine + Bundled Ubuntu 24.04 Rootfs + PRoot)"
             echo "- Application ID: \`io.github.kailian5922.agy_go\`"
             echo "- File: \`agy-go-arm64-proot.apk\`"
             echo "- Signing: \`$SIGNED_MODE\`"
             echo "- Size: \`$SIZE\`"
             echo "- SHA-256: \`$SHA\`"
+            echo "- Appine engine (\`libappine_run.so\`) bundled: \`true\`"
             echo "- PRoot Ubuntu bundled: \`true\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload PRoot test APK artifact

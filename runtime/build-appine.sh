@@ -116,12 +116,13 @@ build_android_runner() {
     bin_path="${RUNNER_DIR}/target/aarch64-linux-android/android-release/appine-run"
   else
     # Fallback without cargo-ndk: locate NDK toolchain directly.
-    local ndk_home="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
-    if [[ -z "${ndk_home}" && -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}/ndk" ]]; then
-      ndk_home="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+    local ndk_home="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-}}}"
+    local sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+    if [[ -z "${ndk_home}" && -n "${sdk_root}" && -d "${sdk_root}/ndk" ]]; then
+      ndk_home="$(find "${sdk_root}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
     fi
     if [[ -z "${ndk_home}" || ! -d "${ndk_home}" ]]; then
-      echo "error: neither cargo-ndk nor ANDROID_NDK_HOME is available" >&2
+      echo "error: neither cargo-ndk nor Android NDK (ANDROID_NDK_HOME / ANDROID_NDK_LATEST_HOME / ANDROID_HOME/ndk) is available" >&2
       exit 1
     fi
     local prebuilt="${ndk_home}/toolchains/llvm/prebuilt/linux-x86_64/bin"
