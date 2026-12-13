@@ -210,9 +210,33 @@ String? resolveGitHubRawBaseUrl(String repoUrl) {
   return 'https://raw.githubusercontent.com/$owner/$repo/HEAD';
 }
 
+/// Normalizes external image URLs found in GitHub READMEs:
+/// - Converts `https://github.com/<owner>/<repo>/blob/<branch>/<path>` (with or
+///   without `?raw=true`) and `/raw/<branch>/<path>` to direct
+///   `https://raw.githubusercontent.com/<owner>/<repo>/<branch>/<path>` URLs.
+String normalizeExternalImageUrl(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.isEmpty) return trimmed;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return trimmed;
+  final host = uri.host.toLowerCase();
+  if (host == 'github.com' || host == 'www.github.com') {
+    final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segs.length >= 5 && (segs[2] == 'blob' || segs[2] == 'raw')) {
+      final owner = segs[0];
+      final repo = segs[1];
+      final branch = segs[3];
+      final rest = segs.sublist(4).join('/');
+      return 'https://raw.githubusercontent.com/$owner/$repo/$branch/$rest';
+    }
+  }
+  return trimmed;
+}
+
 /// Rewrites relative Markdown & HTML image paths in [markdown] to absolute URLs
-/// (or `file://` URIs when [isLocalDir] is true) and normalizes simple HTML
-/// `<img>` tags to Markdown image syntax so `GptMarkdown` renders them cleanly.
+/// (or `file://` URIs when [isLocalDir] is true), normalizes GitHub `/blob/`
+/// image links, unwraps HTML `<picture>` / `<source>` tags, and converts simple
+/// HTML `<img>` tags to Markdown image syntax so `GptMarkdown` renders cleanly.
 String rewriteReadmeImageUrls(
   String markdown, {
   required String baseUrl,
@@ -227,10 +251,10 @@ String rewriteReadmeImageUrls(
     final p = rawPath.trim();
     if (p.isEmpty) return p;
     final lower = p.toLowerCase();
-    if (lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.startsWith('data:') ||
-        lower.startsWith('file://')) {
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      return normalizeExternalImageUrl(p);
+    }
+    if (lower.startsWith('data:') || lower.startsWith('file://')) {
       return p;
     }
     var normalized = p;
@@ -246,9 +270,34 @@ String rewriteReadmeImageUrls(
     return '$cleanBase/$normalized';
   }
 
-  // Convert standalone HTML <img ... src="..."> into Markdown ![alt](url)
-  // while skipping badge/shield images wrapped inside links if needed.
+  // Unwrap <picture> blocks: keep inner <img> tag and drop <source> elements.
   var out = markdown.replaceAllMapped(
+    RegExp(r'<picture\b[^>]*>([\s\S]*?)</picture>', caseSensitive: false),
+    (m) {
+      final inner = m.group(1) ?? '';
+      final imgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false).firstMatch(inner);
+      if (imgTag != null) return imgTag.group(0)!;
+      final srcSet = RegExp(
+        r'''srcset\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+        caseSensitive: false,
+      ).firstMatch(inner);
+      final firstUrl = (srcSet?.group(1) ?? srcSet?.group(2) ?? '')
+          .split(',')
+          .first
+          .trim()
+          .split(' ')
+          .first;
+      return firstUrl.isNotEmpty ? '![]($firstUrl)' : '';
+    },
+  );
+
+  // Strip raw HTML alignment/layout wrapper tags common around GitHub README banners.
+  out = out
+      .replaceAll(RegExp(r'</?(?:div|p|center|span)\b[^>]*>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+
+  // Convert standalone HTML <img ... src="..."> into Markdown ![alt](url).
+  out = out.replaceAllMapped(
     RegExp(r'<img\b[^>]*>', caseSensitive: false),
     (m) {
       final tag = m.group(0)!;
@@ -267,7 +316,7 @@ String rewriteReadmeImageUrls(
     },
   );
 
-  // Rewrite Markdown image links ![alt](relative/path.png)
+  // Rewrite Markdown image links ![alt](relative/or/github-blob/path.png)
   out = out.replaceAllMapped(
     RegExp(r'!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)'),
     (m) {
@@ -312,6 +361,11 @@ List<PluginPreviewImage> extractPreviewImagesFromMarkdown(
   return result;
 }
 
+/// Returns true when [url] points to a small status/action badge image
+/// (e.g., shields.io, badgen.net, OpenSSF Scorecard, GitHub workflow badges).
+bool isBadgeImageUrl(String url) =>
+    _isLikelyBadgeOrNoiseImage(url.trim().toLowerCase(), '');
+
 bool _isLikelyBadgeOrNoiseImage(String lowerUrl, String lowerAlt) {
   const badgeHosts = [
     'img.shields.io',
@@ -330,6 +384,7 @@ bool _isLikelyBadgeOrNoiseImage(String lowerUrl, String lowerAlt) {
     'smithery.ai/badge',
     'cursor.com/deeplink',
     'glama.ai/mcp/servers',
+    'api.scorecard.dev',
   ];
   for (final host in badgeHosts) {
     if (lowerUrl.contains(host)) return true;
@@ -338,8 +393,10 @@ bool _isLikelyBadgeOrNoiseImage(String lowerUrl, String lowerAlt) {
       lowerUrl.contains('/workflows/') ||
       lowerUrl.contains('badge.svg') ||
       lowerUrl.contains('/badge/') ||
+      lowerUrl.endsWith('/badge') ||
       lowerUrl.contains('?style=flat') ||
-      lowerUrl.contains('?style=for-the-badge')) {
+      lowerUrl.contains('?style=for-the-badge') ||
+      lowerUrl.contains('add-to-')) {
     return true;
   }
   if (lowerAlt.contains('badge') ||
@@ -357,6 +414,179 @@ bool _isLikelyBadgeOrNoiseImage(String lowerUrl, String lowerAlt) {
     return true;
   }
   return false;
+}
+
+/// Parsed metadata for rendering a Shields.io / Badgen / Scorecard badge as a
+/// crisp native Flutter two-tone pill (works offline and avoids SVG `<image>`
+/// & font-metric quirks on Android).
+class ShieldsBadgeMeta {
+  const ShieldsBadgeMeta({
+    required this.leftLabel,
+    required this.rightLabel,
+    this.leftColorHex = '555555',
+    this.rightColorHex = '2563EB',
+  });
+
+  final String leftLabel;
+  final String rightLabel;
+  final String leftColorHex;
+  final String rightColorHex;
+}
+
+/// Extracts badge text and accent colors from a live Shields/Badgen SVG body
+/// or directly from its URL (`/badge/<left>-<right>-<color>`).
+ShieldsBadgeMeta? parseShieldsBadgeMeta(String url, {String? svgBody}) {
+  // 1. Prefer live SVG <title> / aria-label and <rect fill="#..."> colors when fetched.
+  if (svgBody != null && svgBody.contains('<svg')) {
+    final titleM =
+        RegExp(r'<title>([^<]+)</title>', caseSensitive: false).firstMatch(svgBody) ??
+        RegExp(r'aria-label="([^"]+)"', caseSensitive: false).firstMatch(svgBody);
+    final rawLabel = (titleM?.group(1) ?? '').trim();
+    if (rawLabel.isNotEmpty) {
+      final fills = RegExp(r'<rect[^>]*fill="#([0-9a-fA-F]{3,6})"', caseSensitive: false)
+          .allMatches(svgBody)
+          .map((m) => _expandHexColor(m.group(1)!))
+          .toList();
+      final leftHex = fills.isNotEmpty ? fills.first : '555555';
+      final rightHex = fills.length >= 2 ? fills[1] : leftHex;
+      final colonIdx = rawLabel.indexOf(':');
+      if (colonIdx > 0 && colonIdx < rawLabel.length - 1) {
+        return ShieldsBadgeMeta(
+          leftLabel: rawLabel.substring(0, colonIdx).trim(),
+          rightLabel: rawLabel.substring(colonIdx + 1).trim(),
+          leftColorHex: leftHex,
+          rightColorHex: rightHex,
+        );
+      }
+      return ShieldsBadgeMeta(
+        leftLabel: '',
+        rightLabel: rawLabel,
+        leftColorHex: leftHex,
+        rightColorHex: rightHex,
+      );
+    }
+  }
+
+  // 2. Fallback: parse directly from img.shields.io/badge/<left>-<right>-<color>
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final host = uri.host.toLowerCase();
+  final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+
+  if (host.contains('shields.io')) {
+    if (segs.length >= 2 && segs[0] == 'badge') {
+      final spec = Uri.decodeComponent(segs.sublist(1).join('/'));
+      // Split on single '-' (keeping '--' escaped hyphens)
+      final parts = spec
+          .replaceAll('--', '\u0000')
+          .split('-')
+          .map((s) => s.replaceAll('\u0000', '-').replaceAll('_', ' ').trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (parts.length >= 3) {
+        final colorHex = _resolveShieldsColor(parts.last);
+        final left = parts.first;
+        final right = parts.sublist(1, parts.length - 1).join('-');
+        return ShieldsBadgeMeta(
+          leftLabel: left,
+          rightLabel: right,
+          rightColorHex: colorHex,
+        );
+      }
+      if (parts.length == 2) {
+        return ShieldsBadgeMeta(
+          leftLabel: '',
+          rightLabel: parts.first,
+          rightColorHex: _resolveShieldsColor(parts.last),
+        );
+      }
+    }
+    if (segs.length >= 3 && segs[0] == 'npm') {
+      final kind = segs[1] == 'v'
+          ? 'npm'
+          : (segs[1] == 'l' ? 'license' : 'npm ${segs[1]}');
+      final pkg = Uri.decodeComponent(segs.sublist(2).join('/'))
+          .replaceAll('.svg', '');
+      return ShieldsBadgeMeta(
+        leftLabel: kind,
+        rightLabel: pkg,
+        rightColorHex: _resolveShieldsColor(uri.queryParameters['color'] ?? 'red'),
+      );
+    }
+    if (segs.length >= 3 && segs[0] == 'github') {
+      return ShieldsBadgeMeta(
+        leftLabel: segs[1],
+        rightLabel: segs.sublist(2).join('/').replaceAll('.svg', ''),
+        rightColorHex: _resolveShieldsColor(uri.queryParameters['color'] ?? 'blue'),
+      );
+    }
+  }
+
+  if (host.contains('scorecard.dev')) {
+    return const ShieldsBadgeMeta(
+      leftLabel: 'OpenSSF Scorecard',
+      rightLabel: 'Verified',
+      rightColorHex: '2E7D32',
+    );
+  }
+  return null;
+}
+
+String _expandHexColor(String hex) {
+  final h = hex.trim().replaceFirst('#', '').toUpperCase();
+  if (h.length == 3) {
+    return '${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}';
+  }
+  return h.length == 6 ? h : '2563EB';
+}
+
+String _resolveShieldsColor(String raw) {
+  final clean = raw.trim().replaceFirst('#', '').toLowerCase();
+  if (RegExp(r'^[0-9a-f]{6}$').hasMatch(clean) ||
+      RegExp(r'^[0-9a-f]{3}$').hasMatch(clean)) {
+    return _expandHexColor(clean);
+  }
+  return switch (clean) {
+    'brightgreen' || 'success' => '22C55E',
+    'green' => '16A34A',
+    'yellowgreen' => '84CC16',
+    'yellow' || 'warning' => 'EAB308',
+    'orange' || 'important' => 'F97316',
+    'red' || 'critical' => 'DC2626',
+    'blue' || 'informational' => '2563EB',
+    'blueviolet' || 'purple' => '7C3AED',
+    'lightgrey' || 'lightgray' || 'gray' || 'grey' || 'inactive' => '6B7280',
+    'black' => '1C1917',
+    _ => '2563EB',
+  };
+}
+
+/// Sanitizes SVG XML so `flutter_svg` (`vector_graphics_compiler`) renders
+/// external GitHub README SVGs cleanly without choking on `<filter>` blocks,
+/// `<script>` tags, or nested `data:image/svg+xml` `<image>` elements.
+String sanitizeSvgForFlutter(String rawSvg) {
+  var out = rawSvg;
+  out = out.replaceAll(
+    RegExp(r'<script\b[^>]*>[\s\S]*?</script>', caseSensitive: false),
+    '',
+  );
+  out = out.replaceAll(
+    RegExp(r'<filter\b[^>]*>[\s\S]*?</filter>', caseSensitive: false),
+    '',
+  );
+  out = out.replaceAll(
+    RegExp(r'''\s+filter\s*=\s*(?:"[^"]*"|'[^']*')''', caseSensitive: false),
+    '',
+  );
+  // flutter_svg cannot recursively decode nested SVG data URIs inside <image>.
+  out = out.replaceAll(
+    RegExp(
+      r'''<image\b[^>]*(?:href|xlink:href)\s*=\s*(?:"data:image/svg\+xml[^"]*"|'data:image/svg\+xml[^']*')[^>]*/?>''',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  return out;
 }
 
 /// Parses YAML frontmatter (`--- ... ---`) for `name`, `description`, and

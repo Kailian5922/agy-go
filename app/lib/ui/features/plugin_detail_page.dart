@@ -10,7 +10,6 @@ import '../../state/agy_config_state.dart';
 import '../../state/pet_state.dart';
 import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
-import '../chat/chat_content_opener.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
 import '../common/liquid_controls.dart';
@@ -22,6 +21,7 @@ import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
 import 'plugin_brand_icon.dart';
 import 'plugin_marketplace_view.dart';
+import 'plugin_readme_image.dart';
 
 /// Full-page Antigravity Desktop-parity detail view for any Marketplace or
 /// installed plugin: real brand icon, starter prompts, Overview (screenshots +
@@ -222,7 +222,10 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
         GlassIconButton(
           icon: AppIcons.refresh,
           tooltip: '刷新插件详情',
-          onPressed: () => unawaited(_loadRichDetail()),
+          onPressed: () {
+            clearPluginReadmeImageFailedCache();
+            unawaited(_loadRichDetail());
+          },
         ),
         if (primaryExternalUrl.isNotEmpty)
           GlassIconButton(
@@ -303,7 +306,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
 
         // Tab content
         if (_tab == 0)
-          ..._buildOverviewTab(context, scheme, dsh, dirPath: dirPath)
+          ..._buildOverviewTab(context, scheme, dsh)
         else if (_tab == 1)
           ..._buildSkillsTab(context, scheme, dsh, installed: installed)
         else if (_tab == 2)
@@ -636,9 +639,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
   List<Widget> _buildOverviewTab(
     BuildContext context,
     ColorScheme scheme,
-    DshColors dsh, {
-    required String dirPath,
-  }) {
+    DshColors dsh,
+  ) {
     final entry = widget.entry;
     return [
       // Preview screenshots / diagrams gallery (extracted from README)
@@ -658,7 +660,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
               final img = _detail.previewImages[i];
               return GestureDetector(
                 onTap: () => unawaited(
-                  openChatImageUrl(
+                  openPluginImagePreview(
                     context,
                     img.url,
                     title: img.alt.isNotEmpty ? img.alt : entry.displayName,
@@ -677,11 +679,12 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      ChatMarkdownImage(
+                      PluginReadmeImage(
                         imageUrl: img.url,
+                        alt: img.alt,
                         width: 248,
                         height: 164,
-                        workspaceCwd: dirPath.isNotEmpty ? dirPath : null,
+                        galleryMode: true,
                       ),
                       if (img.alt.isNotEmpty)
                         Positioned(
@@ -860,11 +863,10 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                 _detail.readmeMarkdown,
                 style: AppType.chatBody(context, color: scheme.onSurface),
                 onLinkTap: (url, _) => unawaited(_openExternalUrl(url)),
-                imageBuilder: (ctx, imageUrl, w, h) => ChatMarkdownImage(
+                imageBuilder: (ctx, imageUrl, w, h) => PluginReadmeImage(
                   imageUrl: imageUrl,
                   width: w,
                   height: h,
-                  workspaceCwd: dirPath.isNotEmpty ? dirPath : null,
                 ),
               ),
             ),

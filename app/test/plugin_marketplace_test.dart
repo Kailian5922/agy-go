@@ -8,8 +8,10 @@ import 'package:agy_go/state/plugin_marketplace_state.dart';
 import 'package:agy_go/ui/features/agy_customizations_pages.dart';
 import 'package:agy_go/ui/features/plugin_brand_icon.dart';
 import 'package:agy_go/ui/features/plugin_detail_page.dart';
+import 'package:agy_go/ui/features/plugin_readme_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -193,12 +195,17 @@ void main() {
       const rawMd = '''
 # Demo Plugin
 ![Build Status](https://img.shields.io/badge/build-passing-green)
-![Dashboard Screenshot](./assets/demo-ui.png)
+![Cover](https://github.com/upstash/context7/blob/master/public/cover.png?raw=true)
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/dark.png"><img src="./assets/demo-ui.png" alt="Dashboard Screenshot"></picture>
 <img src="docs/architecture.webp" alt="Architecture Flow" width="600" />
 ''';
       final rewritten = rewriteReadmeImageUrls(
         rawMd,
         baseUrl: 'https://raw.githubusercontent.com/org/repo/HEAD',
+      );
+      expect(
+        rewritten,
+        contains('![Cover](https://raw.githubusercontent.com/upstash/context7/master/public/cover.png)'),
       );
       expect(
         rewritten,
@@ -208,11 +215,45 @@ void main() {
         rewritten,
         contains('![Architecture Flow](https://raw.githubusercontent.com/org/repo/HEAD/docs/architecture.webp)'),
       );
+      expect(rewritten.contains('<picture>'), isFalse);
 
       final previews = extractPreviewImagesFromMarkdown(rewritten);
-      expect(previews, hasLength(2));
-      expect(previews.first.alt, 'Dashboard Screenshot');
-      expect(previews.last.alt, 'Architecture Flow');
+      expect(previews, hasLength(3));
+      expect(previews[0].alt, 'Cover');
+      expect(previews[1].alt, 'Dashboard Screenshot');
+      expect(previews[2].alt, 'Architecture Flow');
+    });
+
+    test('parses Shields.io badges (offline URL & live SVG) and sanitizes SVGs for flutter_svg', () {
+      final claudeBadge = parseShieldsBadgeMeta(
+        'https://img.shields.io/badge/Add_to-Claude-1C1917?style=for-the-badge&logo=claude',
+      );
+      expect(claudeBadge, isNotNull);
+      expect(claudeBadge!.leftLabel, 'Add to');
+      expect(claudeBadge.rightLabel, 'Claude');
+      expect(claudeBadge.rightColorHex, '1C1917');
+
+      final liveNpm = parseShieldsBadgeMeta(
+        'https://img.shields.io/npm/v/%40upstash%2Fcontext7-mcp?color=red',
+        svgBody:
+            '<svg xmlns="http://www.w3.org/2000/svg"><title>npm: v4.9.9</title>'
+            '<rect width="35" height="20" fill="#555"/>'
+            '<rect x="35" width="45" height="20" fill="#dd4343"/></svg>',
+      );
+      expect(liveNpm, isNotNull);
+      expect(liveNpm!.leftLabel, 'npm');
+      expect(liveNpm.rightLabel, 'v4.9.9');
+      expect(liveNpm.rightColorHex, 'DD4343');
+
+      const dirtySvg =
+          '<svg width="80" height="20"><filter id="b"><feGaussianBlur/></filter>'
+          '<g filter="url(#b)"><image href="data:image/svg+xml;base64,AAAA" width="14" height="14"/>'
+          '<rect width="80" height="20" fill="#000"/></g></svg>';
+      final cleaned = sanitizeSvgForFlutter(dirtySvg);
+      expect(cleaned.contains('<filter'), isFalse);
+      expect(cleaned.contains('filter="url(#b)"'), isFalse);
+      expect(cleaned.contains('data:image/svg+xml'), isFalse);
+      expect(cleaned.contains('<rect width="80"'), isTrue);
     });
 
     test('inspectPluginDetail scans local plugin skills, MCP servers, hooks, rules, README & images', () async {
@@ -605,6 +646,40 @@ Run deployment steps.
         ),
         isTrue,
       );
+    });
+
+    testWidgets('PluginReadmeImage renders Shields.io badges and SVG data URIs cleanly without broken icons', (
+      tester,
+    ) async {
+      final svgDataUri =
+          'data:image/svg+xml;base64,${base64Encode(utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36" fill="#4285F4"/></svg>'))}';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pluginDetailAllowNetworkProvider.overrideWithValue(false),
+          ],
+          child: AgyGoApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  const PluginReadmeImage(
+                    imageUrl:
+                        'https://img.shields.io/badge/Add_to-Claude-1C1917?style=for-the-badge&logo=claude',
+                  ),
+                  PluginReadmeImage(imageUrl: svgDataUri),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add to'), findsOneWidget);
+      expect(find.text('Claude'), findsOneWidget);
+      expect(find.byType(SvgPicture), findsOneWidget);
+      expect(find.textContaining('img.shields'), findsNothing);
     });
   });
 }
