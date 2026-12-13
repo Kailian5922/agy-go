@@ -251,6 +251,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       localRuntimeProvider.select(
         (r) => (
           hydrated: r.hydrated,
+          appineSup: r.status.appineSupported,
           nativeSup: r.status.nativeSupported,
           prootSup: r.status.prootSupported,
         ),
@@ -261,7 +262,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
         startupChoice.loaded &&
         !startupChoice.chosen &&
         runtimeCaps.hydrated &&
-        (runtimeCaps.nativeSup || runtimeCaps.prootSup)) {
+        (runtimeCaps.appineSup ||
+            runtimeCaps.nativeSup ||
+            runtimeCaps.prootSup)) {
       _runtimePickerPrompted = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

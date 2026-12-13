@@ -43,14 +43,15 @@ void main() {
     }
   });
 
-  group('Runtime mode selection (Native Bionic vs PRoot Ubuntu)', () {
+  group('Runtime mode selection (Appine Debian 13 vs Native Bionic vs PRoot Ubuntu)', () {
     test('LocalRuntimeMode parses and persists choice in SettingsController', () async {
+      expect(LocalRuntimeMode.parse('appine'), LocalRuntimeMode.appine);
       expect(LocalRuntimeMode.parse('proot'), LocalRuntimeMode.proot);
       expect(
         LocalRuntimeMode.parse('native_bionic'),
         LocalRuntimeMode.nativeBionic,
       );
-      expect(LocalRuntimeMode.parse(null), LocalRuntimeMode.nativeBionic);
+      expect(LocalRuntimeMode.parse(null), LocalRuntimeMode.appine);
 
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -59,7 +60,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(
         container.read(settingsProvider).localRuntimeMode,
-        LocalRuntimeMode.nativeBionic,
+        LocalRuntimeMode.appine,
       );
       expect(container.read(settingsProvider).runtimeModeChosen, isFalse);
 
@@ -78,9 +79,9 @@ void main() {
     });
 
     testWidgets(
-      'First launch on Android presents Native vs PRoot picker sheet and persists selection',
+      'First launch on Android presents Appine / Native / PRoot picker sheet and persists selection',
       (tester) async {
-        var preferProot = false;
+        var selectedBackend = 'appine';
         final installedModes = <String>[];
         const runtimeChannel = MethodChannel('agy/runtime');
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -90,20 +91,31 @@ void main() {
                   return <String, Object?>{
                     'phase': 'notInstalled',
                     'abi': 'arm64-v8a',
+                    'appineSupported': true,
+                    'appineBundled': true,
+                    'appineRootfsBundled': false,
+                    'appineInstalled': false,
                     'nativeSupported': true,
                     'nativeInstalled': false,
                     'prootSupported': true,
                     'prootInstalled': false,
                     'prootAvailable': false,
-                    'preferProot': preferProot,
-                    'executionMode': preferProot ? 'proot' : 'native_bionic',
+                    'preferProot': selectedBackend == 'proot',
+                    'preferredBackend': selectedBackend,
+                    'executionMode': selectedBackend,
                   };
                 case 'getLogs':
                   return const <String>[];
                 case 'storageStatus':
                   return const <String, Object?>{};
+                case 'setRuntimeMode':
+                  selectedBackend =
+                      ((call.arguments as Map)['mode'] as String?) ?? 'appine';
+                  return null;
                 case 'setPreferProot':
-                  preferProot = (call.arguments as Map)['enabled'] == true;
+                  selectedBackend = (call.arguments as Map)['enabled'] == true
+                      ? 'proot'
+                      : 'native_bionic';
                   return null;
                 case 'install':
                   final mode = (call.arguments as Map?)?['mode'] as String?;
@@ -150,6 +162,11 @@ void main() {
           reason: 'localRuntimeProvider should finish hydrating',
         );
         expect(
+          container.read(localRuntimeProvider).status.appineSupported,
+          isTrue,
+          reason: 'mock Android status reports appineSupported=true',
+        );
+        expect(
           container.read(localRuntimeProvider).status.nativeSupported,
           isTrue,
           reason: 'mock Android status reports nativeSupported=true',
@@ -160,8 +177,9 @@ void main() {
           reason: 'mock Android status reports prootSupported=true',
         );
 
-        // Startup picker sheet appears automatically on Android first launch.
+        // Startup picker sheet appears automatically on Android first launch with 3 flat options.
         expect(find.text('选择本机运行方式'), findsOneWidget);
+        expect(find.text('Appine Linux（Debian 13）'), findsOneWidget);
         expect(find.text('原生运行（Android Bionic）'), findsOneWidget);
         expect(find.text('PRoot Linux（Ubuntu 24.04）'), findsOneWidget);
 
@@ -177,7 +195,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump();
 
-        expect(preferProot, isTrue);
+        expect(selectedBackend, 'proot');
         expect(installedModes, isEmpty);
         expect(find.text('一键安装 PRoot Ubuntu + agy'), findsOneWidget);
 
@@ -188,7 +206,7 @@ void main() {
     );
 
     testWidgets(
-      'SettingsScreen and EngineScreen expose Native / PRoot runtime mode switching',
+      'SettingsScreen and EngineScreen expose Appine / Native / PRoot runtime mode switching',
       (tester) async {
         await tester.pumpWidget(
           const ProviderScope(child: AgyGoApp(home: SettingsScreen())),
@@ -213,6 +231,9 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('运行模式'), findsOneWidget);
+        expect(find.text('Appine Debian'), findsOneWidget);
+        expect(find.text('原生运行'), findsOneWidget);
+        expect(find.text('PRoot Ubuntu'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text('运行环境对比与切换'),
           250,

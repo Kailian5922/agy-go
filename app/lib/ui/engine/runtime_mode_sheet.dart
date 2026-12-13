@@ -13,8 +13,8 @@ import '../common/brief_notice.dart';
 import '../common/status_chip.dart';
 import '../theme/theme.dart';
 
-/// Displays a Mist Glass sheet to choose between Native Android Bionic execution
-/// and PRoot Ubuntu 24.04 Linux container execution.
+/// Displays a Mist Glass sheet to choose among Appine Debian 13 (default),
+/// Native Android Bionic, and PRoot Ubuntu 24.04 execution modes.
 ///
 /// Shown automatically on first launch on Android devices (`isFirstLaunch = true`)
 /// and available anytime from Settings or the Local Engine screen.
@@ -26,9 +26,27 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
   final initialSettings = ref.read(settingsProvider);
   final initialStatus = ref.read(localRuntimeProvider).status;
   var selected = initialSettings.localRuntimeMode;
-  // On x86_64 emulators where native Android binary is unavailable, preselect PRoot.
-  if (!initialStatus.nativeSupported && initialStatus.prootSupported) {
-    selected = LocalRuntimeMode.proot;
+  // Fall back gracefully when the preferred mode is unsupported on this device/ABI.
+  if (selected == LocalRuntimeMode.appine && !initialStatus.appineSupported) {
+    if (initialStatus.nativeSupported) {
+      selected = LocalRuntimeMode.nativeBionic;
+    } else if (initialStatus.prootSupported) {
+      selected = LocalRuntimeMode.proot;
+    }
+  } else if (selected == LocalRuntimeMode.nativeBionic &&
+      !initialStatus.nativeSupported) {
+    if (initialStatus.appineSupported) {
+      selected = LocalRuntimeMode.appine;
+    } else if (initialStatus.prootSupported) {
+      selected = LocalRuntimeMode.proot;
+    }
+  } else if (selected == LocalRuntimeMode.proot &&
+      !initialStatus.prootSupported) {
+    if (initialStatus.appineSupported) {
+      selected = LocalRuntimeMode.appine;
+    } else if (initialStatus.nativeSupported) {
+      selected = LocalRuntimeMode.nativeBionic;
+    }
   }
 
   var confirmed = false;
@@ -42,18 +60,29 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
         final theme = Theme.of(sheet);
         final dsh = DshColors.of(sheet);
         final status = ref.read(localRuntimeProvider).status;
-        final isSelectedInstalled = selected == LocalRuntimeMode.proot
-            ? status.prootInstalled
-            : status.nativeInstalled;
+        final isSelectedInstalled = switch (selected) {
+          LocalRuntimeMode.appine => status.appineInstalled,
+          LocalRuntimeMode.nativeBionic => status.nativeInstalled,
+          LocalRuntimeMode.proot => status.prootInstalled,
+        };
         final isBusy = status.phase.isBusy;
 
         final primaryLabel = isSelectedInstalled
             ? (isFirstLaunch
                   ? '使用${selected.label}并启动'
                   : '切换至${selected.label}')
-            : (selected == LocalRuntimeMode.proot
-                  ? '选择并下载 PRoot Ubuntu + agy'
-                  : '选择并安装官方原生 agy');
+            : switch (selected) {
+                LocalRuntimeMode.appine => '选择并安装 Appine Debian 13 + agy',
+                LocalRuntimeMode.nativeBionic => '选择并安装官方原生 agy',
+                LocalRuntimeMode.proot => '选择并下载 PRoot Ubuntu + agy',
+              };
+
+        final anyOtherForAppine =
+            status.nativeSupported || status.prootSupported;
+        final anyOtherForNative =
+            status.appineSupported || status.prootSupported;
+        final anyOtherForProot =
+            status.appineSupported || status.nativeSupported;
 
         return SafeArea(
           top: false,
@@ -67,7 +96,7 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                   child: Text(
-                    '两种模式共享同一套 Google 登录态、工作区与 MCP / Skills / Agents / Hooks 配置，后续随时可在「设置 › 本机运行模式」中切换。',
+                    '三种模式共享同一套 Google 登录态、工作区与 MCP / Skills / Agents / Hooks 配置，后续随时可在「设置 › 本机运行模式」中切换。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: dsh.textTertiary,
                       height: 1.45,
@@ -80,25 +109,48 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _RuntimeModeOptionCard(
-                        icon: AppIcons.thisPhone,
+                        icon: AppIcons.engine,
                         tintColor: theme.colorScheme.primary,
-                        title: '原生运行（Android Bionic）',
-                        badgeLabel: status.nativeInstalled
-                            ? '已安装${status.nativeVersion != null ? ' v${status.nativeVersion}' : ''}'
+                        title: 'Appine Linux（Debian 13）',
+                        badgeLabel: status.appineInstalled
+                            ? '已安装${status.appineVersion != null ? ' v${status.appineVersion}' : ''}'
                             : '推荐 · 默认',
-                        badgeTone: status.nativeInstalled
+                        badgeTone: status.appineInstalled
                             ? StatusTone.ok
                             : StatusTone.busy,
                         bullets: const [
-                          '内核直跑、零 ptrace 开销，启动最快、最省电',
-                          '极轻体积，直接访问手机存储路径，切换工作区免重启',
-                          '仅内置 POSIX sh + toybox，无 git / python3 / node（重度开发建议配 SSH）',
+                          '应用内用户态 Linux 内核，免 Root、零 ptrace 开销，比 PRoot 更流畅省电',
+                          '完整 Debian 13 (trixie) + GNU bash / apt，可直接装 git / python3 / node / Stdio MCP',
+                          '宿主机 FUSE 直通挂载 ~/.gemini 与工作区；若遇兼容问题可一键切回 PRoot',
+                        ],
+                        selected: selected == LocalRuntimeMode.appine,
+                        enabled: status.appineSupported || !anyOtherForAppine,
+                        disabledHint: !status.appineSupported && anyOtherForAppine
+                            ? '当前设备 (${status.abi}) 暂不支持 Appine（需 Android 11+ 与 arm64-v8a）'
+                            : null,
+                        onTap: () =>
+                            setState(() => selected = LocalRuntimeMode.appine),
+                      ),
+                      const SizedBox(height: 12),
+                      _RuntimeModeOptionCard(
+                        icon: AppIcons.thisPhone,
+                        tintColor: theme.colorScheme.secondary,
+                        title: '原生运行（Android Bionic）',
+                        badgeLabel: status.nativeInstalled
+                            ? '已安装${status.nativeVersion != null ? ' v${status.nativeVersion}' : ''}'
+                            : '最轻体积',
+                        badgeTone: status.nativeInstalled
+                            ? StatusTone.ok
+                            : StatusTone.idle,
+                        bullets: const [
+                          '内核直跑、零翻译与容器层，启动最快、占用空间最小',
+                          '直接访问手机存储路径，切换工作区免重启',
+                          '仅内置 POSIX sh + toybox，无 git / python3 / node（重度开发建议用 Appine / PRoot / SSH）',
                         ],
                         selected: selected == LocalRuntimeMode.nativeBionic,
-                        enabled: status.nativeSupported || !status.prootSupported,
-                        disabledHint: !status.nativeSupported &&
-                                status.prootSupported
-                            ? '当前设备架构 (${status.abi}) 不支持原生 Android 包，请使用 PRoot'
+                        enabled: status.nativeSupported || !anyOtherForNative,
+                        disabledHint: !status.nativeSupported && anyOtherForNative
+                            ? '当前设备架构 (${status.abi}) 不支持原生 Android 包，请使用 Appine 或 PRoot'
                             : null,
                         onTap: () => setState(
                           () => selected = LocalRuntimeMode.nativeBionic,
@@ -112,20 +164,19 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
                         badgeLabel: status.prootInstalled
                             ? '已安装${status.prootVersion != null ? ' v${status.prootVersion}' : ''}'
                             : status.prootBundled
-                            ? '已内置镜像'
-                            : '按需下载',
+                            ? '已内置镜像 · 兜底'
+                            : '兜底方案',
                         badgeTone: status.prootInstalled
                             ? StatusTone.ok
                             : StatusTone.idle,
                         bullets: const [
-                          '完整 Ubuntu 24.04 + GNU bash + apt，可装 git / python3 / node / npx',
+                          '经典 PRoot + Ubuntu 24.04 + GNU bash / apt，完整保留作为稳定兜底',
                           '支持在手机本地直接跑 Stdio MCP、Shell Hooks 与各类脚本工具',
-                          '首次需下载基础容器，磁盘占用较高且速度/耗电略逊于原生',
+                          '采用 ptrace 路径重定向，磁盘占用与开销高于 Appine，可随时零重登切换',
                         ],
                         selected: selected == LocalRuntimeMode.proot,
-                        enabled: status.prootSupported || !status.nativeSupported,
-                        disabledHint: !status.prootSupported &&
-                                status.nativeSupported
+                        enabled: status.prootSupported || !anyOtherForProot,
+                        disabledHint: !status.prootSupported && anyOtherForProot
                             ? '当前设备架构 (${status.abi}) 暂不支持 PRoot 容器'
                             : null,
                         onTap: () =>

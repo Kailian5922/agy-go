@@ -68,11 +68,29 @@ object ConversationCleaner {
         excludeIds: Set<String> = emptySet(),
         knownNonEmptyIds: Set<String> = emptySet(),
         extraCandidateIds: Set<String> = emptySet(),
+    ): ScanResult = scanEmptyConversations(
+        context = context,
+        installer = installer,
+        authConfig = authConfig,
+        backend = if (useProot) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC,
+        excludeIds = excludeIds,
+        knownNonEmptyIds = knownNonEmptyIds,
+        extraCandidateIds = extraCandidateIds,
+    )
+
+    fun scanEmptyConversations(
+        context: Context,
+        installer: AgyInstaller,
+        authConfig: AgyAuthHelper.AuthConfig,
+        backend: RuntimeBackend,
+        excludeIds: Set<String> = emptySet(),
+        knownNonEmptyIds: Set<String> = emptySet(),
+        extraCandidateIds: Set<String> = emptySet(),
     ): ScanResult {
         val cliDataDirs = dataDirsFor(installer.homeDir)
-        val canRunCli = canRunCli(installer, useProot)
+        val canRunCli = canRunCli(installer, backend)
         val cliListed = if (canRunCli) {
-            runCliList(context, installer, authConfig, useProot)
+            runCliList(context, installer, authConfig, backend)
         } else {
             emptyList()
         }
@@ -99,6 +117,22 @@ object ConversationCleaner {
         installer: AgyInstaller,
         authConfig: AgyAuthHelper.AuthConfig,
         useProot: Boolean,
+        sessionIds: List<String>,
+        onlyEmpty: Boolean,
+    ): CleanResult = clean(
+        context = context,
+        installer = installer,
+        authConfig = authConfig,
+        backend = if (useProot) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC,
+        sessionIds = sessionIds,
+        onlyEmpty = onlyEmpty,
+    )
+
+    fun clean(
+        context: Context,
+        installer: AgyInstaller,
+        authConfig: AgyAuthHelper.AuthConfig,
+        backend: RuntimeBackend,
         sessionIds: List<String>,
         onlyEmpty: Boolean,
     ): CleanResult {
@@ -145,14 +179,14 @@ object ConversationCleaner {
         // Run official `agy conversations clean -y <ids...>` in bounded batches.
         var lastExit = 0
         val outBuf = StringBuilder()
-        val cliReady = canRunCli(installer, useProot)
+        val cliReady = canRunCli(installer, backend)
         if (cliReady) {
             for (batch in targetIds.chunked(40)) {
                 val (code, out) = runCliCleanBatch(
                     context = context,
                     installer = installer,
                     authConfig = authConfig,
-                    useProot = useProot,
+                    backend = backend,
                     ids = batch,
                 )
                 lastExit = code
@@ -200,12 +234,8 @@ object ConversationCleaner {
         File(homeDir, ".gemini/antigravity"),
     ).filter { it.isDirectory }
 
-    private fun canRunCli(installer: AgyInstaller, useProot: Boolean): Boolean =
-        if (useProot) {
-            installer.isProotAvailable()
-        } else {
-            installer.agyBinary.exists() && installer.agyBinary.canExecute()
-        }
+    private fun canRunCli(installer: AgyInstaller, backend: RuntimeBackend): Boolean =
+        installer.isInstalled(backend)
 
     internal fun isUntitledTitle(raw: String?): Boolean {
         val clean = raw?.trim() ?: return true
@@ -1016,13 +1046,13 @@ object ConversationCleaner {
         context: Context,
         installer: AgyInstaller,
         authConfig: AgyAuthHelper.AuthConfig,
-        useProot: Boolean,
+        backend: RuntimeBackend,
     ): List<CliListedConversation> {
         val (code, out) = runCliCommand(
             context = context,
             installer = installer,
             authConfig = authConfig,
-            useProot = useProot,
+            backend = backend,
             args = listOf("conversations", "list", "--limit", "0"),
             timeoutSec = 15L,
         )
@@ -1034,13 +1064,13 @@ object ConversationCleaner {
         context: Context,
         installer: AgyInstaller,
         authConfig: AgyAuthHelper.AuthConfig,
-        useProot: Boolean,
+        backend: RuntimeBackend,
         ids: List<String>,
     ): Pair<Int, String> = runCliCommand(
         context = context,
         installer = installer,
         authConfig = authConfig,
-        useProot = useProot,
+        backend = backend,
         args = buildList {
             add("conversations")
             add("clean")
@@ -1054,12 +1084,21 @@ object ConversationCleaner {
         context: Context,
         installer: AgyInstaller,
         authConfig: AgyAuthHelper.AuthConfig,
-        useProot: Boolean,
+        backend: RuntimeBackend,
         args: List<String>,
         timeoutSec: Long,
     ): Pair<Int, String> {
-        val cmd = if (useProot) {
-            AgyProcess.buildProotCommand(
+        val cmd = when (backend) {
+            RuntimeBackend.APPINE -> AgyProcess.buildAppineCommand(
+                installer = installer,
+                guestWorkDir = "/root/workspace",
+                guestEnv = listOf("NO_BROWSER=1"),
+                guestArgs = buildList {
+                    add(AppineRuntime.GUEST_AGY_PATH)
+                    addAll(args)
+                },
+            )
+            RuntimeBackend.PROOT -> AgyProcess.buildProotCommand(
                 installer = installer,
                 guestWorkDir = "/root/workspace",
                 guestEnv = listOf("NO_BROWSER=1"),
@@ -1068,8 +1107,7 @@ object ConversationCleaner {
                     addAll(args)
                 },
             )
-        } else {
-            buildList {
+            RuntimeBackend.NATIVE_BIONIC -> buildList {
                 add(installer.agyBinary.absolutePath)
                 addAll(args)
             }
@@ -1084,7 +1122,7 @@ object ConversationCleaner {
                 val env = environment()
                 env["HOME"] = installer.homeDir.absolutePath
                 env["USER"] = "agy"
-                env["SHELL"] = if (useProot) "/bin/sh" else "/system/bin/sh"
+                env["SHELL"] = if (backend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
                 env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
                 env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                 env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
@@ -1093,7 +1131,7 @@ object ConversationCleaner {
                 env["NO_BROWSER"] = "1"
                 val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                 env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
-                if (useProot) {
+                if (backend == RuntimeBackend.PROOT) {
                     AgyProcess.applyProotHostEnvironment(context, installer, env)
                 }
                 for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {

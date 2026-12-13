@@ -17,7 +17,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('AGY Go'), findsOneWidget);
-    expect(find.text('一键安装官方 agy'), findsOneWidget);
+    expect(find.text('一键安装 Appine Debian 13 + agy'), findsOneWidget);
   });
 
   testWidgets('PermissionCard renders options and dispatches selected optionId', (

@@ -71,28 +71,49 @@ enum LocalAuthMode {
       raw == 'gemini_api_key' ? LocalAuthMode.geminiApiKey : LocalAuthMode.oauth;
 }
 
-/// On-device Android execution mode: lightweight Native Bionic vs full PRoot Ubuntu Linux.
+/// On-device Android execution mode: Appine Debian 13 (default), Native Bionic, or PRoot Ubuntu.
 enum LocalRuntimeMode {
+  appine,
   nativeBionic,
   proot;
 
-  String get wireValue =>
-      this == LocalRuntimeMode.proot ? 'proot' : 'native_bionic';
+  String get wireValue => switch (this) {
+    LocalRuntimeMode.appine => 'appine',
+    LocalRuntimeMode.nativeBionic => 'native_bionic',
+    LocalRuntimeMode.proot => 'proot',
+  };
 
-  String get label =>
-      this == LocalRuntimeMode.proot ? 'PRoot Ubuntu' : '原生运行';
+  String get label => switch (this) {
+    LocalRuntimeMode.appine => 'Appine Debian',
+    LocalRuntimeMode.nativeBionic => '原生运行',
+    LocalRuntimeMode.proot => 'PRoot Ubuntu',
+  };
 
-  String get shortLabel =>
-      this == LocalRuntimeMode.proot ? 'PRoot Linux' : '原生 Bionic';
+  String get shortLabel => switch (this) {
+    LocalRuntimeMode.appine => 'Appine',
+    LocalRuntimeMode.nativeBionic => '原生 Bionic',
+    LocalRuntimeMode.proot => 'PRoot Ubuntu',
+  };
 
-  String get description => this == LocalRuntimeMode.proot
-      ? 'Ubuntu 24.04 容器，自带 GNU bash 与 apt，可安装 git/python3/node/npx'
-      : 'Android 原生 Bionic 直跑官方 agy，启动最快、最省电、路径直通';
+  String get description => switch (this) {
+    LocalRuntimeMode.appine =>
+      'Debian 13 (trixie) + 应用内用户态内核，免 Root 无 ptrace 开销，自带 GNU bash/apt 与宿主机直通挂载',
+    LocalRuntimeMode.nativeBionic =>
+      'Android 原生 Bionic 直跑官方 agy，体积最轻、路径直通',
+    LocalRuntimeMode.proot =>
+      'Ubuntu 24.04 PRoot 容器（经典兜底方案），完整 GNU bash 与 apt，可随时一键切回',
+  };
+
+  bool get isLinuxContainer =>
+      this == LocalRuntimeMode.appine || this == LocalRuntimeMode.proot;
 
   static LocalRuntimeMode parse(String? raw) =>
-      raw?.trim().toLowerCase() == 'proot'
-          ? LocalRuntimeMode.proot
-          : LocalRuntimeMode.nativeBionic;
+      switch (raw?.trim().toLowerCase()) {
+        'appine' => LocalRuntimeMode.appine,
+        'proot' => LocalRuntimeMode.proot,
+        'native_bionic' || 'native' => LocalRuntimeMode.nativeBionic,
+        _ => LocalRuntimeMode.appine,
+      };
 }
 
 /// Official Antigravity CLI (`agy`) execution modes (`agentMode` in settings.json).
@@ -230,7 +251,7 @@ class AppSettings {
     this.apiKey = '',
     this.customBaseUrl = '',
     this.autoStartLocalEngine = true,
-    this.localRuntimeMode = LocalRuntimeMode.nativeBionic,
+    this.localRuntimeMode = LocalRuntimeMode.appine,
     this.runtimeModeChosen = false,
     this.phoneStorage = false,
     this.agentMode = AgyAgentMode.standard,

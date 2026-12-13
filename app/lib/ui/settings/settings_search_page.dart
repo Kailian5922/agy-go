@@ -69,8 +69,8 @@ final _catalog = <_SettingSearchEntry>[
     builder: (_) => const RemoteControlPage(),
   ),
   _SettingSearchEntry(
-    title: '认证与本机引擎（原生 / PRoot 运行模式）',
-    subtitle: '安装官方 agy、在原生 Android 与 PRoot Ubuntu 容器间切换、Google 登录或 API Key',
+    title: '认证与本机引擎（Appine / 原生 / PRoot 运行模式）',
+    subtitle: '安装官方 agy、在 Appine Debian 13 / 原生 Android / PRoot Ubuntu 间切换、Google 登录或 API Key',
     group: 'AI 与工作区',
     icon: AppIcons.engine,
     keywords: [
@@ -78,6 +78,10 @@ final _catalog = <_SettingSearchEntry>[
       'api key',
       'gemini',
       'login',
+      'appine',
+      'debian',
+      'debian 13',
+      'trixie',
       'proot',
       'ubuntu',
       'linux',

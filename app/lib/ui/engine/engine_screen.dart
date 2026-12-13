@@ -131,7 +131,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             tone: tone,
             text: [
               st.abi,
-              st.executionMode == 'proot' ? 'PRoot Ubuntu' : '原生 Bionic',
+              st.executionModeDisplayLabel,
               if (st.installedVersion != null) 'v${st.installedVersion}',
             ].join(' · '),
           ),
@@ -196,10 +196,11 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                         ),
                         label: singleLineLabel(
                           st.installedVersion == null
-                              ? (settings.localRuntimeMode ==
-                                        LocalRuntimeMode.proot
-                                    ? '安装 PRoot'
-                                    : '安装 agy')
+                              ? switch (settings.localRuntimeMode) {
+                                  LocalRuntimeMode.appine => '安装 Appine',
+                                  LocalRuntimeMode.proot => '安装 PRoot',
+                                  LocalRuntimeMode.nativeBionic => '安装 agy',
+                                }
                               : '启动',
                         ),
                       ),
@@ -239,6 +240,29 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
           ),
         ),
 
+        if (st.phase == RuntimePhase.error &&
+            settings.localRuntimeMode == LocalRuntimeMode.appine &&
+            st.prootSupported)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: OutlinedButton.icon(
+              style: compactOutlined,
+              onPressed: () => unawaited(
+                ref.read(localRuntimeProvider.notifier).switchRuntimeMode(
+                      LocalRuntimeMode.proot,
+                      autoInstall: !st.prootInstalled,
+                      autoStartIfInstalled: true,
+                    ),
+              ),
+              icon: const Icon(AppIcons.terminal, size: 16),
+              label: singleLineLabel(
+                st.prootInstalled
+                    ? 'Appine 异常？一键切回 PRoot Ubuntu 兜底'
+                    : 'Appine 异常？切回 PRoot Ubuntu 并安装兜底',
+              ),
+            ),
+          ),
+
         SettingsSection(
           title: '启动与挂载',
           children: [
@@ -247,6 +271,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               tint: 5,
               title: '运行模式',
               segments: const [
+                PillSegment(LocalRuntimeMode.appine, 'Appine Debian'),
                 PillSegment(LocalRuntimeMode.nativeBionic, '原生运行'),
                 PillSegment(LocalRuntimeMode.proot, 'PRoot Ubuntu'),
               ],
@@ -263,11 +288,16 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               icon: AppIcons.engine,
               tint: 0,
               title: '运行环境对比与切换',
-              subtitle: settings.localRuntimeMode == LocalRuntimeMode.proot
-                  ? (st.prootInstalled
-                        ? 'Ubuntu 24.04 + GNU bash / apt 已就绪'
-                        : '点击对比或一键下载 PRoot Ubuntu 24.04 容器')
-                  : '原生 Android Bionic 直跑（最快最省电），可随时切 PRoot',
+              subtitle: switch (settings.localRuntimeMode) {
+                LocalRuntimeMode.appine => st.appineInstalled
+                    ? 'Debian 13 (trixie) 用户态内核已就绪，遇兼容问题可一键切回 PRoot'
+                    : '点击对比或一键安装 Appine Debian 13（免 Root、零 ptrace 开销）',
+                LocalRuntimeMode.proot => st.prootInstalled
+                    ? 'Ubuntu 24.04 + GNU bash / apt 兜底容器已就绪'
+                    : '点击对比或一键下载 PRoot Ubuntu 24.04 兜底容器',
+                LocalRuntimeMode.nativeBionic =>
+                  '原生 Android Bionic 直跑（最轻体积），可随时切换 Appine / PRoot',
+              },
               value: Text(settings.localRuntimeMode.shortLabel),
               onTap: () => unawaited(showRuntimeModePickerSheet(context, ref)),
             ),
@@ -482,6 +512,15 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             InfoRow(
               label: '当前模式',
               value: settings.localRuntimeMode.label,
+            ),
+            InfoRow(
+              label: 'Appine Debian 13',
+              value: st.appineInstalled
+                  ? (st.appineVersion ?? '已安装')
+                  : (st.appineBundled
+                        ? (st.appineRootfsBundled ? '内置镜像待导入' : '引擎就绪 · 镜像按需下载')
+                        : '未安装'),
+              mono: true,
             ),
             InfoRow(
               label: '原生 agy',

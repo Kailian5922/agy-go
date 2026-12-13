@@ -106,6 +106,14 @@ class RuntimeChannel {
     }
   }
 
+  Future<void> setRuntimeMode(String mode) async {
+    try {
+      await _methods.invokeMethod<void>('setRuntimeMode', {'mode': mode});
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
   Future<void> setPreferProot(bool enabled) async {
     try {
       await _methods.invokeMethod<void>('setPreferProot', {'enabled': enabled});
