@@ -165,10 +165,12 @@ object RutoUiXmlParser {
         height: Int = 0,
         fallbackPackage: String? = null,
         maxNodes: Int = 140,
+        diagnostic: String? = null,
     ): JSONObject {
         val result = JSONObject()
         val nodes = JSONArray()
         var detectedPkg: String? = null
+        var parseError: String? = null
 
         if (xml.isNotBlank()) {
             try {
@@ -217,8 +219,8 @@ object RutoUiXmlParser {
                         }
                     }
                 }
-            } catch (_: Throwable) {
-                // Return partial nodes / fallback metadata cleanly.
+            } catch (t: Throwable) {
+                parseError = "xmlParseErr=${t.javaClass.simpleName}:${t.message}"
             }
         }
 
@@ -229,6 +231,13 @@ object RutoUiXmlParser {
         result.put("backend", "shizuku")
         result.put("nodeCount", nodes.length())
         result.put("nodes", nodes)
+        val combinedDiag = listOfNotNull(
+            diagnostic?.trim()?.takeIf { it.isNotEmpty() },
+            parseError,
+        ).joinToString(" | ")
+        if (combinedDiag.isNotEmpty() && (nodes.length() == 0 || parseError != null)) {
+            result.put("diagnostics", combinedDiag)
+        }
         return result
     }
 

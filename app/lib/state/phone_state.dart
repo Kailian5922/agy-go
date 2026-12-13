@@ -173,6 +173,7 @@ class PhoneSelfCheckReport {
     this.shizukuPermissionGranted = false,
     this.shizukuServiceConnected = false,
     this.activeBackend = 'none',
+    this.screenReadDetail,
     this.restrictedSettings,
     this.mcpConfigPath,
   });
@@ -193,6 +194,7 @@ class PhoneSelfCheckReport {
         shizukuServiceConnected: raw['shizukuServiceConnected'] == true,
         activeBackend: raw['activeBackend'] as String? ?? 'none',
         screenReadOk: raw['screenReadOk'] == true,
+        screenReadDetail: raw['screenReadDetail'] as String?,
         summary: raw['summary'] as String? ?? '',
         restrictedSettings: raw['restrictedSettings'] as String?,
         mcpConfigPath: raw['mcpConfigPath'] as String?,
@@ -211,6 +213,7 @@ class PhoneSelfCheckReport {
   final bool shizukuServiceConnected;
   final String activeBackend;
   final bool screenReadOk;
+  final String? screenReadDetail;
   final String summary;
   final String? restrictedSettings;
   final String? mcpConfigPath;

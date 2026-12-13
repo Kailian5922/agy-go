@@ -242,7 +242,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     if (useAppineShell) {
       final home = runtime.homePath ?? '/data/local/tmp';
       final storeDir = runtime.appineStorePath!;
+      final isSafCwd = cwd == '/mnt/saf' || cwd.startsWith('/mnt/saf/');
       final guestCwd = cwd.startsWith(home) ||
+              isSafCwd ||
               (runtime.phoneStorageMounted &&
                   (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
           ? cwd
@@ -250,6 +252,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       tab.terminal.write('Appine Debian 13 终端 · 工作区: $guestCwd\r\n');
       tab.terminal.write('已启用用户态 Linux 内核（GNU bash / apt 与 Linux 版 agy）。\r\n');
       try {
+        final safBridge =
+            await ref.read(localRuntimeProvider.notifier).ensureSafBridge();
         if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) return;
         final args = <String>[
           '--tier',
@@ -266,6 +270,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
             '${runtime.phoneStoragePath}:/sdcard',
             '--bind',
             '${runtime.phoneStoragePath}:${runtime.phoneStoragePath}',
+          ],
+          if (safBridge != null) ...[
+            '--saf-bind',
+            '127.0.0.1:${safBridge.port}:/mnt/saf',
           ],
           '--workdir',
           guestCwd,
@@ -295,10 +303,20 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
             '--env',
             'AGY_PHONE_STORAGE=/sdcard',
           ],
+          if (safBridge != null) ...[
+            '--env',
+            'AGY_SAF_ROOT=/mnt/saf',
+          ],
           '--',
           '/bin/bash',
         ];
-        final proc = await Process.start(runtime.appineBinPath!, args);
+        final proc = await Process.start(
+          runtime.appineBinPath!,
+          args,
+          environment: safBridge != null
+              ? {'AGY_SAF_BRIDGE_TOKEN': safBridge.token}
+              : null,
+        );
         if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
           proc.kill();
           return;

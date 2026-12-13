@@ -2,6 +2,7 @@ package io.github.kailian5922.agy_go.runtime
 
 import android.content.Context
 import android.os.Build
+import io.github.kailian5922.agy_go.storage.SafBridgeServer
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
@@ -39,6 +40,8 @@ class AgyRemoteControlProcess(
     private val phoneStorageMounted: Boolean,
     private val extraWorkspaceBinds: List<String>,
     private val initialWorkingDir: String? = null,
+    private val safBridgePort: Int? = null,
+    private val safBridgeToken: String? = null,
     private val listener: Listener,
 ) {
     constructor(
@@ -135,6 +138,13 @@ class AgyRemoteControlProcess(
             }
             val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
             env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+            if (activeBackend == RuntimeBackend.APPINE &&
+                safBridgePort != null &&
+                safBridgePort > 0 &&
+                !safBridgeToken.isNullOrBlank()
+            ) {
+                env[SafBridgeServer.ENV_TOKEN] = safBridgeToken
+            }
             if (activeBackend == RuntimeBackend.PROOT) {
                 AgyProcess.applyProotHostEnvironment(context, installer, env)
             }
@@ -224,6 +234,7 @@ class AgyRemoteControlProcess(
                     guestWorkDir = guestCwd,
                     phoneStorageMounted = phoneStorageMounted,
                     extraWorkspaceBinds = extraWorkspaceBinds,
+                    safBridgePort = safBridgePort.takeIf { !safBridgeToken.isNullOrBlank() },
                     guestEnv = extraGuestEnv,
                     guestArgs = listOf(
                         AppineRuntime.GUEST_AGY_PATH,

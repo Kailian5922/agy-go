@@ -1,5 +1,6 @@
 package io.github.kailian5922.agy_go.runtime
 
+import io.github.kailian5922.agy_go.storage.SafMountStore
 import java.io.File
 
 /**
@@ -32,6 +33,7 @@ object GuestWorkspaceSetup {
         backend: RuntimeBackend,
         phoneStorageMounted: Boolean,
         phoneControlEnabled: Boolean,
+        safMounts: List<SafMountStore.SafMount> = emptyList(),
     ) {
         val envDesc = when (backend) {
             RuntimeBackend.APPINE -> "Debian 13 (trixie) Linux 环境（Appine 用户态内核 + ARM64 DBT，免 Root）"
@@ -48,6 +50,16 @@ object GuestWorkspaceSetup {
             """
             |- 手机共享存储（相册、下载、文档）当前未挂载；如果任务需要读写手机文件，请提示用户前往「设置 › 手机存储挂载」开启「允许 agy 访问手机文件」。
             """.trimMargin()
+        }
+
+        val safBlock = if (backend == RuntimeBackend.APPINE && safMounts.isNotEmpty()) {
+            val summary = safMounts.joinToString("、") {
+                val ro = if (it.readOnly) "（只读）" else ""
+                "`${it.guestPath}`（${it.displayName}$ro）"
+            }
+            "\n- 外部应用目录（Android SAF 零拷贝直挂，根目录 `${SafMountStore.GUEST_ROOT}`）：$summary；仅当设为当前会话工作区或用户明确点名路径时读写。"
+        } else {
+            ""
         }
 
         val toolEnvBlock = when (backend) {
@@ -80,7 +92,7 @@ object GuestWorkspaceSetup {
             |
             |- 当前运行在 $envDesc 中，由 AGY Go 通过官方 `agy acp` 协议驱动。
             |- 工作区隔离规则：只将当前 ACP 会话指定的 `cwd`（以及本会话显式附加的目录）视为唯一工作区，不要主动读取或列出应用私有目录（如 `files/home/workspace`）或其他无关目录。
-            |$storageBlock${if (toolEnvBlock.isNotEmpty()) "\n$toolEnvBlock" else ""}
+            |$storageBlock$safBlock${if (toolEnvBlock.isNotEmpty()) "\n$toolEnvBlock" else ""}
             |- 手机屏幕较窄：回复尽量清晰精炼，代码块避免过宽行；使用与用户相同的语言回复。$phoneControlBlock
             |
         """.trimMargin()

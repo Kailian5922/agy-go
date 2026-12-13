@@ -1,6 +1,8 @@
 package io.github.kailian5922.agy_go.runtime
 
 import android.content.Context
+import io.github.kailian5922.agy_go.storage.SafBridgeServer
+import io.github.kailian5922.agy_go.storage.SafMountStore
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedReader
@@ -41,6 +43,9 @@ class AgyProcess(
     private val extraWorkspaceBinds: List<String>,
     private val phoneControlEnabled: Boolean,
     private val initialWorkingDir: String? = null,
+    private val safBridgePort: Int? = null,
+    private val safBridgeToken: String? = null,
+    private val safMounts: List<SafMountStore.SafMount> = emptyList(),
     private val listener: Listener,
 ) {
     constructor(
@@ -112,6 +117,7 @@ class AgyProcess(
             backend = activeBackend,
             phoneStorageMounted = phoneStorageMounted,
             phoneControlEnabled = phoneControlEnabled,
+            safMounts = safMounts,
         )
 
         val acpLogFile = File(installer.homeDir, ACP_LOG_REL_PATH).apply {
@@ -152,6 +158,13 @@ class AgyProcess(
                 }
                 val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                 env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+                if (activeBackend == RuntimeBackend.APPINE &&
+                    safBridgePort != null &&
+                    safBridgePort > 0 &&
+                    !safBridgeToken.isNullOrBlank()
+                ) {
+                    env[SafBridgeServer.ENV_TOKEN] = safBridgeToken
+                }
                 if (activeBackend == RuntimeBackend.PROOT) {
                     applyProotHostEnvironment(context, installer, env)
                 }
@@ -307,6 +320,7 @@ class AgyProcess(
                     guestWorkDir = guestCwd,
                     phoneStorageMounted = phoneStorageMounted,
                     extraWorkspaceBinds = extraWorkspaceBinds,
+                    safBridgePort = safBridgePort.takeIf { !safBridgeToken.isNullOrBlank() },
                     guestEnv = extraGuestEnv,
                     guestArgs = buildList {
                         add(AppineRuntime.GUEST_AGY_PATH)
@@ -778,6 +792,7 @@ class AgyProcess(
             guestWorkDir: String = "/root/workspace",
             phoneStorageMounted: Boolean = false,
             extraWorkspaceBinds: List<String> = emptyList(),
+            safBridgePort: Int? = null,
             guestEnv: List<String> = emptyList(),
             guestArgs: List<String>,
             usePty: Boolean = false,
@@ -791,6 +806,7 @@ class AgyProcess(
                 guestWorkDir = guestWorkDir,
                 phoneStorageMounted = phoneStorageMounted,
                 extraWorkspaceBinds = extraWorkspaceBinds,
+                safBridgePort = safBridgePort,
                 guestEnv = guestEnv,
                 guestArgs = guestArgs,
                 usePty = usePty,

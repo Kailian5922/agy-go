@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Build
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.R
+import io.github.kailian5922.agy_go.storage.SafBridgeServer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -142,6 +143,8 @@ object ScheduledTaskRunner {
         workspacePath: String,
         permissionWire: String,
         postNotification: Boolean = true,
+        safBridgePort: Int? = null,
+        safBridgeToken: String? = null,
     ): RunResult {
         val startedAtMs = System.currentTimeMillis()
         val cleanPrompt = prompt.trim()
@@ -198,6 +201,7 @@ object ScheduledTaskRunner {
                         guestWorkDir = guestCwd,
                         phoneStorageMounted = phoneStorageMounted,
                         extraWorkspaceBinds = extraWorkspaceBinds,
+                        safBridgePort = safBridgePort.takeIf { !safBridgeToken.isNullOrBlank() },
                         guestEnv = extraGuestEnv,
                         guestArgs = listOf(AppineRuntime.GUEST_AGY_PATH) + agyArgs,
                     )
@@ -242,6 +246,13 @@ object ScheduledTaskRunner {
                 env["no_proxy"] = loopbackBypass
                 val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                 env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+                if (activeBackend == RuntimeBackend.APPINE &&
+                    safBridgePort != null &&
+                    safBridgePort > 0 &&
+                    !safBridgeToken.isNullOrBlank()
+                ) {
+                    env[SafBridgeServer.ENV_TOKEN] = safBridgeToken
+                }
                 if (activeBackend == RuntimeBackend.PROOT) {
                     AgyProcess.applyProotHostEnvironment(context, installer, env)
                 }

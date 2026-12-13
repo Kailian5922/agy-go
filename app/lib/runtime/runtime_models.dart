@@ -102,6 +102,41 @@ class PhoneStorageStatus {
   );
 }
 
+class SafMountInfo {
+  const SafMountInfo({
+    required this.id,
+    required this.treeUri,
+    required this.displayName,
+    required this.authority,
+    required this.guestPath,
+    this.readOnly = false,
+    this.createdAtMs = 0,
+  });
+
+  factory SafMountInfo.fromMap(Map<Object?, Object?> raw) {
+    final id = raw['id'] as String? ?? '';
+    return SafMountInfo(
+      id: id,
+      treeUri: raw['treeUri'] as String? ?? '',
+      displayName: (raw['displayName'] as String?)?.trim().isNotEmpty == true
+          ? (raw['displayName'] as String).trim()
+          : id,
+      authority: raw['authority'] as String? ?? '',
+      guestPath: raw['guestPath'] as String? ?? '/mnt/saf/$id',
+      readOnly: raw['readOnly'] == true,
+      createdAtMs: (raw['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String id;
+  final String treeUri;
+  final String displayName;
+  final String authority;
+  final String guestPath;
+  final bool readOnly;
+  final int createdAtMs;
+}
+
 class RuntimeStatus {
   const RuntimeStatus({
     required this.phase,
@@ -137,6 +172,9 @@ class RuntimeStatus {
     this.phoneStorageGranted = false,
     this.phoneStorageMounted = false,
     this.phoneStoragePath = '/storage/emulated/0',
+    this.safBridgePort,
+    this.safBridgeToken,
+    this.safMounts = const [],
     this.port,
     this.token,
     this.error,
@@ -167,6 +205,14 @@ class RuntimeStatus {
         ? rcLogsRaw.whereType<String>().toList()
         : const <String>[];
     final rcDeviceRaw = (raw['remoteControlDeviceName'] as String?)?.trim();
+    final safMountsRaw = raw['safMounts'];
+    final safMounts = safMountsRaw is List
+        ? [
+            for (final item in safMountsRaw)
+              if (item is Map)
+                SafMountInfo.fromMap(item),
+          ]
+        : const <SafMountInfo>[];
     return RuntimeStatus(
       phase: RuntimePhase.parse(raw['phase']),
       abi: raw['abi'] as String? ?? 'unknown',
@@ -202,6 +248,9 @@ class RuntimeStatus {
       phoneStorageMounted: raw['phoneStorageMounted'] == true,
       phoneStoragePath:
           raw['phoneStoragePath'] as String? ?? '/storage/emulated/0',
+      safBridgePort: (raw['safBridgePort'] as num?)?.toInt(),
+      safBridgeToken: raw['safBridgeToken'] as String?,
+      safMounts: safMounts,
       port: (raw['port'] as num?)?.toInt(),
       token: raw['token'] as String?,
       error: raw['error'] as String?,
@@ -251,6 +300,9 @@ class RuntimeStatus {
   final bool phoneStorageGranted;
   final bool phoneStorageMounted;
   final String phoneStoragePath;
+  final int? safBridgePort;
+  final String? safBridgeToken;
+  final List<SafMountInfo> safMounts;
   final int? port;
   final String? token;
   final String? error;

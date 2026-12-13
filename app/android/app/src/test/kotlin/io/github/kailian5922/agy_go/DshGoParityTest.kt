@@ -300,6 +300,45 @@ class DshGoParityTest {
             ),
         )
     }
+
+    @Test
+    fun rutoUiXmlParserSurfacesDiagnosticsOnEmptyOrMalformedXml() {
+        val emptyWithDiag = RutoUiXmlParser.parseUiHierarchyXml(
+            xml = "",
+            displayId = 7,
+            width = 1080,
+            height = 2400,
+            fallbackPackage = "com.android.settings",
+            diagnostic = "sdk=35,uid=2000 | uiAuto=fresh(Looper) | pass[allDisplays={0:2w},roots=0]",
+        )
+        assertEquals(0, emptyWithDiag.getInt("nodeCount"))
+        assertEquals("com.android.settings", emptyWithDiag.getString("package"))
+        assertTrue(emptyWithDiag.getString("diagnostics").contains("allDisplays={0:2w}"))
+
+        val malformed = RutoUiXmlParser.parseUiHierarchyXml(
+            xml = "<hierarchy><node broken",
+            displayId = 0,
+            diagnostic = "uiautomator(exit=1,stderr=ERROR: could not get idle state.)",
+        )
+        assertEquals(0, malformed.getInt("nodeCount"))
+        val diagText = malformed.getString("diagnostics")
+        assertTrue(diagText.contains("could not get idle state"))
+        assertTrue(diagText.contains("xmlParseErr="))
+
+        val okXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <hierarchy rotation="0">
+              <node package="com.android.settings" class="android.widget.TextView" text="WLAN" content-desc="" resource-id="title" clickable="true" scrollable="false" focused="false" checkable="false" editable="false" password="false" bounds="[0,100][500,220]"/>
+            </hierarchy>
+        """.trimIndent()
+        val okParsed = RutoUiXmlParser.parseUiHierarchyXml(
+            xml = okXml,
+            displayId = 7,
+            diagnostic = "stale diagnostic should be omitted when nodes exist",
+        )
+        assertEquals(1, okParsed.getInt("nodeCount"))
+        assertFalse(okParsed.has("diagnostics"))
+    }
 }
 
 
