@@ -659,6 +659,7 @@ class PhoneMcpServer(
             rawTapY
         }
 
+        var preloadedShizukuXml: String? = null
         val (rawTargetSnippet, ambientSnippet) = run {
             val skipSnippet = toolName in setOf(
                 "phone_list_apps",
@@ -668,11 +669,27 @@ class PhoneMcpServer(
             )
             if (!skipSnippet) {
                 if (displayId == 0 && initialA11y != null) {
-                    initialA11y.readSafetySnippets(resolvedTapX, resolvedTapY)
+                    initialA11y.readSafetySnippets(0, resolvedTapX, resolvedTapY)
                 } else if (backend == ActiveBackend.SHIZUKU) {
-                    shizuku?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY) ?: ("" to "")
+                    if (toolName == "phone_get_screen") {
+                        val xml = shizuku?.dumpUiXml(displayId).orEmpty()
+                        preloadedShizukuXml = xml
+                        if (xml.isNotBlank()) {
+                            shizuku?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY, preloadedXml = xml)
+                                ?: ("" to "")
+                        } else {
+                            initialA11y?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY) ?: ("" to "")
+                        }
+                    } else {
+                        val a11ySnip = initialA11y?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY)
+                        if (a11ySnip != null && (a11ySnip.first.isNotEmpty() || a11ySnip.second.isNotEmpty())) {
+                            a11ySnip
+                        } else {
+                            shizuku?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY) ?: ("" to "")
+                        }
+                    }
                 } else {
-                    "" to ""
+                    initialA11y?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY) ?: ("" to "")
                 }
             } else {
                 "" to ""
@@ -722,9 +739,10 @@ class PhoneMcpServer(
         }
         if (toolName !in setOf("phone_list_apps", "phone_launch_app", "phone_list_displays", "phone_create_display", "phone_release_display")) {
             val postFgPkg = when {
-                displayId == 0 && svc != null -> svc.foregroundPackage()
+                displayId == 0 && svc != null -> svc.foregroundPackage(0)
                 backend == ActiveBackend.SHIZUKU -> shizuku?.getForegroundPackage(displayId)
-                else -> svc?.foregroundPackage()
+                    ?: svc?.foregroundPackage(displayId)
+                else -> svc?.foregroundPackage(displayId)
             }
             val changedToOther = fgPkg != null && postFgPkg != null && postFgPkg != fgPkg &&
                 (isMutating || SafetyGate.isProtectedPackage(postFgPkg))
@@ -741,24 +759,56 @@ class PhoneMcpServer(
         return try {
             val out = when (toolName) {
                 "phone_get_screen" -> {
+                    var tree: JSONObject? = null
                     if (displayId == 0 && svc != null && mode != PhoneBackendMode.SHIZUKU) {
-                        val tree = svc.readScreenTree()
-                        tree.put("displayId", 0)
-                        tree.put("backend", if (backend == ActiveBackend.SHIZUKU) "shizuku+accessibility" else "accessibility")
+                        val a11yTree = svc.readScreenTree(0)
+                        a11yTree.put("backend", if (backend == ActiveBackend.SHIZUKU) "shizuku+accessibility" else "accessibility")
+                        tree = a11yTree
+                        if (a11yTree.optInt("nodeCount", 0) == 0 && shizuku != null && shizuku.isBinderAlive() && shizuku.hasPermission()) {
+                            val shizukuFallback = shizuku.readScreenTree(0)
+                            if (shizukuFallback != null && shizukuFallback.optInt("nodeCount", 0) > 0) {
+                                tree = shizukuFallback
+                            }
+                        }
+                    } else if (backend == ActiveBackend.SHIZUKU) {
+                        val shizukuTree = shizuku!!.readScreenTree(
+                            displayId = displayId,
+                            preloadedXml = preloadedShizukuXml?.takeIf { it.isNotBlank() },
+                        )
+                        tree = shizukuTree
+                        // Cross-fallback to AccessibilityService.windowsOnAllDisplays on virtual
+                        // displays (and display 0) when Shizuku's dump returns 0 nodes.
+                        if ((tree == null || tree.optInt("nodeCount", 0) == 0) && svc != null) {
+                            val a11yTree = svc.readScreenTree(displayId)
+                            if (a11yTree.optInt("nodeCount", 0) > 0) {
+                                if (a11yTree.optString("package", "unknown") == "unknown" && !fgPkg.isNullOrBlank()) {
+                                    a11yTree.put("package", fgPkg)
+                                }
+                                a11yTree.put("backend", "shizuku+accessibility")
+                                tree = a11yTree
+                            }
+                        }
+                    } else if (svc != null) {
+                        val a11yTree = svc.readScreenTree(displayId)
+                        a11yTree.put("backend", "accessibility")
+                        tree = a11yTree
+                    }
+
+                    if (tree != null) {
+                        tree.put("displayId", displayId)
                         dims?.let {
-                            tree.put("width", it.first)
-                            tree.put("height", it.second)
+                            if (tree.optInt("width", 0) <= 0) tree.put("width", it.first)
+                            if (tree.optInt("height", 0) <= 0) tree.put("height", it.second)
+                        }
+                        if (tree.optInt("nodeCount", 0) == 0) {
+                            tree.put(
+                                "hint",
+                                "No accessibility nodes were exposed on display $displayId (e.g. hardware Canvas or restricted WebView); use phone_screenshot with normalized=true (0..1000) coordinates.",
+                            )
                         }
                         toolText(tree.toString())
-                    } else if (backend == ActiveBackend.SHIZUKU) {
-                        val tree = shizuku!!.readScreenTree(displayId)
-                        if (tree != null) {
-                            toolText(tree.toString())
-                        } else {
-                            toolText("Failed to read screen hierarchy via Shizuku on display $displayId.", isError = true)
-                        }
                     } else {
-                        toolText(svc!!.readScreenTree().toString())
+                        toolText("Failed to read screen hierarchy on display $displayId.", isError = true)
                     }
                 }
                 "phone_screenshot" -> {

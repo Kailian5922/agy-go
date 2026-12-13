@@ -1,5 +1,6 @@
 package io.github.kailian5922.agy_go
 
+import io.github.kailian5922.agy_go.phone.RutoUiXmlParser
 import io.github.kailian5922.agy_go.phone.SafetyGate
 import io.github.kailian5922.agy_go.runtime.ProcessReaper
 import io.github.kailian5922.agy_go.runtime.ScheduledTaskRunner
@@ -144,4 +145,73 @@ class DshGoParityTest {
         assertFalse(sensitiveRes.allowed)
         assertEquals("sensitive", lastPrompt.get()?.riskLevel)
     }
+
+    @Test
+    fun rutoUiXmlSerializerRoundTripsVirtualDisplayChromeNodesWithControlChars() {
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy rotation=\"0\">\n")
+        RutoUiXmlParser.appendNodeXml(
+            out = sb,
+            packageName = "com.chrome.beta",
+            className = "android.widget.EditText",
+            text = "Debian 13 \"trixie\" & <release>\u0007\u0000",
+            contentDesc = "Search or type URL",
+            resourceId = "com.chrome.beta:id/url_bar",
+            left = 40,
+            top = 80,
+            right = 1000,
+            bottom = 180,
+            clickable = true,
+            scrollable = false,
+            focused = true,
+            checkable = false,
+            editable = true,
+            password = false,
+        )
+        RutoUiXmlParser.appendNodeXml(
+            out = sb,
+            packageName = "com.chrome.beta",
+            className = "android.widget.EditText",
+            text = "secret123",
+            contentDesc = "",
+            resourceId = "com.chrome.beta:id/pwd",
+            left = 40,
+            top = 220,
+            right = 1000,
+            bottom = 320,
+            clickable = true,
+            scrollable = false,
+            focused = false,
+            checkable = false,
+            editable = true,
+            password = true,
+        )
+        sb.append("</hierarchy>\n")
+
+        val parsed = RutoUiXmlParser.parseUiHierarchyXml(
+            xml = sb.toString(),
+            displayId = 6,
+            width = 1080,
+            height = 2400,
+        )
+        assertEquals("com.chrome.beta", parsed.getString("package"))
+        assertEquals(6, parsed.getInt("displayId"))
+        assertEquals(2, parsed.getInt("nodeCount"))
+        val nodes = parsed.getJSONArray("nodes")
+        val first = nodes.getJSONObject(0)
+        assertEquals("Debian 13 \"trixie\" & <release>", first.getString("text"))
+        assertEquals("url_bar", first.getString("id"))
+        assertTrue(first.getBoolean("editable"))
+        val second = nodes.getJSONObject(1)
+        assertEquals("[REDACTED]", second.getString("text"))
+        assertTrue(second.getBoolean("password"))
+
+        val (targetSnip, _) = RutoUiXmlParser.extractSafetySnippetsFromXml(
+            xml = sb.toString(),
+            tapX = 200,
+            tapY = 260,
+        )
+        assertTrue(targetSnip.contains("password"))
+    }
 }
+

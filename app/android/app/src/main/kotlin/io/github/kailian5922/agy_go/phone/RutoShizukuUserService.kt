@@ -1,6 +1,8 @@
 package io.github.kailian5922.agy_go.phone
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
+import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.view.Display
@@ -24,6 +27,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.Surface
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,6 +76,8 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     private val managedDisplays = ConcurrentHashMap<Int, ManagedDisplay>()
     private val pixelCopyThread = HandlerThread("agy-ruto-pixelcopy").apply { start() }
     private val pixelCopyHandler = Handler(pixelCopyThread.looper)
+    private val uiAutoThread = HandlerThread("agy-ruto-uiauto").apply { start() }
+    private val uiAutoLock = Any()
     private val clipboardLock = Any()
     private val clipboardGen = AtomicLong(0L)
 
@@ -392,6 +399,9 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         managedDisplays.clear()
         try {
             pixelCopyThread.quitSafely()
+        } catch (_: Throwable) {}
+        try {
+            uiAutoThread.quitSafely()
         } catch (_: Throwable) {}
         exitProcess(0)
     }
@@ -814,6 +824,15 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     override fun dumpUiHierarchyXml(displayId: Int): String? {
+        // Primary: in-process UiAutomation with FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES so
+        // non-default / virtual displays (where stock AOSP `uiautomator dump` lacks `--display-id`)
+        // AND Chromium/WebView lazy AXTree windows return full UI hierarchies in ~50–300ms.
+        val viaUiAuto = dumpUiHierarchyViaUiAutomation(displayId)
+        if (!viaUiAuto.isNullOrBlank() && viaUiAuto.contains("<node ")) {
+            return viaUiAuto
+        }
+
+        // Fallback: shell `uiautomator dump` (guaranteed on display 0; OEM-dependent on display > 0).
         val unique = UUID.randomUUID().toString().take(8)
         val tmp = File("/data/local/tmp/agy_ui_dump_${displayId}_$unique.xml")
         try {
@@ -822,7 +841,6 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         val cmd = if (displayId == Display.DEFAULT_DISPLAY) {
             listOf("uiautomator", "dump", tmp.absolutePath)
         } else {
-            // Some Android 14+ builds accept `--display-id`; fall back if rejected.
             listOf("uiautomator", "dump", "--display-id", displayId.toString(), tmp.absolutePath)
         }
         execString(cmd, timeoutSec = 8)
@@ -835,7 +853,295 @@ class RutoShizukuUserService : IRutoControlService.Stub {
                 tmp.delete()
             } catch (_: Throwable) {}
         }
-        return content
+        return content ?: viaUiAuto
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun dumpUiHierarchyViaUiAutomation(displayId: Int): String? = synchronized(uiAutoLock) {
+        var uiAuto: UiAutomation? = null
+        try {
+            val connClass = Class.forName("android.app.UiAutomationConnection")
+            val iConnClass = Class.forName("android.app.IUiAutomationConnection")
+            val conn = connClass.getDeclaredConstructor().newInstance()
+            uiAuto = instantiateUiAutomation(iConnClass, conn) ?: return@synchronized null
+
+            // Connect with FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES (1) so AgyAccessibilityService
+            // stays alive while we introspect virtual or physical displays.
+            try {
+                val connectFlags = UiAutomation::class.java.getMethod("connect", Int::class.javaPrimitiveType)
+                connectFlags.invoke(uiAuto, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+            } catch (_: NoSuchMethodException) {
+                UiAutomation::class.java.getMethod("connect").invoke(uiAuto)
+            }
+
+            try {
+                val info = uiAuto.serviceInfo
+                if (info != null) {
+                    info.flags = info.flags or
+                        AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                        AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                        AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                    uiAuto.serviceInfo = info
+                }
+            } catch (_: Throwable) {}
+
+            val dims = queryDisplayInfo(displayId)
+            val displayBounds = if (dims != null && dims.width > 0 && dims.height > 0) {
+                Rect(0, 0, dims.width, dims.height)
+            } else {
+                null
+            }
+            val relaxVisibility = displayId != Display.DEFAULT_DISPLAY
+
+            var bestXml: String? = null
+            var bestCount = 0
+
+            // Up to 3 passes (0ms, +200ms, +220ms):
+            // - Pass 1 triggers initial multi-display window sync + lazy Chromium/WebView AXTree.
+            // - Pass 2/3 capture populated DOM/WebView nodes if Pass 1 had < 4 nodes.
+            for (attempt in 0 until 3) {
+                if (attempt > 0) {
+                    try {
+                        Thread.sleep(if (attempt == 1) 200L else 220L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        try {
+                            uiAuto.clearCache()
+                        } catch (_: Throwable) {}
+                    }
+                }
+
+                val roots = collectUiAutoRootsForDisplay(uiAuto, displayId)
+                val sb = StringBuilder(4096)
+                sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy rotation=\"0\">\n")
+                val emitted = IntArray(1)
+                val visited = IntArray(1)
+                try {
+                    for (r in roots) {
+                        appendAccessibilitySubtreeXml(
+                            node = r,
+                            out = sb,
+                            emitted = emitted,
+                            visited = visited,
+                            depth = 0,
+                            relaxVisibility = relaxVisibility,
+                            displayBounds = displayBounds,
+                        )
+                        if (emitted[0] >= 360) break
+                    }
+                    if (emitted[0] == 0 && !relaxVisibility && roots.isNotEmpty()) {
+                        val fallbackVisited = IntArray(1)
+                        for (r in roots) {
+                            appendAccessibilitySubtreeXml(
+                                node = r,
+                                out = sb,
+                                emitted = emitted,
+                                visited = fallbackVisited,
+                                depth = 0,
+                                relaxVisibility = true,
+                                displayBounds = displayBounds,
+                            )
+                            if (emitted[0] >= 360) break
+                        }
+                    }
+                } finally {
+                    for (r in roots) {
+                        try {
+                            @Suppress("DEPRECATION")
+                            r.recycle()
+                        } catch (_: Throwable) {}
+                    }
+                }
+                sb.append("</hierarchy>\n")
+
+                if (emitted[0] > bestCount) {
+                    bestCount = emitted[0]
+                    bestXml = sb.toString()
+                }
+                if (bestCount >= 4) break
+            }
+            bestXml
+        } catch (t: Throwable) {
+            val cause = t.cause ?: t
+            lastError = "UiAutomation dump(display=$displayId) failed: ${cause.javaClass.simpleName}: ${cause.message}"
+            null
+        } finally {
+            if (uiAuto != null) {
+                try {
+                    UiAutomation::class.java.getMethod("disconnect").invoke(uiAuto)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun instantiateUiAutomation(iConnClass: Class<*>, conn: Any): UiAutomation? {
+        // Android 8–16: try (Looper, IUiAutomationConnection) first, then API 34+ (Context, IUiAutomationConnection).
+        try {
+            val ctor = UiAutomation::class.java.getDeclaredConstructor(Looper::class.java, iConnClass)
+            ctor.isAccessible = true
+            return ctor.newInstance(uiAutoThread.looper, conn)
+        } catch (_: Throwable) {}
+
+        val ctx = uidContext ?: serviceContext
+        if (ctx != null) {
+            try {
+                val ctor = UiAutomation::class.java.getDeclaredConstructor(Context::class.java, iConnClass)
+                ctor.isAccessible = true
+                return ctor.newInstance(ctx, conn)
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    private fun collectUiAutoRootsForDisplay(uiAuto: UiAutomation, displayId: Int): List<AccessibilityNodeInfo> {
+        val roots = ArrayList<AccessibilityNodeInfo>(4)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val allDisplays = uiAuto.windowsOnAllDisplays
+                val list = allDisplays.get(displayId)
+                if (!list.isNullOrEmpty()) {
+                    val ordered = list.sortedWith(
+                        compareBy<AccessibilityWindowInfo>(
+                            {
+                                when (it.type) {
+                                    AccessibilityWindowInfo.TYPE_APPLICATION -> 0
+                                    AccessibilityWindowInfo.TYPE_INPUT_METHOD -> 1
+                                    else -> 2
+                                }
+                            },
+                            { -it.layer },
+                        ),
+                    )
+                    for (win in ordered) {
+                        val r = try {
+                            win.root
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (r != null) roots.add(r)
+                    }
+                    for (win in list) {
+                        try {
+                            @Suppress("DEPRECATION")
+                            win.recycle()
+                        } catch (_: Throwable) {}
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        if (roots.isEmpty() && displayId == Display.DEFAULT_DISPLAY) {
+            try {
+                val wins = uiAuto.windows
+                if (!wins.isNullOrEmpty()) {
+                    val ordered = wins.sortedByDescending { it.layer }
+                    for (win in ordered) {
+                        val r = try {
+                            win.root
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (r != null) roots.add(r)
+                    }
+                    for (win in wins) {
+                        try {
+                            @Suppress("DEPRECATION")
+                            win.recycle()
+                        } catch (_: Throwable) {}
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        if (roots.isEmpty() && displayId == Display.DEFAULT_DISPLAY) {
+            try {
+                uiAuto.rootInActiveWindow?.let { roots.add(it) }
+            } catch (_: Throwable) {}
+        }
+        return roots
+    }
+
+    private fun appendAccessibilitySubtreeXml(
+        node: AccessibilityNodeInfo,
+        out: StringBuilder,
+        emitted: IntArray,
+        visited: IntArray,
+        depth: Int,
+        relaxVisibility: Boolean,
+        displayBounds: Rect?,
+    ) {
+        if (depth > 48 || visited[0] >= 2500 || emitted[0] >= 360) return
+        visited[0]++
+
+        val isPwd = node.isPassword
+        val text = if (isPwd) "" else node.text?.toString()?.trim().orEmpty()
+        val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+        val desc = if (rawDesc.isNotEmpty()) {
+            rawDesc
+        } else if (text.isEmpty() && !isPwd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString()?.trim().orEmpty()
+        } else {
+            ""
+        }
+        val resId = node.viewIdResourceName.orEmpty()
+        val cls = node.className?.toString().orEmpty().ifEmpty { "android.view.View" }
+        val pkg = node.packageName?.toString().orEmpty()
+        val interactive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable
+
+        if ((node.isVisibleToUser || relaxVisibility) && (text.isNotEmpty() || desc.isNotEmpty() || interactive || isPwd)) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val withinDisplay = displayBounds == null ||
+                (rect.right > 0 && rect.bottom > 0 && rect.left < displayBounds.right && rect.top < displayBounds.bottom)
+            if (rect.width() > 0 && rect.height() > 0 && withinDisplay) {
+                RutoUiXmlParser.appendNodeXml(
+                    out = out,
+                    packageName = pkg,
+                    className = cls,
+                    text = text.take(180),
+                    contentDesc = desc.take(180),
+                    resourceId = resId,
+                    left = rect.left,
+                    top = rect.top,
+                    right = rect.right,
+                    bottom = rect.bottom,
+                    clickable = node.isClickable,
+                    scrollable = node.isScrollable,
+                    focused = node.isFocused,
+                    checkable = node.isCheckable,
+                    editable = node.isEditable,
+                    password = isPwd,
+                )
+                emitted[0]++
+            }
+        }
+
+        val childCount = node.childCount
+        for (i in 0 until childCount) {
+            if (visited[0] >= 2500 || emitted[0] >= 360) break
+            val child = try {
+                node.getChild(i)
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+            try {
+                appendAccessibilitySubtreeXml(
+                    node = child,
+                    out = out,
+                    emitted = emitted,
+                    visited = visited,
+                    depth = depth + 1,
+                    relaxVisibility = relaxVisibility,
+                    displayBounds = displayBounds,
+                )
+            } finally {
+                try {
+                    @Suppress("DEPRECATION")
+                    child.recycle()
+                } catch (_: Throwable) {}
+            }
+        }
     }
 
     // ── Input injection (ported from Ruto-GLM InputManagerService) ───────────────────
