@@ -542,7 +542,8 @@ class SystemPlugin(
         return "default"
     }
 
-    private fun switchLauncherIcon(targetId: String): Boolean {
+    private fun switchLauncherIcon(rawTargetId: String): Boolean {
+        val targetId = normalizeLauncherIconId(rawTargetId) ?: return false
         val targetSuffix = LAUNCHER_ALIASES[targetId] ?: return false
         val pm = context.packageManager
         val pkg = context.packageName
@@ -1169,11 +1170,24 @@ class SystemPlugin(
         private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
         private const val CHANNEL_URGENT = "agy_turn_alerts_urgent"
         private const val CHANNEL_DONE = "agy_turn_alerts_done"
-        private val LAUNCHER_ALIASES = linkedMapOf(
+        internal val LAUNCHER_ALIASES = linkedMapOf(
             "default" to ".LauncherDefault",
-            "aurora" to ".LauncherAurora",
-            "obsidian" to ".LauncherObsidian",
-            "pet" to ".LauncherPet",
+            "mallow" to ".LauncherPet",
+            "gradient_dark" to ".LauncherAurora",
+            "gradient_light" to ".LauncherGradientLight",
+            "zenith_dark" to ".LauncherObsidian",
+            "zenith_light" to ".LauncherZenithLight",
         )
+
+        internal fun normalizeLauncherIconId(raw: String?): String? {
+            val id = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
+            val canonical = when (id) {
+                "aurora" -> "gradient_dark"
+                "obsidian" -> "zenith_dark"
+                "pet" -> "mallow"
+                else -> id
+            }
+            return if (LAUNCHER_ALIASES.containsKey(canonical)) canonical else null
+        }
     }
 }

@@ -213,5 +213,46 @@ class DshGoParityTest {
         )
         assertTrue(targetSnip.contains("password"))
     }
+
+    @Test
+    fun launcherIconNormalizationAndAliasesCoverAllSixIcons() {
+        val aliases = io.github.kailian5922.agy_go.system.SystemPlugin.LAUNCHER_ALIASES
+        assertEquals(
+            setOf(
+                "default",
+                "mallow",
+                "gradient_dark",
+                "gradient_light",
+                "zenith_dark",
+                "zenith_light",
+            ),
+            aliases.keys,
+        )
+        // Legacy component names preserved for seamless in-place upgrades.
+        assertEquals(".LauncherAurora", aliases["gradient_dark"])
+        assertEquals(".LauncherObsidian", aliases["zenith_dark"])
+        assertEquals(".LauncherPet", aliases["mallow"])
+
+        assertEquals(
+            "gradient_dark",
+            io.github.kailian5922.agy_go.system.SystemPlugin.normalizeLauncherIconId("aurora"),
+        )
+        assertEquals(
+            "zenith_dark",
+            io.github.kailian5922.agy_go.system.SystemPlugin.normalizeLauncherIconId("OBSIDIAN"),
+        )
+        assertEquals(
+            "mallow",
+            io.github.kailian5922.agy_go.system.SystemPlugin.normalizeLauncherIconId(" pet "),
+        )
+        assertEquals(
+            "zenith_light",
+            io.github.kailian5922.agy_go.system.SystemPlugin.normalizeLauncherIconId("zenith_light"),
+        )
+        assertNull(
+            io.github.kailian5922.agy_go.system.SystemPlugin.normalizeLauncherIconId("aurum_dark"),
+        )
+    }
 }
+
 

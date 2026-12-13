@@ -360,6 +360,74 @@ void main() {
       expect(sent.last['keepEngineAwake'], isTrue);
       expect(sent.last['inBackground'], isTrue);
     });
+
+    test('normalizeLauncherIconId maps 6 Metrolist-style icons and legacy IDs', () {
+      expect(normalizeLauncherIconId('default'), 'default');
+      expect(normalizeLauncherIconId('mallow'), 'mallow');
+      expect(normalizeLauncherIconId('gradient_dark'), 'gradient_dark');
+      expect(normalizeLauncherIconId('gradient_light'), 'gradient_light');
+      expect(normalizeLauncherIconId('zenith_dark'), 'zenith_dark');
+      expect(normalizeLauncherIconId('zenith_light'), 'zenith_light');
+      // Legacy aliases seamlessly migrate to their paired replacements.
+      expect(normalizeLauncherIconId('aurora'), 'gradient_dark');
+      expect(normalizeLauncherIconId('obsidian'), 'zenith_dark');
+      expect(normalizeLauncherIconId('pet'), 'mallow');
+      // Unselected / unknown icons safely fall back to default.
+      expect(normalizeLauncherIconId('aurum_dark'), 'default');
+      expect(normalizeLauncherIconId('leap_dark'), 'default');
+      expect(normalizeLauncherIconId(null), 'default');
+    });
+
+    testWidgets('AppearancePage renders the 6 selected launcher icons and dispatches selection', (
+      tester,
+    ) async {
+      final switched = <String>[];
+      const channel = MethodChannel('agy/system');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'setLauncherIcon') {
+              switched.add((call.arguments as Map)['id'] as String);
+              return true;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: AgyGoApp(home: AppearancePage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('launcher-icon-zenith_light')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      for (final id in const [
+        'default',
+        'mallow',
+        'gradient_dark',
+        'gradient_light',
+        'zenith_dark',
+        'zenith_light',
+      ]) {
+        expect(find.byKey(ValueKey('launcher-icon-$id')), findsOneWidget);
+      }
+      expect(find.byKey(const ValueKey('launcher-icon-aurum_dark')), findsNothing);
+      expect(find.byKey(const ValueKey('launcher-icon-leap_dark')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('launcher-icon-gradient_dark')));
+      await tester.pumpAndSettle();
+      expect(switched, ['gradient_dark']);
+    });
   });
 }
+
 

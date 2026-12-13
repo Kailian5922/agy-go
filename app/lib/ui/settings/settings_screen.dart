@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -972,43 +973,50 @@ class AppearancePage extends ConsumerWidget {
         ),
         SettingsSection(
           title: '桌面应用图标',
-          footer: const Text('切换后系统桌面可能需要 1–3 秒刷新图标缓存，不会清除任何数据。'),
+          footer: const Text(
+            '每套图标均独立配对前景与背景，支持 Android 13+ 单色主题；切换后系统桌面可能需要 1–3 秒刷新缓存，不会清除任何数据。',
+          ),
           children: [
             Padding(
               padding: const EdgeInsets.all(14),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (final (id, label, colors) in const <(
-                    String,
-                    String,
-                    List<Color>,
-                  )>[
-                    ('default', '默认雾蓝', [Color(0xFFEBF1FE), Color(0xFF4B67B4)]),
-                    ('aurora', '极光棱镜', [Color(0xFF3B5BDB), Color(0xFF15AABF)]),
-                    ('obsidian', '曜石暗黑', [Color(0xFF161922), Color(0xFF2F364A)]),
-                    ('pet', '星辰萌宠', [Color(0xFFFFE3CC), Color(0xFFFFD4E5)]),
-                  ])
-                    _LauncherIconChip(
-                      id: id,
-                      label: label,
-                      gradientColors: colors,
-                      selected: settings.launcherIcon == id,
-                      onTap: () async {
-                        await notifier.setLauncherIcon(id);
-                        final ok = await ref
-                            .read(systemToolsProvider.notifier)
-                            .setLauncherIcon(id);
-                        if (context.mounted) {
-                          showBriefNotice(
-                            context,
-                            ok ? '已切换桌面图标为「$label」' : '已保存图标偏好「$label」',
-                          );
-                        }
-                      },
-                    ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = constraints.maxWidth < 260 ? 2 : 3;
+                  const gap = 10.0;
+                  final tileWidth =
+                      (constraints.maxWidth - gap * (columns - 1)) / columns;
+                  final activeId = normalizeLauncherIconId(
+                    settings.launcherIcon,
+                  );
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final spec in _kLauncherIconSpecs)
+                        SizedBox(
+                          width: tileWidth,
+                          child: _LauncherIconTile(
+                            spec: spec,
+                            selected: activeId == spec.id,
+                            onTap: () async {
+                              await notifier.setLauncherIcon(spec.id);
+                              final ok = await ref
+                                  .read(systemToolsProvider.notifier)
+                                  .setLauncherIcon(spec.id);
+                              if (context.mounted) {
+                                showBriefNotice(
+                                  context,
+                                  ok
+                                      ? '已切换桌面图标为「${spec.label}」'
+                                      : '已保存图标偏好「${spec.label}」',
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -1449,18 +1457,59 @@ class _CustomColorDot extends StatelessWidget {
   }
 }
 
-class _LauncherIconChip extends StatelessWidget {
-  const _LauncherIconChip({
+class _LauncherIconSpec {
+  const _LauncherIconSpec({
     required this.id,
     required this.label,
-    required this.gradientColors,
-    required this.selected,
-    required this.onTap,
+    required this.subtitle,
   });
 
   final String id;
   final String label;
-  final List<Color> gradientColors;
+  final String subtitle;
+}
+
+const _kLauncherIconSpecs = <_LauncherIconSpec>[
+  _LauncherIconSpec(
+    id: 'default',
+    label: '经典雾蓝',
+    subtitle: 'Original Mist',
+  ),
+  _LauncherIconSpec(
+    id: 'mallow',
+    label: '柔光糖霜',
+    subtitle: 'Agymallow',
+  ),
+  _LauncherIconSpec(
+    id: 'gradient_dark',
+    label: '幻彩黑',
+    subtitle: 'Gradient Dark',
+  ),
+  _LauncherIconSpec(
+    id: 'gradient_light',
+    label: '幻彩白',
+    subtitle: 'Gradient Light',
+  ),
+  _LauncherIconSpec(
+    id: 'zenith_dark',
+    label: '极简纯黑',
+    subtitle: 'Zenith Dark',
+  ),
+  _LauncherIconSpec(
+    id: 'zenith_light',
+    label: '极简纯白',
+    subtitle: 'Zenith Light',
+  ),
+];
+
+class _LauncherIconTile extends StatelessWidget {
+  const _LauncherIconTile({
+    required this.spec,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _LauncherIconSpec spec;
   final bool selected;
   final VoidCallback onTap;
 
@@ -1468,60 +1517,369 @@ class _LauncherIconChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final shape = AppShape.outlined(
-      selected ? scheme.primary : scheme.outlineVariant,
-      radius: 14,
+      selected ? scheme.primary : scheme.outlineVariant.withValues(alpha: 0.7),
+      radius: 16,
       width: selected ? 1.6 : 0.75,
     );
     return Pressable(
       child: Material(
-        key: ValueKey('launcher-icon-$id'),
+        key: ValueKey('launcher-icon-${spec.id}'),
         color: selected
-            ? scheme.primary.withValues(alpha: 0.10)
+            ? scheme.primary.withValues(alpha: 0.09)
             : Colors.transparent,
         shape: shape,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           customBorder: shape,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: gradientColors,
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(
+                              alpha: 0.45,
+                            ),
+                            width: 0.6,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12.5),
+                          child: CustomPaint(
+                            painter: _LauncherIconArtworkPainter(spec.id),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      spec.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurface,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      spec.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      AppIcons.selected,
+                      size: 11,
+                      color: scheme.onPrimary,
                     ),
                   ),
-                  child: Icon(
-                    AppIcons.generating,
-                    size: 16,
-                    color: id == 'obsidian' || id == 'aurora'
-                        ? Colors.white
-                        : const Color(0xFF213262),
-                  ),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurface,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Paints an exact miniature preview of each Android adaptive launcher icon
+/// inside the 72x72 visible safe viewport (out of the 108x108 adaptive canvas).
+class _LauncherIconArtworkPainter extends CustomPainter {
+  const _LauncherIconArtworkPainter(this.iconId);
+
+  final String iconId;
+
+  static final Path _prismPath = Path()
+    ..moveTo(54.000, 30.440)
+    ..quadraticBezierTo(58.960, 44.080, 73.220, 72.600)
+    ..quadraticBezierTo(60.200, 62.680, 54.000, 62.680)
+    ..quadraticBezierTo(47.800, 62.680, 34.780, 72.600)
+    ..quadraticBezierTo(49.040, 44.080, 54.000, 30.440)
+    ..close();
+
+  static final Rect _arcRect = Rect.fromCenter(
+    center: const Offset(54, 54),
+    width: 28.520 * 2,
+    height: 13.640 * 2,
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 72.0, size.height / 72.0);
+    canvas.translate(-18.0, -18.0);
+
+    const fullRect = Rect.fromLTWH(0, 0, 108, 108);
+    _paintBackground(canvas, fullRect);
+
+    // Balanced 0.90 adaptive safe-zone scale matching the Android assets.
+    canvas.save();
+    canvas.translate(54, 54);
+    canvas.scale(0.90, 0.90);
+    canvas.translate(-54, -54);
+
+    _paintForeground(canvas);
+
+    canvas.restore();
+    canvas.restore();
+  }
+
+  void _paintBackground(Canvas canvas, Rect rect) {
+    switch (iconId) {
+      case 'mallow':
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFFF7C7C0),
+                Color(0xFFE5BFE8),
+                Color(0xFFB6E5DC),
+              ],
+            ).createShader(rect),
+        );
+        void drawBlob(Offset center, double radius, Color color, double alpha) {
+          canvas.drawRect(
+            rect,
+            Paint()
+              ..shader = RadialGradient(
+                center: Alignment(
+                  center.dx * 2 - 1,
+                  center.dy * 2 - 1,
+                ),
+                radius: radius,
+                colors: [
+                  color.withValues(alpha: alpha),
+                  color.withValues(alpha: 0),
+                ],
+              ).createShader(rect),
+          );
+        }
+        drawBlob(const Offset(0.22, 0.22), 0.56, const Color(0xFFFFE6B8), 0.88);
+        drawBlob(const Offset(0.82, 0.24), 0.56, const Color(0xFFD7A7F9), 0.82);
+        drawBlob(const Offset(0.72, 0.86), 0.58, const Color(0xFF9DE4D4), 0.85);
+      case 'gradient_dark':
+        canvas.drawRect(rect, Paint()..color = const Color(0xFF050507));
+      case 'gradient_light':
+        canvas.drawRect(rect, Paint()..color = const Color(0xFFFFFFFF));
+      case 'zenith_dark':
+        canvas.drawRect(rect, Paint()..color = const Color(0xFF000000));
+      case 'zenith_light':
+        canvas.drawRect(rect, Paint()..color = const Color(0xFFFFFFFF));
+      default:
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFE8F0FE), Color(0xFFF7F8FD)],
+            ).createShader(rect),
+        );
+    }
+  }
+
+  void _drawMarkGeometry(
+    Canvas canvas, {
+    required Paint arcPaint,
+    required Paint prismPaint,
+    required Paint sparkPaint,
+  }) {
+    canvas.save();
+    canvas.translate(54, 54);
+    canvas.rotate(-math.pi / 7);
+    canvas.translate(-54, -54);
+    canvas.drawArc(_arcRect, 0.15, math.pi * 1.48, false, arcPaint);
+    canvas.restore();
+
+    canvas.drawPath(_prismPath, prismPaint);
+    canvas.drawCircle(const Offset(71.36, 38.50), 4.96, sparkPaint);
+  }
+
+  void _drawMarkShadow(
+    Canvas canvas, {
+    required Offset offset,
+    required double blurSigma,
+    required Color color,
+  }) {
+    final filter = MaskFilter.blur(BlurStyle.normal, blurSigma);
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    _drawMarkGeometry(
+      canvas,
+      arcPaint: Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5.27
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = filter,
+      prismPaint: Paint()
+        ..color = color
+        ..maskFilter = filter,
+      sparkPaint: Paint()
+        ..color = color
+        ..maskFilter = filter,
+    );
+    canvas.restore();
+  }
+
+  void _paintForeground(Canvas canvas) {
+    const fgBounds = Rect.fromLTRB(34.78, 30.44, 73.22, 72.60);
+    switch (iconId) {
+      case 'mallow':
+        _drawMarkShadow(
+          canvas,
+          offset: const Offset(0, 2.4),
+          blurSigma: 2.5,
+          color: const Color(0xFF75496F).withValues(alpha: 0.46),
+        );
+        _drawMarkGeometry(
+          canvas,
+          arcPaint: Paint()
+            ..color = const Color(0xFFFFFDF9).withValues(alpha: 0.86)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.27
+            ..strokeCap = StrokeCap.round,
+          prismPaint: Paint()..color = const Color(0xFFFFFDF9),
+          sparkPaint: Paint()..color = const Color(0xFFFFFFFF),
+        );
+      case 'gradient_dark':
+        _drawMarkShadow(
+          canvas,
+          offset: Offset.zero,
+          blurSigma: 3.0,
+          color: const Color(0xFF7C8BFF).withValues(alpha: 0.52),
+        );
+        final shader = const LinearGradient(
+          begin: Alignment(0.7, -0.8),
+          end: Alignment(-0.7, 0.8),
+          colors: [
+            Color(0xFF539BFF),
+            Color(0xFF7B86FF),
+            Color(0xFFB09EFF),
+          ],
+        ).createShader(fgBounds);
+        _drawMarkGeometry(
+          canvas,
+          arcPaint: Paint()
+            ..shader = shader
+            ..color = Colors.white.withValues(alpha: 0.65)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.27
+            ..strokeCap = StrokeCap.round,
+          prismPaint: Paint()..shader = shader,
+          sparkPaint: Paint()..color = const Color(0xFF6AA8FF),
+        );
+      case 'gradient_light':
+        _drawMarkShadow(
+          canvas,
+          offset: const Offset(0, 1.8),
+          blurSigma: 1.8,
+          color: const Color(0xFF4A5BE2).withValues(alpha: 0.26),
+        );
+        final shader = const LinearGradient(
+          begin: Alignment(0.7, -0.8),
+          end: Alignment(-0.7, 0.8),
+          colors: [
+            Color(0xFF3F87FF),
+            Color(0xFF6E78FF),
+            Color(0xFFA18CFF),
+          ],
+        ).createShader(fgBounds);
+        _drawMarkGeometry(
+          canvas,
+          arcPaint: Paint()
+            ..shader = shader
+            ..color = Colors.white.withValues(alpha: 0.58)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.27
+            ..strokeCap = StrokeCap.round,
+          prismPaint: Paint()..shader = shader,
+          sparkPaint: Paint()..color = const Color(0xFF4689FF),
+        );
+      case 'zenith_dark':
+        _drawMarkGeometry(
+          canvas,
+          arcPaint: Paint()
+            ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.58)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.27
+            ..strokeCap = StrokeCap.round,
+          prismPaint: Paint()..color = const Color(0xFFFFFFFF),
+          sparkPaint: Paint()..color = const Color(0xFFFFFFFF),
+        );
+      case 'zenith_light':
+        _drawMarkGeometry(
+          canvas,
+          arcPaint: Paint()
+            ..color = const Color(0xFF000000).withValues(alpha: 0.52)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.27
+            ..strokeCap = StrokeCap.round,
+          prismPaint: Paint()..color = const Color(0xFF000000),
+          sparkPaint: Paint()..color = const Color(0xFF000000),
+        );
+      default:
+        final shader = const LinearGradient(
+          begin: Alignment(-0.6, -0.8),
+          end: Alignment(0.6, 0.8),
+          colors: [Color(0xFF3B5EC2), Color(0xFF5368C4)],
+        ).createShader(fgBounds);
+        _drawMarkGeometry(
+          canvas,
+          arcPaint: Paint()
+            ..color = const Color(0xFF4B67B4).withValues(alpha: 0.46)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5.27
+            ..strokeCap = StrokeCap.round,
+          prismPaint: Paint()..shader = shader,
+          sparkPaint: Paint()..color = const Color(0xFF4665C2),
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LauncherIconArtworkPainter old) => old.iconId != iconId;
 }
 
 class PermissionPage extends ConsumerWidget {

@@ -28,6 +28,21 @@ enum AppAccentId {
   };
 }
 
+/// Canonicalizes persisted or legacy launcher icon IDs onto the active 6-icon
+/// Metrolist-inspired catalog.
+String normalizeLauncherIconId(String? raw) {
+  final id = (raw ?? '').trim().toLowerCase();
+  return switch (id) {
+    'default' => 'default',
+    'mallow' || 'pet' => 'mallow',
+    'gradient_dark' || 'aurora' => 'gradient_dark',
+    'gradient_light' => 'gradient_light',
+    'zenith_dark' || 'obsidian' => 'zenith_dark',
+    'zenith_light' => 'zenith_light',
+    _ => 'default',
+  };
+}
+
 /// Visual glass material mode across floating chrome, sheets, cards, and pills.
 enum GlassMaterialStyle {
   /// Optical Liquid Glass (Kyant0/AndroidLiquidGlass-inspired lens refraction,
@@ -632,7 +647,7 @@ class SettingsController extends Notifier<AppSettings> {
         accent: AppAccentId.parse(prefs.getString(_kAccent)),
         customAccentColor: prefs.getInt(_kCustomAccent),
         wallpaperDynamicColor: prefs.getBool(_kWallpaperDynamicColor) ?? false,
-        launcherIcon: prefs.getString(_kLauncherIcon) ?? 'default',
+        launcherIcon: normalizeLauncherIconId(prefs.getString(_kLauncherIcon)),
         slimMode: slimMode,
         glassStyle: glassStyle,
         glassTransparency: (prefs.getDouble(_kGlassTransparency) ?? 1.0).clamp(
@@ -765,9 +780,10 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setLauncherIcon(String iconId) async {
-    state = state.copyWith(launcherIcon: iconId);
+    final normalized = normalizeLauncherIconId(iconId);
+    state = state.copyWith(launcherIcon: normalized);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kLauncherIcon, iconId);
+    await prefs.setString(_kLauncherIcon, normalized);
   }
 
   Future<void> setSlimMode(SlimModeConfig config) async {

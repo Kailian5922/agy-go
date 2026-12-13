@@ -44,6 +44,7 @@
                 android:resource="@style/NormalTheme" />
         </activity>
 
+        <!-- 1. Original Mist (default) -->
         <activity-alias
             android:name=".LauncherDefault"
             android:enabled="true"
@@ -57,37 +58,68 @@
             </intent-filter>
         </activity-alias>
 
-        <activity-alias
-            android:name=".LauncherAurora"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_aurora"
-            android:label="AGY Go"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name=".LauncherObsidian"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_obsidian"
-            android:label="AGY Go"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
+        <!-- 2. Agymallow (reuses legacy .LauncherPet component name for seamless upgrades) -->
         <activity-alias
             android:name=".LauncherPet"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_pet"
+            android:icon="@mipmap/ic_launcher_mallow"
+            android:label="AGY Go"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 3. Gradient Dark (reuses legacy .LauncherAurora component name for seamless upgrades) -->
+        <activity-alias
+            android:name=".LauncherAurora"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_gradient_dark"
+            android:label="AGY Go"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 4. Gradient Light -->
+        <activity-alias
+            android:name=".LauncherGradientLight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_gradient_light"
+            android:label="AGY Go"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 5. Zenith Dark (reuses legacy .LauncherObsidian component name for seamless upgrades) -->
+        <activity-alias
+            android:name=".LauncherObsidian"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_zenith_dark"
+            android:label="AGY Go"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 6. Zenith Light -->
+        <activity-alias
+            android:name=".LauncherZenithLight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_zenith_light"
             android:label="AGY Go"
             android:targetActivity=".MainActivity">
             <intent-filter>
