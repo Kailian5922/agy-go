@@ -68,6 +68,7 @@ object GuestWorkspaceSetup {
             |## 手机操控（MCP `phone`）
             |- 当前会话已挂载本机 `phone` MCP 服务（双后端：Shizuku Ruto 引擎优先，无障碍服务自动兜底），支持读屏、截图、点击/双击/长按/平滑滑动、中文输入/清空、按键与按应用名模糊启动；所有敏感动作受本机 SafetyGate 审批保护。
             |- 后台虚拟屏能力（需 Shizuku 就绪）：需要不打扰用户当前前台操作时，可先调用 `phone_create_display` 创建独立虚拟屏，后续在 `phone_launch_app` / `phone_screenshot` / `phone_tap` / `phone_swipe` / `phone_input_text` 中传入 `displayId`（支持 `normalized: true` 使用 0..1000 归一化坐标），任务完成后调用 `phone_release_display` 释放。
+            |- 交付文件卡片：编译完 APK、生成 PDF / 图片 / CSV / ZIP / HTML 等需要交给用户的文件后，调用 `phone_deliver_file`（传入文件路径与简短说明），聊天界面会自动渲染交付卡片，方便用户一键预览、保存至下载目录、系统分享或安装 APK。
             """.trimMargin()
         } else {
             ""
@@ -90,7 +91,49 @@ object GuestWorkspaceSetup {
         )) {
             writeManagedIfAllowed(target, content)
         }
+
+        writeManagedIfAllowed(
+            File(homeDir, ".gemini/skills/agy-visual-cards/SKILL.md"),
+            VISUAL_CARDS_SKILL_MD,
+        )
     }
+
+    private const val VISUAL_CARDS_SKILL_MD =
+        """<!-- agy-go:managed — 删除此行后，AGY Go 将不再自动更新本文件 -->
+---
+name: agy-visual-cards
+description: Render rich interactive charts (line, bar, pie, donut, radar, scatter, gantt, heatmap), live formula calculators, checklists, countdown timers, quizzes, forms, and HTML mini-apps natively inside AGY Go chat replies. Use whenever visual data, interactive widgets, or step-by-step checklists improve clarity.
+---
+# AGY Go Interactive Visual Cards
+
+Emit a fenced `agy-card` JSON block anywhere in your reply to render a native interactive widget:
+
+## 1. Charts (`type: "chart"`)
+Supported `chartType`: `"line"`, `"bar"`, `"pie"`, `"donut"`, `"radar"`, `"scatter"`, `"gantt"`, `"heatmap"`.
+```agy-card
+{"type":"chart","chartType":"bar","title":"Monthly Downloads","labels":["Oct","Nov","Dec"],"series":[{"name":"Android","data":[120,260,410]}]}
+```
+
+## 2. Live Formula Calculator (`type: "calculator"`)
+```agy-card
+{"type":"calculator","title":"API Cost Estimator","inputs":[{"id":"tokens","label":"Million Tokens","min":1,"max":100,"value":10,"unit":"M"},{"id":"price","label":"Price/M","min":0.1,"max":15,"value":1.25,"unit":"$"}],"outputs":[{"label":"Total","expr":"tokens * price","unit":"$","decimals":2}]}
+```
+
+## 3. Checklist (`type: "checklist"`)
+```agy-card
+{"type":"checklist","title":"Release Checklist","items":[{"text":"Run flutter test","done":true},{"text":"Build arm64 APK","done":false}]}
+```
+
+## 4. Countdown Timer (`type: "timer"`)
+```agy-card
+{"type":"timer","title":"Focus Session","minutes":25}
+```
+
+## 5. Quiz (`type: "quiz"`) & Form (`type: "form"`) & HTML Mini-App (`type: "html_app"`)
+- Quiz: `{"type":"quiz","title":"...","questions":[{"prompt":"...","options":["A","B"],"answerIndex":0,"explanation":"..."}]}`
+- Form: `{"type":"form","title":"...","fields":[{"id":"env","label":"Target","type":"select","options":["Appine","PRoot"]}],"submitLabel":"填入对话"}`
+- HTML Mini-App: `{"type":"html_app","title":"...","description":"...","html":"<!doctype html>..."}`
+"""
 
     private fun writeManagedIfAllowed(file: File, content: String) {
         try {

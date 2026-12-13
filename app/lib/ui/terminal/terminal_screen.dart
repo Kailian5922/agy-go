@@ -21,9 +21,81 @@ import '../theme/theme.dart';
 
 enum _TerminalMode { local, ssh }
 
-/// Embedded interactive terminal using xterm:
-/// - Supports switching between Local Android Shell (with `agy` `binDir` on `PATH`) and SSH PTY
-/// - Mobile terminal shortcut toolbar (`Esc`, `Tab`, `Ctrl+C`, arrows, `|`, `/`, `~`, `粘贴`)
+/// Applies sticky `Ctrl` and/or `Alt` terminal keybar modifiers to typed input.
+String applyTerminalModifiers(
+  String input, {
+  required bool ctrl,
+  required bool alt,
+}) {
+  if (input.isEmpty || (!ctrl && !alt)) return input;
+  var out = input;
+  if (ctrl && out.length == 1) {
+    final code = out.codeUnitAt(0);
+    if (code >= 65 && code <= 90) {
+      // A-Z -> 0x01..0x1A
+      out = String.fromCharCode(code - 64);
+    } else if (code >= 97 && code <= 122) {
+      // a-z -> 0x01..0x1A
+      out = String.fromCharCode(code - 96);
+    } else if (out == '[') {
+      out = '\x1b';
+    } else if (out == '\\') {
+      out = '\x1c';
+    } else if (out == ']') {
+      out = '\x1d';
+    } else if (out == '^' || out == '6') {
+      out = '\x1e';
+    } else if (out == '_' || out == '-') {
+      out = '\x1f';
+    }
+  }
+  if (alt) {
+    out = '\x1b$out';
+  }
+  return out;
+}
+
+class _TerminalTab {
+  _TerminalTab({
+    required this.id,
+    required this.title,
+    required this.mode,
+  }) : terminal = Terminal(maxLines: 5000);
+
+  final int id;
+  final String title;
+  _TerminalMode mode;
+  final Terminal terminal;
+  final TerminalController controller = TerminalController();
+  SSHSession? sshShell;
+  Process? localShell;
+  final List<StreamSubscription<Object?>> subs = [];
+  int attachGen = 0;
+
+  Future<void> detach() async {
+    attachGen++;
+    for (final s in subs) {
+      unawaited(s.cancel());
+    }
+    subs.clear();
+    sshShell?.close();
+    sshShell = null;
+    localShell?.kill();
+    localShell = null;
+    terminal.onOutput = null;
+    terminal.onResize = null;
+  }
+
+  void dispose() {
+    unawaited(detach());
+    controller.dispose();
+  }
+}
+
+/// Embedded multi-tab interactive terminal using xterm:
+/// - Supports up to 8 concurrent tabs across Appine Debian / PRoot / Local Shell / SSH PTY
+/// - Mobile terminal shortcut toolbar with sticky `Ctrl`/`Alt`, `Esc`, `Tab`, `Ctrl+C`,
+///   arrows, common symbols, `复制`, `粘贴`, and quick font-size controls
 class TerminalScreen extends ConsumerStatefulWidget {
   const TerminalScreen({super.key});
 
@@ -32,86 +104,132 @@ class TerminalScreen extends ConsumerStatefulWidget {
 }
 
 class _TerminalScreenState extends ConsumerState<TerminalScreen> {
-  final _terminal = Terminal(maxLines: 5000);
-  SSHSession? _sshShell;
-  Process? _localShell;
-  final _subs = <StreamSubscription<Object?>>[];
-  _TerminalMode _mode = _TerminalMode.local;
-  int _attachGen = 0;
+  static const int _maxTabs = 8;
+  static const double _minFontSize = 10;
+  static const double _maxFontSize = 20;
+
+  final List<_TerminalTab> _tabs = [];
+  int _nextTabId = 1;
+  int _activeIndex = 0;
+  bool _ctrlActive = false;
+  bool _altActive = false;
+  double _fontSize = 13;
+
+  _TerminalTab get _activeTab => _tabs[_activeIndex];
 
   @override
   void initState() {
     super.initState();
     final conn = ref.read(activeConnectionProvider).value;
-    _mode = conn?.sshConnection != null ? _TerminalMode.ssh : _TerminalMode.local;
-    unawaited(_attach(_mode));
+    final initialMode =
+        conn?.sshConnection != null ? _TerminalMode.ssh : _TerminalMode.local;
+    _spawnTab(mode: initialMode, notify: false);
   }
 
-  Future<void> _detach() async {
-    _attachGen++;
-    for (final s in _subs) {
-      unawaited(s.cancel());
+  void _spawnTab({_TerminalMode? mode, bool notify = true}) {
+    if (_tabs.length >= _maxTabs) {
+      if (mounted) showBriefNotice(context, '最多同时打开 $_maxTabs 个终端标签');
+      return;
     }
-    _subs.clear();
-    _sshShell?.close();
-    _sshShell = null;
-    _localShell?.kill();
-    _localShell = null;
-    _terminal.onOutput = null;
-    _terminal.onResize = null;
+    final targetMode = mode ?? _activeTab.mode;
+    final id = _nextTabId++;
+    final tab = _TerminalTab(
+      id: id,
+      title: targetMode == _TerminalMode.ssh ? 'SSH $id' : 'Shell $id',
+      mode: targetMode,
+    );
+    _tabs.add(tab);
+    _activeIndex = _tabs.length - 1;
+    if (notify && mounted) setState(() {});
+    unawaited(_attach(tab, targetMode));
+  }
+
+  void _closeTab(int index) {
+    if (_tabs.length <= 1 || index < 0 || index >= _tabs.length) return;
+    final removed = _tabs.removeAt(index);
+    removed.dispose();
+    if (_activeIndex >= _tabs.length) {
+      _activeIndex = _tabs.length - 1;
+    } else if (_activeIndex > index) {
+      _activeIndex--;
+    }
+    setState(() {});
   }
 
   Future<void> _switchMode(_TerminalMode next) async {
-    if (_mode == next) return;
-    setState(() => _mode = next);
-    await _detach();
-    _terminal.write('\r\n--- 切换终端会话 ---\r\n');
-    await _attach(next);
+    final tab = _activeTab;
+    if (tab.mode == next) return;
+    setState(() => tab.mode = next);
+    await tab.detach();
+    tab.terminal.write('\r\n--- 切换终端会话 ---\r\n');
+    await _attach(tab, next);
   }
 
-  Future<void> _attach(_TerminalMode mode) async {
-    final gen = ++_attachGen;
+  void _routeTerminalOutput(_TerminalTab tab, String raw, void Function(String) sink) {
+    if (!_ctrlActive && !_altActive) {
+      sink(raw);
+      return;
+    }
+    final modified = applyTerminalModifiers(
+      raw,
+      ctrl: _ctrlActive,
+      alt: _altActive,
+    );
+    if (mounted) {
+      setState(() {
+        _ctrlActive = false;
+        _altActive = false;
+      });
+    } else {
+      _ctrlActive = false;
+      _altActive = false;
+    }
+    sink(modified);
+  }
+
+  Future<void> _attach(_TerminalTab tab, _TerminalMode mode) async {
+    final gen = ++tab.attachGen;
     final conn = ref.read(activeConnectionProvider).value;
     if (mode == _TerminalMode.ssh && conn != null && conn.sshConnection != null) {
-      _terminal.write('正在连接 SSH 终端 (${conn.label})...\r\n');
+      tab.terminal.write('正在连接 SSH 终端 (${conn.label})...\r\n');
       try {
         final shell = await conn.sshConnection!.openShell();
-        if (!mounted || gen != _attachGen) {
+        if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
           shell.close();
           return;
         }
-        _sshShell = shell;
-        _subs.add(
+        tab.sshShell = shell;
+        tab.subs.add(
           shell.stdout.listen((bytes) {
-            _terminal.write(utf8.decode(bytes, allowMalformed: true));
+            tab.terminal.write(utf8.decode(bytes, allowMalformed: true));
           }),
         );
-        _subs.add(
+        tab.subs.add(
           shell.stderr.listen((bytes) {
-            _terminal.write(utf8.decode(bytes, allowMalformed: true));
+            tab.terminal.write(utf8.decode(bytes, allowMalformed: true));
           }),
         );
-        _terminal.onOutput = (data) {
+        tab.terminal.onOutput = (data) => _routeTerminalOutput(tab, data, (out) {
           try {
-            shell.stdin.add(Uint8List.fromList(utf8.encode(data)));
+            shell.stdin.add(Uint8List.fromList(utf8.encode(out)));
           } catch (_) {}
-        };
-        _terminal.onResize = (w, h, pw, ph) {
+        });
+        tab.terminal.onResize = (w, h, pw, ph) {
           try {
             shell.resizeTerminal(w, h, pw, ph);
           } catch (_) {}
         };
         return;
       } catch (e) {
-        if (mounted && gen == _attachGen) {
-          _terminal.write('SSH 终端启动失败：$e\r\n');
+        if (mounted && gen == tab.attachGen) {
+          tab.terminal.write('SSH 终端启动失败：$e\r\n');
         }
         return;
       }
     }
 
-    if (mode == _TerminalMode.ssh && mounted && _mode != _TerminalMode.local) {
-      setState(() => _mode = _TerminalMode.local);
+    if (mode == _TerminalMode.ssh && mounted && tab.mode != _TerminalMode.local) {
+      setState(() => tab.mode = _TerminalMode.local);
     }
 
     final runtime = ref.read(localRuntimeProvider).status;
@@ -129,10 +247,10 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                   (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
           ? cwd
           : '/root/workspace';
-      _terminal.write('Appine Debian 13 终端 · 工作区: $guestCwd\r\n');
-      _terminal.write('已启用用户态 Linux 内核（GNU bash / apt 与 Linux 版 agy）。\r\n');
+      tab.terminal.write('Appine Debian 13 终端 · 工作区: $guestCwd\r\n');
+      tab.terminal.write('已启用用户态 Linux 内核（GNU bash / apt 与 Linux 版 agy）。\r\n');
       try {
-        if (!mounted || gen != _attachGen) return;
+        if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) return;
         final args = <String>[
           '--tier',
           '1',
@@ -181,30 +299,34 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           '/bin/bash',
         ];
         final proc = await Process.start(runtime.appineBinPath!, args);
-        if (!mounted || gen != _attachGen) {
+        if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
           proc.kill();
           return;
         }
-        _localShell = proc;
-        _subs.add(
+        tab.localShell = proc;
+        tab.subs.add(
           proc.stdout.listen((bytes) {
-            _terminal.write(
+            tab.terminal.write(
               utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
             );
           }),
         );
-        _subs.add(
+        tab.subs.add(
           proc.stderr.listen((bytes) {
-            _terminal.write(
+            tab.terminal.write(
               utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
             );
           }),
         );
-        _terminal.onOutput = (data) => _handleNonPtyOutput(proc, data);
+        tab.terminal.onOutput = (data) => _routeTerminalOutput(
+          tab,
+          data,
+          (out) => _handleNonPtyOutput(tab, proc, out),
+        );
         return;
       } catch (e) {
-        if (!mounted || gen != _attachGen) return;
-        _terminal.write('Appine 终端启动失败，回退至本机 Shell：$e\r\n');
+        if (!mounted || gen != tab.attachGen) return;
+        tab.terminal.write('Appine 终端启动失败，回退至本机 Shell：$e\r\n');
       }
     }
 
@@ -221,8 +343,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                   (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
           ? cwd
           : '/root/workspace';
-      _terminal.write('PRoot Ubuntu 24.04 终端 · 工作区: $guestCwd\r\n');
-      _terminal.write('已启用 GNU bash / apt 与 Linux 版 agy。\r\n');
+      tab.terminal.write('PRoot Ubuntu 24.04 终端 · 工作区: $guestCwd\r\n');
+      tab.terminal.write('已启用 GNU bash / apt 与 Linux 版 agy。\r\n');
       try {
         final l2sDir = '$rootfs/.l2s';
         final prootTmp = '$home/.cache/proot-tmp';
@@ -236,7 +358,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         final guestShell = hasBash ? '/bin/bash' : '/bin/sh';
         final hasCaBundle =
             await File('$rootfs/etc/ssl/certs/ca-certificates.crt').exists();
-        if (!mounted || gen != _attachGen) return;
+        if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) return;
         final args = <String>[
           '--link2symlink',
           '-0',
@@ -289,42 +411,46 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           args,
           environment: hostEnv,
         );
-        if (!mounted || gen != _attachGen) {
+        if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
           proc.kill();
           return;
         }
-        _localShell = proc;
-        _subs.add(
+        tab.localShell = proc;
+        tab.subs.add(
           proc.stdout.listen((bytes) {
-            _terminal.write(
+            tab.terminal.write(
               utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
             );
           }),
         );
-        _subs.add(
+        tab.subs.add(
           proc.stderr.listen((bytes) {
-            _terminal.write(
+            tab.terminal.write(
               utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
             );
           }),
         );
-        _terminal.onOutput = (data) => _handleNonPtyOutput(proc, data);
+        tab.terminal.onOutput = (data) => _routeTerminalOutput(
+          tab,
+          data,
+          (out) => _handleNonPtyOutput(tab, proc, out),
+        );
         return;
       } catch (e) {
-        if (!mounted || gen != _attachGen) return;
-        _terminal.write('PRoot 终端启动失败，回退至本机 Shell：$e\r\n');
+        if (!mounted || gen != tab.attachGen) return;
+        tab.terminal.write('PRoot 终端启动失败，回退至本机 Shell：$e\r\n');
       }
     }
 
-    _terminal.write('本机 Shell · 工作区: $cwd\r\n');
+    tab.terminal.write('本机 Shell · 工作区: $cwd\r\n');
     if (runtime.binPath != null && runtime.binPath!.isNotEmpty) {
-      _terminal.write('已将 agy 加入 PATH，可直接输入 agy --version 等命令。\r\n');
+      tab.terminal.write('已将 agy 加入 PATH，可直接输入 agy --version 等命令。\r\n');
     }
     try {
       final shellBin = await File('/system/bin/sh').exists()
           ? '/system/bin/sh'
           : '/bin/sh';
-      if (!mounted || gen != _attachGen) return;
+      if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) return;
       final sysPath =
           Platform.environment['PATH'] ?? '/system/bin:/system/xbin:/bin';
       final home = runtime.homePath;
@@ -353,44 +479,48 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         'TERM': 'xterm-256color',
       };
       final cwdExists = await Directory(cwd).exists();
-      if (!mounted || gen != _attachGen) return;
+      if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) return;
       final proc = await Process.start(
         shellBin,
         const [],
         workingDirectory: cwdExists ? cwd : null,
         environment: env,
       );
-      if (!mounted || gen != _attachGen) {
+      if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
         proc.kill();
         return;
       }
-      _localShell = proc;
-      _subs.add(
+      tab.localShell = proc;
+      tab.subs.add(
         proc.stdout.listen((bytes) {
-          _terminal.write(
+          tab.terminal.write(
             utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
           );
         }),
       );
-      _subs.add(
+      tab.subs.add(
         proc.stderr.listen((bytes) {
-          _terminal.write(
+          tab.terminal.write(
             utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
           );
         }),
       );
-      _terminal.onOutput = (data) => _handleNonPtyOutput(proc, data);
+      tab.terminal.onOutput = (data) => _routeTerminalOutput(
+        tab,
+        data,
+        (out) => _handleNonPtyOutput(tab, proc, out),
+      );
     } catch (e) {
-      if (mounted && gen == _attachGen) {
-        _terminal.write('无法启动本机 Shell：$e\r\n');
+      if (mounted && gen == tab.attachGen) {
+        tab.terminal.write('无法启动本机 Shell：$e\r\n');
       }
     }
   }
 
-  void _handleNonPtyOutput(Process proc, String data) {
+  void _handleNonPtyOutput(_TerminalTab tab, Process proc, String data) {
     if (data == '\x03') {
       proc.kill(ProcessSignal.sigint);
-      _terminal.write('^C\r\n');
+      tab.terminal.write('^C\r\n');
       return;
     }
     final normalized = data.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
@@ -399,17 +529,48 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     } catch (_) {}
     // Local shell is non-PTY so echo printable & pasted multi-line input cleanly.
     if (data == '\r' || data == '\n' || data == '\r\n') {
-      _terminal.write('\r\n');
+      tab.terminal.write('\r\n');
     } else if (data == '\x7f' || data == '\b') {
-      _terminal.write('\b \b');
+      tab.terminal.write('\b \b');
     } else if (normalized.codeUnits.every((c) => c >= 32 || c == 9 || c == 10)) {
-      _terminal.write(normalized.replaceAll('\n', '\r\n'));
+      tab.terminal.write(normalized.replaceAll('\n', '\r\n'));
     }
   }
 
   void _sendRaw(String seq) {
     HapticFeedback.selectionClick();
-    _terminal.onOutput?.call(seq);
+    _activeTab.terminal.onOutput?.call(seq);
+  }
+
+  Future<void> _copySelection() async {
+    final tab = _activeTab;
+    final selection = tab.controller.selection;
+    String text = '';
+    if (selection != null) {
+      text = tab.terminal.buffer.getText(selection).trim();
+    }
+    if (text.isEmpty) {
+      // Fallback: copy last up to 30 non-empty lines from terminal buffer.
+      final lines = <String>[];
+      final total = tab.terminal.buffer.lines.length;
+      final start = math.max(0, total - 30);
+      for (var i = start; i < total; i++) {
+        final line = tab.terminal.buffer.lines[i].getText().trimRight();
+        if (line.isNotEmpty) lines.add(line);
+      }
+      text = lines.join('\n').trim();
+    }
+    if (text.isEmpty) {
+      if (mounted) showBriefNotice(context, '终端暂无可复制内容');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      showBriefNotice(
+        context,
+        selection != null ? '已复制选中内容' : '已复制最近终端输出',
+      );
+    }
   }
 
   Future<void> _pasteClipboard() async {
@@ -422,9 +583,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     _sendRaw(text);
   }
 
+  void _adjustFontSize(double delta) {
+    setState(() {
+      _fontSize = (_fontSize + delta).clamp(_minFontSize, _maxFontSize);
+    });
+  }
+
   @override
   void dispose() {
-    unawaited(_detach());
+    for (final tab in _tabs) {
+      tab.dispose();
+    }
+    _tabs.clear();
     super.dispose();
   }
 
@@ -438,6 +608,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final bottomInset = keyboard > 0 ? keyboard : bottom;
     final scheme = Theme.of(context).colorScheme;
+    final activeTab = _activeTab;
 
     const shortcuts = <(String, String)>[
       ('Esc', '\x1b'),
@@ -463,21 +634,30 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   12,
-                  top + 60,
+                  top + 96,
                   12,
                   bottomInset + 54,
                 ),
                 child: ClipRRect(
                   borderRadius: AppShape.radiusLg,
-                  child: TerminalView(
-                    _terminal,
-                    autofocus: true,
-                    padding: const EdgeInsets.all(10),
+                  child: IndexedStack(
+                    index: _activeIndex,
+                    children: [
+                      for (final tab in _tabs)
+                        TerminalView(
+                          tab.terminal,
+                          key: ValueKey('term-tab-view-${tab.id}'),
+                          controller: tab.controller,
+                          autofocus: identical(tab, activeTab),
+                          padding: const EdgeInsets.all(10),
+                          textStyle: TerminalStyle(fontSize: _fontSize),
+                        ),
+                    ],
                   ),
                 ),
               ),
             ),
-            // Floating mobile shortcut key bar
+            // Floating mobile shortcut key bar with sticky Ctrl / Alt + Copy / Paste
             Positioned(
               left: 12,
               right: 12,
@@ -493,6 +673,30 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                     vertical: 4,
                   ),
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: _TermKeyChip(
+                        key: const ValueKey('term-key-ctrl'),
+                        label: 'Ctrl',
+                        active: _ctrlActive,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _ctrlActive = !_ctrlActive);
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: _TermKeyChip(
+                        key: const ValueKey('term-key-alt'),
+                        label: 'Alt',
+                        active: _altActive,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _altActive = !_altActive);
+                        },
+                      ),
+                    ),
                     for (final (label, seq) in shortcuts)
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
@@ -502,7 +706,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                           onTap: () => _sendRaw(seq),
                         ),
                       ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: _TermKeyChip(
+                        key: const ValueKey('term-key-copy'),
+                        label: '复制',
+                        onTap: () => unawaited(_copySelection()),
+                      ),
+                    ),
                     _TermKeyChip(
+                      key: const ValueKey('term-key-paste'),
                       label: '粘贴',
                       onTap: () => unawaited(_pasteClipboard()),
                     ),
@@ -510,54 +723,146 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                 ),
               ),
             ),
-            // Floating glass top toolbar with Local / SSH toggle
+            // Floating glass top toolbar + multi-tab strip
             Positioned(
               left: 12,
               right: 12,
               top: top,
-              height: 56,
-              child: BackdropGroup(
-                child: Row(
-                  children: [
-                    GlassIconButton(
-                      icon: AppIcons.back,
-                      tooltip: '返回',
-                      onPressed: () => Navigator.of(context).maybePop(),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Center(
-                        child: hasSsh
-                            ? SizedBox(
-                                width: 220,
-                                child: SegmentedPill<_TerminalMode>(
-                                  selected: _mode,
-                                  onChanged: (m) => unawaited(_switchMode(m)),
-                                  segments: const [
-                                    PillSegment(_TerminalMode.local, '本机 Shell'),
-                                    PillSegment(_TerminalMode.ssh, 'SSH 终端'),
-                                  ],
-                                ),
-                              )
-                            : Text(
-                                '本机终端',
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(color: scheme.onSurface),
-                              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    height: 52,
+                    child: BackdropGroup(
+                      child: Row(
+                        children: [
+                          GlassIconButton(
+                            icon: AppIcons.back,
+                            tooltip: '返回',
+                            onPressed: () => Navigator.of(context).maybePop(),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Center(
+                              child: hasSsh
+                                  ? SizedBox(
+                                      width: 200,
+                                      child: SegmentedPill<_TerminalMode>(
+                                        selected: activeTab.mode,
+                                        onChanged: (m) =>
+                                            unawaited(_switchMode(m)),
+                                        segments: const [
+                                          PillSegment(
+                                            _TerminalMode.local,
+                                            '本机 Shell',
+                                          ),
+                                          PillSegment(
+                                            _TerminalMode.ssh,
+                                            'SSH 终端',
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : Text(
+                                      '终端（${_tabs.length}）',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(color: scheme.onSurface),
+                                    ),
+                            ),
+                          ),
+                          _TermKeyChip(
+                            label: 'A−',
+                            onTap: () => _adjustFontSize(-1),
+                          ),
+                          const SizedBox(width: 4),
+                          _TermKeyChip(
+                            label: 'A+',
+                            onTap: () => _adjustFontSize(1),
+                          ),
+                          const SizedBox(width: 6),
+                          GlassIconButton(
+                            icon: AppIcons.restart,
+                            tooltip: '重启当前标签终端',
+                            onPressed: () async {
+                              final tab = _activeTab;
+                              await tab.detach();
+                              tab.terminal.write('\r\n--- 已重启终端 ---\r\n');
+                              await _attach(tab, tab.mode);
+                            },
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    GlassIconButton(
-                      icon: AppIcons.restart,
-                      tooltip: '重启当前终端',
-                      onPressed: () async {
-                        await _detach();
-                        _terminal.write('\r\n--- 已重启终端 ---\r\n');
-                        await _attach(_mode);
-                      },
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 34,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _tabs.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 6),
+                            itemBuilder: (context, index) {
+                              final tab = _tabs[index];
+                              final selected = index == _activeIndex;
+                              return _TermTabPill(
+                                key: ValueKey('term-tab-${tab.id}'),
+                                label: tab.title,
+                                selected: selected,
+                                canClose: _tabs.length > 1,
+                                onTap: () =>
+                                    setState(() => _activeIndex = index),
+                                onClose: () => _closeTab(index),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Material(
+                          color: scheme.primaryContainer.withValues(alpha: 0.72),
+                          shape: Squircle.border(10),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            key: const ValueKey('term-add-tab'),
+                            onTap: () => _spawnTab(),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    AppIcons.add,
+                                    size: 16,
+                                    color: scheme.onPrimaryContainer,
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    '新标签',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: scheme.onPrimaryContainer,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -567,25 +872,111 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   }
 }
 
+class _TermTabPill extends StatelessWidget {
+  const _TermTabPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.canClose,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  final String label;
+  final bool selected;
+  final bool canClose;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: selected
+          ? scheme.primary.withValues(alpha: 0.18)
+          : scheme.surface.withValues(alpha: 0.55),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.55)
+              : scheme.outlineVariant.withValues(alpha: 0.35),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(10, 0, canClose ? 4 : 10, 0),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                AppIcons.terminal,
+                size: 13,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: selected ? scheme.primary : scheme.onSurface,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+              if (canClose) ...[
+                const SizedBox(width: 2),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onClose,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      AppIcons.close,
+                      size: 13,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _TermKeyChip extends StatelessWidget {
   const _TermKeyChip({
+    super.key,
     required this.label,
     required this.onTap,
     this.danger = false,
+    this.active = false,
   });
 
   final String label;
   final VoidCallback onTap;
   final bool danger;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dsh = DshColors.of(context);
+    final bg = active
+        ? scheme.primary.withValues(alpha: 0.24)
+        : danger
+        ? dsh.danger.withValues(alpha: 0.14)
+        : scheme.onSurface.withValues(alpha: 0.06);
+    final fg = active
+        ? scheme.primary
+        : danger
+        ? dsh.danger
+        : scheme.onSurface;
     return Material(
-      color: danger
-          ? dsh.danger.withValues(alpha: 0.14)
-          : scheme.onSurface.withValues(alpha: 0.06),
+      color: bg,
       shape: Squircle.border(8),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -596,7 +987,7 @@ class _TermKeyChip extends StatelessWidget {
             child: Text(
               label,
               style: AppType.monoLabel(
-                color: danger ? dsh.danger : scheme.onSurface,
+                color: fg,
               ).copyWith(fontSize: 12, fontWeight: FontWeight.w600),
             ),
           ),

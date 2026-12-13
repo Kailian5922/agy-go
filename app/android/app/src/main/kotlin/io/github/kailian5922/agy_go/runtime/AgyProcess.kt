@@ -270,9 +270,9 @@ class AgyProcess(
 
     fun isAlive(): Boolean = process?.isAlive == true
 
-    fun stop() {
+    fun stop(graceMs: Long = 1500L) {
         stopping = true
-        cleanupResources()
+        cleanupResources(graceMs = graceMs)
     }
 
     private fun buildAcpArgs(logFilePath: String): List<String> {
@@ -406,6 +406,7 @@ class AgyProcess(
                 while (!stopping) {
                     val frame = readBoundedLine(input, MAX_CLIENT_FRAME_BYTES) ?: break
                     val stdin = processStdin ?: break
+                    AgyService.noteNativeTraffic(context)
                     synchronized(stdin) {
                         stdin.write(frame)
                         stdin.newLine()
@@ -461,6 +462,7 @@ class AgyProcess(
     }
 
     private fun forwardToClient(line: String) {
+        AgyService.noteNativeTraffic(context)
         synchronized(clientLock) {
             val writer = activeClientWriter
             if (writer == null) {
@@ -578,7 +580,7 @@ class AgyProcess(
         }
     }
 
-    private fun cleanupResources() {
+    private fun cleanupResources(graceMs: Long = 1500L) {
         synchronized(clientLock) {
             try {
                 activeClient?.close()
@@ -608,18 +610,7 @@ class AgyProcess(
         val proc = process
         process = null
         if (proc != null) {
-            if (proc.isAlive) {
-                proc.destroy()
-                try {
-                    if (!proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                        proc.destroyForcibly()
-                        runCatching { proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                    }
-                } catch (_: Exception) {
-                    proc.destroyForcibly()
-                    runCatching { proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                }
-            }
+            ProcessReaper.terminateProcessTree(proc, graceMs = graceMs)
             // Close stdout/stderr pipes so reader threads cannot stay blocked forever if a
             // detached grandchild inherited the pipe file descriptors.
             runCatching { proc.inputStream.close() }
@@ -631,8 +622,8 @@ class AgyProcess(
 
     companion object {
         private const val ACP_LOG_REL_PATH = ".cache/agy-acp-live.log"
-        private const val MAX_PENDING_FRAMES = 512
-        private const val MAX_PENDING_BYTES = 8 * 1024 * 1024
+        private const val MAX_PENDING_FRAMES = 2048
+        private const val MAX_PENDING_BYTES = 16 * 1024 * 1024
         private const val MAX_LOG_LINE_BYTES = 16384
         private const val MAX_AUTH_LINE_BYTES = 512
         private const val MAX_CLIENT_FRAME_BYTES = 32 * 1024 * 1024

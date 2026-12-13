@@ -58,13 +58,23 @@
 
 ## 3. MCP 手机操控与官方自定义扩展
 
-- `PhoneMcpServer.kt` 在 `127.0.0.1:<随机端口>/mcp` 提供标准 MCP Streamable HTTP（JSON-RPC 2.0，Bearer Token 鉴权），由 `PhoneController` 自动写入官方 `~/.gemini/config/mcp_config.json`（使用 `serverUrl` schema）并在 `ChatController` 的 `session/new` 中通过 `HttpMcpServerConfig` 注入，完全无需改动 `agy` 二进制。
+- `PhoneMcpServer.kt` 在 `127.0.0.1:<随机端口>/mcp` 提供标准 MCP Streamable HTTP（JSON-RPC 2.0，Bearer Token 鉴权，15 个内置工具含 `phone_deliver_file`），由 `PhoneController` 自动写入官方 `~/.gemini/config/mcp_config.json`（使用 `serverUrl` schema）并在 `ChatController` 的 `session/new` 中通过 `HttpMcpServerConfig` 注入，完全无需改动 `agy` 二进制。
 - `AgyConfigController` 原生读写官方扩展目录与配置：`~/.gemini/config/agents` & `.agents/agents`（Custom Agents）、`~/.gemini/config/hooks.json` & `.agents/hooks.json`（Lifecycle Hooks）、`~/.gemini/config/plugins` & `plugins.json` & `config.json`（Plugins 发现与启停）、`SKILL.md` 及 `GEMINI.md`。
-- `SafetyGate.kt` 强制执行三档确认策略，对银行/支付/密码管理器包名及敏感关键词（支付、转账、验证码、密码、卸载、删除等）的修改操作**始终拦截并等待人工确认**；超时、断连或点击「紧急停止」均 **fail-closed 拒绝**。
+- `SafetyGate.kt` 强制执行三档确认策略与按应用规则（`DEFAULT` / `ALWAYS_ASK` / `ALWAYS_DENY` / `ALLOW_NON_SENSITIVE`），对银行/支付/密码管理器包名及敏感关键词（支付、转账、验证码、密码、卸载、删除等）的修改操作**始终优先拦截并等待人工确认**，按应用规则绝无法绕过该底线；超时、断连或点击「紧急停止」均 **fail-closed 拒绝**。
+- `PhoneScriptsController`（`phone_scripts_state.dart`）支持将成功执行的 `phone_*` 操作一键录制为可复用的自然语言自动化脚本，支持一键回放（预填并运行）及 JSON 导入/导出。
 
 ## 4. 语音、桌宠、分享与系统集成
 
 - **语音（`VoicePlugin.kt`）**：调用 Android 原生 `SpeechRecognizer` 流式识别并回填至 `ComposerBar`，同时提供 `TextToSpeech` 回复朗读。
-- **桌宠极其喵（`StarlingAvatar` + `PetOverlayService.kt`）**：基于网络流传的 AI 生成形象二次创作的双形态像素图集动画；状态由 `petMoodProvider` 实时联动（思考、工具执行、等待确认、完成、休眠）。
+- **桌宠极其喵（`StarlingAvatar` + `PetOverlayService.kt`）**：基于网络流传的 AI 生成形象二次创作的双形态像素图集动画；状态由 `petMoodProvider` 实时联动（思考、工具执行、等待确认、完成、休眠），并可在精简模式中独立开关显示。
 - **分享与回放（`ConversationExport` + `ShareScreen`）**：导出前自动正则脱敏 API Key / OAuth Token / 私钥 PEM，支持 `RepaintBoundary` 3x PNG 分享卡（经 `FileProvider` 调用系统分享）与 `agy-go-replay/v1` JSON 步进回放。
-- **后台保活与自更新（`SystemPlugin.kt` + `KeepAliveAndUpdateScreen`）**：识别小米/华为/荣耀/OPPO/vivo/三星 ROM 并提供省电豁免及厂商自启动直达，支持检查 GitHub Releases 最新 APK 并验证下载安装。
+- **后台保活与自更新（`SystemPlugin.kt` + `KeepAliveAndUpdateScreen`）**：识别小米/华为/荣耀/OPPO/vivo/三星 ROM 并提供省电豁免及厂商自启动直达，支持检查 GitHub Releases 最新 APK 并验证下载安装，并提供 4 套 `<activity-alias>` 桌面图标无感切换（先启用目标别名再禁用旧别名）。
+
+## 5. 文件交付、交互卡片、自动化与体验增强
+
+- **文件交付卡片与多格式富预览**：`phone_deliver_file` MCP 工具将代理生成的文件校验并拷贝到安全暂存目录（可选同时复制到 `Download/AGY-Go/`），返回带 SHA-256、MIME、体积的结构化载荷；`DeliveredFilesCard` 在对话气泡中直接渲染可操作交付卡（站内富预览、存到下载、系统分享、本地 APK 安装）；`RichFilePreviewSheet` 内置 CSV 表格、ZIP 目录树、HTML/SVG、Markdown、代码与图片预览。
+- **内置可交互可视化卡片（`agy-visual-cards` Skill）**：`GuestWorkspaceSetup.kt` 自动同步 `~/.gemini/skills/agy-visual-cards/SKILL.md` 引导 `agy` 输出 ` ```agy-card ` JSON 块；客户端 `visual_card_parser.dart` / `visual_charts.dart` / `visual_card_view.dart` 原生渲染折线图、柱状图、环形图、KPI 指标卡、对比表与交互式参数计算器（实时滑块联动），失败时优雅降级为原始代码块。
+- **后台防孤儿回收与本地定时任务**：`ProcessReaper.kt` 遍历 `/proc/<pid>/stat` 在免 Root 条件下按叶子优先顺序回收 `agy`/`proot`/`appine` 子进程树，接入 `AgyService.onTaskRemoved()` 与 `onDestroy()`；`ScheduledTaskRunner.kt` + `ScheduledTaskReceiver.kt` 结合 `AlarmManager.setAndAllowWhileIdle` 支持每小时/每日/每周定时触发无头 `agy -p <prompt> --output-format text`，按任务独立配置权限模式并推送完成通知与执行日志。
+- **多标签终端、自适应分栏与会话追踪**：`TerminalScreen` 支持最多 8 个独立标签页、粘滞 `Ctrl`/`Alt` 快捷键、复制/粘贴与字号缩放；`HomeShell` 在宽屏（`>= 840dp`）启用可折叠左侧常驻会话栏；对话支持点击时间戳、首问自动生成中文会话标题（不覆盖用户自定义标题）、会话详情页工具轨迹一键跳转对应回合，以及 `SubagentLineageCard` 子代理血缘树与 `ActivityHeatmapPage` 52 周活跃度热力图。
+- **双语主题与精简模式**：`AppStrings` 响应中/英实时切换；`wallpaper_palette.dart` 从壁纸提取色度加权主色配合 `AppAccent.fromSeedColor` 驱动整套主题与自选种子色；`SlimModeConfig` 允许按需隐藏桌宠、动态流体玻璃、快捷栏与侧栏模块。
+

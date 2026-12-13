@@ -597,6 +597,48 @@ class RuntimeController private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Fast non-reentrant process reap invoked from [AgyService.onTaskRemoved] when the user
+     * swipes AGY Go out of Android Recents. Detaches all managed processes immediately and
+     * terminates their process trees with a tight grace window so no orphan PRoot/Appine/agy
+     * processes survive app dismissal.
+     */
+    fun onAppTaskRemoved() {
+        reapManagedProcessesFast(reason = "taskRemoved")
+    }
+
+    /**
+     * Fast non-reentrant cleanup invoked from [AgyService.onDestroy] without calling back into
+     * [AgyService.stopService].
+     */
+    fun onServiceDestroyed() {
+        reapManagedProcessesFast(reason = "serviceDestroyed")
+    }
+
+    private fun reapManagedProcessesFast(reason: String) {
+        val (prevProc, prevRcProc) = synchronized(lock) {
+            val p = detachProcessLocked()
+            val rc = detachRemoteControlLocked()
+            if (p != null || rc != null) {
+                refreshInstalledStateLocked()
+            }
+            p to rc
+        }
+        val loginProcActive = synchronized(loginLock) { loginProcess != null }
+        if (prevProc == null && prevRcProc == null && !loginProcActive) return
+        appendLog("[runtime] reaping managed processes ($reason)", "system")
+        // Execute teardown on a short-lived daemon thread with bounded wait so we never block
+        // Android's main looper ANR watchdog while still reaping before the process exits.
+        val reaperThread = Thread({
+            runCatching { stopLoginProcess() }
+            runCatching { prevRcProc?.stop(graceMs = FAST_REAP_GRACE_MS) }
+            runCatching { prevProc?.stop(graceMs = FAST_REAP_GRACE_MS) }
+        }, "agy-reap-$reason").apply { isDaemon = true }
+        reaperThread.start()
+        runCatching { reaperThread.join(FAST_REAP_JOIN_MS) }
+        emitStatus()
+    }
+
     fun reset(keepHome: Boolean) {
         worker.execute {
             stopLoginProcess()
@@ -929,6 +971,64 @@ class RuntimeController private constructor(private val context: Context) {
             }
         }
     }
+
+    fun runScheduledPromptSync(
+        taskId: String,
+        name: String,
+        prompt: String,
+        workspacePath: String,
+        permissionWire: String,
+    ): ScheduledTaskRunner.RunResult {
+        val (currentAuth, activeBackend, storageOn, binds) = synchronized(lock) {
+            listOf(authConfig, activeBackendLocked(), phoneStorageEnabled, extraWorkspaceBinds)
+        }
+        val mounted = (storageOn as Boolean) && PhoneStorage.isGranted(context)
+        @Suppress("UNCHECKED_CAST")
+        return ScheduledTaskRunner.runPromptOnce(
+            context = context,
+            installer = installer,
+            authConfig = currentAuth as AgyAuthHelper.AuthConfig,
+            backend = activeBackend as RuntimeBackend,
+            phoneStorageMounted = mounted,
+            extraWorkspaceBinds = binds as List<String>,
+            taskId = taskId,
+            name = name,
+            prompt = prompt,
+            workspacePath = workspacePath,
+            permissionWire = permissionWire,
+        )
+    }
+
+    fun runScheduledPrompt(
+        taskId: String,
+        name: String,
+        prompt: String,
+        workspacePath: String,
+        permissionWire: String,
+        callback: (Result<Map<String, Any?>>) -> Unit,
+    ) {
+        quotaWorker.execute {
+            try {
+                val res = runScheduledPromptSync(
+                    taskId = taskId,
+                    name = name,
+                    prompt = prompt,
+                    workspacePath = workspacePath,
+                    permissionWire = permissionWire,
+                )
+                callback(Result.success(res.toMap()))
+            } catch (e: Throwable) {
+                callback(Result.failure(e))
+            }
+        }
+    }
+
+    fun syncSchedules(tasks: List<Map<String, Any?>>) {
+        ScheduledTaskRunner.syncAlarms(context, tasks)
+    }
+
+    fun takeScheduleRunLogs(): List<Map<String, Any?>> =
+        ScheduledTaskRunner.takeBackgroundRuns(context)
 
     /**
      * Runs `agy acp --login` in headless SSH-style URL loop mode so the user can sign in with
@@ -1311,6 +1411,8 @@ class RuntimeController private constructor(private val context: Context) {
         private const val MAX_LOG_LINES = 400
         private const val MAX_RC_LOG_LINES = 60
         private const val RC_LOG_STATUS_THROTTLE_MS = 400L
+        private const val FAST_REAP_GRACE_MS = 350L
+        private const val FAST_REAP_JOIN_MS = 1200L
         private const val PREFS_NAME = "agy_runtime_prefs"
         private const val K_RUNTIME_BACKEND = "runtime_backend"
         private const val K_PREFER_PROOT = "prefer_proot"

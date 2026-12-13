@@ -1966,12 +1966,15 @@ class ChatController extends Notifier<ChatState> {
         final titleSeed = cleanBody.isNotEmpty
             ? cleanBody
             : stagedAttachments.map((a) => a.name).join(', ');
+        final autoTitle = deriveAutoSessionTitle(titleSeed);
         final createdInfo = AcpSessionInfo(
           sessionId: sid,
           cwd: cwd,
-          title: titleSeed.length > 36
-              ? '${titleSeed.substring(0, 36)}…'
-              : titleSeed,
+          title: autoTitle.isNotEmpty
+              ? autoTitle
+              : (titleSeed.length > 36
+                    ? '${titleSeed.substring(0, 36)}…'
+                    : titleSeed),
           updatedAt: DateTime.now(),
         );
 
@@ -1998,6 +2001,11 @@ class ChatController extends Notifier<ChatState> {
           ref
               .read(sessionsProvider.notifier)
               .registerCreatedSession(createdInfo, select: true);
+          unawaited(
+            ref
+                .read(sessionsProvider.notifier)
+                .applyAutoTitleIfNeeded(sid, titleSeed),
+          );
         } else {
           // User switched conversations or workspaces while `session/new` was
           // awaiting — park this new session and continue executing in background.
@@ -2027,6 +2035,11 @@ class ChatController extends Notifier<ChatState> {
           ref
               .read(sessionsProvider.notifier)
               .registerCreatedSession(createdInfo, select: false);
+          unawaited(
+            ref
+                .read(sessionsProvider.notifier)
+                .applyAutoTitleIfNeeded(sid, titleSeed),
+          );
         }
 
         final pendingFolder = ref
@@ -3303,3 +3316,24 @@ final runningSessionIdsProvider = Provider<Set<String>>((ref) {
     ...bgIds,
   };
 });
+
+/// One-shot scroll target request so Trajectory / SessionDetail pages can jump
+/// [ChatScreen] directly to a specific transcript item ID.
+class ChatScrollTargetController extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void jumpTo(String itemId) {
+    if (itemId.isEmpty) return;
+    state = itemId;
+  }
+
+  void clear() {
+    state = null;
+  }
+}
+
+final chatScrollTargetProvider =
+    NotifierProvider<ChatScrollTargetController, String?>(
+      ChatScrollTargetController.new,
+    );

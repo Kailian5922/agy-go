@@ -30,8 +30,15 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
   @override
   Widget build(BuildContext context) {
     final sys = ref.watch(systemToolsProvider);
-    final keepScreenOn = ref.watch(
-      settingsProvider.select((s) => s.keepScreenOnWhileRunning),
+    final keepCfg = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          keepScreenOn: s.keepScreenOnWhileRunning,
+          keepCpuAwake: s.keepCpuAwakeWhileEngineRunning,
+          silentAudio: s.silentAudioAntiFreeze,
+          autoShizuku: s.autoShizukuKeepAlive,
+        ),
+      ),
     );
     final phone = ref.watch(phoneControlProvider);
     final dev = sys.device;
@@ -46,10 +53,13 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
         ? '待授权'
         : '已就绪 (uid ${phone.shizukuUid ?? 2000})';
     final keepAliveResult = sys.shizukuKeepAliveResult;
+    final fgsLabel = dev.foregroundServiceActive
+        ? '运行中${dev.wakeLockHeld ? ' · 唤醒锁已持有' : ''}${dev.silentAudioActive ? ' · 静音锚点激活' : ''}'
+        : (dev.lastForegroundError != null ? '启动受限（点刷新重试）' : '待机（引擎运行后自动拉起）');
 
     return AppPage.list(
       title: '保活与更新',
-      subtitle: const Text('Shizuku 深度保活、国产 ROM 省电豁免与版本检查'),
+      subtitle: const Text('强力防冻结、Shizuku 深度保活、国产 ROM 省电豁免与版本检查'),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
@@ -73,18 +83,22 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
             '${dev.manufacturer} ${dev.model} · Android API ${dev.sdkInt}',
           ),
           footer: OverviewFooter(
-            tone: dev.ignoringBatteryOptimizations
-                ? StatusTone.ok
-                : StatusTone.warn,
-            text: dev.ignoringBatteryOptimizations
-                ? '切后台时不易被系统回收'
-                : '建议放行后台运行以避免任务中断',
+            tone: dev.lastForegroundError != null
+                ? StatusTone.error
+                : (dev.ignoringBatteryOptimizations
+                      ? StatusTone.ok
+                      : StatusTone.warn),
+            text: dev.lastForegroundError != null
+                ? '前台服务受限：${dev.lastForegroundError}'
+                : (dev.ignoringBatteryOptimizations
+                      ? '前台保活：$fgsLabel'
+                      : '建议放行后台运行并开启下方防冻结策略'),
           ),
         ),
         SettingsSection(
           title: 'Shizuku 深度保活（推荐）',
           footer: const Text(
-            '借助已授权的 Shizuku 为 AGY Go 自身写入 Doze 白名单、解除 AppOps 后台限制、置为活跃待机桶、放行 netpolicy 后台联网，并可选关闭 Android 12+ 幽灵进程限制——显著降低切后台后网页版断连、虚拟屏操控断联和网络掉线。重启手机后重新点一次即可恢复。',
+            '借助已授权的 Shizuku 一次性写入 Doze 白名单、AppOps 后台/唤醒锁/防冻结豁免（POWER_RESTRICTIONS）、最高 exempted 待机桶、netpolicy 后台联网白名单，并同步通过 device_config + settings 完整关闭 Android 12+ 幽灵子进程杀手。',
           ),
           children: [
             InfoRow(
@@ -96,10 +110,20 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
                 icon: AppIcons.engine,
                 tint: 2,
                 title: '停用子进程限制（防幽灵进程杀手）',
-                subtitle: '等价于开发者选项「停用子进程限制」，避免后台杀掉 agy / PRoot 子进程',
+                subtitle: '写入 device_config max_phantom_processes 与系统开关，防后台强杀 Appine / agy',
                 value: _disablePhantomProcs,
                 onChanged: (v) => setState(() => _disablePhantomProcs = v),
               ),
+            SettingsSwitchTile(
+              icon: AppIcons.refresh,
+              tint: 4,
+              title: 'Shizuku 就绪时自动续期深度保活',
+              subtitle: '重启手机后打开 App 时自动补齐保活规则，无需手动重按',
+              value: keepCfg.autoShizuku,
+              onChanged: (v) => unawaited(
+                ref.read(settingsProvider.notifier).setAutoShizukuKeepAlive(v),
+              ),
+            ),
             SettingsTile(
               icon: AppIcons.keepAlive,
               tint: shizukuReady ? 4 : 3,
@@ -109,7 +133,7 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
                   ? '一键应用 Shizuku 深度保活'
                   : '前往配置 / 授权 Shizuku',
               subtitle: shizukuReady
-                  ? '对本应用执行 Doze + AppOps + 活跃桶 + 后台联网白名单'
+                  ? '执行 Doze + 防冻结 AppOps + exempted 桶 + 联网白名单 + 子进程解锁'
                   : '授权后即可免 Root 解除后台冻结与断网限制',
               onTap: sys.applyingShizukuKeepAlive
                   ? null
@@ -127,6 +151,13 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
                           .applyShizukuKeepAlive(
                             disablePhantomProcKiller: _disablePhantomProcs,
                           );
+                      if (res.ok && !keepCfg.autoShizuku) {
+                        unawaited(
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setAutoShizukuKeepAlive(true),
+                        );
+                      }
                       if (!context.mounted) return;
                       if (res.ok) {
                         showBriefNotice(
@@ -185,6 +216,50 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
           ],
         ),
         SettingsSection(
+          title: '切后台强力防冻结（国产 ROM 必开）',
+          footer: const Text(
+            '澎湃 HyperOS / ColorOS / OriginOS / 鸿蒙等系统在切后台后会把普通前台服务限频或冻住网络。\n'
+            '1) 开启「强力防冻结通道」后，仅在切后台且任务运行期间启用极低功耗零音量音频锚点（绝不抢占音乐/视频焦点），回到前台或任务结束自动释放；\n'
+            '2) 配合开启「极其喵桌面悬浮球」和「最近任务上锁」，可进一步避免系统冻结进程。',
+          ),
+          children: [
+            InfoRow(
+              label: '前台保活服务',
+              value: fgsLabel,
+            ),
+            SettingsSwitchTile(
+              icon: AppIcons.highPower,
+              tint: 4,
+              title: '强力防冻结通道（静音音频锚点）',
+              subtitle: '仅切后台且有任务时生效，不暂停音乐/视频，显著防 CPU 限频与断网',
+              value: keepCfg.silentAudio,
+              onChanged: (v) async {
+                await ref
+                    .read(settingsProvider.notifier)
+                    .setSilentAudioAntiFreeze(v);
+                unawaited(
+                  ref.read(systemToolsProvider.notifier).refreshDeviceInfo(),
+                );
+              },
+            ),
+            SettingsSwitchTile(
+              icon: AppIcons.engine,
+              tint: 2,
+              title: '引擎运行时常驻防休眠锁',
+              subtitle: '本机引擎运行期间持续持有 CPU / Wi-Fi 锁，避免对话间隙或思考停顿时被休眠',
+              value: keepCfg.keepCpuAwake,
+              onChanged: (v) async {
+                await ref
+                    .read(settingsProvider.notifier)
+                    .setKeepCpuAwakeWhileEngineRunning(v);
+                unawaited(
+                  ref.read(systemToolsProvider.notifier).refreshDeviceInfo(),
+                );
+              },
+            ),
+          ],
+        ),
+        SettingsSection(
           title: '前台常亮与系统省电设置',
           footer: Text(_vendorHint(dev.manufacturer)),
           children: [
@@ -193,7 +268,7 @@ class _KeepAliveScreenState extends ConsumerState<KeepAliveScreen> {
               tint: 3,
               title: '模型运行时保持屏幕常亮',
               subtitle: '停留在 App 页面且模型思考/执行期间不自动熄屏，结束后自动恢复',
-              value: keepScreenOn,
+              value: keepCfg.keepScreenOn,
               onChanged: (v) => unawaited(
                 ref
                     .read(settingsProvider.notifier)

@@ -515,7 +515,20 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         }
     }
 
-    fun readScreenTree(displayId: Int = Display.DEFAULT_DISPLAY, maxNodes: Int = 140): JSONObject? {
+    fun dumpUiXml(displayId: Int = Display.DEFAULT_DISPLAY): String {
+        val svc = ensureService() ?: return ""
+        return try {
+            svc.dumpUiHierarchyXml(displayId).orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun readScreenTree(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        maxNodes: Int = 140,
+        preloadedXml: String? = null,
+    ): JSONObject? {
         val svc = ensureService() ?: return null
         return try {
             val dims = getDisplayDimensions(displayId)
@@ -524,7 +537,7 @@ class ShizukuPhoneBridge(private val appContext: Context) {
             } catch (_: Throwable) {
                 null
             }
-            val xml = try {
+            val xml = preloadedXml ?: try {
                 svc.dumpUiHierarchyXml(displayId).orEmpty()
             } catch (_: Throwable) {
                 ""
@@ -559,10 +572,11 @@ class ShizukuPhoneBridge(private val appContext: Context) {
         displayId: Int = Display.DEFAULT_DISPLAY,
         tapX: Float? = null,
         tapY: Float? = null,
+        preloadedXml: String? = null,
     ): Pair<String, String> {
-        val svc = ensureService() ?: return "" to ""
+        val xml = preloadedXml ?: dumpUiXml(displayId)
+        if (xml.isBlank()) return "" to ""
         return try {
-            val xml = svc.dumpUiHierarchyXml(displayId).orEmpty()
             RutoUiXmlParser.extractSafetySnippetsFromXml(xml, tapX?.toInt(), tapY?.toInt())
         } catch (_: Throwable) {
             "" to ""

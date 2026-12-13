@@ -40,6 +40,11 @@ class DeviceSystemInfo {
     this.ignoringBatteryOptimizations = false,
     this.versionName = '1.0.0',
     this.versionCode = 2,
+    this.foregroundServiceActive = false,
+    this.wakeLockHeld = false,
+    this.wifiLockHeld = false,
+    this.silentAudioActive = false,
+    this.lastForegroundError,
   });
 
   factory DeviceSystemInfo.fromMap(Map<Object?, Object?> raw) =>
@@ -52,6 +57,11 @@ class DeviceSystemInfo {
             raw['ignoringBatteryOptimizations'] == true,
         versionName: raw['versionName'] as String? ?? '1.0.0',
         versionCode: (raw['versionCode'] as num?)?.toInt() ?? 2,
+        foregroundServiceActive: raw['foregroundServiceActive'] == true,
+        wakeLockHeld: raw['wakeLockHeld'] == true,
+        wifiLockHeld: raw['wifiLockHeld'] == true,
+        silentAudioActive: raw['silentAudioActive'] == true,
+        lastForegroundError: raw['lastForegroundError'] as String?,
       );
 
   final String manufacturer;
@@ -61,6 +71,11 @@ class DeviceSystemInfo {
   final bool ignoringBatteryOptimizations;
   final String versionName;
   final int versionCode;
+  final bool foregroundServiceActive;
+  final bool wakeLockHeld;
+  final bool wifiLockHeld;
+  final bool silentAudioActive;
+  final String? lastForegroundError;
 }
 
 class AppReleaseInfo {
@@ -291,6 +306,31 @@ class SystemToolsController extends Notifier<SystemToolsState> {
     });
   }
 
+  Future<String?> shareLocalFile(
+    String path, {
+    String? mimeType,
+    String title = '分享文件',
+  }) async {
+    return _channel.invokeMethod<String>('shareLocalFile', {
+      'path': path,
+      if (mimeType != null && mimeType.isNotEmpty) 'mimeType': mimeType,
+      'title': title,
+    });
+  }
+
+  Future<String?> saveFileToDownloads(String path, {String? filename}) async {
+    return _channel.invokeMethod<String>('saveFileToDownloads', {
+      'path': path,
+      if (filename != null && filename.isNotEmpty) 'filename': filename,
+    });
+  }
+
+  Future<String?> installLocalApk(String path) async {
+    return _channel.invokeMethod<String>('installLocalApk', {
+      'path': path,
+    });
+  }
+
   Future<PickedMediaItem?> pickImage() => _invokePicker('pickImage');
 
   Future<PickedMediaItem?> capturePhoto() => _invokePicker('capturePhoto');
@@ -405,6 +445,28 @@ class SystemToolsController extends Notifier<SystemToolsState> {
         installingUpdate: false,
         updateError: e.toString(),
       );
+    }
+  }
+
+  Future<String> getLauncherIcon() async {
+    try {
+      return await _channel.invokeMethod<String>('getLauncherIcon') ??
+          'default';
+    } on MissingPluginException {
+      return 'default';
+    } catch (_) {
+      return 'default';
+    }
+  }
+
+  Future<bool> setLauncherIcon(String id) async {
+    try {
+      return await _channel.invokeMethod<bool>('setLauncherIcon', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
     }
   }
 

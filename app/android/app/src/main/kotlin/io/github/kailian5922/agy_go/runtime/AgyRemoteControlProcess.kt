@@ -199,9 +199,9 @@ class AgyRemoteControlProcess(
 
     fun isAlive(): Boolean = process?.isAlive == true
 
-    fun stop() {
+    fun stop(graceMs: Long = 1500L) {
         stopping = true
-        cleanupProcessOnly()
+        cleanupProcessOnly(graceMs = graceMs)
     }
 
     private fun buildCommand(activeBackend: RuntimeBackend): List<String> {
@@ -482,22 +482,11 @@ class AgyRemoteControlProcess(
         }
     }
 
-    private fun cleanupProcessOnly() {
+    private fun cleanupProcessOnly(graceMs: Long = 1500L) {
         val proc = process
         process = null
         if (proc != null) {
-            if (proc.isAlive) {
-                proc.destroy()
-                try {
-                    if (!proc.waitFor(1500, TimeUnit.MILLISECONDS)) {
-                        proc.destroyForcibly()
-                        runCatching { proc.waitFor(500, TimeUnit.MILLISECONDS) }
-                    }
-                } catch (_: Exception) {
-                    proc.destroyForcibly()
-                    runCatching { proc.waitFor(500, TimeUnit.MILLISECONDS) }
-                }
-            }
+            ProcessReaper.terminateProcessTree(proc, graceMs = graceMs)
             runCatching { proc.inputStream.close() }
             runCatching { proc.errorStream.close() }
         }
