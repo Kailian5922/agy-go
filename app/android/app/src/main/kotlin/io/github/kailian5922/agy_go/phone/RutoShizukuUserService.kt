@@ -1484,8 +1484,11 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
         val steps = org.json.JSONArray()
 
-        fun runStep(id: String, label: String, cmd: List<String>) {
-            val out = execString(cmd, timeoutSec = 6)
+        fun runStep(id: String, label: String, cmd: List<String>, fallbackCmd: List<String>? = null) {
+            var out = execString(cmd, timeoutSec = 6)
+            if (out == null && fallbackCmd != null) {
+                out = execString(fallbackCmd, timeoutSec = 6)
+            }
             val ok = out != null
             steps.put(
                 JSONObject()
@@ -1500,6 +1503,7 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             "doze_whitelist",
             "Doze 电池优化白名单",
             listOf("dumpsys", "deviceidle", "whitelist", "+$pkg"),
+            fallbackCmd = listOf("cmd", "deviceidle", "whitelist", "+$pkg"),
         )
         runStep(
             "appops_bg",
@@ -1512,9 +1516,42 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             listOf("cmd", "appops", "set", pkg, "RUN_ANY_IN_BACKGROUND", "allow"),
         )
         runStep(
-            "standby_active",
-            "设为活跃待机桶 (standby-bucket active)",
-            listOf("am", "set-standby-bucket", pkg, "active"),
+            "appops_wakelock",
+            "放行后台唤醒锁 (WAKE_LOCK)",
+            listOf("cmd", "appops", "set", pkg, "WAKE_LOCK", "allow"),
+        )
+        runStep(
+            "appops_fgs",
+            "放行前台保活服务 (START_FOREGROUND)",
+            listOf("cmd", "appops", "set", pkg, "START_FOREGROUND", "allow"),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runStep(
+                "appops_power_exempt",
+                "豁免缓存冻结与后台限电 (POWER_RESTRICTIONS)",
+                listOf("cmd", "appops", "set", pkg, "SYSTEM_EXEMPT_FROM_POWER_RESTRICTIONS", "allow"),
+            )
+            runStep(
+                "appops_hibernation_exempt",
+                "豁免应用休眠 (HIBERNATION)",
+                listOf("cmd", "appops", "set", pkg, "SYSTEM_EXEMPT_FROM_HIBERNATION", "allow"),
+            )
+            runStep(
+                "appops_bg_start_exempt",
+                "放行后台组件启动 (BG_START_RESTRICTION)",
+                listOf("cmd", "appops", "set", pkg, "SYSTEM_EXEMPT_FROM_ACTIVITY_BG_START_RESTRICTION", "allow"),
+            )
+        }
+        runStep(
+            "am_active",
+            "取消非活跃冻结标记 (am set-inactive false)",
+            listOf("am", "set-inactive", pkg, "false"),
+        )
+        runStep(
+            "standby_exempted",
+            "设为最高待机豁免桶 (standby-bucket exempted)",
+            listOf("am", "set-standby-bucket", pkg, "exempted"),
+            fallbackCmd = listOf("am", "set-standby-bucket", pkg, "active"),
         )
         if (appUid > 10000) {
             runStep(
@@ -1525,8 +1562,18 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         }
         if (disablePhantomProcKiller) {
             runStep(
+                "phantom_sync_lock",
+                "锁定 device_config 防止云端重置子进程上限",
+                listOf("device_config", "set_sync_disabled_for_tests", "persistent"),
+            )
+            runStep(
+                "phantom_max_procs",
+                "解除幽灵子进程数量上限 (max_phantom_processes)",
+                listOf("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647"),
+            )
+            runStep(
                 "phantom_procs",
-                "停用子进程限制（防杀 agy 子进程）",
+                "停用子进程限制（防杀 agy / Appine 子进程）",
                 listOf("settings", "put", "global", "settings_enable_monitor_phantom_procs", "false"),
             )
         }

@@ -1,8 +1,7 @@
-import 'dart:typed_data';
-
 import 'package:acp_client/acp_client.dart';
 import 'package:agy_go/app.dart';
 import 'package:agy_go/l10n/app_strings.dart';
+import 'package:agy_go/state/live_activity_state.dart';
 import 'package:agy_go/state/phone_scripts_state.dart';
 import 'package:agy_go/state/phone_state.dart';
 import 'package:agy_go/state/sessions_state.dart';
@@ -14,6 +13,7 @@ import 'package:agy_go/ui/settings/settings_screen.dart';
 import 'package:agy_go/ui/settings/slim_mode_page.dart';
 import 'package:agy_go/ui/theme/accent.dart';
 import 'package:agy_go/ui/theme/wallpaper_palette.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -321,5 +321,45 @@ void main() {
       expect(prompt, contains('phone_open_app'));
       expect(prompt, contains('phone_screenshot'));
     });
+
+    test('headless backgroundKeepAliveBridgeProvider dispatches anti-freeze & background transitions without VSync', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final sent = <Map<Object?, Object?>>[];
+      const channel = MethodChannel('agy/system');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'setBackgroundKeepAlive') {
+              sent.add(Map<Object?, Object?>.from(call.arguments as Map));
+              return true;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // Mount only the headless provider (no Widget tree / no VSync).
+      container.read(backgroundKeepAliveBridgeProvider);
+      expect(sent, isNotEmpty);
+      expect(sent.last['silentAudioAntiFreeze'], isFalse);
+      expect(sent.last['inBackground'], isFalse);
+
+      await container
+          .read(settingsProvider.notifier)
+          .setSilentAudioAntiFreeze(true);
+      await container
+          .read(settingsProvider.notifier)
+          .setKeepCpuAwakeWhileEngineRunning(true);
+      container.read(appForegroundProvider.notifier).setForeground(false);
+
+      expect(sent.last['silentAudioAntiFreeze'], isTrue);
+      expect(sent.last['keepEngineAwake'], isTrue);
+      expect(sent.last['inBackground'], isTrue);
+    });
   });
 }
+

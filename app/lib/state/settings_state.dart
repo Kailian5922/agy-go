@@ -362,6 +362,9 @@ class AppSettings {
     this.notifyOnApproval = true,
     this.liveActivityEnabled = true,
     this.keepScreenOnWhileRunning = true,
+    this.keepCpuAwakeWhileEngineRunning = false,
+    this.silentAudioAntiFreeze = false,
+    this.autoShizukuKeepAlive = false,
     this.wallpaperPath,
     this.wallpaperOpacity = 0.22,
     this.quickPanelSwipe = true,
@@ -401,6 +404,9 @@ class AppSettings {
   final bool notifyOnApproval;
   final bool liveActivityEnabled;
   final bool keepScreenOnWhileRunning;
+  final bool keepCpuAwakeWhileEngineRunning;
+  final bool silentAudioAntiFreeze;
+  final bool autoShizukuKeepAlive;
   final String? wallpaperPath;
   final double wallpaperOpacity;
   final bool quickPanelSwipe;
@@ -456,6 +462,9 @@ class AppSettings {
     bool? notifyOnApproval,
     bool? liveActivityEnabled,
     bool? keepScreenOnWhileRunning,
+    bool? keepCpuAwakeWhileEngineRunning,
+    bool? silentAudioAntiFreeze,
+    bool? autoShizukuKeepAlive,
     String? Function()? wallpaperPath,
     double? wallpaperOpacity,
     bool? quickPanelSwipe,
@@ -505,6 +514,10 @@ class AppSettings {
     liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
     keepScreenOnWhileRunning:
         keepScreenOnWhileRunning ?? this.keepScreenOnWhileRunning,
+    keepCpuAwakeWhileEngineRunning:
+        keepCpuAwakeWhileEngineRunning ?? this.keepCpuAwakeWhileEngineRunning,
+    silentAudioAntiFreeze: silentAudioAntiFreeze ?? this.silentAudioAntiFreeze,
+    autoShizukuKeepAlive: autoShizukuKeepAlive ?? this.autoShizukuKeepAlive,
     wallpaperPath: wallpaperPath == null ? this.wallpaperPath : wallpaperPath(),
     wallpaperOpacity: wallpaperOpacity ?? this.wallpaperOpacity,
     quickPanelSwipe: quickPanelSwipe ?? this.quickPanelSwipe,
@@ -554,6 +567,9 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kNotifyApproval = 'agy.notifyOnApproval';
   static const _kLiveActivity = 'agy.liveActivityEnabled';
   static const _kKeepScreenOn = 'agy.keepScreenOnWhileRunning';
+  static const _kKeepCpuAwake = 'agy.keepCpuAwakeWhileEngineRunning';
+  static const _kSilentAudioAntiFreeze = 'agy.silentAudioAntiFreeze';
+  static const _kAutoShizukuKeepAlive = 'agy.autoShizukuKeepAlive';
   static const _kWallpaperPath = 'agy.wallpaperPath';
   static const _kWallpaperOpacity = 'agy.wallpaperOpacity';
   static const _kQuickPanelSwipe = 'agy.quickPanelSwipe';
@@ -655,6 +671,9 @@ class SettingsController extends Notifier<AppSettings> {
         notifyOnApproval: prefs.getBool(_kNotifyApproval) ?? true,
         liveActivityEnabled: prefs.getBool(_kLiveActivity) ?? true,
         keepScreenOnWhileRunning: prefs.getBool(_kKeepScreenOn) ?? true,
+        keepCpuAwakeWhileEngineRunning: prefs.getBool(_kKeepCpuAwake) ?? false,
+        silentAudioAntiFreeze: prefs.getBool(_kSilentAudioAntiFreeze) ?? false,
+        autoShizukuKeepAlive: prefs.getBool(_kAutoShizukuKeepAlive) ?? false,
         wallpaperPath: prefs.getString(_kWallpaperPath),
         wallpaperOpacity: (prefs.getDouble(_kWallpaperOpacity) ?? 0.22).clamp(
           0.08,
@@ -924,6 +943,24 @@ class SettingsController extends Notifier<AppSettings> {
     state = state.copyWith(keepScreenOnWhileRunning: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kKeepScreenOn, enabled);
+  }
+
+  Future<void> setKeepCpuAwakeWhileEngineRunning(bool enabled) async {
+    state = state.copyWith(keepCpuAwakeWhileEngineRunning: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kKeepCpuAwake, enabled);
+  }
+
+  Future<void> setSilentAudioAntiFreeze(bool enabled) async {
+    state = state.copyWith(silentAudioAntiFreeze: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kSilentAudioAntiFreeze, enabled);
+  }
+
+  Future<void> setAutoShizukuKeepAlive(bool enabled) async {
+    state = state.copyWith(autoShizukuKeepAlive: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kAutoShizukuKeepAlive, enabled);
   }
 
   Future<void> setWallpaperPath(String? path) async {

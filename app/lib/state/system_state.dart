@@ -40,6 +40,11 @@ class DeviceSystemInfo {
     this.ignoringBatteryOptimizations = false,
     this.versionName = '1.0.0',
     this.versionCode = 2,
+    this.foregroundServiceActive = false,
+    this.wakeLockHeld = false,
+    this.wifiLockHeld = false,
+    this.silentAudioActive = false,
+    this.lastForegroundError,
   });
 
   factory DeviceSystemInfo.fromMap(Map<Object?, Object?> raw) =>
@@ -52,6 +57,11 @@ class DeviceSystemInfo {
             raw['ignoringBatteryOptimizations'] == true,
         versionName: raw['versionName'] as String? ?? '1.0.0',
         versionCode: (raw['versionCode'] as num?)?.toInt() ?? 2,
+        foregroundServiceActive: raw['foregroundServiceActive'] == true,
+        wakeLockHeld: raw['wakeLockHeld'] == true,
+        wifiLockHeld: raw['wifiLockHeld'] == true,
+        silentAudioActive: raw['silentAudioActive'] == true,
+        lastForegroundError: raw['lastForegroundError'] as String?,
       );
 
   final String manufacturer;
@@ -61,6 +71,11 @@ class DeviceSystemInfo {
   final bool ignoringBatteryOptimizations;
   final String versionName;
   final int versionCode;
+  final bool foregroundServiceActive;
+  final bool wakeLockHeld;
+  final bool wifiLockHeld;
+  final bool silentAudioActive;
+  final String? lastForegroundError;
 }
 
 class AppReleaseInfo {

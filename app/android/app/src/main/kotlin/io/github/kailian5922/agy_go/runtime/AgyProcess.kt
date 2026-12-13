@@ -406,6 +406,7 @@ class AgyProcess(
                 while (!stopping) {
                     val frame = readBoundedLine(input, MAX_CLIENT_FRAME_BYTES) ?: break
                     val stdin = processStdin ?: break
+                    AgyService.noteNativeTraffic(context)
                     synchronized(stdin) {
                         stdin.write(frame)
                         stdin.newLine()
@@ -461,6 +462,7 @@ class AgyProcess(
     }
 
     private fun forwardToClient(line: String) {
+        AgyService.noteNativeTraffic(context)
         synchronized(clientLock) {
             val writer = activeClientWriter
             if (writer == null) {
@@ -620,8 +622,8 @@ class AgyProcess(
 
     companion object {
         private const val ACP_LOG_REL_PATH = ".cache/agy-acp-live.log"
-        private const val MAX_PENDING_FRAMES = 512
-        private const val MAX_PENDING_BYTES = 8 * 1024 * 1024
+        private const val MAX_PENDING_FRAMES = 2048
+        private const val MAX_PENDING_BYTES = 16 * 1024 * 1024
         private const val MAX_LOG_LINE_BYTES = 16384
         private const val MAX_AUTH_LINE_BYTES = 512
         private const val MAX_CLIENT_FRAME_BYTES = 32 * 1024 * 1024

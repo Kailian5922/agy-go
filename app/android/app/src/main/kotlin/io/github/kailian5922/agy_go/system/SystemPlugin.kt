@@ -83,8 +83,17 @@ class SystemPlugin(
                 result.success(true)
             }
             "setBackgroundKeepAlive" -> {
-                val active = call.argument<Boolean>("active") ?: false
-                AgyService.setTurnActive(context, active)
+                val active = call.argument<Boolean>("active")
+                val keepEngineAwake = call.argument<Boolean>("keepEngineAwake")
+                val silentAudioAntiFreeze = call.argument<Boolean>("silentAudioAntiFreeze")
+                val inBackground = call.argument<Boolean>("inBackground")
+                AgyService.configureKeepAlive(
+                    context = context,
+                    turnActive = active,
+                    keepEngineAwake = keepEngineAwake,
+                    silentAudioAntiFreeze = silentAudioAntiFreeze,
+                    inBackground = inBackground,
+                )
                 result.success(true)
             }
             "pickImage" -> launchDocumentPicker("image/*", REQ_PICK_IMAGE, result)
@@ -147,6 +156,7 @@ class SystemPlugin(
                     @Suppress("DEPRECATION")
                     pkgInfo.versionCode.toLong()
                 }
+                val diag = AgyService.diagnostics()
                 result.success(
                     mapOf(
                         "manufacturer" to Build.MANUFACTURER,
@@ -156,6 +166,11 @@ class SystemPlugin(
                         "ignoringBatteryOptimizations" to ignoringBattery,
                         "versionName" to (pkgInfo.versionName ?: "1.0.0"),
                         "versionCode" to versionCode,
+                        "foregroundServiceActive" to (diag["foregroundServiceActive"] == true),
+                        "wakeLockHeld" to (diag["wakeLockHeld"] == true),
+                        "wifiLockHeld" to (diag["wifiLockHeld"] == true),
+                        "silentAudioActive" to (diag["silentAudioActive"] == true),
+                        "lastForegroundError" to diag["lastForegroundError"],
                     ),
                 )
             }
