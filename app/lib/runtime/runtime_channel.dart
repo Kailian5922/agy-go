@@ -246,6 +246,64 @@ class RuntimeChannel {
     }
   }
 
+  Future<Map<String, Object?>> runScheduledPrompt({
+    required String taskId,
+    required String name,
+    required String prompt,
+    required String workspacePath,
+    required String permission,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'runScheduledPrompt',
+        {
+          'taskId': taskId,
+          'name': name,
+          'prompt': prompt,
+          'workspacePath': workspacePath,
+          'permission': permission,
+        },
+      );
+      if (raw == null) return const {'ok': false, 'error': 'empty response'};
+      return {
+        for (final entry in raw.entries)
+          if (entry.key is String) entry.key! as String: entry.value,
+      };
+    } on MissingPluginException {
+      return const {
+        'ok': false,
+        'error': '仅在 Android 设备的本机引擎上支持定时任务执行',
+      };
+    }
+  }
+
+  Future<void> syncSchedules(List<Map<String, Object?>> tasks) async {
+    try {
+      await _methods.invokeMethod<void>('syncSchedules', {'tasks': tasks});
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
+  Future<List<Map<String, Object?>>> takeScheduleRunLogs() async {
+    try {
+      final raw = await _methods.invokeMethod<List<Object?>>(
+        'takeScheduleRunLogs',
+      );
+      if (raw == null) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map)
+            {
+              for (final e in item.entries)
+                if (e.key is String) e.key! as String: e.value,
+            },
+      ];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
   Stream<RuntimeEvent> events() {
     try {
       return _events

@@ -1,0 +1,147 @@
+package io.github.kailian5922.agy_go
+
+import io.github.kailian5922.agy_go.phone.SafetyGate
+import io.github.kailian5922.agy_go.runtime.ProcessReaper
+import io.github.kailian5922.agy_go.runtime.ScheduledTaskRunner
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicReference
+
+class DshGoParityTest {
+
+    @Test
+    fun processReaperParsesProcStatWithSpacesAndParens() {
+        val line = "1234 (appine (v1.4) worker) S 999 1234 999 0 -1 4194304"
+        assertEquals(999, ProcessReaper.parseProcStatParentPid(line))
+        assertNull(ProcessReaper.parseProcStatParentPid("malformed"))
+    }
+
+    @Test
+    fun processReaperCollectsDescendantsLeavesFirstWithoutLoops() {
+        val parentByPid = mapOf(
+            200 to 100,
+            201 to 100,
+            300 to 200,
+            301 to 200,
+            400 to 300,
+            // Cycle guard
+            900 to 901,
+            901 to 900,
+        )
+        val descendants = ProcessReaper.collectDescendantPids(100, parentByPid)
+        assertEquals(setOf(200, 201, 300, 301, 400), descendants.toSet())
+        // Deepest child 400 must appear before its parent 300, which appears before 200.
+        assertTrue(descendants.indexOf(400) < descendants.indexOf(300))
+        assertTrue(descendants.indexOf(300) < descendants.indexOf(200))
+    }
+
+    @Test
+    fun scheduledTaskRunnerBuildsPermissionScopedHeadlessArgs() {
+        val reviewArgs = ScheduledTaskRunner.buildHeadlessPromptArgs("hello", "request-review")
+        assertEquals(listOf("-p", "hello", "--output-format", "text"), reviewArgs)
+
+        val yoloArgs = ScheduledTaskRunner.buildHeadlessPromptArgs("hello", "always-proceed")
+        assertEquals(
+            listOf("-p", "hello", "--output-format", "text", "--dangerously-skip-permissions"),
+            yoloArgs,
+        )
+    }
+
+    @Test
+    fun scheduledTaskRunnerComputesRecurringAndOneShotTriggers() {
+        val now = 1_765_600_000_000L
+        assertNull(ScheduledTaskRunner.computeNextTriggerMs("once", now, 9, 0, 1, 6))
+
+        val intervalNext = ScheduledTaskRunner.computeNextTriggerMs("intervalHours", now, 9, 0, 1, 3)
+        assertEquals(now + 3 * 3_600_000L, intervalNext)
+
+        val dailyNext = ScheduledTaskRunner.computeNextTriggerMs("daily", now, 9, 30, 1, 6)
+        assertNotNull(dailyNext)
+        assertTrue(dailyNext!! > now)
+
+        val weeklyNext = ScheduledTaskRunner.computeNextTriggerMs("weekly", now, 8, 0, 1, 6)
+        assertNotNull(weeklyNext)
+        assertTrue(weeklyNext!! > now)
+    }
+
+    @Test
+    fun safetyGatePerAppRulesRespectDenyAllowAskAndUnbypassableProtectedFloor() {
+        val lastPrompt = AtomicReference<SafetyGate.ApprovalPrompt?>(null)
+        lateinit var gate: SafetyGate
+        gate = SafetyGate(
+            onApprovalRequested = { prompt ->
+                lastPrompt.set(prompt)
+                gate.resolve(prompt.id, approved = false, reason = "test rejected")
+            },
+            onApprovalFinished = null,
+        )
+
+        // 1. ALWAYS_DENY blocks immediately without even prompting.
+        gate.mode = SafetyGate.Mode.AUTO_NON_FINANCIAL
+        gate.setAppRule("com.example.secret", SafetyGate.AppRule.ALWAYS_DENY)
+        val denyRes = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "Tap button",
+            foregroundPackage = "com.example.secret",
+            timeoutSeconds = 2,
+        )
+        assertFalse(denyRes.allowed)
+        assertNull(lastPrompt.get())
+
+        // 2. ALLOW_NON_SENSITIVE auto-allows normal non-sensitive actions even in CONFIRM_ALL mode.
+        gate.mode = SafetyGate.Mode.CONFIRM_ALL
+        gate.setAppRule("tv.danmaku.bili", SafetyGate.AppRule.ALLOW_NON_SENSITIVE)
+        val allowRes = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "Tap play video",
+            foregroundPackage = "tv.danmaku.bili",
+            timeoutSeconds = 2,
+        )
+        assertTrue(allowRes.allowed)
+        assertNull(lastPrompt.get())
+
+        // 3. ALWAYS_ASK forces prompt even in AUTO_NON_FINANCIAL mode.
+        gate.mode = SafetyGate.Mode.AUTO_NON_FINANCIAL
+        gate.setAppRule("com.example.notes", SafetyGate.AppRule.ALWAYS_ASK)
+        val askRes = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "Tap note",
+            foregroundPackage = "com.example.notes",
+            timeoutSeconds = 2,
+        )
+        assertFalse(askRes.allowed)
+        assertNotNull(lastPrompt.get())
+        lastPrompt.set(null)
+
+        // 4. CRITICAL INVARIANT: ALLOW_NON_SENSITIVE can NEVER bypass protected banking/payment apps!
+        gate.setAppRule("com.eg.android.alipaygphone", SafetyGate.AppRule.ALLOW_NON_SENSITIVE)
+        val protectedRes = gate.evaluateAndAwait(
+            tool = "phone_screenshot",
+            isMutating = false,
+            summary = "Read screen",
+            foregroundPackage = "com.eg.android.alipaygphone",
+            timeoutSeconds = 2,
+        )
+        assertFalse(protectedRes.allowed)
+        assertEquals("protected", lastPrompt.get()?.riskLevel)
+        lastPrompt.set(null)
+
+        // 5. CRITICAL INVARIANT: ALLOW_NON_SENSITIVE can NEVER bypass sensitive keywords!
+        val sensitiveRes = gate.evaluateAndAwait(
+            tool = "phone_tap",
+            isMutating = true,
+            summary = "点击确认付款",
+            foregroundPackage = "tv.danmaku.bili",
+            timeoutSeconds = 2,
+        )
+        assertFalse(sensitiveRes.allowed)
+        assertEquals("sensitive", lastPrompt.get()?.riskLevel)
+    }
+}

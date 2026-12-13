@@ -291,6 +291,31 @@ class SystemToolsController extends Notifier<SystemToolsState> {
     });
   }
 
+  Future<String?> shareLocalFile(
+    String path, {
+    String? mimeType,
+    String title = '分享文件',
+  }) async {
+    return _channel.invokeMethod<String>('shareLocalFile', {
+      'path': path,
+      if (mimeType != null && mimeType.isNotEmpty) 'mimeType': mimeType,
+      'title': title,
+    });
+  }
+
+  Future<String?> saveFileToDownloads(String path, {String? filename}) async {
+    return _channel.invokeMethod<String>('saveFileToDownloads', {
+      'path': path,
+      if (filename != null && filename.isNotEmpty) 'filename': filename,
+    });
+  }
+
+  Future<String?> installLocalApk(String path) async {
+    return _channel.invokeMethod<String>('installLocalApk', {
+      'path': path,
+    });
+  }
+
   Future<PickedMediaItem?> pickImage() => _invokePicker('pickImage');
 
   Future<PickedMediaItem?> capturePhoto() => _invokePicker('capturePhoto');
@@ -405,6 +430,28 @@ class SystemToolsController extends Notifier<SystemToolsState> {
         installingUpdate: false,
         updateError: e.toString(),
       );
+    }
+  }
+
+  Future<String> getLauncherIcon() async {
+    try {
+      return await _channel.invokeMethod<String>('getLauncherIcon') ??
+          'default';
+    } on MissingPluginException {
+      return 'default';
+    } catch (_) {
+      return 'default';
+    }
+  }
+
+  Future<bool> setLauncherIcon(String id) async {
+    try {
+      return await _channel.invokeMethod<bool>('setLauncherIcon', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
     }
   }
 

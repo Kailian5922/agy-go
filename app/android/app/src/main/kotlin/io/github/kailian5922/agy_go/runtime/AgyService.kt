@@ -155,6 +155,23 @@ class AgyService : Service() {
         stopSelf(startId)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        synchronized(lockGuard) {
+            runtimeRunning = false
+            turnActive = false
+            phoneControlActive = false
+            remoteControlActive = false
+            isInForeground = false
+            startPending = false
+            lastNotificationText = null
+            releaseActiveTurnLocksLocked()
+        }
+        runCatching { RuntimeController.get(applicationContext).onAppTaskRemoved() }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         synchronized(lockGuard) {
             runtimeRunning = false
@@ -166,6 +183,7 @@ class AgyService : Service() {
             lastNotificationText = null
             releaseActiveTurnLocksLocked()
         }
+        runCatching { RuntimeController.get(applicationContext).onServiceDestroyed() }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }

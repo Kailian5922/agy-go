@@ -72,6 +72,19 @@ class PhoneController private constructor(private val appContext: Context) {
         },
     ).apply {
         mode = SafetyGate.Mode.parse(prefs.getString(KEY_SAFETY_MODE, null))
+        val rawRules = prefs.getString(KEY_APP_RULES, null)
+        if (!rawRules.isNullOrBlank()) {
+            runCatching {
+                val obj = JSONObject(rawRules)
+                val map = HashMap<String, SafetyGate.AppRule>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val pkg = keys.next()
+                    map[pkg] = SafetyGate.AppRule.parse(obj.optString(pkg))
+                }
+                setAppRules(map)
+            }
+        }
     }
 
     val mcpServer = PhoneMcpServer(
@@ -317,6 +330,21 @@ class PhoneController private constructor(private val appContext: Context) {
         safetyGate.mode = parsed
         prefs.edit().putString(KEY_SAFETY_MODE, parsed.wire).apply()
         emitStatus()
+        return statusSnapshot()
+    }
+
+    fun setAppRule(packageName: String, rawRule: String?): Map<String, Any?> {
+        val cleanPkg = packageName.trim().lowercase(java.util.Locale.ROOT)
+        if (cleanPkg.isNotEmpty()) {
+            val parsed = SafetyGate.AppRule.parse(rawRule)
+            safetyGate.setAppRule(cleanPkg, parsed)
+            val json = JSONObject()
+            for ((k, v) in safetyGate.getAppRules()) {
+                json.put(k, v)
+            }
+            prefs.edit().putString(KEY_APP_RULES, json.toString()).apply()
+            emitStatus()
+        }
         return statusSnapshot()
     }
 
@@ -583,6 +611,7 @@ class PhoneController private constructor(private val appContext: Context) {
             "accessibilityEnabledInSettings" to AgyAccessibilityService.isEnabledInSettings(appContext),
             "restrictedSettings" to AgyAccessibilityService.readRestrictedSettings(appContext),
             "safetyMode" to safetyGate.mode.wire,
+            "appRules" to safetyGate.getAppRules(),
             "mcpPort" to port,
             "mcpUrl" to if (port > 0) mcpServer.url() else null,
             "mcpToken" to if (port > 0) mcpServer.authToken else null,
@@ -611,6 +640,7 @@ class PhoneController private constructor(private val appContext: Context) {
         private const val PREFS = "agy_phone_control"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_SAFETY_MODE = "safety_mode"
+        private const val KEY_APP_RULES = "app_rules_json"
         private const val KEY_BACKEND_MODE = "backend_mode"
         private const val APPROVAL_CHANNEL_ID = "agy_phone_approval"
         private const val APPROVAL_NOTIF_BASE = 42000

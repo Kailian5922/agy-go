@@ -523,6 +523,13 @@ class PhoneMcpServer(
         val toolName = params.optStringSafe("name", "")
         val args = params.optJSONObject("arguments") ?: JSONObject()
 
+        if (toolName == "phone_deliver_file") {
+            val out = executeDeliverFile(args)
+            val summary = describeToolCall(toolName, args)
+            onAudit(toolName, summary, if (out.optBoolean("isError")) "failed" else "ok")
+            return out
+        }
+
         if (!isEnabled()) {
             onAudit(toolName, "手机操控开关已关闭", "blocked")
             return toolText("Phone control is currently disabled by the user in AGY Go.", isError = true)
@@ -1066,9 +1073,161 @@ class PhoneMcpServer(
             "phone_list_displays" -> "列出可用屏幕与虚拟屏"
             "phone_create_display" -> "创建后台虚拟屏幕"
             "phone_release_display" -> "销毁虚拟屏幕 #$displayId"
+            "phone_deliver_file" -> {
+                val p = args.optStringSafe("path", "").trim()
+                val label = args.optStringSafe("filename", "").trim().ifEmpty { p.substringAfterLast('/') }
+                "交付文件 ${label.ifEmpty { p }}"
+            }
             else -> name
         }
     }
+
+    internal fun executeDeliverFile(args: JSONObject): JSONObject {
+        val rawPath = args.optStringSafe("path", "").trim()
+        if (rawPath.isEmpty()) {
+            return toolText("Missing required argument 'path'.", isError = true)
+        }
+        val description = args.optStringSafe("description", "").trim().take(240)
+        val requestedFilename = args.optStringSafe("filename", "").trim()
+        val saveToDownloads = args.optBoolean("saveToDownloads", false)
+
+        val resolved = resolveDeliverableHostFile(rawPath)
+            ?: return toolText("File not found or not readable on Android host: $rawPath", isError = true)
+        if (!resolved.isFile || !resolved.canRead()) {
+            return toolText("Path is not a readable regular file: $rawPath", isError = true)
+        }
+        val sizeBytes = resolved.length()
+        if (sizeBytes > MAX_DELIVER_BYTES) {
+            return toolText(
+                "File exceeds 250 MB delivery limit ($sizeBytes bytes): ${resolved.name}",
+                isError = true,
+            )
+        }
+
+        val deliverDir = java.io.File(context.filesDir, "delivered").apply { mkdirs() }
+        pruneOldDeliveredFiles(deliverDir, maxFiles = 50)
+        val cleanName = sanitizeDeliverFilename(
+            requestedFilename.ifEmpty { resolved.name },
+        )
+        val staged = java.io.File(deliverDir, "${System.currentTimeMillis()}_$cleanName")
+        val md = MessageDigest.getInstance("SHA-256")
+        try {
+            resolved.inputStream().use { input ->
+                java.io.FileOutputStream(staged).use { output ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        md.update(buf, 0, n)
+                        output.write(buf, 0, n)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            staged.delete()
+            return toolText("Failed to stage delivered file: ${t.message}", isError = true)
+        }
+        val sha256 = md.digest().joinToString("") { "%02x".format(it) }
+
+        var downloadPath: String? = null
+        if (saveToDownloads) {
+            runCatching {
+                val outDir = java.io.File(io.github.kailian5922.agy_go.runtime.PhoneStorage.outputDir())
+                if (outDir.exists() || outDir.mkdirs()) {
+                    val dst = java.io.File(outDir, cleanName)
+                    staged.inputStream().use { input ->
+                        java.io.FileOutputStream(dst).use { output ->
+                            input.copyTo(output, bufferSize = 32 * 1024)
+                        }
+                    }
+                    downloadPath = dst.absolutePath
+                }
+            }
+        }
+
+        val mime = guessDeliverMime(cleanName)
+        val payload = JSONObject()
+            .put("type", "agy_delivered_file")
+            .put("filename", cleanName)
+            .put("hostPath", staged.absolutePath)
+            .put("originalPath", rawPath)
+            .put("description", description)
+            .put("sizeBytes", sizeBytes)
+            .put("mimeType", mime)
+            .put("sha256", sha256)
+        if (downloadPath != null) {
+            payload.put("downloadPath", downloadPath)
+        }
+        return toolText(payload.toString())
+    }
+
+    internal fun resolveDeliverableHostFile(rawPath: String): java.io.File? {
+        val clean = rawPath.trim()
+        if (clean.isEmpty() || clean.contains('\u0000')) return null
+        if (clean.split('/').any { it == ".." }) return null
+
+        val homeDir = java.io.File(context.filesDir, "home")
+        val storageRoot = io.github.kailian5922.agy_go.runtime.PhoneStorage.hostRoot().trimEnd('/')
+        val candidates = mutableListOf<java.io.File>()
+        if (clean.startsWith("/")) {
+            candidates += java.io.File(clean)
+            if (clean == "/root" || clean.startsWith("/root/")) {
+                val rel = clean.removePrefix("/root").removePrefix("/")
+                candidates += if (rel.isEmpty()) homeDir else java.io.File(homeDir, rel)
+            }
+            if (clean == "/sdcard" || clean.startsWith("/sdcard/")) {
+                val rel = clean.removePrefix("/sdcard").removePrefix("/")
+                candidates += if (rel.isEmpty()) java.io.File(storageRoot) else java.io.File(storageRoot, rel)
+            }
+            val prootRootfs = java.io.File(context.filesDir, "runtime/rootfs")
+            if (prootRootfs.isDirectory) {
+                candidates += java.io.File(prootRootfs, clean.removePrefix("/"))
+            }
+        } else {
+            candidates += java.io.File(java.io.File(homeDir, "workspace"), clean)
+            candidates += java.io.File(homeDir, clean)
+        }
+        return candidates.firstOrNull { it.isFile && it.canRead() }
+    }
+
+    private fun pruneOldDeliveredFiles(dir: java.io.File, maxFiles: Int) {
+        runCatching {
+            val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+            for ((idx, f) in files.withIndex()) {
+                if (idx >= maxFiles) f.delete()
+            }
+        }
+    }
+
+    private fun sanitizeDeliverFilename(raw: String): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[\\u0000-\\u001F/\\\\:*?\"<>|]"), "_")
+            .trim()
+            .trimStart('.')
+        return base.take(120).ifEmpty { "delivered_file.bin" }
+    }
+
+    private fun guessDeliverMime(filename: String): String =
+        when (filename.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "apk" -> "application/vnd.android.package-archive"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            "gz", "tgz" -> "application/gzip"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "svg" -> "image/svg+xml"
+            "html", "htm" -> "text/html"
+            "csv" -> "text/csv"
+            "tsv" -> "text/tab-separated-values"
+            "json" -> "application/json"
+            "md", "markdown" -> "text/markdown"
+            "txt", "log" -> "text/plain"
+            "mp4" -> "video/mp4"
+            "mp3" -> "audio/mpeg"
+            else -> "application/octet-stream"
+        }
 
     private fun JSONObject.optStringSafe(key: String, fallback: String): String =
         if (isNull(key)) fallback else optString(key, fallback)
@@ -1217,6 +1376,18 @@ class PhoneMcpServer(
                 "Release a background virtual display previously created with phone_create_display (requires Shizuku).",
                 JSONObject().put("displayId", displayIdProp),
                 listOf("displayId"),
+            ),
+        )
+        put(
+            toolDef(
+                "phone_deliver_file",
+                "Deliver a generated file (APK, PDF, ZIP, CSV, image, HTML, report, etc.) as an interactive delivery card in AGY Go chat with one-tap preview, save to Downloads, share, and APK install.",
+                JSONObject()
+                    .put("path", JSONObject().put("type", "string").put("description", "Absolute or workspace-relative file path (supports /root/..., /sdcard/..., or host paths)."))
+                    .put("description", JSONObject().put("type", "string").put("description", "Short summary shown on the delivery card."))
+                    .put("filename", JSONObject().put("type", "string").put("description", "Optional display filename override."))
+                    .put("saveToDownloads", JSONObject().put("type", "boolean").put("description", "When true, also copy to /sdcard/Download/AGY-Go.")),
+                listOf("path"),
             ),
         )
     }
@@ -1372,6 +1543,7 @@ class PhoneMcpServer(
 
     companion object {
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
+        private const val MAX_DELIVER_BYTES = 250L * 1024 * 1024
         private const val MAX_BATCH_SIZE = 16
         private const val MAX_TRAILER_LINES = 32
 
@@ -1390,6 +1562,7 @@ class PhoneMcpServer(
             "phone_list_displays",
             "phone_create_display",
             "phone_release_display",
+            "phone_deliver_file",
         )
 
         internal fun isAllowedOrigin(origin: String?): Boolean {

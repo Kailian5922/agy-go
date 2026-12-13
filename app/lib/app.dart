@@ -214,7 +214,14 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     );
     _syncBackgroundKeepAlive(chatBusy || virtualDisplayActive);
     _ensureThemes(
-      accent: AppAccent.fromId(settings.accent),
+      accent: settings.customAccentColor != null
+          ? AppAccent.fromSeedColor(
+              Color(settings.customAccentColor!),
+              id: settings.wallpaperDynamicColor ? 'wallpaper' : 'custom',
+              label: settings.wallpaperDynamicColor ? '壁纸取色' : '自定义',
+              labelEn: settings.wallpaperDynamicColor ? 'Wallpaper' : 'Custom',
+            )
+          : AppAccent.fromId(settings.accent),
       glassStyle: settings.glassStyle,
       glassTransparency: settings.glassTransparency,
       liquidDispersion: settings.liquidDispersion,

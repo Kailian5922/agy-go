@@ -64,28 +64,37 @@
   - **默认 Appine Debian 13 模式（Android 11+ `arm64-v8a`）**：基于 [Appine](https://github.com/mthli/appine)（通过固定提交 Git Submodule `third_party/appine` 引入）在应用进程内运行用户态 Linux 内核与 ARM64 动态二进制翻译（无头引擎 `libappine_run.so`），免 Root、零 `ptrace` 开销；自动拉取 SHA-256 校验的官方 Debian 13 (`trixie`) arm64 镜像与 SHA-512 校验的官方 `linux_arm64` `agy`，通过宿主机 FUSE 直通挂载 `$HOME` 与手机存储；零依赖任何 Appine 在线服务，且 Appine 运行异常时可在「本机引擎」一键切回 PRoot Ubuntu 兜底。
   - **原生 Bionic 模式**：直接拉取并校验（SHA-512）Google 官方发布的 Android 原生 Bionic `agy` 二进制，体积最轻、路径直通，同时作为 Android 8–10（API < 30）设备的自动默认回退。
   - **PRoot Ubuntu 24.04 容器模式（完整保留兜底）**：支持应用内按需下载（自动拉取并校验 Termux `proot`/`libtalloc`/`libandroid-shmem`、官方 Ubuntu 24.04 Base 镜像与官方 Linux 版 `agy`），也支持通过 `runtime/build-rootfs.sh` 离线打包进 APK，作为 Appine 之外的稳定兜底及 `x86_64` 模拟器运行方案。
-  - 前台保活与双认证：Android 前台服务（`AgyService`）托管 `agy acp` 并通过随机令牌鉴权的 `127.0.0.1` 回环桥接给 Flutter，锁屏/切后台不断流；支持官方 Google OAuth 登录（`agy acp --login` 浏览器授权流）与 `GEMINI_API_KEY`（可选自定义 `GOOGLE_GEMINI_BASE_URL`）。
-- **SSH 远程遥控与官方网页版（Remote Control）**
+  - 前台保活、进程树回收与双认证：Android 前台服务（`AgyService`）托管 `agy acp` 并通过随机令牌鉴权的 `127.0.0.1` 回环桥接给 Flutter，锁屏/切后台不断流；划掉应用时通过免 Root `ProcessReaper` 自动回收整棵托管进程树；支持官方 Google OAuth 登录（`agy acp --login` 浏览器授权流）与 `GEMINI_API_KEY`（可选自定义 `GOOGLE_GEMINI_BASE_URL`）。
+- **文件交付卡片、CSV/ZIP 富预览与交互式可视化卡片**
+  - **一键文件交付 (`phone_deliver_file`)**：内置 MCP 文件交付工具，支持把工作区生成的 APK、PDF、图片、文档或压缩包直接以交付卡片呈现在对话流中，提供一键安装 APK、预览、存至公共 `Downloads/AGY-Go`、系统分享与路径复制。
+  - **纯 Dart CSV / ZIP 富预览**：内建 RFC-4180 CSV 表格切换视图与 ZIP 目录树浏览器，支持一键刷新、保存与分享。
+  - **交互式可视化卡片 + 内置 Skill**：流式安全解析 `agy-card` 代码块，零外部依赖内置 7 种 `CustomPainter` 图表（折线/柱状/饼图/雷达/散点/甘特/热力图，支持全屏缩放与 3x PNG 导出）及计算器、待办清单、倒计时、互动测验、草稿回填表单与迷你预览卡片，并自动预置 `~/.gemini/skills/agy-visual-cards/SKILL.md`。
+- **SSH 远程遥控、多标签终端与官方网页版（Remote Control）**
   - 基于 `dartssh2` 通过 SSH `exec` 直跑远端 `agy acp`（支持密码/私钥、Host Key 指纹钉死，远端无需开放额外端口），并在「本机引擎 / SSH 主机」之间一键切换。
   - **官方网页版快速切换**：内置 `agy remote-control` 守护监督器，支持一键注册设备并在侧边栏通过 Chrome Custom Tabs 直达官方 Web 会话页（`/r/<id>`）；支持扫描并清理空会话。
-  - 内置工作区文件管理器（本机文件系统 + SSH SFTP 浏览与在线编辑）、虚拟化大文件 / HTML / Diff 阅读器及 `xterm` 交互终端（SSH PTY + Appine Debian 13 / PRoot Ubuntu / 本机原生 Shell）。
+  - 内置工作区文件管理器（本机文件系统 + SSH SFTP 浏览与在线编辑）、虚拟化大文件 / HTML / CSV / ZIP / Diff 阅读器及**多标签 `xterm` 交互终端**（最多 8 标签并发、SSH PTY + Appine Debian 13 / PRoot Ubuntu / 本机原生 Shell、粘性 `Ctrl`/`Alt` 快捷键条、字号调节与复制/粘贴）。
+- **本地定时自动化任务、活跃热力图与子代理协作面板**
+  - **定时自动化任务**：基于 Android `AlarmManager` 与无头 `agy -p` 执行（按单次 / 每天 / 每周 / 每隔 N 小时调度），每项任务可配置独立权限级别，支持立即运行、系统通知与最近 20 次运行日志持久化。
+  - **来过的日子（52 周活跃热力图）**：按日统计过去 52 周对话频次、当前/最长连续活跃天数，点击任意色块直接回溯并打开当日对话。
+  - **子代理血缘与轨迹跳转**：自动识别并展示 `invoke_subagent` / `swarm` 子代理并发协作进度树；对话详情页轨迹支持一键直达对应轮次，并支持消息时间戳与自动中文会话标题推导。
 - **Antigravity 原生自定义扩展全套管理**
   - **MCP 服务管理**：读写官方 `~/.gemini/config/mcp_config.json`，支持 Stdio / HTTP / SSE 配置与内置手机操控服务。
   - **Skills 与记忆规则**：扫描与新建 `SKILL.md` 技能、编辑全局与工作区 `GEMINI.md`。
   - **Custom Agents**：扫描、新建与编辑 `~/.gemini/config/agents/` 及工作区 `.agents/agents/` 下的专职 Agent（支持 `mainAgent` / `subagent` 开关与模板）。
   - **Lifecycle Hooks**：可视化与原始 JSON 管理 `~/.gemini/config/hooks.json` 及 `.agents/hooks.json`（支持 `PreToolUse`、`PostToolUse`、`SessionStart`、`PreInvocation`、`PostInvocation`、`Stop`）。
   - **Plugins 插件管理**：自动发现全局、工作区及 `plugins.json` 声明的插件目录，支持创建本地插件模板并按官方规范在 `~/.gemini/config/config.json` 中启停。
-- **MCP 手机操控（Shizuku 虚拟屏 + 原生无障碍双后端 + SafetyGate 三档安全门）**
-  - 内置标准 MCP Streamable HTTP 服务（`PhoneMcpServer.kt`，Bearer 鉴权），自动通过 ACP `mcpServers` 与官方 `~/.gemini/config/mcp_config.json` 挂载给本机 `agy`，无需修改引擎二进制。
+- **MCP 手机操控（Shizuku 虚拟屏 + 原生无障碍 + 分应用规则 + 脚本录制回放）**
+  - 内置标准 MCP Streamable HTTP 服务（`PhoneMcpServer.kt`，Bearer 鉴权，共 15 项工具），自动通过 ACP `mcpServers` 与官方 `~/.gemini/config/mcp_config.json` 挂载给本机 `agy`，无需修改引擎二进制。
   - **双后端与多虚拟屏**：支持 Shizuku 特权 `UserService`（含 `VirtualDisplay` 后台虚拟屏并发运行、独立隔离输入法、全帧 GPU 实时画面预览与一键接管）与原生 Android 无障碍自动切换。
-  - `SafetyGate` 三档确认 + 金融/支付/密码应用及敏感关键词强制拦截 + 紧急停止按钮 + 审计日志。
+  - `SafetyGate` 三档确认 + **分应用权限规则**（始终确认 / 禁止操控 / 放行非敏感操作，金融/支付/密码类受保护应用与敏感关键词底线永不可绕过）+ 紧急停止按钮 + 审计日志 + **操作脚本录制与一键回放**。
 - **双形态像素风桌宠「极其喵」与桌面悬浮输入**
   - **双形态 12 动作像素图集**：内置 `504×864`（7 列 × 12 行 `72×72` 最近邻像素帧）正常蓝紫形态与炫彩星光形态（高思考自动切换炫彩形态**默认关闭**，可在「极其喵」设置页按需开启并调整小/中/大尺寸）。
   - **实时状态联动与打断恢复**：完整覆盖待命、巡逻漫步、思考中、7 帧敲代码情绪循环（专注 / 眨眼 / 沉思 / 小开心）、完成庆祝、待确认提醒、指挥子代理、打扫压缩上下文、出错/重试晕眩、抱小星枕打盹、拎起、连戳 5 下委屈等 12 种动作；采用分层状态机，无论拖拽拎起缓落、连戳委屈还是任务被中途停止/打断，结束后均准确恢复当前最新实时状态。
   - **App 内底部胶囊吸附（Perch）**：默认站在聊天页底部最上方可见胶囊（输入框 / 思考与权限条 / 排队条 / 虚拟屏条 / 告警与审批卡）的上沿靠左 1/4 处，随键盘同帧平滑抬升、跨条抛物线小跳、自动避让「回到底部」按钮、打开 `/` 或 `@` 面板时自动淡出让位，并为消息流底部预留高度不遮正文。
   - **Android 应用外桌面悬浮窗与「问一句」悬浮输入**：支持标准悬浮窗权限与无障碍免额外权限双通道；默认右侧 62% 处停靠、甩手左右贴边吸附、拖拽至底部中央「×」快速隐藏、空闲 10 秒原地淡化至 60% 省电；单击弹出「问一句」悬浮输入条（支持发往当前对话/并发新对话与停止），长按打开快捷菜单，并同步弹出手机操控审批气泡与后台回复提醒。
-- **液态玻璃视觉、语音、分享回放与后台保活**
-  - **Liquid Glass 光学与极光背景**：适配 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）三栏雾面/液态玻璃架构、6 套 OKLCH 配色、Impeller GLSL 折射色散滤镜与 60–120fps 水滴放大镜交互控件（`LiquidToggle` / `LiquidSlider` / `SegmentedPill`）；无壁纸主页内置 `Prism Aurora` 流动地平线体积极光与半调点阵波浪背景（着色器移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT））。
+- **液态玻璃视觉、个性化定制、多端自适应与后台保活**
+  - **Liquid Glass 光学、动态取色与多套图标**：适配 [DSH Go](https://github.com/ccch1mneyyy/dsh-go)（GNU AGPL-3.0）三栏雾面/液态玻璃架构、6 套 OKLCH 预设 + 8 色自定义色盘 + **随壁纸动态取色**、4 套 Android `activity-alias` 桌面应用图标、Impeller GLSL 折射色散滤镜与 60–120fps 水滴放大镜交互控件；无壁纸主页内置 `Prism Aurora` 流动地平线体积极光与半调点阵波浪背景（着色器移植自 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)（GPL-3.0）与 [agy-claude-style](https://github.com/0DNANCY/agy-claude-style)（MIT））。
+  - **中英双语、平板横屏分屏与精简模式**：支持中文 / English 实时切换；宽屏设备（`>= 840dp`）自动启用可折叠常驻左侧会话栏分屏布局；内置「精简模式」可按需隐藏可选功能入口。
   - **多工作区与手机存储挂载**：支持多工作区注册、置顶、分组、两步目录选择器，以及 Android 手机共享存储挂载（`PhoneStorage` + Appine Host-FUSE `/sdcard` 挂载 + 原生 `~/手机存储` 软链 + PRoot `/sdcard` 绑定 + ACP `session/new` `cwd` 精确绑定）。
   - **语音、分享卡与对话回放**：原生 Android `SpeechRecognizer` 语音转文字 + `TextToSpeech` 朗读；自动脱敏密钥/Token 的高分辨率 PNG 分享卡、Markdown 导出、JSON 回放包与内置回放器。
   - **后台保活与自更新**：Shizuku 深度保活 + 小米/华为/荣耀/OPPO/vivo/三星省电豁免与厂商自启动引导 + GitHub Releases APK 自更新。

@@ -178,6 +178,35 @@ class RuntimePlugin(
                     }
                 }
             }
+            "runScheduledPrompt" -> {
+                val taskId = call.argument<String>("taskId") ?: ""
+                val name = call.argument<String>("name") ?: "定时任务"
+                val prompt = call.argument<String>("prompt") ?: ""
+                val workspacePath = call.argument<String>("workspacePath") ?: ""
+                val permission = call.argument<String>("permission") ?: "request-review"
+                controller.runScheduledPrompt(
+                    taskId = taskId,
+                    name = name,
+                    prompt = prompt,
+                    workspacePath = workspacePath,
+                    permissionWire = permission,
+                ) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SCHEDULE_RUN_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "syncSchedules" -> {
+                val rawTasks = call.argument<List<*>>("tasks") ?: emptyList<Any?>()
+                val mapped = rawTasks.mapNotNull { item ->
+                    @Suppress("UNCHECKED_CAST")
+                    (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
+                }
+                controller.syncSchedules(mapped)
+                result.success(null)
+            }
+            "takeScheduleRunLogs" -> result.success(controller.takeScheduleRunLogs())
             else -> result.notImplemented()
         }
     }

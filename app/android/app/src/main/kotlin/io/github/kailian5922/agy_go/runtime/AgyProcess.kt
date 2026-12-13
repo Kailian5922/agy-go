@@ -270,9 +270,9 @@ class AgyProcess(
 
     fun isAlive(): Boolean = process?.isAlive == true
 
-    fun stop() {
+    fun stop(graceMs: Long = 1500L) {
         stopping = true
-        cleanupResources()
+        cleanupResources(graceMs = graceMs)
     }
 
     private fun buildAcpArgs(logFilePath: String): List<String> {
@@ -578,7 +578,7 @@ class AgyProcess(
         }
     }
 
-    private fun cleanupResources() {
+    private fun cleanupResources(graceMs: Long = 1500L) {
         synchronized(clientLock) {
             try {
                 activeClient?.close()
@@ -608,18 +608,7 @@ class AgyProcess(
         val proc = process
         process = null
         if (proc != null) {
-            if (proc.isAlive) {
-                proc.destroy()
-                try {
-                    if (!proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                        proc.destroyForcibly()
-                        runCatching { proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                    }
-                } catch (_: Exception) {
-                    proc.destroyForcibly()
-                    runCatching { proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                }
-            }
+            ProcessReaper.terminateProcessTree(proc, graceMs = graceMs)
             // Close stdout/stderr pipes so reader threads cannot stay blocked forever if a
             // detached grandchild inherited the pipe file descriptors.
             runCatching { proc.inputStream.close() }

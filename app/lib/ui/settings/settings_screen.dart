@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../runtime/runtime_models.dart';
 import '../../state/agy_config_state.dart';
 import '../../state/hosts_state.dart';
@@ -44,6 +45,7 @@ import '../system/keep_alive_screen.dart';
 import '../theme/theme.dart';
 import '../workspace/workspaces_ui.dart';
 import 'settings_search_page.dart';
+import 'slim_mode_page.dart';
 
 /// One hue per group on the settings hub (exact DSH Go SettingsHues).
 abstract final class SettingsHues {
@@ -99,42 +101,50 @@ class SettingsScreen extends ConsumerWidget {
     );
     final colors = DshColors.of(context);
     final notifier = ref.read(settingsProvider.notifier);
+    final s = ref.watch(appStringsProvider);
 
     final (engineTone, engineLabel) = _engineBadge(runtime.status);
     final phoneValue = !phone.enabled
-        ? '已关闭'
+        ? s.tr('已关闭', 'Off')
         : phone.backendReady
-        ? '已开启'
-        : '还差一步';
+        ? s.tr('已开启', 'On')
+        : s.tr('还差一步', 'Setup needed');
     final storageValue = settings.phoneStorage
-        ? (runtime.storage.granted ? '已挂载' : '需授权')
-        : '未开启';
+        ? (runtime.storage.granted ? s.tr('已挂载', 'Mounted') : s.tr('需授权', 'Needs permission'))
+        : s.tr('未开启', 'Off');
     final permSummary = settings.agentMode == AgyAgentMode.plan
-        ? '计划模式 · ${settings.toolPermission.label}'
+        ? '${s.tr('计划模式', 'Plan')} · ${settings.toolPermission.label}'
         : settings.toolPermission.label;
+    final activeAccentLabel = settings.wallpaperDynamicColor
+        ? s.tr('壁纸取色', 'Wallpaper')
+        : (settings.customAccentColor != null
+              ? s.tr('自定义', 'Custom')
+              : (s.isEn
+                    ? AppAccent.fromId(settings.accent).labelEn
+                    : AppAccent.fromId(settings.accent).label));
 
     return AppPage.list(
-      title: '设置',
+      title: s.settings,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: SearchCapsuleButton(
-            hint: '搜索设置、审批、MCP、壁纸…',
+            hint: s.searchSettingsHint,
             onTap: () => _push(context, const SettingsSearchPage()),
           ),
         ),
         const SettingsOverview(),
         SettingsSection(
-          title: 'AI 与工作区',
+          title: s.sectionAiWorkspace,
           children: [
             SettingsTile(
               icon: AppIcons.providers,
               tint: SettingsHues.ai,
-              title: '认证与本机引擎',
+              title: s.authAndEngine,
               value: Text(
                 settings.authMode == LocalAuthMode.geminiApiKey
                     ? 'Gemini API Key'
-                    : 'Google 账号',
+                    : s.tr('Google 账号', 'Google Account'),
               ),
               onTap: () => _push(context, const EngineScreen()),
             ),
@@ -143,7 +153,7 @@ class SettingsScreen extends ConsumerWidget {
                   ? AppIcons.permissionRisky
                   : AppIcons.permissions,
               tint: settings.toolPermission.isHighRisk ? 3 : SettingsHues.ai,
-              title: '权限层级',
+              title: s.permissions,
               value: Text(
                 permSummary,
                 style: settings.toolPermission.isHighRisk
@@ -155,55 +165,55 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.plugin,
               tint: SettingsHues.ai,
-              title: 'MCP 服务管理',
-              value: Text('${agyConfig.mcpServers.length} 个配置'),
+              title: s.mcpServers,
+              value: Text('${agyConfig.mcpServers.length}'),
               onTap: () => _push(context, const McpServersPage()),
             ),
             SettingsTile(
               icon: AppIcons.skill,
               tint: SettingsHues.ai,
-              title: 'Skills 与记忆规则',
-              value: Text('${agyConfig.skills.length} 个技能'),
+              title: s.skillsAndRules,
+              value: Text('${agyConfig.skills.length}'),
               onTap: () => _push(context, const SkillsAndRulesPage()),
             ),
             SettingsTile(
               icon: AppIcons.subagents,
               tint: SettingsHues.ai,
-              title: '自定义 Agents',
-              value: Text('${agyConfig.customAgents.length} 个 Agent'),
+              title: s.customAgents,
+              value: Text('${agyConfig.customAgents.length}'),
               onTap: () => _push(context, const CustomAgentsPage()),
             ),
             SettingsTile(
               icon: AppIcons.workflow,
               tint: SettingsHues.ai,
-              title: '生命周期 Hooks',
-              value: Text('${agyConfig.hooks.length} 个钩子'),
+              title: s.hooks,
+              value: Text('${agyConfig.hooks.length}'),
               onTap: () => _push(context, const HooksPage()),
             ),
             SettingsTile(
               icon: AppIcons.artifacts,
               tint: SettingsHues.ai,
-              title: 'Plugins 插件管理',
-              value: Text('${agyConfig.plugins.length} 个插件'),
+              title: s.plugins,
+              value: Text('${agyConfig.plugins.length}'),
               onTap: () => _push(context, const PluginsPage()),
             ),
             SettingsTile(
               icon: AppIcons.configure,
               tint: SettingsHues.ai,
-              title: '引擎参数与规则 (settings.json)',
+              title: s.engineParams,
               onTap: () => _push(context, const AgyEngineParamsPage()),
             ),
             SettingsTile(
               icon: AppIcons.workspace,
               tint: SettingsHues.ai,
-              title: '工作区管理',
-              value: Text('$wsCount 个目录'),
+              title: s.workspaceManagement,
+              value: Text('$wsCount'),
               onTap: () => _push(context, const WorkspacesPage()),
             ),
             SettingsTile(
               icon: AppIcons.phoneStorage,
               tint: SettingsHues.ai,
-              title: '手机存储挂载',
+              title: s.phoneStorageMount,
               value: Text(
                 storageValue,
                 style: settings.phoneStorage && !runtime.storage.granted
@@ -215,15 +225,15 @@ class SettingsScreen extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '能力',
+          title: s.sectionAbilities,
           children: [
             SettingsTile(
               icon: AppIcons.phoneControl,
               tint: SettingsHues.abilities,
-              title: '手机操控（MCP）',
+              title: s.tr('手机操控（MCP）', 'Phone Control (MCP)'),
               value: Text(
                 phoneValue,
-                style: phoneValue == '还差一步'
+                style: phoneValue == s.tr('还差一步', 'Setup needed')
                     ? TextStyle(color: colors.warning)
                     : null,
               ),
@@ -232,33 +242,31 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.voice,
               tint: SettingsHues.abilities,
-              title: '语音与朗读',
+              title: s.voiceAndTts,
               onTap: () => _push(context, const VoiceSettingsPage()),
             ),
             SettingsTile(
               icon: AppIcons.share,
               tint: SettingsHues.abilities,
-              title: '分享与对话回放',
+              title: s.tr('分享与对话回放', 'Share & Replay'),
               onTap: () => _push(context, const ShareScreen()),
             ),
           ],
         ),
         SettingsSection(
-          title: '外观',
+          title: s.sectionAppearance,
           children: [
             SettingsTile(
               icon: AppIcons.theme,
               tint: SettingsHues.appearance,
-              title: '外观、液态玻璃与壁纸',
-              value: Text(
-                '${settings.glassStyle.label} · ${AppAccent.fromId(settings.accent).label}',
-              ),
+              title: s.appearance,
+              value: Text('${settings.glassStyle.label} · $activeAccentLabel'),
               onTap: () => _push(context, const AppearancePage()),
             ),
             SettingsSegmentTile<double>(
               icon: AppIcons.textSize,
               tint: SettingsHues.appearance,
-              title: '聊天字号',
+              title: s.chatTextSize,
               segments: [
                 for (final (scale, label) in _chatTextScales)
                   PillSegment(scale, label),
@@ -269,53 +277,67 @@ class SettingsScreen extends ConsumerWidget {
             SettingsSwitchTile(
               icon: AppIcons.foldTurns,
               tint: SettingsHues.appearance,
-              title: '完成后折叠思考与工具步骤',
-              subtitle: '一轮回答结束后将过程收成单行摘要',
+              title: s.foldTurns,
+              subtitle: s.tr('一轮回答结束后将过程收成单行摘要', 'Collapse reasoning & tools into a one-line summary'),
               value: settings.foldCompletedTurns,
               onChanged: (v) => unawaited(notifier.setFoldCompletedTurns(v)),
             ),
             SettingsTile(
               icon: AppIcons.pet,
               tint: SettingsHues.appearance,
-              title: '极其喵',
-              value: Text(pet.showInApp ? '已显示' : '已隐藏'),
+              title: s.pet,
+              value: Text(pet.showInApp ? s.tr('已显示', 'Shown') : s.tr('已隐藏', 'Hidden')),
               onTap: () => _push(context, const PetSettingsPage()),
             ),
           ],
         ),
         SettingsSection(
-          title: '通用',
+          title: s.sectionGeneral,
           children: [
             SettingsSegmentTile<String>(
               icon: AppIcons.translate,
               tint: SettingsHues.general,
-              title: '界面语言',
-              segments: const [
-                PillSegment('system', '跟随系统'),
-                PillSegment('zh', '中文'),
-                PillSegment('en', 'English'),
+              title: s.language,
+              segments: [
+                PillSegment('system', s.followSystem),
+                const PillSegment('zh', '中文'),
+                const PillSegment('en', 'English'),
               ],
               selected: settings.localeCode,
               onChanged: (code) => unawaited(notifier.setLocaleCode(code)),
             ),
             SettingsTile(
+              icon: AppIcons.configure,
+              tint: SettingsHues.general,
+              title: s.slimMode,
+              value: Text(
+                settings.slimMode.hiddenCount == 0
+                    ? s.tr('完整', 'Full')
+                    : s.tr('隐藏 ${settings.slimMode.hiddenCount} 项', '${settings.slimMode.hiddenCount} hidden'),
+              ),
+              onTap: () => _push(context, const SlimModePage()),
+            ),
+            SettingsTile(
               icon: AppIcons.notifications,
               tint: SettingsHues.general,
-              title: '通知与胶囊提醒',
+              title: s.notifications,
               value: Text(
                 settings.liveActivityEnabled ||
                         settings.notifyOnApproval ||
                         settings.notifyOnTurnComplete
-                    ? '已开启'
-                    : '已关闭',
+                    ? s.tr('已开启', 'On')
+                    : s.tr('已关闭', 'Off'),
               ),
               onTap: () => _push(context, const NotificationSettingsPage()),
             ),
             SettingsSwitchTile(
               icon: AppIcons.tip,
               tint: SettingsHues.general,
-              title: '模型运行时保持屏幕常亮',
-              subtitle: '停留在 App 页面且模型思考/执行期间不自动熄屏，结束后恢复正常',
+              title: s.keepScreenOn,
+              subtitle: s.tr(
+                '停留在 App 页面且模型思考/执行期间不自动熄屏，结束后恢复正常',
+                'Keep the screen awake during active turns while app is open',
+              ),
               value: settings.keepScreenOnWhileRunning,
               onChanged: (v) =>
                   unawaited(notifier.setKeepScreenOnWhileRunning(v)),
@@ -323,17 +345,22 @@ class SettingsScreen extends ConsumerWidget {
             SettingsSwitchTile(
               icon: AppIcons.sidebar,
               tint: SettingsHues.general,
-              title: '右侧左滑快捷面板',
-              subtitle: '在对话页向左轻滑打开快捷导航与会话控制',
+              title: s.quickPanelSwipe,
+              subtitle: s.tr(
+                '在对话页向左轻滑打开快捷导航与会话控制',
+                'Swipe left in chat to open quick navigation & controls',
+              ),
               value: settings.quickPanelSwipe,
               onChanged: (v) => unawaited(notifier.setQuickPanelSwipe(v)),
             ),
             SettingsTile(
               icon: AppIcons.keepAlive,
               tint: SettingsHues.general,
-              title: '后台保活与更新',
+              title: s.tr('后台保活与更新', 'Keep-Alive & Updates'),
               value: Text(
-                sys.device.ignoringBatteryOptimizations ? '已放行' : '建议设置',
+                sys.device.ignoringBatteryOptimizations
+                    ? s.tr('已放行', 'Allowed')
+                    : s.tr('建议设置', 'Recommended'),
                 style: !sys.device.ignoringBatteryOptimizations
                     ? TextStyle(color: colors.warning)
                     : null,
@@ -343,8 +370,8 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.systemAccess,
               tint: SettingsHues.general,
-              title: '系统权限',
-              subtitle: '存储、无障碍、悬浮窗与省电策略',
+              title: s.systemAccess,
+              subtitle: s.tr('存储、无障碍、悬浮窗与省电策略', 'Storage, accessibility, overlay & battery'),
               onTap: () => _push(context, const SystemAccessPage()),
             ),
           ],
@@ -793,10 +820,10 @@ class AppearancePage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '主题配色',
+          title: '主题配色与动态取色',
           children: [
             Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
               child: Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -805,11 +832,54 @@ class AppearancePage extends ConsumerWidget {
                     _AccentPill(
                       preset: preset,
                       color: preset.seedFor(brightness),
-                      selected: preset.id == settings.accent.name,
+                      selected:
+                          settings.customAccentColor == null &&
+                          preset.id == settings.accent.name,
                       onTap: () => unawaited(
                         notifier.setAccent(AppAccentId.parse(preset.id)),
                       ),
                     ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '自定义色盘',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: DshColors.of(context).textTertiary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final (label, color) in const <(String, Color)>[
+                        ('玫瑰红', Color(0xFFD6336C)),
+                        ('翡翠绿', Color(0xFF1E8E6E)),
+                        ('樱花粉', Color(0xFFC25E8A)),
+                        ('电光蓝', Color(0xFF2563EB)),
+                        ('日落橙', Color(0xFFD96B27)),
+                        ('紫罗兰', Color(0xFF7C3AED)),
+                        ('赤陶红', Color(0xFFB4533C)),
+                        ('青柠绿', Color(0xFF5C8A2F)),
+                      ])
+                        _CustomColorDot(
+                          label: label,
+                          color: color,
+                          selected:
+                              !settings.wallpaperDynamicColor &&
+                              settings.customAccentColor == color.toARGB32(),
+                          onTap: () => unawaited(
+                            notifier.setCustomAccentColor(color.toARGB32()),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -837,6 +907,21 @@ class AppearancePage extends ConsumerWidget {
                   if (context.mounted) {
                     showBriefNotice(context, '已应用全局背景壁纸');
                   }
+                }
+              },
+            ),
+            SettingsSwitchTile(
+              icon: AppIcons.color,
+              tint: SettingsHues.appearance,
+              title: '随壁纸动态取色',
+              subtitle: settings.wallpaperPath != null
+                  ? '自动从当前壁纸提取主色并生成浅/深色主题色盘'
+                  : '选择壁纸后自动提取主色并应用主题色盘',
+              value: settings.wallpaperDynamicColor,
+              onChanged: (v) async {
+                final applied = await notifier.setWallpaperDynamicColor(v);
+                if (context.mounted && v && applied) {
+                  showBriefNotice(context, '已从壁纸提取动态主题色');
                 }
               },
             ),
@@ -883,6 +968,49 @@ class AppearancePage extends ConsumerWidget {
                 },
               ),
             ],
+          ],
+        ),
+        SettingsSection(
+          title: '桌面应用图标',
+          footer: const Text('切换后系统桌面可能需要 1–3 秒刷新图标缓存，不会清除任何数据。'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final (id, label, colors) in const <(
+                    String,
+                    String,
+                    List<Color>,
+                  )>[
+                    ('default', '默认雾蓝', [Color(0xFFEBF1FE), Color(0xFF4B67B4)]),
+                    ('aurora', '极光棱镜', [Color(0xFF3B5BDB), Color(0xFF15AABF)]),
+                    ('obsidian', '曜石暗黑', [Color(0xFF161922), Color(0xFF2F364A)]),
+                    ('pet', '星辰萌宠', [Color(0xFFFFE3CC), Color(0xFFFFD4E5)]),
+                  ])
+                    _LauncherIconChip(
+                      id: id,
+                      label: label,
+                      gradientColors: colors,
+                      selected: settings.launcherIcon == id,
+                      onTap: () async {
+                        await notifier.setLauncherIcon(id);
+                        final ok = await ref
+                            .read(systemToolsProvider.notifier)
+                            .setLauncherIcon(id);
+                        if (context.mounted) {
+                          showBriefNotice(
+                            context,
+                            ok ? '已切换桌面图标为「$label」' : '已保存图标偏好「$label」',
+                          );
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
         SettingsSection(
@@ -1249,6 +1377,142 @@ class _AccentPill extends StatelessWidget {
                   preset.label,
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                     color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomColorDot extends StatelessWidget {
+  const _CustomColorDot({
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final shape = AppShape.outlined(
+      selected ? color : scheme.outlineVariant,
+      radius: 12,
+      width: selected ? 1.5 : 0.75,
+    );
+    return Pressable(
+      child: Material(
+        color: selected ? color.withValues(alpha: 0.14) : Colors.transparent,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: shape,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                  child: selected
+                      ? const Icon(AppIcons.done, size: 10, color: Colors.white)
+                      : null,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LauncherIconChip extends StatelessWidget {
+  const _LauncherIconChip({
+    required this.id,
+    required this.label,
+    required this.gradientColors,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String id;
+  final String label;
+  final List<Color> gradientColors;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final shape = AppShape.outlined(
+      selected ? scheme.primary : scheme.outlineVariant,
+      radius: 14,
+      width: selected ? 1.6 : 0.75,
+    );
+    return Pressable(
+      child: Material(
+        key: ValueKey('launcher-icon-$id'),
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.10)
+            : Colors.transparent,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: shape,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: gradientColors,
+                    ),
+                  ),
+                  child: Icon(
+                    AppIcons.generating,
+                    size: 16,
+                    color: id == 'obsidian' || id == 'aurora'
+                        ? Colors.white
+                        : const Color(0xFF213262),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurface,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
               ],
