@@ -253,6 +253,54 @@ class DshGoParityTest {
             io.github.kailian5922.agy_go.system.SystemPlugin.normalizeLauncherIconId("aurum_dark"),
         )
     }
+
+    @Test
+    fun runtimeControllerValidatesPluginArgsAndTranslatesContainerPaths() {
+        val valid = io.github.kailian5922.agy_go.runtime.RuntimeController.validatePluginCommandArgs(
+            listOf("  INSTALL ", "firebase@antigravity-plugins-official"),
+        )
+        assertEquals(listOf("install", "firebase@antigravity-plugins-official"), valid)
+
+        val rejected = runCatching {
+            io.github.kailian5922.agy_go.runtime.RuntimeController.validatePluginCommandArgs(
+                listOf("exec", "rm -rf /"),
+            )
+        }
+        assertTrue(rejected.isFailure)
+
+        val rejectedControl = runCatching {
+            io.github.kailian5922.agy_go.runtime.RuntimeController.validatePluginCommandArgs(
+                listOf("install", "foo\nbar"),
+            )
+        }
+        assertTrue(rejectedControl.isFailure)
+
+        assertEquals(
+            "/root/workspace/my-plugin",
+            io.github.kailian5922.agy_go.runtime.RuntimeController.translatePluginArgForBackend(
+                arg = "/data/user/0/io.github.kailian5922.agy_go/files/home/workspace/my-plugin",
+                homePath = "/data/user/0/io.github.kailian5922.agy_go/files/home",
+                isLinuxContainer = true,
+            ),
+        )
+        assertEquals(
+            "/root/.gemini/config/plugins/demo",
+            io.github.kailian5922.agy_go.runtime.RuntimeController.translatePluginArgForBackend(
+                arg = "~/.gemini/config/plugins/demo",
+                homePath = "/data/user/0/pkg/files/home",
+                isLinuxContainer = true,
+            ),
+        )
+        assertEquals(
+            "https://github.com/google-gemini/gemini-skills",
+            io.github.kailian5922.agy_go.runtime.RuntimeController.translatePluginArgForBackend(
+                arg = "https://github.com/google-gemini/gemini-skills",
+                homePath = "/data/user/0/pkg/files/home",
+                isLinuxContainer = true,
+            ),
+        )
+    }
 }
+
 
 

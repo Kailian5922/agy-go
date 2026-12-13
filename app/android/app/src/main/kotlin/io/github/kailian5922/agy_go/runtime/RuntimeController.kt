@@ -26,6 +26,7 @@ class RuntimeController private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-runtime-ctrl") }
     private val quotaWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-quota-worker") }
+    private val pluginWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-plugin-worker") }
     private val listeners = CopyOnWriteArraySet<EventListener>()
     private val logRing = ArrayDeque<String>(MAX_LOG_LINES)
     private val lock = Any()
@@ -1299,6 +1300,175 @@ class RuntimeController private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Runs an allowlisted `agy plugin <args...>` subcommand (list, install,
+     * uninstall, enable, disable, validate, import) through the active runtime
+     * backend without blocking chat turns or quota checks.
+     */
+    fun runPluginCommand(
+        rawArgs: List<String>,
+        timeoutSeconds: Long = 120L,
+        callback: (Result<Map<String, Any?>>) -> Unit,
+    ) {
+        val validated = try {
+            validatePluginCommandArgs(rawArgs)
+        } catch (e: IllegalArgumentException) {
+            callback(Result.failure(e))
+            return
+        }
+
+        pluginWorker.execute {
+            val currentAuth: AgyAuthHelper.AuthConfig
+            val activeBackend: RuntimeBackend
+            synchronized(lock) {
+                currentAuth = authConfig
+                activeBackend = activeBackendLocked()
+            }
+
+            if (!installer.isInstalled(activeBackend)) {
+                callback(Result.failure(IllegalStateException("Antigravity CLI 尚未安装")))
+                return@execute
+            }
+
+            var proc: Process? = null
+            var outReader: Thread? = null
+            var errReader: Thread? = null
+            try {
+                installer.ensureDirectories()
+                val mappedArgs = validated.map { arg ->
+                    translatePluginArgForBackend(
+                        arg = arg,
+                        homePath = installer.homeDir.absolutePath,
+                        isLinuxContainer = activeBackend.isLinuxContainer,
+                    )
+                }
+                val pluginArgs = listOf("plugin") + mappedArgs
+                val guestEnv = listOf("NO_BROWSER=1", "NO_COLOR=1", "CLICOLOR=0")
+                val cmd = when (activeBackend) {
+                    RuntimeBackend.APPINE -> AgyProcess.buildAppineCommand(
+                        installer = installer,
+                        guestWorkDir = "/root/workspace",
+                        guestEnv = guestEnv,
+                        guestArgs = listOf(AppineRuntime.GUEST_AGY_PATH) + pluginArgs,
+                    )
+                    RuntimeBackend.PROOT -> AgyProcess.buildProotCommand(
+                        installer = installer,
+                        guestWorkDir = "/root/workspace",
+                        guestEnv = guestEnv,
+                        guestArgs = listOf(installer.resolveProotAgyGuestPath()) + pluginArgs,
+                    )
+                    RuntimeBackend.NATIVE_BIONIC -> listOf(installer.agyBinary.absolutePath) + pluginArgs
+                }
+
+                val pb = ProcessBuilder(cmd).apply {
+                    directory(installer.workspaceDir)
+                    val env = environment()
+                    env["HOME"] = installer.homeDir.absolutePath
+                    env["USER"] = "agy"
+                    env["SHELL"] = if (activeBackend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
+                    env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
+                    env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
+                    env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
+                    env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["NO_BROWSER"] = "1"
+                    env["NO_COLOR"] = "1"
+                    env["CLICOLOR"] = "0"
+                    val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
+                    env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+                    if (activeBackend == RuntimeBackend.PROOT) {
+                        AgyProcess.applyProotHostEnvironment(context, installer, env)
+                    }
+                    for ((k, v) in AgyAuthHelper.environmentOverrides(currentAuth)) {
+                        env[k] = v
+                    }
+                }
+
+                val started = pb.start()
+                proc = started
+                try {
+                    started.outputStream.close()
+                } catch (_: Exception) {}
+
+                val stdoutBuf = StringBuffer()
+                val stderrBuf = StringBuffer()
+                outReader = Thread({
+                    try {
+                        BufferedReader(InputStreamReader(started.inputStream, Charsets.UTF_8)).use { r ->
+                            val chunk = CharArray(4096)
+                            while (true) {
+                                val n = r.read(chunk)
+                                if (n < 0) break
+                                if (stdoutBuf.length < 512 * 1024) {
+                                    stdoutBuf.append(chunk, 0, n)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }, "agy-plugin-stdout").apply {
+                    isDaemon = true
+                    start()
+                }
+                errReader = Thread({
+                    try {
+                        BufferedReader(InputStreamReader(started.errorStream, Charsets.UTF_8)).use { r ->
+                            val chunk = CharArray(2048)
+                            while (true) {
+                                val n = r.read(chunk)
+                                if (n < 0) break
+                                if (stderrBuf.length < 128 * 1024) {
+                                    stderrBuf.append(chunk, 0, n)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }, "agy-plugin-stderr").apply {
+                    isDaemon = true
+                    start()
+                }
+
+                val effectiveTimeout = timeoutSeconds.coerceIn(10L, 240L)
+                val finished = started.waitFor(effectiveTimeout, TimeUnit.SECONDS)
+                if (!finished) {
+                    started.destroyForcibly()
+                    runCatching { started.inputStream.close() }
+                    runCatching { started.errorStream.close() }
+                    outReader.join(1000)
+                    errReader.join(1000)
+                    callback(Result.failure(IllegalStateException("插件命令执行超时（${effectiveTimeout} 秒）")))
+                    return@execute
+                }
+                outReader.join(2000)
+                errReader.join(2000)
+                if (outReader.isAlive) runCatching { started.inputStream.close() }
+                if (errReader.isAlive) runCatching { started.errorStream.close() }
+
+                val code = started.exitValue()
+                callback(
+                    Result.success(
+                        mapOf(
+                            "exitCode" to code,
+                            "backend" to activeBackend.wireValue,
+                            "stdout" to AgyAuthHelper.redactLine(stdoutBuf.toString(), currentAuth.apiKey),
+                            "stderr" to AgyAuthHelper.redactLine(stderrBuf.toString(), currentAuth.apiKey),
+                        ),
+                    ),
+                )
+            } catch (e: Throwable) {
+                try {
+                    proc?.destroyForcibly()
+                } catch (_: Exception) {}
+                callback(Result.failure(e))
+            } finally {
+                proc?.let { p ->
+                    runCatching { p.inputStream.close() }
+                    runCatching { p.errorStream.close() }
+                    runCatching { p.outputStream.close() }
+                }
+            }
+        }
+    }
+
     fun notifyStorageChanged() {
         worker.execute {
             val storageOn: Boolean
@@ -1422,6 +1592,56 @@ class RuntimeController private constructor(private val context: Context) {
         private const val K_ARTIFACT_REVIEW = "artifact_review_policy"
         private const val K_ALLOW_NON_WS = "allow_non_workspace_access"
         private const val K_QUEUED_MESSAGES = "queued_messages"
+
+        private val ALLOWED_PLUGIN_SUBCOMMANDS = setOf(
+            "list",
+            "install",
+            "uninstall",
+            "enable",
+            "disable",
+            "validate",
+            "import",
+        )
+
+        internal fun validatePluginCommandArgs(rawArgs: List<String>): List<String> {
+            require(rawArgs.isNotEmpty()) { "缺少 agy plugin 子命令" }
+            require(rawArgs.size <= 8) { "插件命令参数过多" }
+            val cleaned = rawArgs.map { it.trim() }
+            val sub = cleaned.first().lowercase(java.util.Locale.ROOT)
+            require(sub in ALLOWED_PLUGIN_SUBCOMMANDS) {
+                "不支持的插件子命令：$sub"
+            }
+            for (arg in cleaned) {
+                require(arg.isNotEmpty()) { "插件命令包含空参数" }
+                require(arg.length <= 512) { "插件命令参数过长" }
+                require('\u0000' !in arg && '\n' !in arg && '\r' !in arg) {
+                    "插件命令参数包含非法控制字符"
+                }
+            }
+            return listOf(sub) + cleaned.drop(1)
+        }
+
+        internal fun translatePluginArgForBackend(
+            arg: String,
+            homePath: String,
+            isLinuxContainer: Boolean,
+        ): String {
+            val trimmedHome = homePath.trimEnd('/')
+            if (arg == "~") {
+                return if (isLinuxContainer) "/root" else trimmedHome
+            }
+            if (arg.startsWith("~/")) {
+                val suffix = arg.removePrefix("~/")
+                return if (isLinuxContainer) "/root/$suffix" else "$trimmedHome/$suffix"
+            }
+            if (isLinuxContainer && trimmedHome.isNotEmpty()) {
+                if (arg == trimmedHome) return "/root"
+                if (arg.startsWith("$trimmedHome/")) {
+                    return "/root/${arg.removePrefix("$trimmedHome/")}"
+                }
+            }
+            return arg
+        }
 
         @Volatile private var instance: RuntimeController? = null
 

@@ -1056,8 +1056,8 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     required Map<String, bool> configOverrides,
   }) async {
     final manifestCandidates = <File>[
-      File('${dir.path}/plugin.json'),
       File('${dir.path}/.antigravity-plugin/plugin.json'),
+      File('${dir.path}/plugin.json'),
       File('${dir.path}/.gemini-plugin/plugin.json'),
     ];
     File? manifestFile;
@@ -1075,7 +1075,9 @@ class AgyConfigController extends Notifier<AgyConfigState> {
             .lastOrNull ??
         'plugin';
     final json = await _readJsonMapAt(manifestFile.path);
-    final displayName = (json['name'] as String? ?? '').trim();
+    final rawDisplay = (json['displayName'] as String? ?? '').trim();
+    final rawName = (json['name'] as String? ?? '').trim();
+    final displayName = rawDisplay.isNotEmpty ? rawDisplay : rawName;
     final description = (json['description'] as String? ?? '').trim();
     final version = (json['version'] as String? ?? '').trim();
     final authorRaw = json['author'];
