@@ -179,7 +179,7 @@ class AllFeaturesPage extends ConsumerWidget {
               icon: AppIcons.artifacts,
               tint: 6,
               title: 'Plugins 插件',
-              subtitle: '发现、创建与启停插件包',
+              subtitle: '官方插件商店、GitHub 安装与启停',
               onTap: () => _push(context, const PluginsPage()),
             ),
             FeatureCard(

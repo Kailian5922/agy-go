@@ -276,6 +276,13 @@ class RuntimeStatus {
   bool get isAnyLocalBackendSupported =>
       appineSupported || nativeSupported || prootSupported;
 
+  bool get isAnyBackendInstalled =>
+      appineInstalled ||
+      nativeInstalled ||
+      prootInstalled ||
+      phase == RuntimePhase.installed ||
+      phase == RuntimePhase.running;
+
   String get executionModeDisplayLabel => switch (executionMode) {
     'appine' => 'Appine Debian 13',
     'proot' => 'PRoot Ubuntu',

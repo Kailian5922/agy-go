@@ -189,6 +189,27 @@ class RuntimeChannel {
     }
   }
 
+  /// Executes a vetted `agy plugin <args...>` subcommand through the active
+  /// Android runtime backend (Appine, PRoot, or Native Bionic).
+  Future<Map<String, Object?>> runPluginCommand(
+    List<String> args, {
+    int timeoutSeconds = 120,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'runPluginCommand',
+        {'args': args, 'timeoutSeconds': timeoutSeconds},
+      );
+      if (raw == null) return const {};
+      return {
+        for (final entry in raw.entries)
+          if (entry.key is String) entry.key! as String: entry.value,
+      };
+    } on MissingPluginException {
+      return const {'unsupported': true};
+    }
+  }
+
   Future<void> startRemoteControl() async {
     try {
       await _methods.invokeMethod<void>('startRemoteControl');
