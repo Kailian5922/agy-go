@@ -407,7 +407,7 @@ fn run_guest(
         } else {
             None
         };
-        let (rows, cols) = size_fd.map(query_winsize).unwrap_or((24, 80));
+        let (rows, cols) = size_fd.map(query_winsize).unwrap_or_else(env_winsize);
         let id = machine
             .open_console(rows, cols)
             .map_err(RunError::Console)?;
@@ -837,6 +837,26 @@ fn query_winsize(fd: i32) -> (u16, u16) {
     }
 }
 
+fn env_winsize() -> (u16, u16) {
+    let rows = env::var("APPINE_PTY_ROWS").ok();
+    let cols = env::var("APPINE_PTY_COLS").ok();
+    parse_pty_winsize(rows.as_deref(), cols.as_deref())
+}
+
+fn parse_pty_winsize(rows: Option<&str>, cols: Option<&str>) -> (u16, u16) {
+    let r = rows
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&v| v > 0)
+        .map(|v| v.clamp(4, 500))
+        .unwrap_or(24);
+    let c = cols
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&v| v > 0)
+        .map(|v| v.clamp(10, 500))
+        .unwrap_or(80);
+    (r, c)
+}
+
 #[cfg(any(target_os = "android", test))]
 fn interactive_shell(args: &[OsString]) -> bool {
     let Some((program, flags)) = args.split_first() else {
@@ -929,6 +949,11 @@ mod tests {
         let sh_args = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
         assert!(interactive_shell(&sh_args(&["/bin/bash", "-l"])));
         assert!(!interactive_shell(&sh_args(&["/bin/bash", "-c", "id"])));
+
+        assert_eq!(parse_pty_winsize(None, None), (24, 80));
+        assert_eq!(parse_pty_winsize(Some("32"), Some("42")), (32, 42));
+        assert_eq!(parse_pty_winsize(Some("0"), Some("bad")), (24, 80));
+        assert_eq!(parse_pty_winsize(Some("999"), Some("5")), (500, 10));
     }
 
     #[test]

@@ -18,6 +18,7 @@ import '../common/brief_notice.dart';
 import '../common/segmented_pill.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'terminal_ime_host.dart';
 
 enum _TerminalMode { local, ssh }
 
@@ -67,6 +68,10 @@ class _TerminalTab {
   _TerminalMode mode;
   final Terminal terminal;
   final TerminalController controller = TerminalController();
+  final FocusNode focusNode = FocusNode();
+  final ScrollController scrollController = ScrollController();
+  final TerminalImeController imeController = TerminalImeController();
+  final NonPtyLineBuffer nonPtyLineBuffer = NonPtyLineBuffer();
   SSHSession? sshShell;
   Process? localShell;
   final List<StreamSubscription<Object?>> subs = [];
@@ -74,14 +79,23 @@ class _TerminalTab {
 
   Future<void> detach() async {
     attachGen++;
+    nonPtyLineBuffer.clear();
     for (final s in subs) {
       unawaited(s.cancel());
     }
     subs.clear();
     sshShell?.close();
     sshShell = null;
-    localShell?.kill();
+    final shell = localShell;
     localShell = null;
+    if (shell != null) {
+      try {
+        shell.stdin.close();
+      } catch (_) {}
+      // Interactive bash on Appine PTY ignores SIGTERM but exits cleanly on SIGHUP.
+      shell.kill(ProcessSignal.sighup);
+      shell.kill(ProcessSignal.sigterm);
+    }
     terminal.onOutput = null;
     terminal.onResize = null;
   }
@@ -89,6 +103,8 @@ class _TerminalTab {
   void dispose() {
     unawaited(detach());
     controller.dispose();
+    focusNode.dispose();
+    scrollController.dispose();
   }
 }
 
@@ -254,11 +270,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       try {
         final safBridge =
             await ref.read(localRuntimeProvider.notifier).ensureSafBridge();
+        // Wait for first layout pass when possible so TerminalView has measured
+        // the real mobile column width before launching the Appine PTY.
+        if (tab.terminal.viewWidth == 80 && tab.terminal.viewHeight == 24) {
+          await WidgetsBinding.instance.endOfFrame;
+        }
         if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) return;
+        final ptyRows = tab.terminal.viewHeight.clamp(8, 200);
+        final ptyCols = tab.terminal.viewWidth.clamp(20, 300);
         final args = <String>[
           '--tier',
           '1',
-          '--no-pty',
+          '--pty',
           '--rootfs',
           storeDir,
           '--bind',
@@ -310,23 +333,25 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           '--',
           '/bin/bash',
         ];
+        final hostEnv = <String, String>{
+          'APPINE_PTY_ROWS': '$ptyRows',
+          'APPINE_PTY_COLS': '$ptyCols',
+          if (safBridge != null) 'AGY_SAF_BRIDGE_TOKEN': safBridge.token,
+        };
         final proc = await Process.start(
           runtime.appineBinPath!,
           args,
-          environment: safBridge != null
-              ? {'AGY_SAF_BRIDGE_TOKEN': safBridge.token}
-              : null,
+          environment: hostEnv,
         );
         if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
-          proc.kill();
+          proc.kill(ProcessSignal.sighup);
+          proc.kill(ProcessSignal.sigterm);
           return;
         }
         tab.localShell = proc;
         tab.subs.add(
           proc.stdout.listen((bytes) {
-            tab.terminal.write(
-              utf8.decode(bytes, allowMalformed: true).replaceAll('\n', '\r\n'),
-            );
+            tab.terminal.write(utf8.decode(bytes, allowMalformed: true));
           }),
         );
         tab.subs.add(
@@ -339,7 +364,19 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         tab.terminal.onOutput = (data) => _routeTerminalOutput(
           tab,
           data,
-          (out) => _handleNonPtyOutput(tab, proc, out),
+          (out) {
+            try {
+              proc.stdin.add(utf8.encode(out));
+            } catch (_) {}
+          },
+        );
+        unawaited(
+          proc.exitCode.then((code) {
+            if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
+              return;
+            }
+            tab.terminal.write('\r\n[会话已结束，退出码 $code · 点击右上角重启]\r\n');
+          }),
         );
         return;
       } catch (e) {
@@ -536,27 +573,34 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   }
 
   void _handleNonPtyOutput(_TerminalTab tab, Process proc, String data) {
-    if (data == '\x03') {
-      proc.kill(ProcessSignal.sigint);
-      tab.terminal.write('^C\r\n');
-      return;
-    }
-    final normalized = data.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    try {
-      proc.stdin.add(utf8.encode(normalized));
-    } catch (_) {}
-    // Local shell is non-PTY so echo printable & pasted multi-line input cleanly.
-    if (data == '\r' || data == '\n' || data == '\r\n') {
-      tab.terminal.write('\r\n');
-    } else if (data == '\x7f' || data == '\b') {
-      tab.terminal.write('\b \b');
-    } else if (normalized.codeUnits.every((c) => c >= 32 || c == 9 || c == 10)) {
-      tab.terminal.write(normalized.replaceAll('\n', '\r\n'));
-    }
+    tab.nonPtyLineBuffer.handleInput(
+      data,
+      writeStdin: (chunk) {
+        try {
+          proc.stdin.add(utf8.encode(chunk));
+        } catch (_) {}
+      },
+      writeEcho: tab.terminal.write,
+      onSigInt: () => proc.kill(ProcessSignal.sigint),
+      onEof: () {
+        try {
+          proc.stdin.close();
+        } catch (_) {}
+      },
+    );
   }
 
   void _sendRaw(String seq) {
     HapticFeedback.selectionClick();
+    if (seq == '\x03' || seq == '\x1b') {
+      _activeTab.imeController.discardComposing();
+    } else {
+      _activeTab.imeController.commitComposing();
+    }
+    if (seq == '\r') {
+      _activeTab.terminal.keyInput(TerminalKey.enter);
+      return;
+    }
     _activeTab.terminal.onOutput?.call(seq);
   }
 
@@ -598,7 +642,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       if (mounted) showBriefNotice(context, '剪贴板为空');
       return;
     }
-    _sendRaw(text);
+    HapticFeedback.selectionClick();
+    _activeTab.imeController.commitComposing();
+    _activeTab.terminal.paste(text);
   }
 
   void _adjustFontSize(double delta) {
@@ -629,6 +675,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final activeTab = _activeTab;
 
     const shortcuts = <(String, String)>[
+      ('↵', '\r'),
       ('Esc', '\x1b'),
       ('Tab', '\t'),
       ('Ctrl+C', '\x03'),
@@ -662,10 +709,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                     index: _activeIndex,
                     children: [
                       for (final tab in _tabs)
-                        TerminalView(
-                          tab.terminal,
-                          key: ValueKey('term-tab-view-${tab.id}'),
+                        TerminalImeView(
+                          key: ValueKey('term-tab-ime-${tab.id}'),
+                          terminalViewKey: ValueKey('term-tab-view-${tab.id}'),
+                          terminal: tab.terminal,
                           controller: tab.controller,
+                          focusNode: tab.focusNode,
+                          scrollController: tab.scrollController,
+                          imeController: tab.imeController,
+                          active: identical(tab, activeTab),
                           autofocus: identical(tab, activeTab),
                           padding: const EdgeInsets.all(10),
                           textStyle: TerminalStyle(fontSize: _fontSize),
@@ -719,6 +771,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
                         child: _TermKeyChip(
+                          key: label == '↵'
+                              ? const ValueKey('term-key-enter')
+                              : null,
                           label: label,
                           danger: label == 'Ctrl+C',
                           onTap: () => _sendRaw(seq),
