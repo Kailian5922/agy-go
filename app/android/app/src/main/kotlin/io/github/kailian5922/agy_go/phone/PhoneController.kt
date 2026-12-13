@@ -534,14 +534,35 @@ class PhoneController private constructor(private val appContext: Context) {
             } else {
                 false
             }
-            val screenCheckOk = when (activeBackend) {
-                "shizuku" -> shizuku.listDisplays().isNotEmpty()
-                "accessibility" -> try {
-                    AgyAccessibilityService.instance?.readScreenTree(maxNodes = 16) != null
-                } catch (_: Throwable) {
-                    false
+            val (screenCheckOk, screenReadDetail) = when (activeBackend) {
+                "shizuku" -> try {
+                    val tree = shizuku.readScreenTree(displayId = 0, maxNodes = 8)
+                    val count = tree?.optInt("nodeCount", 0) ?: 0
+                    if (count > 0) {
+                        val pkg = tree?.optString("package", "unknown").orEmpty().ifBlank { "unknown" }
+                        true to "Shizuku 读屏正常（主屏 $count 节点，pkg=$pkg）"
+                    } else {
+                        val diag = tree?.optString("diagnostics", "")?.takeIf { it.isNotBlank() }
+                            ?: shizuku.lastUiDumpDiagnostic
+                            ?: shizuku.lastErrorMessage
+                            ?: "返回 0 节点"
+                        false to "Shizuku 读屏返回 0 节点：$diag"
+                    }
+                } catch (t: Throwable) {
+                    false to "Shizuku 读屏异常：${t.javaClass.simpleName}: ${t.message}"
                 }
-                else -> false
+                "accessibility" -> try {
+                    val tree = AgyAccessibilityService.instance?.readScreenTree(maxNodes = 16)
+                    val count = tree?.optInt("nodeCount", 0) ?: 0
+                    if (tree != null) {
+                        true to "无障碍读屏正常（$count 节点）"
+                    } else {
+                        false to "无障碍读屏返回空"
+                    }
+                } catch (t: Throwable) {
+                    false to "无障碍读屏异常：${t.javaClass.simpleName}: ${t.message}"
+                }
+                else -> false to null
             }
 
             val backendReady = activeBackend != "none"
@@ -560,6 +581,8 @@ class PhoneController private constructor(private val appContext: Context) {
                 !backendReady && (restricted == AgyAccessibilityService.RESTRICTED_GUARDED || restricted == AgyAccessibilityService.RESTRICTED_ACKNOWLEDGED) ->
                     "无障碍受 Android 受限设置拦截；建议授权 Shizuku，或在「应用信息 › ⋮」允许受限设置"
                 !backendReady -> "本地 MCP 已就绪，请授权 Shizuku（推荐，支持虚拟屏）或开启无障碍服务"
+                activeBackend == "shizuku" && !screenCheckOk ->
+                    "Shizuku 已连接但主屏读屏返回 0 节点（详见下方自检明细诊断信息）"
                 !mcpServer.clientInitialized ->
                     "操控后端（${if (activeBackend == "shizuku") "Shizuku 特权引擎" else "无障碍服务"}）与本地 MCP 均正常；如当前对话看不到工具，请点击「重载本机引擎立即接入」"
                 else -> "全部正常：${if (activeBackend == "shizuku") "Shizuku 特权引擎（支持虚拟屏后台操控）" else "无障碍服务"} + 本地 MCP + agy 均已就绪"
@@ -581,6 +604,7 @@ class PhoneController private constructor(private val appContext: Context) {
                 "shizukuServiceConnected" to shizukuStatus.serviceConnected,
                 "activeBackend" to activeBackend,
                 "screenReadOk" to screenCheckOk,
+                "screenReadDetail" to screenReadDetail,
                 "summary" to summary,
             )
             mainHandler.post { callback(report) }

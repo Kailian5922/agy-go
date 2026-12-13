@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -660,6 +661,7 @@ class PhoneMcpServer(
         }
 
         var preloadedShizukuXml: String? = null
+        var hasPreloadedShizukuXml = false
         val (rawTargetSnippet, ambientSnippet) = run {
             val skipSnippet = toolName in setOf(
                 "phone_list_apps",
@@ -674,6 +676,7 @@ class PhoneMcpServer(
                     if (toolName == "phone_get_screen") {
                         val xml = shizuku?.dumpUiXml(displayId).orEmpty()
                         preloadedShizukuXml = xml
+                        hasPreloadedShizukuXml = true
                         if (xml.isNotBlank()) {
                             shizuku?.readSafetySnippets(displayId, resolvedTapX, resolvedTapY, preloadedXml = xml)
                                 ?: ("" to "")
@@ -757,6 +760,7 @@ class PhoneMcpServer(
         }
 
         return try {
+            var auditDetail: String? = null
             val out = when (toolName) {
                 "phone_get_screen" -> {
                     var tree: JSONObject? = null
@@ -768,12 +772,18 @@ class PhoneMcpServer(
                             val shizukuFallback = shizuku.readScreenTree(0)
                             if (shizukuFallback != null && shizukuFallback.optInt("nodeCount", 0) > 0) {
                                 tree = shizukuFallback
+                            } else {
+                                val diag = shizukuFallback?.optString("diagnostics", "")?.takeIf { it.isNotBlank() }
+                                    ?: shizuku.lastUiDumpDiagnostic
+                                if (!diag.isNullOrBlank()) {
+                                    a11yTree.put("diagnostics", diag)
+                                }
                             }
                         }
                     } else if (backend == ActiveBackend.SHIZUKU) {
                         val shizukuTree = shizuku!!.readScreenTree(
                             displayId = displayId,
-                            preloadedXml = preloadedShizukuXml?.takeIf { it.isNotBlank() },
+                            preloadedXml = if (hasPreloadedShizukuXml) (preloadedShizukuXml ?: "") else null,
                         )
                         tree = shizukuTree
                         // Cross-fallback to AccessibilityService.windowsOnAllDisplays on virtual
@@ -801,14 +811,40 @@ class PhoneMcpServer(
                             if (tree.optInt("height", 0) <= 0) tree.put("height", it.second)
                         }
                         if (tree.optInt("nodeCount", 0) == 0) {
-                            tree.put(
-                                "hint",
-                                "No accessibility nodes were exposed on display $displayId (e.g. hardware Canvas or restricted WebView); use phone_screenshot with normalized=true (0..1000) coordinates.",
-                            )
+                            val diag = tree.optString("diagnostics", "").trim()
+                                .ifEmpty { shizuku?.lastUiDumpDiagnostic?.trim().orEmpty() }
+                            if (diag.isNotEmpty()) {
+                                tree.put("diagnostics", diag)
+                                auditDetail = "0节点: ${diag.take(160)}"
+                                runCatching {
+                                    Log.w("AgyPhoneMcp", "phone_get_screen(display=$displayId) returned 0 nodes: $diag")
+                                }
+                                tree.put(
+                                    "hint",
+                                    "No accessibility nodes were exposed on display $displayId (see diagnostics for backend details); use phone_screenshot with normalized=true (0..1000) coordinates.",
+                                )
+                            } else {
+                                tree.put(
+                                    "hint",
+                                    "No accessibility nodes were exposed on display $displayId (e.g. hardware Canvas or restricted WebView); use phone_screenshot with normalized=true (0..1000) coordinates.",
+                                )
+                            }
                         }
                         toolText(tree.toString())
                     } else {
-                        toolText("Failed to read screen hierarchy on display $displayId.", isError = true)
+                        val diag = shizuku?.lastUiDumpDiagnostic ?: shizuku?.lastErrorMessage
+                        if (!diag.isNullOrBlank()) {
+                            auditDetail = diag.take(160)
+                            runCatching {
+                                Log.w("AgyPhoneMcp", "phone_get_screen(display=$displayId) failed: $diag")
+                            }
+                            toolText(
+                                "Failed to read screen hierarchy on display $displayId. Diagnostics: $diag",
+                                isError = true,
+                            )
+                        } else {
+                            toolText("Failed to read screen hierarchy on display $displayId.", isError = true)
+                        }
                     }
                 }
                 "phone_screenshot" -> {
@@ -1084,7 +1120,8 @@ class PhoneMcpServer(
                 }
                 else -> toolText("Unknown phone tool: $toolName", isError = true)
             }
-            onAudit(toolName, summary, if (out.optBoolean("isError")) "failed" else "ok")
+            val auditSummary = if (!auditDetail.isNullOrBlank()) "$summary ($auditDetail)" else summary
+            onAudit(toolName, auditSummary, if (out.optBoolean("isError")) "failed" else "ok")
             out
         } catch (e: Throwable) {
             onAudit(toolName, "$summary (${e.message})", "error")

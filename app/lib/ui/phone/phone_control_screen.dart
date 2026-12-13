@@ -518,14 +518,19 @@ class PhoneControlScreen extends ConsumerWidget {
               SettingsTile(
                 icon:
                     selfCheck.shizukuPermissionGranted &&
-                        selfCheck.shizukuServiceConnected
+                        selfCheck.shizukuServiceConnected &&
+                        (selfCheck.activeBackend != 'shizuku' ||
+                            selfCheck.screenReadOk)
                     ? AppIcons.done
                     : AppIcons.warning,
                 tinted: false,
                 title: 'Shizuku 特权引擎（Ruto 方案）',
                 subtitle: selfCheck.shizukuPermissionGranted &&
                         selfCheck.shizukuServiceConnected
-                    ? 'UserService 已连接，支持后台虚拟屏与系统级注入'
+                    ? (selfCheck.activeBackend == 'shizuku' &&
+                              (selfCheck.screenReadDetail?.isNotEmpty ?? false)
+                          ? selfCheck.screenReadDetail!
+                          : 'UserService 已连接，支持后台虚拟屏与系统级注入')
                     : selfCheck.shizukuRunning
                     ? 'Shizuku 运行中但未授权'
                     : (selfCheck.shizukuInstalled ? '已安装但未启动' : '未安装'),
@@ -538,7 +543,10 @@ class PhoneControlScreen extends ConsumerWidget {
                 tinted: false,
                 title: '无障碍服务与读屏',
                 subtitle: selfCheck.accessibilityConnected
-                    ? (selfCheck.screenReadOk ? '已绑定，读屏正常' : '已绑定')
+                    ? (selfCheck.activeBackend == 'accessibility' &&
+                              (selfCheck.screenReadDetail?.isNotEmpty ?? false)
+                          ? selfCheck.screenReadDetail!
+                          : (selfCheck.screenReadOk ? '已绑定，读屏正常' : '已绑定'))
                     : '未绑定到系统无障碍服务',
                 chevron: false,
               ),
