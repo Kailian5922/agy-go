@@ -3,16 +3,18 @@ package io.github.kailian5922.agy_go.runtime
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /**
- * Exposes the Android on-device Antigravity CLI runtime and shared phone storage mounter
- * to Flutter via:
+ * Exposes the Android on-device Antigravity CLI runtime, shared phone storage mounter,
+ * and SAF external directory bridge to Flutter via:
  *  - MethodChannel `agy/runtime`
  *  - EventChannel  `agy/runtime/events`
  */
@@ -26,9 +28,13 @@ class RuntimePlugin(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
+    private val safIoExecutor = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "agy-saf-io").apply { isDaemon = true }
+    }
 
     @Volatile private var eventSink: EventChannel.EventSink? = null
     private var pendingStorageResult: MethodChannel.Result? = null
+    private var pendingSafPickResult: MethodChannel.Result? = null
 
     init {
         methodChannel.setMethodCallHandler(this)
@@ -45,6 +51,26 @@ class RuntimePlugin(
         controller.notifyStorageChanged()
         pendingStorageResult?.success(PhoneStorage.status(context))
         pendingStorageResult = null
+        return true
+    }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != SAF_TREE_REQUEST_CODE) return false
+        val pending = pendingSafPickResult
+        pendingSafPickResult = null
+        if (pending == null) return true
+        if (resultCode != Activity.RESULT_OK || data?.data == null) {
+            pending.success(null)
+            return true
+        }
+        val treeUri = data.data!!
+        val flags = data.flags
+        controller.registerSafTree(treeUri, flags) { outcome ->
+            mainHandler.post {
+                outcome.onSuccess { pending.success(it) }
+                    .onFailure { pending.error("SAF_MOUNT_FAILED", it.message, null) }
+            }
+        }
         return true
     }
 
@@ -132,6 +158,83 @@ class RuntimePlugin(
             "requestStorage" -> requestStorage(result)
             "openAllFilesAccess" -> {
                 result.success(PhoneStorage.openAllFilesAccess(context, activityProvider()))
+            }
+            "pickSafDirectory" -> pickSafDirectory(result)
+            "listSafMounts" -> result.success(controller.listSafMounts())
+            "removeSafMount" -> {
+                val id = call.argument<String>("id")?.trim().orEmpty()
+                if (id.isEmpty()) {
+                    result.success(false)
+                    return
+                }
+                controller.removeSafMount(id) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SAF_REMOVE_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "ensureSafBridge" -> {
+                controller.ensureSafBridgeAsync { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SAF_BRIDGE_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "safList" -> {
+                val path = call.argument<String>("path") ?: ""
+                safIoExecutor.execute {
+                    val outcome = runCatching { controller.safBackend.listGuestPath(path) }
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SAF_LIST_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "safReadBytes" -> {
+                val path = call.argument<String>("path") ?: ""
+                val maxBytes = (call.argument<Number>("maxBytes")?.toInt() ?: (4 * 1024 * 1024))
+                    .coerceIn(1, 32 * 1024 * 1024)
+                safIoExecutor.execute {
+                    val outcome = runCatching { controller.safBackend.readAllGuestBytes(path, maxBytes) }
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SAF_READ_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "safWriteBytes" -> {
+                val path = call.argument<String>("path") ?: ""
+                val bytes = call.argument<ByteArray>("bytes") ?: ByteArray(0)
+                safIoExecutor.execute {
+                    val outcome = runCatching { controller.safBackend.writeAllGuestBytes(path, bytes) }
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(null) }
+                            .onFailure { result.error("SAF_WRITE_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "safMkdir" -> {
+                val parentPath = call.argument<String>("parentPath") ?: ""
+                val name = call.argument<String>("name") ?: ""
+                safIoExecutor.execute {
+                    val outcome = runCatching { controller.safBackend.mkdirGuestPath(parentPath, name) }
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("SAF_MKDIR_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "safDelete" -> {
+                val path = call.argument<String>("path") ?: ""
+                safIoExecutor.execute {
+                    val outcome = runCatching { controller.safBackend.deleteGuestPath(path) }
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(null) }
+                            .onFailure { result.error("SAF_DELETE_FAILED", it.message, null) }
+                    }
+                }
             }
             "startOAuthLogin" -> {
                 controller.startOAuthLogin()
@@ -222,6 +325,32 @@ class RuntimePlugin(
         }
     }
 
+    private fun pickSafDirectory(result: MethodChannel.Result) {
+        val activity = activityProvider()
+        if (activity == null) {
+            result.error("NO_ACTIVITY", "No foreground activity available", null)
+            return
+        }
+        pendingSafPickResult?.success(null)
+        pendingSafPickResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                )
+                putExtra("android.content.extra.SHOW_ADVANCED", true)
+            }
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(intent, SAF_TREE_REQUEST_CODE)
+        } catch (t: Throwable) {
+            pendingSafPickResult = null
+            result.error("SAF_PICKER_FAILED", t.message ?: "无法打开系统目录选择器", null)
+        }
+    }
+
     private fun requestStorage(result: MethodChannel.Result) {
         if (PhoneStorage.isGranted(context)) {
             controller.notifyStorageChanged()
@@ -268,6 +397,9 @@ class RuntimePlugin(
         eventSink = null
         pendingStorageResult?.success(PhoneStorage.status(context))
         pendingStorageResult = null
+        pendingSafPickResult?.success(null)
+        pendingSafPickResult = null
+        safIoExecutor.shutdown()
         mainHandler.removeCallbacksAndMessages(null)
     }
 
@@ -275,5 +407,6 @@ class RuntimePlugin(
         const val METHOD_CHANNEL = "agy/runtime"
         const val EVENT_CHANNEL = "agy/runtime/events"
         private const val STORAGE_REQUEST_CODE = 0x5d5
+        private const val SAF_TREE_REQUEST_CODE = 0x5d6
     }
 }

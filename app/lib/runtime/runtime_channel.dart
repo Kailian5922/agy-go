@@ -168,6 +168,103 @@ class RuntimeChannel {
     }
   }
 
+  Future<SafMountInfo?> pickSafDirectory() async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'pickSafDirectory',
+      );
+      if (raw == null) return null;
+      return SafMountInfo.fromMap(raw);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<List<SafMountInfo>> listSafMounts() async {
+    try {
+      final raw = await _methods.invokeMethod<List<Object?>>('listSafMounts');
+      if (raw == null) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map) SafMountInfo.fromMap(item),
+      ];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  Future<bool> removeSafMount(String id) async {
+    try {
+      return await _methods.invokeMethod<bool>('removeSafMount', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<({int port, String token})?> ensureSafBridge() async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'ensureSafBridge',
+      );
+      final port = (raw?['port'] as num?)?.toInt();
+      final token = raw?['token'] as String?;
+      if (port == null || port <= 0 || token == null || token.isEmpty) {
+        return null;
+      }
+      return (port: port, token: token);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, Object?>>> safList(String path) async {
+    final raw = await _methods.invokeMethod<List<Object?>>(
+      'safList',
+      {'path': path},
+    );
+    if (raw == null) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          {
+            for (final e in item.entries)
+              if (e.key is String) e.key! as String: e.value,
+          },
+    ];
+  }
+
+  Future<Uint8List> safReadBytes(
+    String path, {
+    int maxBytes = 4 * 1024 * 1024,
+  }) async {
+    final raw = await _methods.invokeMethod<Uint8List>(
+      'safReadBytes',
+      {'path': path, 'maxBytes': maxBytes},
+    );
+    return raw ?? Uint8List(0);
+  }
+
+  Future<void> safWriteBytes(String path, Uint8List bytes) async {
+    await _methods.invokeMethod<void>(
+      'safWriteBytes',
+      {'path': path, 'bytes': bytes},
+    );
+  }
+
+  Future<String> safMkdir(String parentPath, String name) async {
+    final created = await _methods.invokeMethod<String>(
+      'safMkdir',
+      {'parentPath': parentPath, 'name': name},
+    );
+    return created ??
+        (parentPath.endsWith('/') ? '$parentPath$name' : '$parentPath/$name');
+  }
+
+  Future<void> safDelete(String path) async {
+    await _methods.invokeMethod<void>('safDelete', {'path': path});
+  }
+
   Future<void> startOAuthLogin() async {
     await _methods.invokeMethod<void>('startOAuthLogin');
   }

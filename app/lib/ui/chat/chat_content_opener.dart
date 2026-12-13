@@ -412,7 +412,8 @@ Future<void> openChatTarget(
     case ChatLinkKind.imageFile:
       final path = target.resolvedPath!;
       final isRemote = !ref.read(hostsProvider).active.isLocal;
-      if (!isRemote) {
+      final isSaf = !isRemote && isSafGuestPath(path);
+      if (!isRemote && !isSaf) {
         if (!await File(path).exists()) {
           if (context.mounted) {
             showBriefNotice(context, '未找到图片：${target.displayName}');
@@ -449,11 +450,12 @@ Future<void> openChatTarget(
     case ChatLinkKind.localFile:
       final path = target.resolvedPath!;
       final isRemote = !ref.read(hostsProvider).active.isLocal;
+      final isSaf = !isRemote && isSafGuestPath(path);
       final label = (title != null && title.trim().isNotEmpty && title != rawTarget)
           ? title.trim()
           : target.displayName;
 
-      if (!isRemote) {
+      if (!isRemote && !isSaf) {
         if (await Directory(path).exists()) {
           if (!context.mounted) return;
           unawaited(ref.read(workspaceProvider.notifier).openDirectory(path));
@@ -473,8 +475,11 @@ Future<void> openChatTarget(
           await _openLocalExternal(context, ref, path);
           return;
         }
-      } else if (isLikelyBinaryFilePath(path)) {
-        showBriefNotice(context, '远程二进制文件暂不支持内置预览：${target.displayName}');
+      } else if (isLikelyBinaryFilePath(path) && !(isSaf && isZipFilePath(path))) {
+        showBriefNotice(
+          context,
+          '${isSaf ? "SAF 外部" : "远程"}二进制文件暂不支持内置预览：${target.displayName}',
+        );
         return;
       }
 
@@ -486,7 +491,7 @@ Future<void> openChatTarget(
             title: label.isNotEmpty ? label : path,
             workspaceCwd: effectiveCwd,
             highlightLine: effectiveLine,
-            isRemote: isRemote,
+            isRemote: isRemote || isSaf,
           ),
         ),
       );
@@ -1325,15 +1330,21 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
       _error = null;
     });
     try {
-      if (!widget.isRemote && isZipFilePath(widget.filePath)) {
-        final file = File(widget.filePath);
-        final size = await file.length();
-        final bytes = await file.readAsBytes();
+      if (isZipFilePath(widget.filePath) &&
+          (!widget.isRemote || isSafGuestPath(widget.filePath))) {
+        final Uint8List bytes;
+        if (isSafGuestPath(widget.filePath)) {
+          bytes = await ref
+              .read(workspaceProvider.notifier)
+              .readFileBytes(widget.filePath, maxBytes: 16 * 1024 * 1024);
+        } else {
+          bytes = await File(widget.filePath).readAsBytes();
+        }
         final entries = readZipDirectoryEntries(bytes);
         if (!mounted) return;
         setState(() {
           _zipEntries = entries;
-          _zipTotalBytes = size;
+          _zipTotalBytes = bytes.length;
           _doc = null;
           _csvTable = null;
           _loading = false;

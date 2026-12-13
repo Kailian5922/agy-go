@@ -1,6 +1,10 @@
 package io.github.kailian5922.agy_go.runtime
 
 import android.content.Context
+import android.net.Uri
+import io.github.kailian5922.agy_go.storage.AndroidSafFsBackend
+import io.github.kailian5922.agy_go.storage.SafBridgeServer
+import io.github.kailian5922.agy_go.storage.SafMountStore
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
@@ -23,6 +27,9 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     private val installer = AgyInstaller(context)
+    val safMountStore = SafMountStore(context)
+    val safBackend = AndroidSafFsBackend(context, safMountStore)
+    val safBridgeServer = SafBridgeServer(safBackend)
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-runtime-ctrl") }
     private val quotaWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-quota-worker") }
@@ -104,6 +111,96 @@ class RuntimeController private constructor(private val context: Context) {
         remoteControlDeviceName = AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
         val granted = PhoneStorage.isGranted(context)
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageEnabled && granted)
+        if (installer.isAppineSupportedOnDevice() || safMountStore.listMounts().isNotEmpty()) {
+            worker.execute {
+                ensureSafBridgeReady()
+                emitStatus()
+            }
+        }
+    }
+
+    private fun ensureSafBridgeReady(): Pair<Int, String>? {
+        return try {
+            val bridgePort = safBridgeServer.ensureStarted()
+            bridgePort to safBridgeServer.authToken
+        } catch (t: Throwable) {
+            appendLog("[saf] failed to start bridge server: ${t.message}", "error")
+            null
+        }
+    }
+
+    fun listSafMounts(): List<Map<String, Any?>> = safMountStore.listMounts().map { it.toMap() }
+
+    fun ensureSafBridgeAsync(callback: (Result<Map<String, Any?>>) -> Unit) {
+        worker.execute {
+            val pair = ensureSafBridgeReady()
+            if (pair != null) {
+                emitStatus()
+                callback(Result.success(mapOf("port" to pair.first, "token" to pair.second)))
+            } else {
+                callback(Result.failure(IllegalStateException("无法启动本机 SAF 文件桥接服务")))
+            }
+        }
+    }
+
+    fun registerSafTree(
+        treeUri: Uri,
+        intentFlags: Int,
+        callback: (Result<Map<String, Any?>>) -> Unit,
+    ) {
+        worker.execute {
+            try {
+                val mount = safMountStore.registerTreeUri(treeUri, intentFlags)
+                safBackend.invalidateAllCaches()
+                ensureSafBridgeReady()
+                val (storageOn, activeBackend, phoneCtrl) = synchronized(lock) {
+                    Triple(phoneStorageEnabled, activeBackendLocked(), phoneControlEnabled)
+                }
+                val mounted = storageOn && PhoneStorage.isGranted(context)
+                GuestWorkspaceSetup.writeInstructions(
+                    homeDir = installer.homeDir,
+                    workspaceDir = installer.workspaceDir,
+                    backend = activeBackend,
+                    phoneStorageMounted = mounted,
+                    phoneControlEnabled = phoneCtrl,
+                    safMounts = safMountStore.listMounts(),
+                )
+                appendLog("[saf] mounted ${mount.displayName} (${mount.authority}) -> ${mount.guestPath}", "system")
+                emitStatus()
+                callback(Result.success(mount.toMap()))
+            } catch (t: Throwable) {
+                appendLog("[saf] register failed: ${t.message}", "error")
+                callback(Result.failure(t))
+            }
+        }
+    }
+
+    fun removeSafMount(id: String, callback: (Result<Boolean>) -> Unit) {
+        worker.execute {
+            try {
+                val removed = safMountStore.removeMount(id)
+                safBackend.invalidateAllCaches()
+                if (removed) {
+                    val (storageOn, activeBackend, phoneCtrl) = synchronized(lock) {
+                        Triple(phoneStorageEnabled, activeBackendLocked(), phoneControlEnabled)
+                    }
+                    val mounted = storageOn && PhoneStorage.isGranted(context)
+                    GuestWorkspaceSetup.writeInstructions(
+                        homeDir = installer.homeDir,
+                        workspaceDir = installer.workspaceDir,
+                        backend = activeBackend,
+                        phoneStorageMounted = mounted,
+                        phoneControlEnabled = phoneCtrl,
+                        safMounts = safMountStore.listMounts(),
+                    )
+                    appendLog("[saf] unmounted ${SafMountStore.GUEST_ROOT}/$id", "system")
+                    emitStatus()
+                }
+                callback(Result.success(removed))
+            } catch (t: Throwable) {
+                callback(Result.failure(t))
+            }
+        }
     }
 
     fun addListener(listener: EventListener) {
@@ -122,6 +219,8 @@ class RuntimeController private constructor(private val context: Context) {
         val rcLogs = synchronized(remoteControlLogRing) { remoteControlLogRing.toList() }
         val rcDeviceName = remoteControlDeviceName
             ?: AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
+        val safPort = if (safBridgeServer.isRunning) safBridgeServer.port else null
+        val safToken = if (safBridgeServer.isRunning) safBridgeServer.authToken else null
         mapOf(
             "phase" to phase,
             "abi" to installer.primaryAbi(),
@@ -156,6 +255,9 @@ class RuntimeController private constructor(private val context: Context) {
             "phoneStorageGranted" to storageGranted,
             "phoneStorageMounted" to (phoneStorageEnabled && storageGranted),
             "phoneStoragePath" to PhoneStorage.hostRoot(),
+            "safBridgePort" to safPort,
+            "safBridgeToken" to safToken,
+            "safMounts" to safMountStore.listMounts().map { it.toMap() },
             "port" to port,
             "token" to token,
             "error" to lastError,
@@ -263,6 +365,9 @@ class RuntimeController private constructor(private val context: Context) {
                 prevProc.stop()
                 AgyService.stopService(context)
             }
+            if (effectiveBackend == RuntimeBackend.APPINE) {
+                ensureSafBridgeReady()
+            }
             val mounted = storageOn && PhoneStorage.isGranted(context)
             GuestWorkspaceSetup.writeInstructions(
                 homeDir = installer.homeDir,
@@ -270,6 +375,7 @@ class RuntimeController private constructor(private val context: Context) {
                 backend = effectiveBackend,
                 phoneStorageMounted = mounted,
                 phoneControlEnabled = phoneCtrl,
+                safMounts = safMountStore.listMounts(),
             )
             emitStatus()
         }
@@ -293,6 +399,7 @@ class RuntimeController private constructor(private val context: Context) {
                 backend = activeBackend,
                 phoneStorageMounted = mounted,
                 phoneControlEnabled = phoneCtrl,
+                safMounts = safMountStore.listMounts(),
             )
             emitStatus()
         }
@@ -321,6 +428,7 @@ class RuntimeController private constructor(private val context: Context) {
                 backend = activeBackend,
                 phoneStorageMounted = mounted,
                 phoneControlEnabled = enabled,
+                safMounts = safMountStore.listMounts(),
             )
         }
     }
@@ -484,6 +592,7 @@ class RuntimeController private constructor(private val context: Context) {
             if (phoneStorageEnabled && !mountStorage) {
                 appendLog("[runtime] phone storage requested but permission not granted", "system")
             }
+            val safBridge = if (targetBackend == RuntimeBackend.APPINE) ensureSafBridgeReady() else null
             emitStatus()
 
             var launchedProc: AgyProcess? = null
@@ -499,6 +608,9 @@ class RuntimeController private constructor(private val context: Context) {
                     extraWorkspaceBinds = binds,
                     phoneControlEnabled = phoneCtrl,
                     initialWorkingDir = startDir,
+                    safBridgePort = safBridge?.first,
+                    safBridgeToken = safBridge?.second,
+                    safMounts = safMountStore.listMounts(),
                     listener = object : AgyProcess.Listener {
                         override fun onLog(line: String, stream: String) {
                             appendLog(line, stream)
@@ -729,6 +841,7 @@ class RuntimeController private constructor(private val context: Context) {
             }
 
             AgyService.setRemoteControlActive(context, true)
+            val safBridge = if (targetBackend == RuntimeBackend.APPINE) ensureSafBridgeReady() else null
             emitStatus()
 
             var launchedProc: AgyRemoteControlProcess? = null
@@ -742,6 +855,8 @@ class RuntimeController private constructor(private val context: Context) {
                     phoneStorageMounted = mountStorage,
                     extraWorkspaceBinds = binds,
                     initialWorkingDir = startDir,
+                    safBridgePort = safBridge?.first,
+                    safBridgeToken = safBridge?.second,
                     listener = object : AgyRemoteControlProcess.Listener {
                         override fun onLog(line: String, stream: String) {
                             appendLog(line, stream)
@@ -984,12 +1099,14 @@ class RuntimeController private constructor(private val context: Context) {
             listOf(authConfig, activeBackendLocked(), phoneStorageEnabled, extraWorkspaceBinds)
         }
         val mounted = (storageOn as Boolean) && PhoneStorage.isGranted(context)
+        val backendEnum = activeBackend as RuntimeBackend
+        val safBridge = if (backendEnum == RuntimeBackend.APPINE) ensureSafBridgeReady() else null
         @Suppress("UNCHECKED_CAST")
         return ScheduledTaskRunner.runPromptOnce(
             context = context,
             installer = installer,
             authConfig = currentAuth as AgyAuthHelper.AuthConfig,
-            backend = activeBackend as RuntimeBackend,
+            backend = backendEnum,
             phoneStorageMounted = mounted,
             extraWorkspaceBinds = binds as List<String>,
             taskId = taskId,
@@ -997,6 +1114,8 @@ class RuntimeController private constructor(private val context: Context) {
             prompt = prompt,
             workspacePath = workspacePath,
             permissionWire = permissionWire,
+            safBridgePort = safBridge?.first,
+            safBridgeToken = safBridge?.second,
         )
     }
 
@@ -1344,12 +1463,14 @@ class RuntimeController private constructor(private val context: Context) {
                 }
                 val pluginArgs = listOf("plugin") + mappedArgs
                 val guestEnv = listOf("NO_BROWSER=1", "NO_COLOR=1", "CLICOLOR=0")
+                val safBridge = if (activeBackend == RuntimeBackend.APPINE) ensureSafBridgeReady() else null
                 val cmd = when (activeBackend) {
                     RuntimeBackend.APPINE -> AgyProcess.buildAppineCommand(
                         installer = installer,
                         guestWorkDir = "/root/workspace",
                         guestEnv = guestEnv,
                         guestArgs = listOf(AppineRuntime.GUEST_AGY_PATH) + pluginArgs,
+                        safBridgePort = safBridge?.first,
                     )
                     RuntimeBackend.PROOT -> AgyProcess.buildProotCommand(
                         installer = installer,
@@ -1376,6 +1497,9 @@ class RuntimeController private constructor(private val context: Context) {
                     env["CLICOLOR"] = "0"
                     val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                     env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+                    if (activeBackend == RuntimeBackend.APPINE && safBridge != null) {
+                        env[SafBridgeServer.ENV_TOKEN] = safBridge.second
+                    }
                     if (activeBackend == RuntimeBackend.PROOT) {
                         AgyProcess.applyProotHostEnvironment(context, installer, env)
                     }
@@ -1487,6 +1611,7 @@ class RuntimeController private constructor(private val context: Context) {
                 backend = activeBackend,
                 phoneStorageMounted = mounted,
                 phoneControlEnabled = phoneCtrl,
+                safMounts = safMountStore.listMounts(),
             )
             emitStatus()
         }

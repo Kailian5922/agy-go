@@ -1,6 +1,7 @@
 package io.github.kailian5922.agy_go.runtime
 
 import android.os.Build
+import io.github.kailian5922.agy_go.storage.SafMountStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -129,6 +130,7 @@ object AppineRuntime {
         for (raw in extraWorkspaceBinds) {
             val clean = raw.trim().trimEnd('/')
             if (!isSafeHostBindPath(clean)) continue
+            if (SafMountStore.isSafGuestPath(clean)) continue
             if (homePath.isNotEmpty() && (clean == homePath || clean.startsWith("$homePath/"))) {
                 continue
             }
@@ -151,7 +153,7 @@ object AppineRuntime {
 
     /**
      * Resolves the guest working directory for an Appine launch, keeping 1:1 path parity with
-     * host `homeDir` and mounted shared storage paths.
+     * host `homeDir`, mounted shared storage paths, and SAF FUSE mount paths (`/mnt/saf/...`).
      */
     fun resolveGuestWorkdir(
         requestedDir: String?,
@@ -163,6 +165,9 @@ object AppineRuntime {
         val homePath = homeDir.absolutePath.trimEnd('/')
         if (clean == homePath || clean.startsWith("$homePath/")) {
             return clean
+        }
+        if (SafMountStore.splitSafGuestPath(clean) != null) {
+            return clean.trimEnd('/').ifEmpty { SafMountStore.GUEST_ROOT }
         }
         val storageRoot = phoneStorageHostRoot.trim().trimEnd('/')
         if (phoneStorageMounted && (
@@ -178,7 +183,7 @@ object AppineRuntime {
 
     /**
      * Builds the `appine-run` (`libappine_run.so`) argv vector for launching a guest program
-     * inside the Appine Debian 13 inode store with Host-FUSE bind mounts.
+     * inside the Appine Debian 13 inode store with Host-FUSE and optional SAF-FUSE bind mounts.
      */
     fun buildCommand(
         runnerExe: String,
@@ -188,6 +193,8 @@ object AppineRuntime {
         phoneStorageMounted: Boolean = false,
         phoneStorageHostRoot: String = PhoneStorage.hostRoot(),
         extraWorkspaceBinds: List<String> = emptyList(),
+        safBridgePort: Int? = null,
+        safGuestRoot: String = SafMountStore.GUEST_ROOT,
         guestEnv: List<String> = emptyList(),
         guestArgs: List<String>,
         usePty: Boolean = false,
@@ -205,6 +212,7 @@ object AppineRuntime {
             extraWorkspaceBinds = extraWorkspaceBinds,
             existsCheck = existsCheck,
         )
+        val safEnabled = safBridgePort != null && safBridgePort > 0 && safGuestRoot.startsWith("/")
 
         return buildList {
             add(runnerExe)
@@ -213,6 +221,9 @@ object AppineRuntime {
             add("--rootfs"); add(storeDir.absolutePath)
             for (bind in binds) {
                 add("--bind"); add(bind)
+            }
+            if (safEnabled) {
+                add("--saf-bind"); add("127.0.0.1:$safBridgePort:$safGuestRoot")
             }
             if (guestWorkDir.startsWith("/")) {
                 add("--workdir"); add(guestWorkDir)
@@ -238,6 +249,9 @@ object AppineRuntime {
             }
             if (phoneStorageMounted) {
                 add("--env"); add("AGY_PHONE_STORAGE=${PhoneStorage.GUEST_PATH}")
+            }
+            if (safEnabled) {
+                add("--env"); add("AGY_SAF_ROOT=$safGuestRoot")
             }
             for (entry in guestEnv) {
                 if (entry.contains('=')) {

@@ -9,11 +9,13 @@
 //! Copyright (C) 2026 Matthew Lee, with agy-go host-bridge extensions).
 
 mod host_fuse;
+mod saf_fuse;
 
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Read, Write};
+use std::net::SocketAddr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,6 +28,7 @@ use appine_kernel::{
 };
 
 use crate::host_fuse::{DEFAULT_MAX_READ, HostFuse};
+use crate::saf_fuse::SafFuse;
 
 /// Legal notice printed by `--version` (AGPL-3.0 section 5).
 const NOTICE: &str = "agy-appine-runner (powered by Appine)
@@ -48,6 +51,8 @@ const USAGE: &str = "usage: appine-run [options] [--] <program> [args...]
   --import-file SPEC   stream a host file into the inode store (<host>:<guest>[:<mode>], repeatable)
   --write-file SPEC    write stdin into a guest file in the store (<guest>[:<mode>])
   --bind HOST:GUEST    expose host directory at guest path via Host-FUSE (repeatable)
+  --saf-bind ADDR:GUEST
+                       mount Android SAF RPC bridge (127.0.0.1:PORT) at guest path via Host-FUSE
   --workdir <dir>      guest working directory (entered via /bin/sh before exec)
   --env NAME=VALUE     add a guest environment variable (repeatable)
   --pty                run on an in-process PTY even if stdin is not a tty
@@ -80,6 +85,12 @@ struct BindSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct SafBindSpec {
+    addr: SocketAddr,
+    guest: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct BindGroup {
     host: PathBuf,
     guests: Vec<Vec<u8>>,
@@ -95,6 +106,7 @@ fn main() -> ExitCode {
     let mut import_files: Vec<ImportFileSpec> = Vec::new();
     let mut write_file: Option<WriteFileSpec> = None;
     let mut binds: Vec<BindSpec> = Vec::new();
+    let mut saf_binds: Vec<SafBindSpec> = Vec::new();
     let mut workdir: Option<Vec<u8>> = None;
     let mut pty: Option<bool> = None;
     let mut envp: Vec<Vec<u8>> = Vec::new();
@@ -172,6 +184,10 @@ fn main() -> ExitCode {
                 Some(spec) => binds.push(spec),
                 None => return usage_error(),
             },
+            "--saf-bind" => match value().as_ref().and_then(|v| v.to_str()).and_then(parse_saf_bind_spec) {
+                Some(spec) => saf_binds.push(spec),
+                None => return usage_error(),
+            },
             "--workdir" => match value() {
                 Some(v) if v.as_bytes().starts_with(b"/") && !v.as_bytes().contains(&0) => {
                     workdir = Some(v.as_bytes().to_vec());
@@ -221,6 +237,18 @@ fn main() -> ExitCode {
         }
     }
 
+    let saf_token = if saf_binds.is_empty() {
+        None
+    } else {
+        match env::var("AGY_SAF_BRIDGE_TOKEN") {
+            Ok(t) if !t.is_empty() => Some(t),
+            _ => {
+                eprintln!("appine-run: --saf-bind requires non-empty AGY_SAF_BRIDGE_TOKEN env var");
+                return ExitCode::from(2);
+            }
+        }
+    };
+
     let Some(raw_program) = args.first().cloned() else {
         return usage_error();
     };
@@ -256,6 +284,8 @@ fn main() -> ExitCode {
     let result = run_guest(
         &machine_opts,
         &binds,
+        &saf_binds,
+        saf_token.as_deref(),
         init,
         use_pty,
         input_tty,
@@ -313,6 +343,8 @@ fn main() -> ExitCode {
 fn run_guest(
     machine_opts: &MachineOptions,
     binds: &[BindSpec],
+    saf_binds: &[SafBindSpec],
+    saf_token: Option<&str>,
     init: bool,
     use_pty: bool,
     input_tty: bool,
@@ -323,11 +355,18 @@ fn run_guest(
     envp: &[Vec<u8>],
 ) -> Result<(ExitStatus, Option<DbtStats>), RunError> {
     let groups = group_binds(binds).map_err(RunError::Io)?;
+    if !saf_binds.is_empty() && saf_token.is_none_or(str::is_empty) {
+        return Err(RunError::Io(io::Error::new(
+            ErrorKind::InvalidInput,
+            "missing SAF bridge auth token",
+        )));
+    }
     let machine = Arc::new(Machine::start(machine_opts)?);
 
-    // Mount all Host-FUSE bind groups and start their daemon threads before spawning the guest.
-    let mut fuse_devs: Vec<u64> = Vec::with_capacity(groups.len());
-    let mut fuse_threads: Vec<thread::JoinHandle<()>> = Vec::with_capacity(groups.len());
+    // Mount all Host-FUSE bind groups and SAF FUSE bridges before spawning the guest.
+    let mut fuse_devs: Vec<u64> = Vec::with_capacity(groups.len() + saf_binds.len());
+    let mut fuse_threads: Vec<thread::JoinHandle<()>> =
+        Vec::with_capacity(groups.len() + saf_binds.len());
     for (idx, group) in groups.into_iter().enumerate() {
         let mut daemon = HostFuse::new(group.host).map_err(RunError::Io)?;
         let guest_slices: Vec<&[u8]> = group.guests.iter().map(Vec::as_slice).collect();
@@ -341,6 +380,23 @@ fn run_guest(
             .spawn(move || daemon.serve_loop(&m, dev))
             .map_err(RunError::Io)?;
         fuse_threads.push(handle);
+    }
+
+    if let Some(token) = saf_token {
+        for (idx, spec) in saf_binds.iter().enumerate() {
+            let mut daemon = SafFuse::new(spec.addr, token.to_owned());
+            let guest_slices: Vec<&[u8]> = vec![spec.guest.as_slice()];
+            let dev = machine
+                .mount_host_fuse(&guest_slices, DEFAULT_MAX_READ)
+                .map_err(|e| RunError::Io(io::Error::from_raw_os_error(e.0)))?;
+            fuse_devs.push(dev);
+            let m = machine.clone();
+            let handle = thread::Builder::new()
+                .name(format!("saf-fuse-{idx}"))
+                .spawn(move || daemon.serve_loop(&m, dev))
+                .map_err(RunError::Io)?;
+            fuse_threads.push(handle);
+        }
     }
 
     let console_id = if use_pty {
@@ -704,6 +760,31 @@ fn parse_bind_spec(raw: &[u8]) -> Option<BindSpec> {
     })
 }
 
+fn parse_saf_bind_spec(raw: &str) -> Option<SafBindSpec> {
+    let sep = raw.rfind(':')?;
+    let addr_str = &raw[..sep];
+    let guest_str = &raw[sep + 1..];
+    if addr_str.is_empty()
+        || !guest_str.starts_with('/')
+        || guest_str == "/"
+        || guest_str.contains('\0')
+    {
+        return None;
+    }
+    let addr: SocketAddr = addr_str.parse().ok()?;
+    if !addr.ip().is_loopback() || addr.port() == 0 {
+        return None;
+    }
+    let normalized_guest = trim_trailing_slashes(guest_str.as_bytes());
+    if normalized_guest.is_empty() || normalized_guest == b"/" {
+        return None;
+    }
+    Some(SafBindSpec {
+        addr,
+        guest: normalized_guest.to_vec(),
+    })
+}
+
 fn parse_import_file_spec(raw: &str) -> Option<ImportFileSpec> {
     let mut parts = raw.splitn(3, ':');
     let host = parts.next()?;
@@ -812,6 +893,13 @@ mod tests {
         assert_eq!(bind.guest, b"/root");
         assert!(parse_bind_spec(b"/host:/").is_none());
         assert!(parse_bind_spec(b"/host:relative").is_none());
+
+        let saf = parse_saf_bind_spec("127.0.0.1:41234:/mnt/saf/").unwrap();
+        assert_eq!(saf.addr.port(), 41234);
+        assert_eq!(saf.guest, b"/mnt/saf");
+        assert!(parse_saf_bind_spec("192.168.1.5:41234:/mnt/saf").is_none());
+        assert!(parse_saf_bind_spec("127.0.0.1:0:/mnt/saf").is_none());
+        assert!(parse_saf_bind_spec("127.0.0.1:41234:/").is_none());
 
         let imp = parse_import_file_spec("/tmp/agy:/usr/local/bin/agy:0755").unwrap();
         assert_eq!(imp.host, PathBuf::from("/tmp/agy"));
@@ -943,6 +1031,8 @@ mod tests {
         let (status, _) = run_guest(
             &opts,
             &binds,
+            &[],
+            None,
             false,
             false,
             false,
@@ -964,6 +1054,90 @@ mod tests {
             "ok-fuse\n"
         );
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn end_to_end_guest_elf_reads_and_writes_through_saf_fuse_mount() {
+        let tmp = unique_temp_dir("e2e-saf-fuse");
+        let store_dir = tmp.join("store");
+        let saf_root = tmp.join("saf_backend");
+        let host_elf_path = tmp.join("probe.elf");
+        fs::create_dir_all(&store_dir).unwrap();
+        fs::create_dir_all(&saf_root).unwrap();
+
+        let empty_tar_gz = minimal_empty_tar_gz();
+        let cancel = AtomicBool::new(false);
+        appine_kernel::import_rootfs_reader(
+            &store_dir,
+            Cursor::new(empty_tar_gz),
+            &cancel,
+            |_| {},
+        )
+        .expect("import minimal rootfs");
+
+        let elf_bytes = build_aarch64_fuse_probe_elf();
+        fs::write(&host_elf_path, &elf_bytes).unwrap();
+        let written = appine_kernel::import_host_file(
+            &store_dir,
+            &host_elf_path,
+            "/usr/local/bin/probe",
+            0o755,
+            true,
+            0,
+            0,
+        )
+        .expect("import_host_file");
+        assert_eq!(written as usize, elf_bytes.len());
+        appine_kernel::sync_store(&store_dir).unwrap();
+
+        let bridge = crate::saf_fuse::test_support::MockSafBridge::start(
+            saf_root.clone(),
+            "e2e-saf-secret-token",
+        );
+
+        let opts = MachineOptions {
+            tier: Tier::Interpreter,
+            rootfs: Some(store_dir.clone()),
+            ..MachineOptions::default()
+        };
+        let saf_binds = vec![
+            SafBindSpec {
+                addr: bridge.addr,
+                guest: b"/mnt/a".to_vec(),
+            },
+            SafBindSpec {
+                addr: bridge.addr,
+                guest: b"/mnt/b".to_vec(),
+            },
+        ];
+        let (status, _) = run_guest(
+            &opts,
+            &[],
+            &saf_binds,
+            Some(&bridge.token),
+            false,
+            false,
+            false,
+            false,
+            None,
+            b"/usr/local/bin/probe",
+            &[b"/usr/local/bin/probe".to_vec()],
+            &[],
+        )
+        .expect("run_guest with saf_fuse");
+
+        assert_eq!(status, ExitStatus::Exited(0), "guest probe exit status");
+        assert_eq!(
+            fs::read_to_string(saf_root.join("hello.txt")).unwrap(),
+            "ok-fuse\n"
+        );
+        assert_eq!(
+            fs::read_to_string(saf_root.join("echo.txt")).unwrap(),
+            "ok-fuse\n"
+        );
+
+        drop(bridge);
         let _ = fs::remove_dir_all(&tmp);
     }
 
