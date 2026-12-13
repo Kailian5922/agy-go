@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../state/agy_config_state.dart';
+import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/settings_state.dart';
@@ -18,6 +19,8 @@ import '../common/segmented_pill.dart';
 import '../common/status_chip.dart';
 import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
+import 'plugin_brand_icon.dart';
+import 'plugin_detail_page.dart';
 
 /// Filter options for publisher bar in the Marketplace Discover tab.
 enum _PublisherFilter { all, google, partner }
@@ -373,41 +376,35 @@ class _MarketplacePluginRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Icon(
-                _shelfIcon(entry.shelf),
-                size: 19,
-                color: accent,
-              ),
+            PluginBrandIcon(
+              pluginId: entry.id,
+              displayName: entry.displayName,
+              iconUrl: entry.iconUrl,
+              localIconPath: resolveLocalPluginIconPath(localPlugin?.dirPath),
+              shelf: entry.shelf,
+              publisher: entry.publisher,
+              size: 40,
+              borderRadius: 11,
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Text(
+                    entry.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Wrap(
+                    spacing: 5,
+                    runSpacing: 4,
                     children: [
-                      Flexible(
-                        child: Text(
-                          entry.displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _TinyTag(
-                        label: entry.publisher.badge,
-                        color: accent,
-                      ),
-                      const SizedBox(width: 4),
+                      _TinyTag(label: entry.publisher.badge, color: accent),
                       _TinyTag(
                         label: entry.mobileCompat.badge,
                         color: compatColor,
@@ -415,7 +412,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                     ],
                   ),
                   if (entry.zhSubtitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(
                       entry.zhSubtitle,
                       maxLines: 1,
@@ -481,19 +478,9 @@ class _MarketplacePluginRow extends StatelessWidget {
   }
 }
 
-IconData _shelfIcon(MarketplaceShelf shelf) => switch (shelf) {
-  MarketplaceShelf.buildWithGoogle => AppIcons.plugin,
-  MarketplaceShelf.workspace => AppIcons.shareFile,
-  MarketplaceShelf.devTools => AppIcons.command,
-  MarketplaceShelf.cloudHosting => AppIcons.cloud,
-  MarketplaceShelf.productivity => AppIcons.allRead,
-  MarketplaceShelf.designMedia => AppIcons.gallery,
-  MarketplaceShelf.science => AppIcons.running,
-  MarketplaceShelf.business => AppIcons.verified,
-};
-
-/// Shows rich details, compatibility notes, copyable CLI command, and
-/// install/configure/enable/uninstall controls for a Marketplace plugin.
+/// Opens the full Antigravity Desktop-parity detail page for a Marketplace or
+/// installed plugin (brand logo, starter prompts, screenshots, README, skills,
+/// MCP & permissions disclosure, and agents/rules).
 Future<void> showMarketplacePluginDetailSheet(
   BuildContext context,
   WidgetRef ref, {
@@ -501,292 +488,15 @@ Future<void> showMarketplacePluginDetailSheet(
   AgyPluginItem? localPlugin,
   CliInstalledPlugin? cliPlugin,
 }) async {
-  await showAppSheet<void>(
-    context,
-    isScrollControlled: true,
-    builder: (_) => _MarketplacePluginDetailSheet(
-      entry: entry,
-      initialLocalPlugin: localPlugin,
-      initialCliPlugin: cliPlugin,
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PluginDetailPage(
+        entry: entry,
+        initialLocalPlugin: localPlugin,
+        initialCliPlugin: cliPlugin,
+      ),
     ),
   );
-}
-
-class _MarketplacePluginDetailSheet extends ConsumerWidget {
-  const _MarketplacePluginDetailSheet({
-    required this.entry,
-    this.initialLocalPlugin,
-    this.initialCliPlugin,
-  });
-
-  final MarketplacePluginEntry entry;
-  final AgyPluginItem? initialLocalPlugin;
-  final CliInstalledPlugin? initialCliPlugin;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final market = ref.watch(pluginMarketplaceProvider);
-    final config = ref.watch(agyConfigProvider);
-    final scheme = Theme.of(context).colorScheme;
-    final dsh = DshColors.of(context);
-
-    final local =
-        config.plugins.cast<AgyPluginItem?>().firstWhere(
-          (p) => p?.id.toLowerCase() == entry.id.toLowerCase(),
-          orElse: () => null,
-        ) ??
-        initialLocalPlugin;
-    final cli = market.cliInstalledById[entry.id.toLowerCase()] ?? initialCliPlugin;
-    final installed = local != null || cli != null;
-    final enabled = cli?.enabled ?? local?.enabled ?? true;
-    final busy = market.busyIds.contains(entry.id.toLowerCase());
-
-    final badges = cli?.componentBadges.isNotEmpty == true
-        ? cli!.componentBadges
-        : (local?.componentBadges ?? const <String>[]);
-
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetHeader(entry.displayName),
-            if (entry.zhSubtitle.isNotEmpty) ...[
-              Text(
-                entry.zhSubtitle,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                _TinyTag(label: entry.publisher.label, color: scheme.primary),
-                _TinyTag(label: entry.shelf.label, color: scheme.onSurfaceVariant),
-                _TinyTag(
-                  label: entry.mobileCompat.badge,
-                  color: entry.mobileCompat == PluginMobileCompat.full
-                      ? dsh.success
-                      : dsh.warning,
-                ),
-                if (cli != null && cli.version.isNotEmpty)
-                  _TinyTag(label: 'v${cli.version}', color: dsh.textTertiary)
-                else if (local != null && local.version.isNotEmpty)
-                  _TinyTag(label: 'v${local.version}', color: dsh.textTertiary),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              entry.description,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                height: 1.45,
-                color: scheme.onSurface,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _MarketplaceNoticeBanner(
-              icon: entry.mobileCompat == PluginMobileCompat.full
-                  ? AppIcons.verified
-                  : AppIcons.info,
-              tint: entry.mobileCompat == PluginMobileCompat.full
-                  ? dsh.success
-                  : scheme.primary,
-              title: '手机端适配说明 · ${entry.mobileCompat.badge}',
-              body: entry.mobileCompat.detailHint,
-            ),
-            if (badges.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                '包含组件：${badges.join(' · ')}',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      entry.cliCommand,
-                      style: AppType.mono(size: 12, color: scheme.onSurface),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(AppIcons.copy, size: 17),
-                    tooltip: '复制安装命令',
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: entry.cliCommand));
-                      showBriefNotice(context, '已复制 CLI 安装命令');
-                    },
-                  ),
-                ],
-              ),
-            ),
-            if (entry.docsUrl.isNotEmpty || entry.repoUrl.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (entry.docsUrl.isNotEmpty)
-                    OutlinedButton.icon(
-                      onPressed: () => unawaited(
-                        launchUrl(
-                          Uri.parse(entry.docsUrl),
-                          mode: LaunchMode.externalApplication,
-                        ),
-                      ),
-                      icon: const Icon(AppIcons.openLink, size: 15),
-                      label: const Text('官方文档'),
-                    ),
-                  if (entry.repoUrl.isNotEmpty)
-                    OutlinedButton.icon(
-                      onPressed: () => unawaited(
-                        launchUrl(
-                          Uri.parse(entry.repoUrl),
-                          mode: LaunchMode.externalApplication,
-                        ),
-                      ),
-                      icon: const Icon(AppIcons.openExternal, size: 15),
-                      label: const Text('GitHub 仓库'),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 16),
-            if (!installed)
-              FilledButton.icon(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        final res = await ref
-                            .read(pluginMarketplaceProvider.notifier)
-                            .installPlugin(
-                              entry.installTarget,
-                              knownId: entry.id,
-                            );
-                        if (!context.mounted) return;
-                        showBriefNotice(context, res.message);
-                        if (res.ok && res.needsCredentialSetup) {
-                          final freshLocal = ref
-                              .read(agyConfigProvider)
-                              .plugins
-                              .cast<AgyPluginItem?>()
-                              .firstWhere(
-                                (p) =>
-                                    p?.id.toLowerCase() ==
-                                    res.pluginId.toLowerCase(),
-                                orElse: () => null,
-                              );
-                          if (freshLocal != null) {
-                            Navigator.of(context).pop();
-                            await showPluginCredentialsSheet(
-                              context,
-                              ref,
-                              pluginId: freshLocal.id,
-                              displayName: entry.displayName,
-                              pluginDir: freshLocal.dirPath,
-                              localPlugin: freshLocal,
-                            );
-                          }
-                        }
-                      },
-                icon: busy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(AppIcons.download, size: 17),
-                label: Text(busy ? '正在安装…' : '一键安装到 AGY CLI'),
-              )
-            else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              final res = await ref
-                                  .read(pluginMarketplaceProvider.notifier)
-                                  .setPluginEnabled(
-                                    entry.id,
-                                    !enabled,
-                                    localPlugin: local,
-                                  );
-                              if (!context.mounted) return;
-                              showBriefNotice(context, res.message);
-                            },
-                      icon: Icon(
-                        enabled ? AppIcons.pause : AppIcons.play,
-                        size: 16,
-                      ),
-                      label: Text(enabled ? '停用' : '启用'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (local != null || (cli?.path.isNotEmpty == true))
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                final dir = local?.dirPath ?? cli?.path ?? '';
-                                if (dir.isEmpty) return;
-                                await showPluginCredentialsSheet(
-                                  context,
-                                  ref,
-                                  pluginId: local?.id ?? entry.id,
-                                  displayName: entry.displayName,
-                                  pluginDir: dir,
-                                  localPlugin: local,
-                                );
-                              },
-                        icon: const Icon(AppIcons.apiKey, size: 16),
-                        label: const Text('配置凭据'),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(foregroundColor: dsh.danger),
-                onPressed: busy
-                    ? null
-                    : () async {
-                        final res = await ref
-                            .read(pluginMarketplaceProvider.notifier)
-                            .uninstallPlugin(entry.id, localPlugin: local);
-                        if (!context.mounted) return;
-                        showBriefNotice(context, res.message);
-                        if (res.ok) Navigator.of(context).pop();
-                      },
-                icon: const Icon(AppIcons.delete, size: 16),
-                label: const Text('卸载插件'),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Opens the in-app Credential & OAuth configuration sheet for an installed
@@ -797,6 +507,7 @@ Future<void> showPluginCredentialsSheet(
   required String pluginId,
   required String displayName,
   required String pluginDir,
+  String iconUrl = '',
   AgyPluginItem? localPlugin,
 }) async {
   final cfg = ref.read(agyConfigProvider);
@@ -812,6 +523,7 @@ Future<void> showPluginCredentialsSheet(
     builder: (_) => _PluginCredentialsSheet(
       spec: spec,
       displayName: displayName,
+      iconUrl: iconUrl,
       localPlugin: localPlugin,
     ),
   );
@@ -821,11 +533,13 @@ class _PluginCredentialsSheet extends ConsumerStatefulWidget {
   const _PluginCredentialsSheet({
     required this.spec,
     required this.displayName,
+    this.iconUrl = '',
     this.localPlugin,
   });
 
   final PluginCredentialSpec spec;
   final String displayName;
+  final String iconUrl;
   final AgyPluginItem? localPlugin;
 
   @override
@@ -902,7 +616,24 @@ class _PluginCredentialsSheetState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              SheetHeader('凭据配置 · ${widget.displayName}'),
+              Row(
+                children: [
+                  PluginBrandIcon(
+                    pluginId: widget.spec.pluginId,
+                    displayName: widget.displayName,
+                    iconUrl: widget.iconUrl,
+                    localIconPath: resolveLocalPluginIconPath(
+                      widget.spec.pluginDir,
+                    ),
+                    size: 32,
+                    borderRadius: 8,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SheetHeader('凭据配置 · ${widget.displayName}'),
+                  ),
+                ],
+              ),
               if (!widget.spec.hasAnyAuth) ...[
                 _MarketplaceNoticeBanner(
                   icon: AppIcons.verified,

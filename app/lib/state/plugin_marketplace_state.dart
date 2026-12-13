@@ -7,13 +7,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../runtime/runtime_channel.dart';
 import 'agy_config_state.dart';
+import 'plugin_marketplace_catalog.dart';
 import 'runtime_state.dart';
 import 'settings_state.dart';
+
+export 'plugin_marketplace_catalog.dart';
 
 /// Official Google Antigravity plugin marketplace identifiers shared by the
 /// Antigravity Desktop App and Antigravity CLI (`agy plugin install`).
 const kOfficialMarketplace = 'antigravity-plugins-official';
 const kPartnersMarketplace = 'antigravity-plugins-partners';
+const kOfficialMarketplaceApiUrl = 'https://antigravity.google/api/marketplace';
 const kOfficialMarketplaceDocsUrl = 'https://antigravity.google/docs/marketplace/';
 
 enum MarketplacePublisher {
@@ -74,14 +78,17 @@ enum MarketplaceShelf {
         MarketplaceShelf.workspace,
       'devtools' || 'dev tools' || 'developer tools' || 'developer-tools' =>
         MarketplaceShelf.devTools,
+      'cloud' ||
       'cloudhosting' ||
       'cloud & hosting' ||
       'cloud hosting & deployment' ||
       'cloud-hosting' => MarketplaceShelf.cloudHosting,
       'productivity' || 'productivity & project management' =>
         MarketplaceShelf.productivity,
-      'designmedia' || 'design & media' || 'design, creative & media' =>
-        MarketplaceShelf.designMedia,
+      'design' ||
+      'designmedia' ||
+      'design & media' ||
+      'design, creative & media' => MarketplaceShelf.designMedia,
       'science' => MarketplaceShelf.science,
       'business' => MarketplaceShelf.business,
       _ =>
@@ -145,8 +152,16 @@ class MarketplacePluginEntry {
     required this.shelf,
     this.mobileCompat = PluginMobileCompat.full,
     this.featured = false,
+    this.author = '',
+    this.iconUrl = '',
     this.docsUrl = '',
+    this.homepageUrl = '',
     this.repoUrl = '',
+    this.keywords = const [],
+    this.whatsIncluded = '',
+    this.capabilities = const [],
+    this.permissions = const [],
+    this.suggestedPrompts = const [],
     this.fromLiveSync = false,
   });
 
@@ -159,12 +174,24 @@ class MarketplacePluginEntry {
   final MarketplaceShelf shelf;
   final PluginMobileCompat mobileCompat;
   final bool featured;
+  final String author;
+  final String iconUrl;
   final String docsUrl;
+  final String homepageUrl;
   final String repoUrl;
+  final List<String> keywords;
+  final String whatsIncluded;
+  final List<String> capabilities;
+  final List<String> permissions;
+  final List<String> suggestedPrompts;
   final bool fromLiveSync;
 
   String get installTarget => '$id@$marketplace';
   String get cliCommand => 'agy plugin install $installTarget';
+
+  /// Bundled offline WebP brand asset path when available in APK assets.
+  String? get bundledIconAsset =>
+      kBundledPluginIconIds.contains(id) ? 'assets/plugin_icons/$id.webp' : null;
 
   bool matchesQuery(String query) {
     final q = query.trim().toLowerCase();
@@ -173,8 +200,10 @@ class MarketplacePluginEntry {
         displayName.toLowerCase().contains(q) ||
         zhSubtitle.toLowerCase().contains(q) ||
         description.toLowerCase().contains(q) ||
+        author.toLowerCase().contains(q) ||
         shelf.label.toLowerCase().contains(q) ||
-        marketplace.toLowerCase().contains(q);
+        marketplace.toLowerCase().contains(q) ||
+        keywords.any((k) => k.toLowerCase().contains(q));
   }
 
   MarketplacePluginEntry copyWith({
@@ -184,8 +213,16 @@ class MarketplacePluginEntry {
     MarketplaceShelf? shelf,
     PluginMobileCompat? mobileCompat,
     bool? featured,
+    String? author,
+    String? iconUrl,
     String? docsUrl,
+    String? homepageUrl,
     String? repoUrl,
+    List<String>? keywords,
+    String? whatsIncluded,
+    List<String>? capabilities,
+    List<String>? permissions,
+    List<String>? suggestedPrompts,
     bool? fromLiveSync,
   }) => MarketplacePluginEntry(
     id: id,
@@ -197,8 +234,16 @@ class MarketplacePluginEntry {
     shelf: shelf ?? this.shelf,
     mobileCompat: mobileCompat ?? this.mobileCompat,
     featured: featured ?? this.featured,
+    author: author ?? this.author,
+    iconUrl: iconUrl ?? this.iconUrl,
     docsUrl: docsUrl ?? this.docsUrl,
+    homepageUrl: homepageUrl ?? this.homepageUrl,
     repoUrl: repoUrl ?? this.repoUrl,
+    keywords: keywords ?? this.keywords,
+    whatsIncluded: whatsIncluded ?? this.whatsIncluded,
+    capabilities: capabilities ?? this.capabilities,
+    permissions: permissions ?? this.permissions,
+    suggestedPrompts: suggestedPrompts ?? this.suggestedPrompts,
     fromLiveSync: fromLiveSync ?? this.fromLiveSync,
   );
 
@@ -212,19 +257,40 @@ class MarketplacePluginEntry {
     'shelf': shelf.name,
     'mobileCompat': mobileCompat.name,
     'featured': featured,
+    'author': author,
+    'iconUrl': iconUrl,
     'docsUrl': docsUrl,
+    'homepageUrl': homepageUrl,
     'repoUrl': repoUrl,
+    'keywords': keywords,
+    'whatsIncluded': whatsIncluded,
+    'capabilities': capabilities,
+    'permissions': permissions,
+    'suggestedPrompts': suggestedPrompts,
     'fromLiveSync': fromLiveSync,
   };
 
   static MarketplacePluginEntry? fromJson(Object? raw) {
     if (raw is! Map) return null;
-    final id = (raw['id'] as String? ?? '').trim();
+    final id = ((raw['id'] ?? raw['pluginId']) as String? ?? '').trim();
     if (id.isEmpty) return null;
     final marketplace = (raw['marketplace'] as String? ?? '').trim().isNotEmpty
         ? (raw['marketplace'] as String).trim()
         : kOfficialMarketplace;
-    final displayName = (raw['displayName'] as String? ?? '').trim();
+    final displayName =
+        ((raw['displayName'] ?? raw['name']) as String? ?? '').trim();
+    List<String> strList(Object? v) {
+      if (v is! List) return const [];
+      return v
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+
+    var iconUrl = ((raw['iconUrl'] ?? raw['logo']) as String? ?? '').trim();
+    if (iconUrl.startsWith('/')) {
+      iconUrl = 'https://antigravity.google$iconUrl';
+    }
     return MarketplacePluginEntry(
       id: id,
       marketplace: marketplace,
@@ -232,7 +298,7 @@ class MarketplacePluginEntry {
       zhSubtitle: (raw['zhSubtitle'] as String? ?? '').trim(),
       description: (raw['description'] as String? ?? '').trim(),
       publisher: MarketplacePublisher.fromWire(
-        raw['publisher'] as String?,
+        (raw['publisher'] ?? raw['source']) as String?,
         marketplace: marketplace,
       ),
       shelf: MarketplaceShelf.fromWire(
@@ -241,8 +307,17 @@ class MarketplacePluginEntry {
       ),
       mobileCompat: PluginMobileCompat.fromWire(raw['mobileCompat'] as String?),
       featured: raw['featured'] == true,
+      author: (raw['author'] as String? ?? '').trim(),
+      iconUrl: iconUrl,
       docsUrl: (raw['docsUrl'] as String? ?? '').trim(),
-      repoUrl: (raw['repoUrl'] as String? ?? '').trim(),
+      homepageUrl: ((raw['homepageUrl'] ?? raw['homepage']) as String? ?? '')
+          .trim(),
+      repoUrl: ((raw['repoUrl'] ?? raw['repository']) as String? ?? '').trim(),
+      keywords: strList(raw['keywords']),
+      whatsIncluded: (raw['whatsIncluded'] as String? ?? '').trim(),
+      capabilities: strList(raw['capabilities']),
+      permissions: strList(raw['permissions']),
+      suggestedPrompts: strList(raw['suggestedPrompts']),
       fromLiveSync: raw['fromLiveSync'] == true,
     );
   }
@@ -400,869 +475,6 @@ class PluginActionResult {
   final String pluginId;
 }
 
-/// Curated offline snapshot of the official Google Antigravity Plugin
-/// Marketplace (`antigravity-plugins-official` & `antigravity-plugins-partners`).
-/// Live sync merges any newly published official entries on top of this list.
-const List<MarketplacePluginEntry> kCuratedMarketplacePlugins = [
-  // ── Build with Google (antigravity-plugins-official) ──
-  MarketplacePluginEntry(
-    id: 'flutter',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Dart & Flutter',
-    zhSubtitle: 'Flutter / Dart 官方全栈开发',
-    description:
-        'Official Dart & Flutter plugin bundling 20+ Flutter/Dart skills, rules, custom agents, and the Dart MCP server.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-    docsUrl: 'https://docs.flutter.dev/ai/get-started',
-  ),
-  MarketplacePluginEntry(
-    id: 'firebase',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Firebase',
-    zhSubtitle: 'Firebase 后端、Auth 与托管',
-    description:
-        'Prototype, build, and run modern apps with Firebase backend, Firestore, Authentication, AI Logic, and Hosting.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-    docsUrl: 'https://antigravity.google/docs/marketplace/',
-  ),
-  MarketplacePluginEntry(
-    id: 'gemini-api',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Gemini API',
-    zhSubtitle: 'Gemini API 与多模态开发',
-    description:
-        'Build apps and shell workflows with the Gemini Interactions API, Live API, and multimodal generation skills.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-    repoUrl: 'https://github.com/google-gemini/gemini-skills',
-  ),
-  MarketplacePluginEntry(
-    id: 'android-cli-plugin',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Android CLI',
-    zhSubtitle: 'Android 工程与知识库工具',
-    description:
-        'Core Android engineering workflows, project scaffolding, UI inspection guidance, and official Android Knowledge Base.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.desktopNote,
-    featured: true,
-    docsUrl: 'https://developer.android.com/tools/agents/android-cli/agent-plugins',
-    repoUrl: 'https://github.com/android/android-cli-plugin',
-  ),
-  MarketplacePluginEntry(
-    id: 'chrome-devtools-plugin',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Chrome DevTools',
-    zhSubtitle: 'Chrome 调试、性能分析与 Puppeteer',
-    description:
-        'Reliable browser automation, network/cookie debugging, heap profiling, a11y audits, and LCP performance checks.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.desktopNote,
-    featured: true,
-    repoUrl: 'https://github.com/ChromeDevTools/chrome-devtools-mcp',
-  ),
-  MarketplacePluginEntry(
-    id: 'google-cloud-developer',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Cloud Developer',
-    zhSubtitle: 'GCP 架构、gcloud 护栏与云文档',
-    description:
-        'Google Cloud onboarding, IAM/ADC auth guidance, gcloud safety checks, and Developer Knowledge MCP.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    docsUrl: 'https://codelabs.developers.google.com/cloud-dev-plugin-agy',
-  ),
-  MarketplacePluginEntry(
-    id: 'google-developer-knowledge',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Developer Knowledge',
-    zhSubtitle: '谷歌官方开发者文档精准检索',
-    description:
-        'Grounded search across official Google Cloud, Gemini, Android, Firebase, Flutter, and Web documentation.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'modern-web-guidance-plugin',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Modern Web Guidance',
-    zhSubtitle: '现代 Web Baseline 与 Chrome 规范',
-    description:
-        'Official Google Chrome guidance keeping agents aligned with Baseline HTML/CSS/JS and Manifest V3 best practices.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    repoUrl: 'https://github.com/GoogleChrome/modern-web-guidance',
-  ),
-  MarketplacePluginEntry(
-    id: 'google-antigravity-sdk',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Antigravity SDK',
-    zhSubtitle: 'Antigravity Python SDK 开发指南',
-    description:
-        'Official skills and architecture patterns for building programmatic AI agents with the Antigravity Python SDK.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    repoUrl: 'https://github.com/google-antigravity/antigravity-sdk-python',
-  ),
-  MarketplacePluginEntry(
-    id: 'egm',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Elephant-Goldfish Model',
-    zhSubtitle: '双视角文档起草与零偏见审阅',
-    description:
-        'Develop specs and design docs with full project context, then review them with fresh-eyes critic subagents.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    repoUrl: 'https://github.com/google/elephant-goldfish-model',
-  ),
-  MarketplacePluginEntry(
-    id: 'data-agent-kit-plugin',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Data Agent Kit',
-    zhSubtitle: 'BigQuery 与云数据工程技能集',
-    description:
-        'Specialized skills for data engineers, SQL pipelines, and database practitioners on Google Cloud.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'cicd',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Cloud CI/CD',
-    zhSubtitle: 'Cloud Build 与持续交付流水线',
-    description:
-        'Configure, troubleshoot, and optimize Google Cloud Build and Cloud Deploy CI/CD workflows.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    repoUrl: 'https://github.com/gemini-cli-extensions/cicd',
-  ),
-  MarketplacePluginEntry(
-    id: 'looker',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Looker',
-    zhSubtitle: 'Looker BI 查询与 LookML 校验',
-    description:
-        'Connect to your managed Looker MCP server over OAuth to query data, run Looks, and validate LookML.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'google_maps_platform',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Maps Platform',
-    zhSubtitle: '谷歌地图与地理定位 API',
-    description:
-        'Integration skills, grounding rules, and tooling for Google Maps Platform APIs and Places/Routes.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'google-home-developer',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Home Developer',
-    zhSubtitle: '智能家居、Matter 与 OpenThread',
-    description:
-        'Official HomeDevelopers MCP server and rules for Google Home, Matter, and OpenThread integration.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    docsUrl: 'https://developers.home.google.com/mcp/developer',
-  ),
-  MarketplacePluginEntry(
-    id: 'google-health-developer',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Health Developer',
-    zhSubtitle: 'Google Health API 与开发文档 MCP',
-    description:
-        'Official HealthDevelopers MCP server and documentation grounding rule (no API key required).',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.full,
-    docsUrl: 'https://developers.google.com/health/mcp',
-  ),
-  MarketplacePluginEntry(
-    id: 'robotics',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Robotics',
-    zhSubtitle: '机器人仿真与 MuJoCo 工作流',
-    description:
-        '3D perception, collision-free motion planning, sim2real workflows, and MuJoCo simulation skills.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.buildWithGoogle,
-    mobileCompat: PluginMobileCompat.desktopNote,
-  ),
-
-  // ── Google Workspace (antigravity-plugins-official) ──
-  MarketplacePluginEntry(
-    id: 'gmail',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Gmail',
-    zhSubtitle: '搜索、阅读、起草与发送邮件',
-    description:
-        'Search, read, draft, and send emails in Gmail directly from Antigravity.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.workspace,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'gdocs',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Docs',
-    zhSubtitle: '读写与编辑谷歌在线文档',
-    description:
-        'Read document content, draft and edit Google Docs, and sync local Markdown with docs.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.workspace,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'gdrive',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Drive',
-    zhSubtitle: '浏览、检索与管理云端硬盘文件',
-    description:
-        'Browse, search, export, and manage files and folders in Google Drive.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.workspace,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'gsheets',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Sheets',
-    zhSubtitle: '读写电子表格数据与格式',
-    description:
-        'Read and write spreadsheet ranges, create and format Google Sheets, and export tabular results.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.workspace,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'gslides',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Slides',
-    zhSubtitle: '检查与编辑幻灯片演示文稿',
-    description:
-        'Inspect presentations and perform structured slide updates in Google Slides.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.workspace,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'gcalendar',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Google Calendar',
-    zhSubtitle: '查询日程与安排会议事件',
-    description:
-        'Inspect schedules, create events, and coordinate calendar invites in Google Calendar.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.workspace,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-
-  // ── Science (antigravity-plugins-official) ──
-  MarketplacePluginEntry(
-    id: 'science-overview',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Science Overview',
-    zhSubtitle: '科学计算插件总览与入门',
-    description:
-        'Antigravity for Science highlights and an overview of the core scientific computing plugins.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.science,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'scientific-literature',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Scientific Literature',
-    zhSubtitle: '学术论文、临床试验与 FDA 检索',
-    description:
-        'Search peer-reviewed scientific papers, clinical trials, FDA records, and research literature.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.science,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'chemistry',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Chemistry',
-    zhSubtitle: '分子结构、RDKit 与 PubChem',
-    description:
-        'Tools and skills for working with molecules, chemical properties, RDKit, ChEMBL, and PubChem.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.science,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'genomics',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Genomics',
-    zhSubtitle: 'AlphaGenome 与基因组数据库',
-    description:
-        'AlphaGenome and genetics databases to analyze DNA variants, gene regulation, and disease links.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.science,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'structural-biology',
-    marketplace: kOfficialMarketplace,
-    displayName: 'Structural Biology',
-    zhSubtitle: 'AlphaFold 与蛋白质结构数据库',
-    description:
-        'AlphaFold structure analysis and protein database tooling for structural biology workflows.',
-    publisher: MarketplacePublisher.google,
-    shelf: MarketplaceShelf.science,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-
-  // ── Cloud Hosting & Deployment (antigravity-plugins-partners) ──
-  MarketplacePluginEntry(
-    id: 'cloudflare',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Cloudflare',
-    zhSubtitle: 'Workers、KV/R2/D1 与边缘部署',
-    description:
-        'Build, deploy, and manage Cloudflare Workers, KV/R2/D1 storage, and AI Gateway via the official MCP server.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.cloudHosting,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-    docsUrl: 'https://developers.cloudflare.com/agent-setup/antigravity-cli/',
-  ),
-  MarketplacePluginEntry(
-    id: 'vercel-plugin',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Vercel',
-    zhSubtitle: 'Next.js、AI SDK 与云部署',
-    description:
-        'Build and deploy web apps and AI agents on Vercel with Next.js & AI SDK skills plus the official Vercel MCP.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.cloudHosting,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'netlify',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Netlify',
-    zhSubtitle: 'Serverless 边缘函数与站点部署',
-    description:
-        'Serverless & edge functions, blobs, database, image CDN, and the official Netlify MCP server.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.cloudHosting,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'railway',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Railway',
-    zhSubtitle: '应用与数据库一键云托管',
-    description:
-        'Deploy, configure, and troubleshoot apps, databases, and services via the Railway MCP server.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.cloudHosting,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'base44',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Base44',
-    zhSubtitle: 'Base44 全栈应用构建与诊断',
-    description:
-        'Build and deploy Base44 full-stack applications with project management, SDK skills, and diagnostics.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.cloudHosting,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'spacefast',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Spacefast',
-    zhSubtitle: '聊天中一键发布网页与仪表盘',
-    description:
-        'Turn an idea or local artifact into a shareable website, dashboard, or lightweight web tool.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.cloudHosting,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-
-  // ── Developer Tools (antigravity-plugins-partners) ──
-  MarketplacePluginEntry(
-    id: 'context7',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Context7',
-    zhSubtitle: '实时最新开源库官方文档查询',
-    description:
-        'Fetch up-to-date, version-specific documentation and code examples for popular libraries and frameworks.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'parallel',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Parallel',
-    zhSubtitle: '免密钥实时联网搜索与网页抓取',
-    description:
-        'Keyless live web search and clean page content fetching via Parallel hosted MCP with zero account setup.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'keenable',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Keenable AI',
-    zhSubtitle: '免密钥 AI 网页检索与 Markdown 提取',
-    description:
-        'Keyless AI-first web search and Markdown page reader for fast grounded research.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'keenable-select',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Keenable SELECT',
-    zhSubtitle: '多源并行搜索与结构化表格抽取',
-    description:
-        'Ask a question of the live web and get a structured table back via parallel search and extraction.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'firecrawl',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Firecrawl',
-    zhSubtitle: '网页爬取、Markdown 转换与检索',
-    description:
-        'Search the web, scrape pages into clean Markdown or structured JSON, and query Firecrawl data providers.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-    featured: true,
-    repoUrl: 'https://github.com/firecrawl/firecrawl-antigravity-plugin',
-  ),
-  MarketplacePluginEntry(
-    id: 'tavily',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Tavily',
-    zhSubtitle: 'AI 深度研究、爬取与内容抽取',
-    description:
-        'Real-time web search, content extraction, site crawling, and deep research via Tavily hosted MCP.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.oauth,
-    docsUrl: 'https://docs.tavily.com/documentation/integrations/antigravity',
-  ),
-  MarketplacePluginEntry(
-    id: 'supabase',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Supabase',
-    zhSubtitle: 'Postgres 数据库、Auth 与存储管理',
-    description:
-        'Manage Supabase projects, Postgres schemas, SQL queries, Edge Functions, auth, and storage.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'sentry',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Sentry',
-    zhSubtitle: '线上异常排查、堆栈与发布告警',
-    description:
-        'Triage production exceptions, inspect stack traces, and manage alerts and releases in Sentry.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'datadog',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Datadog',
-    zhSubtitle: '生产日志、链路追踪与监控排障',
-    description:
-        'Query Datadog logs, metrics, traces, monitors, and dashboards to trace production bugs back to code.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-    repoUrl: 'https://github.com/datadog-labs/antigravity-plugin',
-  ),
-  MarketplacePluginEntry(
-    id: 'grafana-cloud-mcp',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Grafana Cloud',
-    zhSubtitle: 'Prometheus 指标、Loki 日志与告警',
-    description:
-        'Query Grafana Cloud metrics, logs, traces, profiles, dashboards, alerts, and incidents via hosted MCP.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'coderabbit',
-    marketplace: kPartnersMarketplace,
-    displayName: 'CodeRabbit',
-    zhSubtitle: 'AI 代码审查与质量把关',
-    description:
-        'AI code review skills and agents to catch defects and enforce engineering standards.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.full,
-    docsUrl: 'https://docs.coderabbit.ai/cli/antigravity',
-  ),
-  MarketplacePluginEntry(
-    id: 'sonarqube',
-    marketplace: kPartnersMarketplace,
-    displayName: 'SonarQube',
-    zhSubtitle: '40+ 语言静态安全与密钥扫描',
-    description:
-        'Enforce code quality gates, vulnerability checks, and secret scanning across 7,500+ rules.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'clerk',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Clerk',
-    zhSubtitle: '用户认证、组织管理与计费集成',
-    description:
-        'Add authentication, organizations, billing, and webhooks with Clerk MCP server and framework skills.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'auth0',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Auth0',
-    zhSubtitle: '登录、MFA、SSO 与 RBAC 权限',
-    description:
-        'Add login, MFA, SSO, Organizations, RBAC, and custom domains to any app with Auth0.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'postman',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Postman',
-    zhSubtitle: 'API 设计、测试、Mock 与文档',
-    description:
-        'Official Postman skills for API discovery, design, testing, mocking, documentation, and monitoring.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'superpowers',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Superpowers',
-    zhSubtitle: '结构化 TDD、调试与规划工作流',
-    description:
-        'Opinionated software engineering skills covering brainstorming, TDD, systematic debugging, and code review.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.full,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'neo4j',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Neo4j',
-    zhSubtitle: 'Cypher 图数据库与 GraphRAG',
-    description:
-        'Write Cypher queries, design graph models, build GraphRAG pipelines, and manage Aura instances.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'mongodb',
-    marketplace: kPartnersMarketplace,
-    displayName: 'MongoDB',
-    zhSubtitle: 'MongoDB 集合查询、索引与 Atlas',
-    description:
-        'Inspect schemas, run aggregations, optimize indexes, and manage MongoDB databases.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'browse',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Browserbase',
-    zhSubtitle: '云端无头浏览器自动化与截图',
-    description:
-        'Run cloud headless browsers for navigation, interaction, screenshots, and web data extraction.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'n8n-skills',
-    marketplace: kPartnersMarketplace,
-    displayName: 'n8n',
-    zhSubtitle: 'n8n 自动化工作流构建与调试',
-    description:
-        'Build, test, and debug n8n automation workflows and AI agents through your n8n MCP server.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'better-stack',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Better Stack',
-    zhSubtitle: '值班告警、日志与可用性监控',
-    description:
-        'Investigate incidents, inspect logs/traces/errors, and manage uptime monitors in Better Stack.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'arize-skills',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Arize AX',
-    zhSubtitle: 'LLM 追踪、评测与 Prompt 优化',
-    description:
-        'Query Arize AX traces, datasets, and experiments with skills for evals and prompt optimization.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-  MarketplacePluginEntry(
-    id: 'unity',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Unity',
-    zhSubtitle: 'Unity 实时 3D 游戏开发工作流',
-    description:
-        'Connect Unity to Antigravity to build, simulate, and manage real-time 3D development workflows.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.devTools,
-    mobileCompat: PluginMobileCompat.desktopNote,
-  ),
-
-  // ── Productivity & Project Management (antigravity-plugins-partners) ──
-  MarketplacePluginEntry(
-    id: 'linear',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Linear',
-    zhSubtitle: 'Issue 跟踪、迭代周期与路线图',
-    description:
-        'Manage issues, cycles, projects, and engineering documents across your Linear workspace.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-    repoUrl: 'https://github.com/linear/antigravity-plugin',
-  ),
-  MarketplacePluginEntry(
-    id: 'notion',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Notion',
-    zhSubtitle: '知识库检索、文档起草与任务看板',
-    description:
-        'Connect Antigravity to Notion with MCP tools and skills for specs, meeting prep, and trackers.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'atlassian-twg-cli',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Atlassian',
-    zhSubtitle: 'Jira、Confluence 与 Bitbucket',
-    description:
-        'Access Jira issues, Confluence pages, and Bitbucket PRs across your Atlassian workspace.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'clickup',
-    marketplace: kPartnersMarketplace,
-    displayName: 'ClickUp',
-    zhSubtitle: '团队任务、工时与清单协作',
-    description:
-        'Connect Antigravity to ClickUp to manage tasks, track time, and coordinate team updates.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'zapier',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Zapier',
-    zhSubtitle: '联动 10,000+ 应用的自动化触发',
-    description:
-        'Trigger actions and build cross-app automations across Slack, Gmail, LinkedIn, YouTube, and more.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'dropbox',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Dropbox',
-    zhSubtitle: '云端文件搜索、整理与元数据读取',
-    description:
-        'Search and organize Dropbox files and folders and turn documents into actionable context.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'docusign',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Docusign',
-    zhSubtitle: '电子签名模板与信封状态工作流',
-    description:
-        'Build, test, and debug Docusign eSignature integrations, templates, and envelope status checks.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-  MarketplacePluginEntry(
-    id: 'anydo',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Any.do',
-    zhSubtitle: '个人待办、子任务与提醒管理',
-    description:
-        'Manage personal tasks, workspace boards, subtasks, reminders, and connected calendar events.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.productivity,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-
-  // ── Design, Creative & Media (antigravity-plugins-partners) ──
-  MarketplacePluginEntry(
-    id: 'figma',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Figma',
-    zhSubtitle: '设计稿转代码与 Code Connect',
-    description:
-        'Turn Figma designs into production code, map components with Code Connect, and edit Figma files.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.designMedia,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'canva',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Canva',
-    zhSubtitle: '海报、演示文稿生成与尺寸适配',
-    description:
-        'Generate visual designs, review layouts, resize assets, and validate Brand Kits via Canva MCP.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.designMedia,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'mobbin',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Mobbin',
-    zhSubtitle: '检索 60 万+ 真实应用 UI 交互范例',
-    description:
-        'Search 600,000+ real-world mobile and web app UI flows directly from your agent.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.designMedia,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'kling-ai',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Kling AI',
-    zhSubtitle: '可灵 AI 图像与高清视频生成',
-    description:
-        'Generate and edit images with Kling Image 4.0 and produce Kling 4.0 / Flash HDR videos.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.designMedia,
-    mobileCompat: PluginMobileCompat.apiKey,
-  ),
-
-  // ── Business (antigravity-plugins-partners) ──
-  MarketplacePluginEntry(
-    id: 'stripe',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Stripe',
-    zhSubtitle: '支付集成、订阅查询与账单管理',
-    description:
-        'Look up customers, payments, subscriptions, and invoices, and debug Stripe integrations via MCP.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.business,
-    mobileCompat: PluginMobileCompat.oauth,
-    featured: true,
-  ),
-  MarketplacePluginEntry(
-    id: 'databricks',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Databricks',
-    zhSubtitle: 'SQL 仓库、Genie 与数据湖流水线',
-    description:
-        'Query SQL warehouses, ask Genie for semantic answers, and build notebooks & pipelines with Unity Catalog.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.business,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'zoho-crm-plugin',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Zoho CRM',
-    zhSubtitle: 'Zoho CRM 客户与销售线索管理',
-    description:
-        'Official Zoho CRM MCP and agent skills for querying records, pipelines, and customer workflows.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.business,
-    mobileCompat: PluginMobileCompat.oauth,
-  ),
-  MarketplacePluginEntry(
-    id: 'levels-fyi',
-    marketplace: kPartnersMarketplace,
-    displayName: 'Levels.fyi',
-    zhSubtitle: '科技公司职级与薪酬基准查询',
-    description:
-        'Look up verified salary data and company leveling to benchmark compensation and roles.',
-    publisher: MarketplacePublisher.partner,
-    shelf: MarketplaceShelf.business,
-    mobileCompat: PluginMobileCompat.full,
-  ),
-];
 
 String _humanizeSlug(String slug) {
   final parts = slug
@@ -1312,9 +524,68 @@ List<CliInstalledPlugin> parseCliPluginListJson(String rawStdout) {
   return const [];
 }
 
+/// Parses the official live JSON feed (`https://antigravity.google/api/marketplace`)
+/// and merges real official logos, authors, descriptions, repo URLs, keywords,
+/// and newly added plugins onto [baseline] while preserving curated Chinese
+/// subtitles and mobile compatibility guidance.
+List<MarketplacePluginEntry> parseOfficialMarketplaceApiJson(
+  String rawJson, {
+  List<MarketplacePluginEntry> baseline = kCuratedMarketplacePlugins,
+}) {
+  final byKey = <String, MarketplacePluginEntry>{
+    for (final item in baseline) '${item.id}@${item.marketplace}': item,
+  };
+  final decoded = jsonDecode(rawJson);
+  final rawList = decoded is List
+      ? decoded
+      : (decoded is Map && decoded['plugins'] is List
+            ? decoded['plugins'] as List
+            : const []);
+
+  for (final raw in rawList) {
+    final parsed = MarketplacePluginEntry.fromJson(raw);
+    if (parsed == null || !_isValidDiscoveredPluginId(parsed.id)) continue;
+    final key = '${parsed.id}@${parsed.marketplace}';
+    final existing = byKey[key];
+    if (existing != null) {
+      byKey[key] = existing.copyWith(
+        displayName: parsed.displayName.isNotEmpty
+            ? parsed.displayName
+            : existing.displayName,
+        description: parsed.description.isNotEmpty
+            ? parsed.description
+            : existing.description,
+        shelf: parsed.shelf,
+        author: parsed.author.isNotEmpty ? parsed.author : existing.author,
+        iconUrl: parsed.iconUrl.isNotEmpty ? parsed.iconUrl : existing.iconUrl,
+        homepageUrl: parsed.homepageUrl.isNotEmpty
+            ? parsed.homepageUrl
+            : existing.homepageUrl,
+        repoUrl: parsed.repoUrl.isNotEmpty ? parsed.repoUrl : existing.repoUrl,
+        keywords: parsed.keywords.isNotEmpty
+            ? parsed.keywords
+            : existing.keywords,
+        fromLiveSync: true,
+      );
+    } else {
+      byKey[key] = parsed.copyWith(
+        zhSubtitle: parsed.publisher == MarketplacePublisher.google
+            ? 'Google 官方新增插件'
+            : '官方商店合作伙伴插件',
+        docsUrl: parsed.docsUrl.isNotEmpty
+            ? parsed.docsUrl
+            : kOfficialMarketplaceDocsUrl,
+        fromLiveSync: true,
+      );
+    }
+  }
+  return byKey.values.toList();
+}
+
 /// Parses live official Google Antigravity Marketplace HTML
 /// (`https://antigravity.google/docs/marketplace/`) and merges any newly
-/// discovered Google/partner plugins onto [baseline].
+/// discovered Google/partner plugins (including official `data-plugin-logo`
+/// image URLs) onto [baseline].
 List<MarketplacePluginEntry> parseOfficialMarketplaceHtml(
   String html, {
   List<MarketplacePluginEntry> baseline = kCuratedMarketplacePlugins,
@@ -1322,6 +593,75 @@ List<MarketplacePluginEntry> parseOfficialMarketplaceHtml(
   final byKey = <String, MarketplacePluginEntry>{
     for (final item in baseline) '${item.id}@${item.marketplace}': item,
   };
+
+  // Pattern 0: structured <article data-mp-card ...> cards with official logos
+  final cardRe = RegExp(
+    r'<article\b[^>]*data-mp-card[^>]*>[\s\S]*?</article>',
+    caseSensitive: false,
+  );
+  for (final m in cardRe.allMatches(html)) {
+    final card = m.group(0)!;
+    final id = _readHtmlAttr(card, 'data-plugin-id');
+    final mp = _readHtmlAttr(card, 'data-marketplace');
+    if (id.isEmpty ||
+        !_isValidDiscoveredPluginId(id) ||
+        (mp != kOfficialMarketplace && mp != kPartnersMarketplace)) {
+      continue;
+    }
+    final shelfWire = _readHtmlAttr(card, 'data-shelf');
+    final featured = _readHtmlAttr(card, 'data-featured') == 'true';
+    final logoM = RegExp(
+      r'''<img\b[^>]*src="([^"]+)"[^>]*data-plugin-logo|<img\b[^>]*data-plugin-logo[^>]*src="([^"]+)"''',
+      caseSensitive: false,
+    ).firstMatch(card);
+    var iconUrl = (logoM?.group(1) ?? logoM?.group(2) ?? '').trim();
+    if (iconUrl.startsWith('/')) {
+      iconUrl = 'https://antigravity.google$iconUrl';
+    }
+    final titleM = RegExp(
+      r'<h3[^>]*class="[^"]*mp-card-title[^"]*"[^>]*>([\s\S]*?)</h3>',
+      caseSensitive: false,
+    ).firstMatch(card);
+    final title = _stripHtmlTags(titleM?.group(1) ?? '').trim();
+    final descM = RegExp(
+      r'<p[^>]*class="[^"]*mp-card-desc[^"]*"[^>]*>([\s\S]*?)</p>',
+      caseSensitive: false,
+    ).firstMatch(card);
+    final desc = _stripHtmlTags(descM?.group(1) ?? '').trim();
+
+    final key = '$id@$mp';
+    final existing = byKey[key];
+    if (existing != null) {
+      byKey[key] = existing.copyWith(
+        displayName: title.isNotEmpty ? title : existing.displayName,
+        description: desc.isNotEmpty ? desc : existing.description,
+        iconUrl: iconUrl.isNotEmpty ? iconUrl : existing.iconUrl,
+        shelf: shelfWire.isNotEmpty
+            ? MarketplaceShelf.fromWire(shelfWire, marketplace: mp)
+            : existing.shelf,
+        featured: existing.featured || featured,
+        fromLiveSync: true,
+      );
+    } else {
+      byKey[key] = MarketplacePluginEntry(
+        id: id,
+        marketplace: mp,
+        displayName: title.isNotEmpty ? title : _humanizeSlug(id),
+        zhSubtitle: mp == kOfficialMarketplace ? 'Google 官方新增插件' : '官方商店新增合作伙伴插件',
+        description: desc.isNotEmpty
+            ? desc
+            : 'Discovered live from the official Google Antigravity Marketplace ($mp).',
+        publisher: mp == kOfficialMarketplace
+            ? MarketplacePublisher.google
+            : MarketplacePublisher.partner,
+        shelf: MarketplaceShelf.fromWire(shelfWire, marketplace: mp),
+        featured: featured,
+        iconUrl: iconUrl,
+        docsUrl: kOfficialMarketplaceDocsUrl,
+        fromLiveSync: true,
+      );
+    }
+  }
 
   final discovered = <(String id, String marketplace)>{};
 
@@ -1392,6 +732,24 @@ List<MarketplacePluginEntry> parseOfficialMarketplaceHtml(
 
   return byKey.values.toList();
 }
+
+String _readHtmlAttr(String tag, String attr) {
+  final m = RegExp(
+    '$attr="([^"]*)"',
+    caseSensitive: false,
+  ).firstMatch(tag);
+  return (m?.group(1) ?? '').trim();
+}
+
+String _stripHtmlTags(String html) => html
+    .replaceAll(RegExp(r'<[^>]+>'), '')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&apos;', "'")
+    .replaceAll(RegExp(r'\s+'), ' ');
 
 bool _isValidDiscoveredPluginId(String id) {
   final lower = id.toLowerCase();
@@ -1816,8 +1174,8 @@ final pluginMarketplaceProvider =
     );
 
 class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
-  static const _kCacheCatalog = 'agy.marketplaceCatalog.v1';
-  static const _kCacheTimestampMs = 'agy.marketplaceCatalogTs.v1';
+  static const _kCacheCatalog = 'agy.marketplaceCatalog.v2';
+  static const _kCacheTimestampMs = 'agy.marketplaceCatalogTs.v2';
   static const _cacheTtl = Duration(hours: 24);
 
   final RuntimeChannel _runtimeChannel = RuntimeChannel();
@@ -1866,26 +1224,52 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     ]);
   }
 
-  /// Syncs the official Google Antigravity Marketplace catalog online and
-  /// merges newly published plugins onto the curated baseline.
+  /// Syncs the official Google Antigravity Marketplace catalog online from
+  /// `https://antigravity.google/api/marketplace` (falling back to docs HTML)
+  /// and merges updates onto the curated baseline.
   Future<bool> syncCatalog({bool force = false}) async {
     if (state.syncingCatalog) return false;
     state = state.copyWith(syncingCatalog: true, clearSyncError: true);
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-      final req = await client.getUrl(Uri.parse(kOfficialMarketplaceDocsUrl));
-      req.headers.set(HttpHeaders.acceptEncodingHeader, 'gzip');
-      req.headers.set(
-        HttpHeaders.userAgentHeader,
-        'AGY-Go/1.0 (Android; Antigravity CLI Client)',
-      );
-      final resp = await req.close().timeout(const Duration(seconds: 14));
-      if (resp.statusCode != 200) {
-        throw HttpException('HTTP ${resp.statusCode}');
+      List<MarketplacePluginEntry>? merged;
+
+      // Primary: official structured JSON feed used by antigravity.google
+      try {
+        final apiReq = await client.getUrl(Uri.parse(kOfficialMarketplaceApiUrl));
+        apiReq.headers.set(HttpHeaders.acceptHeader, 'application/json');
+        apiReq.headers.set(HttpHeaders.acceptEncodingHeader, 'gzip');
+        apiReq.headers.set(
+          HttpHeaders.userAgentHeader,
+          'AGY-Go/1.0 (Android; Antigravity CLI Client)',
+        );
+        final apiResp = await apiReq.close().timeout(const Duration(seconds: 12));
+        if (apiResp.statusCode == 200) {
+          final rawJson = await apiResp.transform(utf8.decoder).join();
+          final parsed = parseOfficialMarketplaceApiJson(rawJson);
+          if (parsed.isNotEmpty) merged = parsed;
+        } else {
+          await apiResp.drain<void>();
+        }
+      } catch (_) {}
+
+      // Fallback: official Marketplace docs HTML
+      if (merged == null) {
+        final req = await client.getUrl(Uri.parse(kOfficialMarketplaceDocsUrl));
+        req.headers.set(HttpHeaders.acceptEncodingHeader, 'gzip');
+        req.headers.set(
+          HttpHeaders.userAgentHeader,
+          'AGY-Go/1.0 (Android; Antigravity CLI Client)',
+        );
+        final resp = await req.close().timeout(const Duration(seconds: 14));
+        if (resp.statusCode != 200) {
+          throw HttpException('HTTP ${resp.statusCode}');
+        }
+        final body = await resp.transform(utf8.decoder).join();
+        merged = parseOfficialMarketplaceHtml(body);
       }
-      final body = await resp.transform(utf8.decoder).join();
-      final merged = parseOfficialMarketplaceHtml(body);
+
       final now = DateTime.now();
       if (ref.mounted) {
         state = state.copyWith(

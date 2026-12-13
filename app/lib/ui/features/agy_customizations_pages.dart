@@ -2,15 +2,14 @@
 // Native Antigravity CLI (`agy`) customizations: Custom Agents, Lifecycle Hooks (`hooks.json`), and Plugins (`plugin.json` / `config.json`).
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/agy_config_state.dart';
+import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
 import '../../state/settings_state.dart';
-import '../chat/diff_and_output_page.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -19,6 +18,7 @@ import '../common/list_page_row.dart';
 import '../common/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'plugin_brand_icon.dart';
 import 'plugin_marketplace_view.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -466,25 +466,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     }
   }
 
-  Future<void> _openPluginManifest(AgyPluginItem plugin) async {
-    String body;
-    try {
-      body = await File(plugin.manifestPath).readAsString();
-    } catch (_) {
-      body = '无法读取 ${plugin.manifestPath}';
-    }
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => OutputViewerPage(
-          title: 'Plugin: ${plugin.name}',
-          subtitle: plugin.dirPath,
-          output: body,
-        ),
-      ),
-    );
-  }
-
   Future<void> _confirmUninstall({
     required String pluginId,
     required String displayName,
@@ -660,110 +641,138 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             ListPageCard(
               title: '已安装插件 (${installed.length})',
               children: [
-                for (final item in installed)
-                  ListPageRow(
-                    key: ValueKey('installed-plugin-${item.id}'),
-                    icon: AppIcons.artifacts,
-                    title: item.displayName,
-                    titleNote: [
-                      item.scopeLabel,
-                      if (item.version.isNotEmpty) 'v${item.version}',
-                    ].join(' · '),
-                    subtitle: [
-                      if (item.description.isNotEmpty) item.description,
-                      if (item.componentBadges.isNotEmpty)
-                        item.componentBadges.join(' · ')
-                      else if (item.dirPath.isNotEmpty)
-                        item.dirPath,
-                    ].join('\n'),
-                    subtitleMaxLines: 2,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (item.dirPath.isNotEmpty)
-                          IconButton(
-                            key: ValueKey('installed-plugin-cred-${item.id}'),
-                            icon: const Icon(AppIcons.apiKey, size: 17),
-                            tooltip: '配置凭据 / OAuth',
-                            onPressed: () => unawaited(
-                              showPluginCredentialsSheet(
-                                context,
-                                ref,
-                                pluginId: item.id,
-                                displayName: item.displayName,
-                                pluginDir: item.dirPath,
-                                localPlugin: item.localPlugin,
-                              ),
-                            ),
-                          ),
-                        if (market.busyIds.contains(item.id.toLowerCase()))
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 10),
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        else
-                          LiquidToggle(
-                            value: item.enabled,
-                            onChanged: (v) async {
-                              final res = await ref
-                                  .read(pluginMarketplaceProvider.notifier)
-                                  .setPluginEnabled(
-                                    item.id,
-                                    v,
-                                    localPlugin: item.localPlugin,
-                                  );
-                              if (!context.mounted) return;
-                              if (res.needsCredentialSetup &&
-                                  item.dirPath.isNotEmpty) {
-                                await showPluginCredentialsSheet(
+                for (final item in installed) ...[
+                  () {
+                    final catalogEntry = market.catalog
+                        .cast<MarketplacePluginEntry?>()
+                        .firstWhere(
+                          (e) => e?.id.toLowerCase() == item.id.toLowerCase(),
+                          orElse: () => null,
+                        );
+                    return ListPageRow(
+                      key: ValueKey('installed-plugin-${item.id}'),
+                      leadingWidth: 44,
+                      leading: PluginBrandIcon(
+                        pluginId: item.id,
+                        displayName: item.displayName,
+                        iconUrl: catalogEntry?.iconUrl ?? '',
+                        localIconPath: resolveLocalPluginIconPath(item.dirPath),
+                        shelf: catalogEntry?.shelf,
+                        publisher:
+                            catalogEntry?.publisher ??
+                            MarketplacePublisher.community,
+                        size: 36,
+                        borderRadius: 10,
+                      ),
+                      title: item.displayName,
+                      titleNote: [
+                        item.scopeLabel,
+                        if (item.version.isNotEmpty) 'v${item.version}',
+                      ].join(' · '),
+                      subtitle: [
+                        if (item.description.isNotEmpty) item.description,
+                        if (item.componentBadges.isNotEmpty)
+                          item.componentBadges.join(' · ')
+                        else if (item.dirPath.isNotEmpty)
+                          item.dirPath,
+                      ].join('\n'),
+                      subtitleMaxLines: 2,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (item.dirPath.isNotEmpty)
+                            IconButton(
+                              key: ValueKey('installed-plugin-cred-${item.id}'),
+                              icon: const Icon(AppIcons.apiKey, size: 17),
+                              tooltip: '配置凭据 / OAuth',
+                              onPressed: () => unawaited(
+                                showPluginCredentialsSheet(
                                   context,
                                   ref,
                                   pluginId: item.id,
                                   displayName: item.displayName,
                                   pluginDir: item.dirPath,
+                                  iconUrl: catalogEntry?.iconUrl ?? '',
                                   localPlugin: item.localPlugin,
-                                );
-                              } else if (!res.ok) {
-                                showBriefNotice(context, res.message);
-                              }
-                            },
-                          ),
-                      ],
-                    ),
-                    onTap: () {
-                      final catalogEntry = market.catalog
-                          .cast<MarketplacePluginEntry?>()
-                          .firstWhere(
-                            (e) => e?.id.toLowerCase() == item.id.toLowerCase(),
-                            orElse: () => null,
-                          );
-                      if (catalogEntry != null) {
+                                ),
+                              ),
+                            ),
+                          if (market.busyIds.contains(item.id.toLowerCase()))
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 10),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          else
+                            LiquidToggle(
+                              value: item.enabled,
+                              onChanged: (v) async {
+                                final res = await ref
+                                    .read(pluginMarketplaceProvider.notifier)
+                                    .setPluginEnabled(
+                                      item.id,
+                                      v,
+                                      localPlugin: item.localPlugin,
+                                    );
+                                if (!context.mounted) return;
+                                if (res.needsCredentialSetup &&
+                                    item.dirPath.isNotEmpty) {
+                                  await showPluginCredentialsSheet(
+                                    context,
+                                    ref,
+                                    pluginId: item.id,
+                                    displayName: item.displayName,
+                                    pluginDir: item.dirPath,
+                                    iconUrl: catalogEntry?.iconUrl ?? '',
+                                    localPlugin: item.localPlugin,
+                                  );
+                                } else if (!res.ok) {
+                                  showBriefNotice(context, res.message);
+                                }
+                              },
+                            ),
+                        ],
+                      ),
+                      onTap: () {
+                        final targetEntry =
+                            catalogEntry ??
+                            MarketplacePluginEntry(
+                              id: item.id,
+                              marketplace: item.cliPlugin?.source.isNotEmpty == true
+                                  ? item.cliPlugin!.source
+                                  : 'local',
+                              displayName: item.displayName,
+                              zhSubtitle: item.scopeLabel,
+                              description: item.description,
+                              publisher: MarketplacePublisher.community,
+                              shelf: MarketplaceShelf.devTools,
+                            );
                         unawaited(
                           showMarketplacePluginDetailSheet(
                             context,
                             ref,
-                            entry: catalogEntry,
+                            entry: targetEntry,
                             localPlugin: item.localPlugin,
                             cliPlugin: item.cliPlugin,
                           ),
                         );
-                      } else if (item.localPlugin != null) {
-                        unawaited(_openPluginManifest(item.localPlugin!));
-                      }
-                    },
-                    onLongPress: () => unawaited(
-                      _confirmUninstall(
-                        pluginId: item.id,
-                        displayName: item.displayName,
-                        dirPath: item.dirPath,
-                        localPlugin: item.localPlugin,
+                      },
+                      onLongPress: () => unawaited(
+                        _confirmUninstall(
+                          pluginId: item.id,
+                          displayName: item.displayName,
+                          dirPath: item.dirPath,
+                          localPlugin: item.localPlugin,
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  }(),
+                ],
               ],
             ),
         ] else ...[

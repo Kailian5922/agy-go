@@ -2,8 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:agy_go/app.dart';
+import 'package:agy_go/state/agy_config_state.dart';
+import 'package:agy_go/state/plugin_detail_state.dart';
 import 'package:agy_go/state/plugin_marketplace_state.dart';
 import 'package:agy_go/ui/features/agy_customizations_pages.dart';
+import 'package:agy_go/ui/features/plugin_brand_icon.dart';
+import 'package:agy_go/ui/features/plugin_detail_page.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,8 +20,8 @@ void main() {
   });
 
   group('Official Antigravity Plugin Marketplace catalog & parsers', () {
-    test('curated catalog covers all shelves with unique official/partner IDs', () {
-      expect(kCuratedMarketplacePlugins.length, greaterThanOrEqualTo(55));
+    test('curated catalog covers all 135 official plugins with real bundled WebP brand icons', () {
+      expect(kCuratedMarketplacePlugins.length, greaterThanOrEqualTo(130));
       final keys = <String>{};
       final shelves = <MarketplaceShelf>{};
       var googleCount = 0;
@@ -25,17 +29,76 @@ void main() {
       for (final p in kCuratedMarketplacePlugins) {
         expect(keys.add('${p.id}@${p.marketplace}'), isTrue, reason: 'Duplicate ${p.id}');
         expect(p.cliCommand, 'agy plugin install ${p.id}@${p.marketplace}');
+        expect(
+          p.bundledIconAsset,
+          'assets/plugin_icons/${p.id}.webp',
+          reason: 'Missing bundled brand icon mapping for ${p.id}',
+        );
+        expect(
+          File(p.bundledIconAsset!).existsSync(),
+          isTrue,
+          reason: 'Missing icon file on disk: ${p.bundledIconAsset}',
+        );
         shelves.add(p.shelf);
         if (p.publisher == MarketplacePublisher.google) googleCount++;
         if (p.publisher == MarketplacePublisher.partner) partnerCount++;
       }
-      expect(googleCount, greaterThanOrEqualTo(20));
-      expect(partnerCount, greaterThanOrEqualTo(30));
+      expect(googleCount, greaterThanOrEqualTo(25));
+      expect(partnerCount, greaterThanOrEqualTo(100));
       expect(shelves, containsAll(MarketplaceShelf.values));
     });
 
-    test('parseOfficialMarketplaceHtml merges newly published plugins and preserves metadata', () {
+    test('parseOfficialMarketplaceApiJson merges real logos, authors, repos, and new plugins', () {
+      final apiPayload = jsonEncode({
+        'plugins': [
+          {
+            'pluginId': 'firebase',
+            'marketplace': kOfficialMarketplace,
+            'source': 'google',
+            'shelf': 'build-with-google',
+            'name': 'Firebase',
+            'description': 'Official Firebase backend and security rules plugin.',
+            'author': 'Firebase Team',
+            'logo': 'https://www.gstatic.com/images/branding/productlogos/firebase/v9/192px.svg',
+            'repository': 'https://github.com/firebase/agent-skills',
+            'keywords': ['firebase', 'firestore'],
+          },
+          {
+            'pluginId': 'fresh-cloud-tool',
+            'marketplace': kPartnersMarketplace,
+            'source': 'partner',
+            'shelf': 'cloud',
+            'name': 'Fresh Cloud Tool',
+            'description': 'Deploy edge apps seamlessly.',
+            'author': 'Fresh Inc',
+            'logo': '/assets/image/blog/marketplace-logos/fresh.svg',
+            'homepage': 'https://fresh.example.com',
+          },
+        ],
+      });
+
+      final merged = parseOfficialMarketplaceApiJson(apiPayload);
+      final byId = {for (final p in merged) p.id: p};
+
+      expect(byId['firebase']!.zhSubtitle, isNotEmpty);
+      expect(byId['firebase']!.author, 'Firebase Team');
+      expect(byId['firebase']!.fromLiveSync, isTrue);
+
+      final fresh = byId['fresh-cloud-tool']!;
+      expect(fresh.shelf, MarketplaceShelf.cloudHosting);
+      expect(fresh.iconUrl, 'https://antigravity.google/assets/image/blog/marketplace-logos/fresh.svg');
+      expect(fresh.homepageUrl, 'https://fresh.example.com');
+      expect(fresh.publisher, MarketplacePublisher.partner);
+    });
+
+    test('parseOfficialMarketplaceHtml merges data-mp-card icons and newly published plugins', () {
       const sampleHtml = '''
+        <article class="mp-card" data-mp-card data-plugin-id="brand-new-card"
+          data-marketplace="antigravity-plugins-partners" data-shelf="design" data-featured="true">
+          <img src="https://www.gstatic.com/antigravity/plugins-partners/brand-new-card/logo.png" data-plugin-logo>
+          <h3 class="mp-card-title">Brand New Card</h3>
+          <p class="mp-card-desc">Design system sync &amp; token inspector.</p>
+        </article>
         <div data-plugin='{"id":"brand-new-gcp","displayName":"Brand New GCP","description":"Fresh official GCP tool","shelf":"Build with Google"}'>
           <a href="antigravity://customizations/marketplaces/antigravity-plugins-official/plugins/brand-new-gcp">Open</a>
         </div>
@@ -47,6 +110,15 @@ void main() {
 
       final merged = parseOfficialMarketplaceHtml(sampleHtml);
       final byId = {for (final p in merged) p.id: p};
+
+      expect(byId.containsKey('brand-new-card'), isTrue);
+      expect(byId['brand-new-card']!.displayName, 'Brand New Card');
+      expect(byId['brand-new-card']!.shelf, MarketplaceShelf.designMedia);
+      expect(
+        byId['brand-new-card']!.iconUrl,
+        'https://www.gstatic.com/antigravity/plugins-partners/brand-new-card/logo.png',
+      );
+      expect(byId['brand-new-card']!.description, 'Design system sync & token inspector.');
 
       expect(byId.containsKey('brand-new-gcp'), isTrue);
       expect(byId['brand-new-gcp']!.displayName, 'Brand New GCP');
@@ -103,6 +175,161 @@ void main() {
       expect(
         normalizePluginInstallTarget('  ~/my-plugin  '),
         '~/my-plugin',
+      );
+    });
+  });
+
+  group('Plugin rich detail inspection (README, images, skills, MCP & permissions)', () {
+    test('resolves GitHub raw base URLs, rewrites image paths, and filters badges', () {
+      expect(
+        resolveGitHubRawBaseUrl('https://github.com/flutter/agent-plugins'),
+        'https://raw.githubusercontent.com/flutter/agent-plugins/HEAD',
+      );
+      expect(
+        resolveGitHubRawBaseUrl('https://github.com/org/repo/tree/main/plugins/demo'),
+        'https://raw.githubusercontent.com/org/repo/main/plugins/demo',
+      );
+
+      const rawMd = '''
+# Demo Plugin
+![Build Status](https://img.shields.io/badge/build-passing-green)
+![Dashboard Screenshot](./assets/demo-ui.png)
+<img src="docs/architecture.webp" alt="Architecture Flow" width="600" />
+''';
+      final rewritten = rewriteReadmeImageUrls(
+        rawMd,
+        baseUrl: 'https://raw.githubusercontent.com/org/repo/HEAD',
+      );
+      expect(
+        rewritten,
+        contains('![Dashboard Screenshot](https://raw.githubusercontent.com/org/repo/HEAD/assets/demo-ui.png)'),
+      );
+      expect(
+        rewritten,
+        contains('![Architecture Flow](https://raw.githubusercontent.com/org/repo/HEAD/docs/architecture.webp)'),
+      );
+
+      final previews = extractPreviewImagesFromMarkdown(rewritten);
+      expect(previews, hasLength(2));
+      expect(previews.first.alt, 'Dashboard Screenshot');
+      expect(previews.last.alt, 'Architecture Flow');
+    });
+
+    test('inspectPluginDetail scans local plugin skills, MCP servers, hooks, rules, README & images', () async {
+      final tmp = await Directory.systemTemp.createTemp('agy_plugin_detail_test_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      final dir = Directory('${tmp.path}/acme-plugin')..createSync(recursive: true);
+      Directory('${dir.path}/.antigravity-plugin').createSync(recursive: true);
+      Directory('${dir.path}/assets').createSync(recursive: true);
+      Directory('${dir.path}/skills/deploy-app').createSync(recursive: true);
+      Directory('${dir.path}/agents').createSync(recursive: true);
+      Directory('${dir.path}/rules').createSync(recursive: true);
+
+      File('${dir.path}/assets/logo.png').writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
+      File('${dir.path}/.antigravity-plugin/plugin.json').writeAsStringSync(jsonEncode({
+        'name': 'acme-plugin',
+        'displayName': 'Acme Cloud',
+        'version': '2.3.0',
+        'license': 'Apache-2.0',
+        'logo': 'assets/logo.png',
+        'author': {'name': 'Acme Corp', 'url': 'https://acme.example.com'},
+        'suggestedPrompts': ['List failing Acme deployments'],
+      }));
+      File('${dir.path}/README.md').writeAsStringSync(
+        '# Acme Cloud\n\n![Acme Overview](./assets/screenshot.png)\n\nDeploy apps fast.',
+      );
+      File('${dir.path}/skills/deploy-app/SKILL.md').writeAsStringSync('''
+---
+name: deploy-app
+description: >-
+  Deploy the current branch to Acme staging and verify health checks.
+---
+Run deployment steps.
+''');
+      File('${dir.path}/mcp_config.json').writeAsStringSync(jsonEncode({
+        'mcpServers': {
+          'cloud': {
+            'serverUrl': 'https://mcp.acme.example.com',
+            'oauth': {'scopes': ['deployments:read', 'deployments:write']},
+            'variables': [
+              {'name': 'ACME_TOKEN', 'label': 'Acme Token', 'required': true},
+            ],
+          },
+          'local_cli': {
+            'command': 'npx',
+            'args': ['-y', 'acme-mcp-cli'],
+          },
+        },
+      }));
+      File('${dir.path}/hooks.json').writeAsStringSync(jsonEncode({
+        'hooks': {
+          'PreToolUse': [
+            {
+              'matcher': 'Bash',
+              'hooks': [
+                {'type': 'command', 'command': './scripts/check-prod.sh'},
+              ],
+            },
+          ],
+        },
+      }));
+      File('${dir.path}/agents/auditor.md').writeAsStringSync(
+        '---\nname: security-auditor\ndescription: Audits IAM configs\n---\nBody',
+      );
+      File('${dir.path}/rules/AGENTS.md').writeAsStringSync(
+        '---\nname: acme-rules\ndescription: Always verify staging first\n---\nBody',
+      );
+
+      const entry = MarketplacePluginEntry(
+        id: 'acme-plugin',
+        marketplace: kPartnersMarketplace,
+        displayName: 'Acme Cloud',
+        zhSubtitle: 'Acme 云部署',
+        description: 'Deploy to Acme Cloud.',
+        publisher: MarketplacePublisher.partner,
+        shelf: MarketplaceShelf.cloudHosting,
+      );
+      final local = AgyPluginItem(
+        id: 'acme-plugin',
+        name: 'Acme Cloud',
+        description: 'Deploy to Acme Cloud.',
+        version: '2.3.0',
+        dirPath: dir.path,
+        manifestPath: '${dir.path}/.antigravity-plugin/plugin.json',
+        scope: 'global',
+        enabled: true,
+      );
+
+      final detail = await inspectPluginDetail(
+        entry,
+        localPlugin: local,
+        allowNetwork: false,
+      );
+
+      expect(detail.sourceMode, 'local');
+      expect(detail.version, '2.3.0');
+      expect(detail.license, 'Apache-2.0');
+      expect(detail.authorName, 'Acme Corp');
+      expect(detail.localIconPath, '${dir.path}/assets/logo.png');
+      expect(detail.suggestedPrompts, contains('List failing Acme deployments'));
+      expect(detail.previewImages.single.url, 'file://${dir.path}/assets/screenshot.png');
+      expect(detail.skills.single.slashCommand, '/deploy-app');
+      expect(detail.skills.single.description, contains('Acme staging'));
+      expect(detail.mcpServers, hasLength(2));
+      expect(detail.hooks.single.event, 'PreToolUse');
+      expect(detail.hooks.single.isShellCommand, isTrue);
+      expect(detail.agents.single.name, 'security-auditor');
+      expect(detail.rules.single.isAlwaysOn, isTrue);
+      expect(
+        detail.permissions.any((p) => p.level == PluginPermissionLevel.elevated),
+        isTrue,
+      );
+      expect(
+        detail.permissions.any((p) => p.category.contains('OAuth')),
+        isTrue,
       );
     });
   });
@@ -275,14 +502,61 @@ void main() {
       }
 
       await tester.pumpWidget(
-        const ProviderScope(child: AgyGoApp(home: PluginsPage())),
+        ProviderScope(
+          overrides: [
+            pluginDetailAllowNetworkProvider.overrideWithValue(false),
+          ],
+          child: const AgyGoApp(home: PluginsPage()),
+        ),
       );
       await drainAsync();
 
-      // Default tab is the official Marketplace with featured plugins visible.
+      // Default tab is the official Marketplace with featured plugins and real brand icons visible.
       expect(find.text('Plugins 插件管理'), findsWidgets);
       expect(find.byKey(const ValueKey('marketplace-plugin-flutter')), findsOneWidget);
       expect(find.byKey(const ValueKey('marketplace-plugin-firebase')), findsOneWidget);
+      expect(find.byType(PluginBrandIcon), findsWidgets);
+      expect(find.byKey(const ValueKey('plugin-brand-icon-flutter')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-brand-icon-flutter')),
+          matching: find.byType(Image),
+        ),
+        findsOneWidget,
+      );
+
+      // Tapping a plugin card opens the full Desktop-parity PluginDetailPage.
+      await tester.tap(find.byKey(const ValueKey('marketplace-plugin-flutter')));
+      await drainAsync();
+      expect(find.byType(PluginDetailPage), findsOneWidget);
+      expect(find.textContaining('示例指令'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('它会做什么'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining('它会做什么'), findsOneWidget);
+
+      // Switch to Permissions & MCP tab and verify transparent permission disclosure.
+      await tester.tap(find.textContaining('权限 ('));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('权限与安全访问说明'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('权限与安全访问说明'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('手机端运行说明'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.textContaining('手机端运行说明'), findsOneWidget);
+
+      // Navigate back to PluginsPage.
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+      nav.pop();
+      await tester.pumpAndSettle();
 
       // Search filters down to matching official/partner plugins.
       await tester.enterText(
@@ -293,7 +567,7 @@ void main() {
       expect(find.byKey(const ValueKey('marketplace-plugin-supabase')), findsOneWidget);
       expect(find.byKey(const ValueKey('marketplace-plugin-firebase')), findsNothing);
 
-      // Clear search and tap install on Dart & Flutter.
+      // Clear search and tap install on Dart and Flutter.
       await tester.enterText(
         find.byKey(const ValueKey('marketplace-search-input')),
         '',
