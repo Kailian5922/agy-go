@@ -1111,6 +1111,12 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     pluginId: pluginId,
     pluginDir: pluginDir,
   );
+  if (cliLauncher != null && effectiveHomePath.isNotEmpty) {
+    await syncCliPluginBinaryLayout(
+      launcher: cliLauncher,
+      homePath: effectiveHomePath,
+    );
+  }
 
   // 4. Inspect <pluginDir>/auth.json (API key and OAuth providers).
   // Supports official Map-form `{"providers": {"google": {...}}}`, List-form

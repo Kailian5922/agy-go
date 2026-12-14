@@ -40,7 +40,7 @@ enum _ShelfFilter {
   business;
 
   String get label => switch (this) {
-    _ShelfFilter.featured => '精选推荐',
+    _ShelfFilter.featured => '推荐与更多',
     _ShelfFilter.all => '全部货架',
     _ShelfFilter.buildWithGoogle => MarketplaceShelf.buildWithGoogle.label,
     _ShelfFilter.workspace => MarketplaceShelf.workspace.label,
@@ -87,19 +87,24 @@ class _PluginMarketplaceDiscoverSectionState
     super.dispose();
   }
 
+  bool _matchesPublisher(MarketplacePluginEntry item) {
+    if (_publisher == _PublisherFilter.google &&
+        item.publisher != MarketplacePublisher.google) {
+      return false;
+    }
+    if (_publisher == _PublisherFilter.partner &&
+        item.publisher != MarketplacePublisher.partner) {
+      return false;
+    }
+    return true;
+  }
+
   List<MarketplacePluginEntry> _filteredCatalog(
     List<MarketplacePluginEntry> all,
   ) {
     final q = _query.trim();
     return all.where((item) {
-      if (_publisher == _PublisherFilter.google &&
-          item.publisher != MarketplacePublisher.google) {
-        return false;
-      }
-      if (_publisher == _PublisherFilter.partner &&
-          item.publisher != MarketplacePublisher.partner) {
-        return false;
-      }
+      if (!_matchesPublisher(item)) return false;
       if (q.isEmpty) {
         if (_shelf == _ShelfFilter.featured && !item.featured) {
           return false;
@@ -117,6 +122,15 @@ class _PluginMarketplaceDiscoverSectionState
       }
       return true;
     }).toList();
+  }
+
+  List<MarketplacePluginEntry> _morePluginsForFeaturedView(
+    List<MarketplacePluginEntry> all,
+  ) {
+    if (_query.trim().isNotEmpty || _shelf != _ShelfFilter.featured) {
+      return const [];
+    }
+    return all.where((item) => _matchesPublisher(item) && !item.featured).toList();
   }
 
   Future<void> _installEntry(MarketplacePluginEntry entry) async {
@@ -184,8 +198,27 @@ class _PluginMarketplaceDiscoverSectionState
     final cliById = market.cliInstalledById;
 
     final items = _filteredCatalog(market.catalog);
+    final moreItems = _morePluginsForFeaturedView(market.catalog);
     final needsOAuthLogin = settings.authMode == LocalAuthMode.geminiApiKey;
     final cliMissing = !runtime.status.isAnyBackendInstalled;
+
+    Widget buildPluginRow(MarketplacePluginEntry entry) => _MarketplacePluginRow(
+      entry: entry,
+      installed: installedIds.contains(entry.id.toLowerCase()),
+      cliPlugin: cliById[entry.id.toLowerCase()],
+      localPlugin: localById[entry.id.toLowerCase()],
+      busy: market.busyIds.contains(entry.id.toLowerCase()),
+      onTap: () => unawaited(
+        showMarketplacePluginDetailSheet(
+          context,
+          ref,
+          entry: entry,
+          localPlugin: localById[entry.id.toLowerCase()],
+          cliPlugin: cliById[entry.id.toLowerCase()],
+        ),
+      ),
+      onInstall: () => unawaited(_installEntry(entry)),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -211,7 +244,7 @@ class _PluginMarketplaceDiscoverSectionState
           child: SearchCapsule(
             key: const ValueKey('marketplace-search-input'),
             controller: _searchCtrl,
-            hint: '搜索官方插件（如 Flutter、Firebase、Figma、Supabase…）',
+            hint: '搜索官方插件（如 Flutter、Firebase、Looker、n8n、Meshy…）',
             onChanged: (v) => setState(() => _query = v),
             onClear: () {
               _searchCtrl.clear();
@@ -280,7 +313,7 @@ class _PluginMarketplaceDiscoverSectionState
                           ? market.lastSyncError!
                           : market.syncedFromLive
                               ? '已同步官方商店目录 · 共 ${market.catalog.length} 款'
-                              : '内置官方精选快照 · 共 ${market.catalog.length} 款（下拉或点右上角可在线同步）',
+                              : '内置官方完整目录 · 共 ${market.catalog.length} 款（下拉或点右上角可在线同步）',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -301,7 +334,7 @@ class _PluginMarketplaceDiscoverSectionState
           ),
         ),
 
-        if (items.isEmpty)
+        if (items.isEmpty && moreItems.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
             child: Column(
@@ -323,32 +356,29 @@ class _PluginMarketplaceDiscoverSectionState
               ],
             ),
           )
-        else
-          ListPageCard(
-            title: _query.trim().isNotEmpty
-                ? '搜索结果 (${items.length})'
-                : '${_shelf.label} (${items.length})',
-            children: [
-              for (final entry in items)
-                _MarketplacePluginRow(
-                  entry: entry,
-                  installed: installedIds.contains(entry.id.toLowerCase()),
-                  cliPlugin: cliById[entry.id.toLowerCase()],
-                  localPlugin: localById[entry.id.toLowerCase()],
-                  busy: market.busyIds.contains(entry.id.toLowerCase()),
-                  onTap: () => unawaited(
-                    showMarketplacePluginDetailSheet(
-                      context,
-                      ref,
-                      entry: entry,
-                      localPlugin: localById[entry.id.toLowerCase()],
-                      cliPlugin: cliById[entry.id.toLowerCase()],
-                    ),
-                  ),
-                  onInstall: () => unawaited(_installEntry(entry)),
-                ),
-            ],
-          ),
+        else ...[
+          if (items.isNotEmpty)
+            ListPageCard(
+              title: _query.trim().isNotEmpty
+                  ? '搜索结果 (${items.length})'
+                  : (_shelf == _ShelfFilter.featured
+                        ? '精选推荐 (${items.length})'
+                        : '${_shelf.label} (${items.length})'),
+              children: [
+                for (final entry in items) buildPluginRow(entry),
+              ],
+            ),
+          if (moreItems.isNotEmpty) ...[
+            if (items.isNotEmpty) const SizedBox(height: 14),
+            ListPageCard(
+              key: const ValueKey('marketplace-more-plugins-card'),
+              title: '更多插件 · 探索其余官方商店插件 (${moreItems.length})',
+              children: [
+                for (final entry in moreItems) buildPluginRow(entry),
+              ],
+            ),
+          ],
+        ],
       ],
     );
   }

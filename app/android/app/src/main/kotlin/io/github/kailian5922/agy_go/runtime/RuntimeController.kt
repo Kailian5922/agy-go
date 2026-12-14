@@ -111,11 +111,23 @@ class RuntimeController private constructor(private val context: Context) {
         remoteControlDeviceName = AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
         val granted = PhoneStorage.isGranted(context)
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageEnabled && granted)
-        if (installer.isAppineSupportedOnDevice() || safMountStore.listMounts().isNotEmpty()) {
-            worker.execute {
+        val initialBackend = activeBackendLocked()
+        val initialStorageOn = phoneStorageEnabled
+        val initialPhoneCtrl = phoneControlEnabled
+        worker.execute {
+            GuestWorkspaceSetup.syncCliPluginBinaries(installer.homeDir)
+            GuestWorkspaceSetup.writeInstructions(
+                homeDir = installer.homeDir,
+                workspaceDir = installer.workspaceDir,
+                backend = initialBackend,
+                phoneStorageMounted = initialStorageOn && PhoneStorage.isGranted(context),
+                phoneControlEnabled = initialPhoneCtrl,
+                safMounts = safMountStore.listMounts(),
+            )
+            if (installer.isAppineSupportedOnDevice() || safMountStore.listMounts().isNotEmpty()) {
                 ensureSafBridgeReady()
-                emitStatus()
             }
+            emitStatus()
         }
     }
 
@@ -334,6 +346,21 @@ class RuntimeController private constructor(private val context: Context) {
         val effectiveBackend: RuntimeBackend
         synchronized(lock) {
             if (preferredBackend == backend) {
+                val curBackend = activeBackendLocked()
+                val curStorageOn = phoneStorageEnabled
+                val curPhoneCtrl = phoneControlEnabled
+                worker.execute {
+                    GuestWorkspaceSetup.syncCliPluginBinaries(installer.homeDir)
+                    GuestWorkspaceSetup.writeInstructions(
+                        homeDir = installer.homeDir,
+                        workspaceDir = installer.workspaceDir,
+                        backend = curBackend,
+                        phoneStorageMounted = curStorageOn && PhoneStorage.isGranted(context),
+                        phoneControlEnabled = curPhoneCtrl,
+                        safMounts = safMountStore.listMounts(),
+                    )
+                    emitStatus()
+                }
                 emitStatus()
                 return
             }
@@ -368,6 +395,7 @@ class RuntimeController private constructor(private val context: Context) {
             if (effectiveBackend == RuntimeBackend.APPINE) {
                 ensureSafBridgeReady()
             }
+            GuestWorkspaceSetup.syncCliPluginBinaries(installer.homeDir)
             val mounted = storageOn && PhoneStorage.isGranted(context)
             GuestWorkspaceSetup.writeInstructions(
                 homeDir = installer.homeDir,
@@ -485,12 +513,28 @@ class RuntimeController private constructor(private val context: Context) {
                     },
                     backend = targetBackend,
                 )
+                val storageOn: Boolean
+                val phoneCtrl: Boolean
                 synchronized(lock) {
                     executionMode = targetBackend.wireValue
                     installedVersion = info.version
                     phase = "installed"
                     lastError = null
+                    storageOn = phoneStorageEnabled
+                    phoneCtrl = phoneControlEnabled
                 }
+                if (targetBackend == RuntimeBackend.APPINE) {
+                    ensureSafBridgeReady()
+                }
+                GuestWorkspaceSetup.syncCliPluginBinaries(installer.homeDir)
+                GuestWorkspaceSetup.writeInstructions(
+                    homeDir = installer.homeDir,
+                    workspaceDir = installer.workspaceDir,
+                    backend = targetBackend,
+                    phoneStorageMounted = storageOn && PhoneStorage.isGranted(context),
+                    phoneControlEnabled = phoneCtrl,
+                    safMounts = safMountStore.listMounts(),
+                )
             } catch (e: Throwable) {
                 val msg = e.message ?: e.javaClass.simpleName
                 appendLog("[installer] failed: $msg", "error")

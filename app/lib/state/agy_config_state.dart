@@ -651,6 +651,21 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     );
     final isLocal = ref.watch(hostsProvider.select((h) => h.active.isLocal));
     final cwd = isLocal ? ref.watch(effectiveWorkingDirProvider) : '';
+    ref.listen(
+      localRuntimeProvider.select(
+        (s) => (
+          s.status.executionMode,
+          s.status.phase,
+          s.status.phoneStorageMounted,
+          s.status.safMounts.length,
+        ),
+      ),
+      (prev, next) {
+        if (prev != next) {
+          unawaited(refresh());
+        }
+      },
+    );
     unawaited(_reload(home, cwd, isLocal: isLocal));
     return AgyConfigState(
       settingsPath: _settingsPathFor(home),

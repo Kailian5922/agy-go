@@ -31,8 +31,17 @@ class PluginCliLauncherInfo {
   final String oauthClientId;
   final List<String> oauthScopes;
 
-  /// Host path to the downloaded pinned CLI binary under `$home/.gemini/antigravity/plugin_data/`.
+  /// Primary host path to the downloaded pinned CLI binary under
+  /// `$home/.gemini/antigravity-cli/plugin_data/` (matching `agy` CLI's
+  /// `ANTIGRAVITY_APP_DATA_DIR`).
   String binaryPathForHome(String homePath) {
+    final cleanHome = _trimTrailingSlash(homePath);
+    if (cleanHome.isEmpty || cliVersion.isEmpty) return '';
+    return '$cleanHome/.gemini/antigravity-cli/plugin_data/$pluginDirName/bin/$toolName-$cliVersion';
+  }
+
+  /// Legacy / Desktop-layout binary path under `$home/.gemini/antigravity/plugin_data/`.
+  String legacyBinaryPathForHome(String homePath) {
     final cleanHome = _trimTrailingSlash(homePath);
     if (cleanHome.isEmpty || cliVersion.isEmpty) return '';
     return '$cleanHome/.gemini/antigravity/plugin_data/$pluginDirName/bin/$toolName-$cliVersion';
@@ -41,21 +50,36 @@ class PluginCliLauncherInfo {
   /// Guest path to the downloaded binary inside Appine/PRoot (`/root/...`).
   String guestBinaryPath(String homePath) {
     if (cliVersion.isEmpty) return '';
-    return '/root/.gemini/antigravity/plugin_data/$pluginDirName/bin/$toolName-$cliVersion';
+    return '/root/.gemini/antigravity-cli/plugin_data/$pluginDirName/bin/$toolName-$cliVersion';
   }
 
-  /// Host path to the shim symlink under `$home/.gemini/antigravity/bin/<tool>`.
+  /// Primary host path to the shim symlink under `$home/.gemini/antigravity-cli/bin/<tool>`.
   String shimPathForHome(String homePath) {
+    final cleanHome = _trimTrailingSlash(homePath);
+    if (cleanHome.isEmpty) return '';
+    return '$cleanHome/.gemini/antigravity-cli/bin/$toolName';
+  }
+
+  /// Mirror shim symlink under `$home/.gemini/antigravity/bin/<tool>`.
+  String legacyShimPathForHome(String homePath) {
     final cleanHome = _trimTrailingSlash(homePath);
     if (cleanHome.isEmpty) return '';
     return '$cleanHome/.gemini/antigravity/bin/$toolName';
   }
 
   /// Host path to the CLI plugin's OAuth token file (`token.json`).
+  /// Official Google Workspace Go CLIs read `$HOME/.gemini/antigravity/plugin_data/<plugin>/token.json`.
   String tokenPathForHome(String homePath) {
     final cleanHome = _trimTrailingSlash(homePath);
     if (cleanHome.isEmpty) return '';
     return '$cleanHome/.gemini/antigravity/plugin_data/$pluginDirName/token.json';
+  }
+
+  /// Alternate CLI app-data token path under `$home/.gemini/antigravity-cli/plugin_data/`.
+  String cliTokenPathForHome(String homePath) {
+    final cleanHome = _trimTrailingSlash(homePath);
+    if (cleanHome.isEmpty) return '';
+    return '$cleanHome/.gemini/antigravity-cli/plugin_data/$pluginDirName/token.json';
   }
 
   /// Translates [scriptPath] to `/root/...` when inside a Linux container.
@@ -190,18 +214,36 @@ Future<PluginCliLauncherInfo?> discoverPluginCliLauncher({
   return null;
 }
 
-/// Checks whether a CLI-backed plugin has a saved OAuth credential file at
-/// `<homePath>/.gemini/antigravity/plugin_data/<pluginDirName>/token.json`.
+/// Checks whether a CLI-backed plugin has a saved OAuth credential file under
+/// `<homePath>/.gemini/antigravity/plugin_data/<pluginDirName>/token.json`
+/// (or `<homePath>/.gemini/antigravity-cli/plugin_data/<pluginDirName>/token.json`).
 Future<CliPluginTokenStatus> readCliPluginTokenStatus({
   required String homePath,
   required String pluginDirName,
 }) async {
   final cleanHome = _trimTrailingSlash(homePath);
-  if (cleanHome.isEmpty || pluginDirName.trim().isEmpty) {
+  final cleanDirName = pluginDirName.trim();
+  if (cleanHome.isEmpty || cleanDirName.isEmpty) {
     return const CliPluginTokenStatus(authenticated: false, tokenFilePath: '');
   }
-  final tokenPath =
-      '$cleanHome/.gemini/antigravity/plugin_data/${pluginDirName.trim()}/token.json';
+  final candidates = [
+    '$cleanHome/.gemini/antigravity/plugin_data/$cleanDirName/token.json',
+    '$cleanHome/.gemini/antigravity-cli/plugin_data/$cleanDirName/token.json',
+  ];
+  CliPluginTokenStatus? fallback;
+  for (final tokenPath in candidates) {
+    final status = await _readSingleCliTokenFile(tokenPath);
+    if (status.authenticated) return status;
+    fallback ??= status;
+  }
+  return fallback ??
+      CliPluginTokenStatus(
+        authenticated: false,
+        tokenFilePath: candidates.first,
+      );
+}
+
+Future<CliPluginTokenStatus> _readSingleCliTokenFile(String tokenPath) async {
   final file = File(tokenPath);
   if (!await file.exists()) {
     return CliPluginTokenStatus(authenticated: false, tokenFilePath: tokenPath);
@@ -254,18 +296,21 @@ Future<CliPluginTokenStatus> readCliPluginTokenStatus({
 }
 
 /// Logs out a CLI-backed plugin by deleting its local `token.json` credential
-/// file (mirroring `<tool> auth logout`).
+/// file across both `.gemini/antigravity` and `.gemini/antigravity-cli`.
 Future<void> logoutCliPlugin({
   required String homePath,
   required String pluginDirName,
 }) async {
   final cleanHome = _trimTrailingSlash(homePath);
-  if (cleanHome.isEmpty || pluginDirName.trim().isEmpty) return;
-  final tokenFile = File(
-    '$cleanHome/.gemini/antigravity/plugin_data/${pluginDirName.trim()}/token.json',
-  );
-  if (await tokenFile.exists()) {
-    await tokenFile.delete();
+  final cleanDirName = pluginDirName.trim();
+  if (cleanHome.isEmpty || cleanDirName.isEmpty) return;
+  for (final root in const ['antigravity', 'antigravity-cli']) {
+    final tokenFile = File(
+      '$cleanHome/.gemini/$root/plugin_data/$cleanDirName/token.json',
+    );
+    if (await tokenFile.exists()) {
+      await tokenFile.delete();
+    }
   }
 }
 
@@ -290,9 +335,65 @@ Future<String> resolveCliDownloadArch({RuntimeStatus? runtime}) async {
   return 'linux_x86_64';
 }
 
+/// Migrates any previously downloaded CLI binary from `.gemini/antigravity` to
+/// `.gemini/antigravity-cli` (where `agy` CLI sets `ANTIGRAVITY_APP_DATA_DIR`),
+/// mirrors symlinks across both roots, and repairs `bin/<tool>` shims.
+Future<void> syncCliPluginBinaryLayout({
+  required PluginCliLauncherInfo launcher,
+  required String homePath,
+}) async {
+  final cleanHome = _trimTrailingSlash(homePath);
+  if (cleanHome.isEmpty) return;
+  await _chmodExecutableBestEffort(launcher.scriptPath);
+  await _ensureDualShimSymlinks(launcher: launcher, homePath: cleanHome);
+
+  if (launcher.cliVersion.isEmpty) return;
+  final primaryPath = launcher.binaryPathForHome(cleanHome);
+  final legacyPath = launcher.legacyBinaryPathForHome(cleanHome);
+  if (primaryPath.isEmpty || legacyPath.isEmpty) return;
+
+  final primaryType = await FileSystemEntity.type(
+    primaryPath,
+    followLinks: false,
+  );
+  final legacyType = await FileSystemEntity.type(
+    legacyPath,
+    followLinks: false,
+  );
+
+  // If the binary was previously downloaded into `.gemini/antigravity`, move it
+  // to `.gemini/antigravity-cli` without re-downloading 40 MB.
+  if (primaryType == FileSystemEntityType.notFound &&
+      legacyType == FileSystemEntityType.file) {
+    final legacyFile = File(legacyPath);
+    if (await legacyFile.length() > 1024) {
+      try {
+        await File(primaryPath).parent.create(recursive: true);
+        await legacyFile.rename(primaryPath);
+      } catch (_) {
+        try {
+          await legacyFile.copy(primaryPath);
+          await legacyFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  final primaryFile = File(primaryPath);
+  if (await primaryFile.exists() && await primaryFile.length() > 1024) {
+    await _chmodExecutableBestEffort(primaryPath);
+    await _mirrorLegacyBinarySymlink(
+      pluginDirName: launcher.pluginDirName,
+      binaryFileName: '${launcher.toolName}-${launcher.cliVersion}',
+      legacyPath: legacyPath,
+    );
+  }
+}
+
 /// Pre-downloads the pinned Go CLI binary for [launcher] via Dart's `HttpClient`
-/// so first-time OAuth works reliably even when `curl` is absent inside Appine
-/// Debian 13 or PRoot, and creates the `~/.gemini/antigravity/bin/<tool>` shim.
+/// into `~/.gemini/antigravity-cli/plugin_data/<plugin>/bin/<tool>-<ver>`
+/// (mirroring into `~/.gemini/antigravity` via relative symlink) so first-time
+/// OAuth and chat tool calls work reliably even without `curl` in Appine/PRoot.
 Future<void> ensureCliPluginBinary({
   required PluginCliLauncherInfo launcher,
   required String homePath,
@@ -303,11 +404,11 @@ Future<void> ensureCliPluginBinary({
   final cleanHome = _trimTrailingSlash(homePath);
   if (cleanHome.isEmpty) return;
 
-  await _chmodExecutableBestEffort(launcher.scriptPath);
-  await _ensureShimSymlink(launcher: launcher, homePath: cleanHome);
+  await syncCliPluginBinaryLayout(launcher: launcher, homePath: cleanHome);
 
   if (launcher.baseUrl.isEmpty || launcher.cliVersion.isEmpty) return;
   final targetPath = launcher.binaryPathForHome(cleanHome);
+  final legacyPath = launcher.legacyBinaryPathForHome(cleanHome);
   if (targetPath.isEmpty) return;
 
   final targetFile = File(targetPath);
@@ -326,15 +427,18 @@ Future<void> ensureCliPluginBinary({
   onProgress?.call(null, '正在下载 ${launcher.toolName} 组件（首次授权约 40 MB）…');
   await targetFile.parent.create(recursive: true);
 
-  // Clean up older versions matching `<tool>-*` just like the official launcher.
-  try {
-    await for (final item in targetFile.parent.list(followLinks: false)) {
-      if (item is File &&
-          item.path.split('/').last.startsWith('${launcher.toolName}-')) {
-        await item.delete();
+  // Clean up older versions matching `<tool>-*` in both data roots.
+  for (final binDir in [targetFile.parent, File(legacyPath).parent]) {
+    try {
+      if (!await binDir.exists()) continue;
+      await for (final item in binDir.list(followLinks: false)) {
+        final name = item.path.split('/').last;
+        if (name.startsWith('${launcher.toolName}-')) {
+          await item.delete();
+        }
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
   final tmpFile = File(
     '$targetPath.tmp.${DateTime.now().microsecondsSinceEpoch}',
@@ -380,6 +484,11 @@ Future<void> ensureCliPluginBinary({
 
     await tmpFile.rename(targetPath);
     await _chmodExecutableBestEffort(targetPath);
+    await _mirrorLegacyBinarySymlink(
+      pluginDirName: launcher.pluginDirName,
+      binaryFileName: '${launcher.toolName}-${launcher.cliVersion}',
+      legacyPath: legacyPath,
+    );
   } catch (e) {
     try {
       await sink?.close();
@@ -707,7 +816,7 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
       '--env',
       'XDG_DATA_HOME=/root/.local/share',
       '--env',
-      'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity',
+      'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli',
       '--env',
       'NO_BROWSER=1',
       '--env',
@@ -717,7 +826,7 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
       '--env',
       'no_proxy=127.0.0.1,localhost,::1',
       '--env',
-      'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin',
+      'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin',
       '--env',
       'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
       for (final p in proxyEntries) ...['--env', p],
@@ -780,12 +889,12 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
       'XDG_CONFIG_HOME=/root/.config',
       'XDG_CACHE_HOME=/root/.cache',
       'XDG_DATA_HOME=/root/.local/share',
-      'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity',
+      'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli',
       'NO_BROWSER=1',
       'NO_COLOR=1',
       'NO_PROXY=127.0.0.1,localhost,::1',
       'no_proxy=127.0.0.1,localhost,::1',
-      'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin',
+      'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin',
       if (hasCaBundle) 'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
       ...proxyEntries,
       ...guestArgs,
@@ -820,12 +929,12 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
     'XDG_CONFIG_HOME': '$home/.config',
     'XDG_CACHE_HOME': '$home/.cache',
     'XDG_DATA_HOME': '$home/.local/share',
-    'ANTIGRAVITY_APP_DATA_DIR': '$home/.gemini/antigravity',
+    'ANTIGRAVITY_APP_DATA_DIR': '$home/.gemini/antigravity-cli',
     'NO_BROWSER': '1',
     'NO_COLOR': '1',
     'NO_PROXY': '127.0.0.1,localhost,::1',
     'no_proxy': '127.0.0.1,localhost,::1',
-    'PATH': '$home/.gemini/antigravity/bin:$sysPath',
+    'PATH': '$home/.gemini/antigravity-cli/bin:$home/.gemini/antigravity/bin:$sysPath',
   };
   return _CliProcessSpec(
     executable: shellBin,
@@ -835,26 +944,62 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
   );
 }
 
-Future<void> _ensureShimSymlink({
+Future<void> _ensureDualShimSymlinks({
   required PluginCliLauncherInfo launcher,
   required String homePath,
 }) async {
-  final shimPath = launcher.shimPathForHome(homePath);
-  if (shimPath.isEmpty) return;
+  final cleanHome = _trimTrailingSlash(homePath);
+  if (cleanHome.isEmpty) return;
+  final geminiPrefix = '$cleanHome/.gemini/';
+  final target = launcher.scriptPath.startsWith(geminiPrefix)
+      ? '../../${launcher.scriptPath.substring(geminiPrefix.length)}'
+      : launcher.scriptPath;
+  for (final shimPath in [
+    launcher.shimPathForHome(cleanHome),
+    launcher.legacyShimPathForHome(cleanHome),
+  ]) {
+    if (shimPath.isEmpty) continue;
+    try {
+      final link = Link(shimPath);
+      await link.parent.create(recursive: true);
+      final entityType = await FileSystemEntity.type(
+        shimPath,
+        followLinks: false,
+      );
+      if (entityType == FileSystemEntityType.link) {
+        final existingTarget = await link.target();
+        if (existingTarget == target) continue;
+        await link.delete();
+      } else if (entityType != FileSystemEntityType.notFound) {
+        continue;
+      }
+      await link.create(target);
+    } catch (_) {}
+  }
+}
+
+Future<void> _mirrorLegacyBinarySymlink({
+  required String pluginDirName,
+  required String binaryFileName,
+  required String legacyPath,
+}) async {
+  if (legacyPath.isEmpty) return;
+  final relTarget =
+      '../../../../antigravity-cli/plugin_data/$pluginDirName/bin/$binaryFileName';
   try {
-    final link = Link(shimPath);
+    final link = Link(legacyPath);
     await link.parent.create(recursive: true);
-    final cleanHome = _trimTrailingSlash(homePath);
-    final geminiPrefix = '$cleanHome/.gemini/';
-    final target = launcher.scriptPath.startsWith(geminiPrefix)
-        ? '../../${launcher.scriptPath.substring(geminiPrefix.length)}'
-        : launcher.scriptPath;
-    if (await link.exists()) {
-      final existingTarget = await link.target();
-      if (existingTarget == target) return;
+    final entityType = await FileSystemEntity.type(
+      legacyPath,
+      followLinks: false,
+    );
+    if (entityType == FileSystemEntityType.link) {
+      if (await link.target() == relTarget) return;
       await link.delete();
+    } else if (entityType == FileSystemEntityType.file) {
+      await File(legacyPath).delete();
     }
-    await link.create(target);
+    await link.create(relTarget);
   } catch (_) {}
 }
 

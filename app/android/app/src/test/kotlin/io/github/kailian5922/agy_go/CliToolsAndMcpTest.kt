@@ -13,6 +13,7 @@ import io.github.kailian5922.agy_go.runtime.AgyAuthHelper
 import io.github.kailian5922.agy_go.runtime.AgyInstaller
 import io.github.kailian5922.agy_go.runtime.AgyProcess
 import io.github.kailian5922.agy_go.runtime.GuestWorkspaceSetup
+import io.github.kailian5922.agy_go.runtime.RuntimeBackend
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -24,6 +25,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Socket
 import java.nio.file.Files
+import java.nio.file.Paths
 
 class CliToolsAndMcpTest {
 
@@ -176,6 +178,112 @@ class CliToolsAndMcpTest {
             assertTrue(geminiMd.contains("工作区隔离规则"))
             assertFalse(geminiMd.contains("默认工作区目录"))
             assertTrue(geminiMd.contains("手机操控（MCP `phone`）"))
+        } finally {
+            tmpHome.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun guestWorkspaceSetupUpdatesEngineBlockWhilePreservingUserMemory() {
+        val tmpHome = Files.createTempDirectory("agy-gemini-sync-test").toFile()
+        val tmpWs = File(tmpHome, "workspace").apply { mkdirs() }
+        try {
+            // 1. Start with a legacy Bionic GEMINI.md plus user-appended custom rules.
+            val geminiFile = File(tmpHome, ".gemini/GEMINI.md").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """
+                    |<!-- agy-go:managed — 删除此行后，AGY Go 将不再自动更新本文件 -->
+                    |# 运行环境（AGY Go Android）
+                    |
+                    |- 当前运行在 Android 原生 Bionic 运行环境（免 Root、免 PRoot） 中，由 AGY Go 通过官方 `agy acp` 协议驱动。
+                    |- 本机原生 Bionic 环境的终端命令通过 `PATH` 中的 `bash` 兼容垫片转交给 `/system/bin/sh`。
+                    |
+                    |# 我的个人规则
+                    |- 回复请简洁直接。
+                    |
+                    """.trimMargin(),
+                )
+            }
+
+            // 2. Switch to Appine Debian 13 -> engine block updates, user rules stay intact!
+            GuestWorkspaceSetup.writeInstructions(
+                homeDir = tmpHome,
+                workspaceDir = tmpWs,
+                backend = RuntimeBackend.APPINE,
+                phoneStorageMounted = true,
+                phoneControlEnabled = true,
+            )
+            val appineMd = geminiFile.readText()
+            assertTrue(appineMd.contains("Appine"))
+            assertTrue(appineMd.contains("Debian 13"))
+            assertFalse(appineMd.contains("Android 原生 Bionic"))
+            assertTrue(appineMd.contains("# 我的个人规则"))
+            assertTrue(appineMd.contains("回复请简洁直接。"))
+
+            // 3. Switch to PRoot Ubuntu -> engine block updates again, user rules still preserved!
+            GuestWorkspaceSetup.writeInstructions(
+                homeDir = tmpHome,
+                workspaceDir = tmpWs,
+                backend = RuntimeBackend.PROOT,
+                phoneStorageMounted = false,
+                phoneControlEnabled = false,
+            )
+            val prootMd = geminiFile.readText()
+            assertTrue(prootMd.contains("Ubuntu 24.04"))
+            assertFalse(prootMd.contains("Appine"))
+            assertTrue(prootMd.contains("# 我的个人规则"))
+
+            // 4. Purely custom user file without AGY Go environment block is left untouched.
+            val customOnly = "# Custom Notes\nAlways use Kotlin.\n"
+            geminiFile.writeText(customOnly)
+            GuestWorkspaceSetup.writeInstructions(
+                homeDir = tmpHome,
+                workspaceDir = tmpWs,
+                backend = RuntimeBackend.APPINE,
+                phoneStorageMounted = false,
+                phoneControlEnabled = false,
+            )
+            assertEquals(customOnly, geminiFile.readText())
+        } finally {
+            tmpHome.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun syncCliPluginBinariesMigratesLegacyBinaryAndMirrorsShims() {
+        val tmpHome = Files.createTempDirectory("agy-cli-sync-kt").toFile()
+        try {
+            val legacyBin = File(tmpHome, ".gemini/antigravity/plugin_data/gdrive/bin/gdrive-1015343799").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(4096) { 0x42 })
+            }
+            val legacyShim = File(tmpHome, ".gemini/antigravity/bin/gdrive").apply {
+                parentFile?.mkdirs()
+            }
+            Files.createSymbolicLink(
+                legacyShim.toPath(),
+                Paths.get("../../config/plugins/gdrive/skills/gdrive/scripts/gdrive"),
+            )
+
+            GuestWorkspaceSetup.syncCliPluginBinaries(tmpHome)
+
+            val cliBin = File(tmpHome, ".gemini/antigravity-cli/plugin_data/gdrive/bin/gdrive-1015343799")
+            assertTrue(cliBin.isFile)
+            assertEquals(4096L, cliBin.length())
+            assertTrue(cliBin.canExecute())
+            assertTrue(Files.isSymbolicLink(legacyBin.toPath()))
+            assertEquals(
+                "../../../../antigravity-cli/plugin_data/gdrive/bin/gdrive-1015343799",
+                Files.readSymbolicLink(legacyBin.toPath()).toString(),
+            )
+
+            val cliShim = File(tmpHome, ".gemini/antigravity-cli/bin/gdrive")
+            assertTrue(Files.isSymbolicLink(cliShim.toPath()))
+            assertEquals(
+                "../../config/plugins/gdrive/skills/gdrive/scripts/gdrive",
+                Files.readSymbolicLink(cliShim.toPath()).toString(),
+            )
         } finally {
             tmpHome.deleteRecursively()
         }

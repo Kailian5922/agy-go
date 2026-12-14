@@ -2,16 +2,28 @@ package io.github.kailian5922.agy_go.runtime
 
 import io.github.kailian5922.agy_go.storage.SafMountStore
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Paths
 
 /**
  * Maintains managed workspace context instructions (`GEMINI.md` / `AGENTS.md`) inside the
- * on-device runtime home directory so `agy` immediately knows about mounted Android storage
- * paths, workspaces, and optional MCP phone control.
+ * on-device runtime home directory so `agy` immediately knows about the active runtime engine
+ * (Appine Debian 13 / PRoot Ubuntu / Native Bionic), mounted Android storage paths, workspaces,
+ * and optional MCP phone control.
  *
- * If the user removes the `<!-- agy-go:managed` header line, the file is left untouched.
+ * Uses block markers (`<!-- agy-go:managed:start` ... `<!-- agy-go:managed:end -->`) so switching
+ * engines updates ONLY the environment section while preserving any custom user memory written
+ * above or below it.
  */
 object GuestWorkspaceSetup {
-    private const val MARKER = "<!-- agy-go:managed"
+    private const val MARKER_LEGACY = "<!-- agy-go:managed"
+    private const val MARKER_START_PREFIX = "<!-- agy-go:managed:start"
+    private const val MARKER_START =
+        "<!-- agy-go:managed:start — AGY Go 会随运行引擎自动同步本区块；区块外可自由追加个人记忆与规则 -->"
+    private const val MARKER_END = "<!-- agy-go:managed:end -->"
+    private const val MANAGED_HEADING = "# 运行环境（AGY Go Android）"
+    private const val PHONE_HEADING = "## 手机操控（MCP `phone`）"
 
     fun writeInstructions(
         homeDir: File,
@@ -77,7 +89,7 @@ object GuestWorkspaceSetup {
         val phoneControlBlock = if (phoneControlEnabled) {
             """
             |
-            |## 手机操控（MCP `phone`）
+            |$PHONE_HEADING
             |- 当前会话已挂载本机 `phone` MCP 服务（双后端：Shizuku Ruto 引擎优先，无障碍服务自动兜底），支持读屏、截图、点击/双击/长按/平滑滑动、中文输入/清空、按键与按应用名模糊启动；所有敏感动作受本机 SafetyGate 审批保护。
             |- 后台虚拟屏能力（需 Shizuku 就绪）：需要不打扰用户当前前台操作时，可先调用 `phone_create_display` 创建独立虚拟屏，后续在 `phone_launch_app` / `phone_screenshot` / `phone_tap` / `phone_swipe` / `phone_input_text` 中传入 `displayId`（支持 `normalized: true` 使用 0..1000 归一化坐标），任务完成后调用 `phone_release_display` 释放。
             |- 交付文件卡片：编译完 APK、生成 PDF / 图片 / CSV / ZIP / HTML 等需要交给用户的文件后，调用 `phone_deliver_file`（传入文件路径与简短说明），聊天界面会自动渲染交付卡片，方便用户一键预览、保存至下载目录、系统分享或安装 APK。
@@ -86,14 +98,15 @@ object GuestWorkspaceSetup {
             ""
         }
 
-        val content = """
-            |<!-- agy-go:managed — 删除此行后，AGY Go 将不再自动更新本文件 -->
-            |# 运行环境（AGY Go Android）
+        val managedBlock = """
+            |$MARKER_START
+            |$MANAGED_HEADING
             |
             |- 当前运行在 $envDesc 中，由 AGY Go 通过官方 `agy acp` 协议驱动。
             |- 工作区隔离规则：只将当前 ACP 会话指定的 `cwd`（以及本会话显式附加的目录）视为唯一工作区，不要主动读取或列出应用私有目录（如 `files/home/workspace`）或其他无关目录。
             |$storageBlock$safBlock${if (toolEnvBlock.isNotEmpty()) "\n$toolEnvBlock" else ""}
             |- 手机屏幕较窄：回复尽量清晰精炼，代码块避免过宽行；使用与用户相同的语言回复。$phoneControlBlock
+            |$MARKER_END
             |
         """.trimMargin()
 
@@ -101,13 +114,188 @@ object GuestWorkspaceSetup {
             File(homeDir, ".gemini/GEMINI.md"),
             File(homeDir, "AGENTS.md"),
         )) {
-            writeManagedIfAllowed(target, content)
+            writeManagedBlockIfAllowed(target, managedBlock)
         }
 
-        writeManagedIfAllowed(
+        writeManagedSkillIfAllowed(
             File(homeDir, ".gemini/skills/agy-visual-cards/SKILL.md"),
             VISUAL_CARDS_SKILL_MD,
         )
+    }
+
+    /**
+     * Migrates and mirrors downloaded official CLI plugin binaries (such as `gdrive`, `gmail`,
+     * `gdocs`, `gsheets`, `gslides`, `gcalendar`) between `.gemini/antigravity` and
+     * `.gemini/antigravity-cli` (where `agy` CLI sets `ANTIGRAVITY_APP_DATA_DIR`), and mirrors
+     * `bin/<tool>` shims across both directories so chat sessions never hit `curl: not found`.
+     */
+    fun syncCliPluginBinaries(homeDir: File) {
+        runCatching {
+            val legacyRoot = File(homeDir, ".gemini/antigravity")
+            val cliRoot = File(homeDir, ".gemini/antigravity-cli")
+            val legacyPluginData = File(legacyRoot, "plugin_data")
+            val cliPluginData = File(cliRoot, "plugin_data")
+
+            // 1. Migrate real binaries from `.gemini/antigravity/plugin_data/<p>/bin/` to
+            //    `.gemini/antigravity-cli/plugin_data/<p>/bin/` and leave a relative symlink behind.
+            legacyPluginData.listFiles()?.filter { it.isDirectory }?.forEach { pluginDir ->
+                val pluginName = pluginDir.name
+                val legacyBinDir = File(pluginDir, "bin")
+                legacyBinDir.listFiles()?.forEach { legacyBin ->
+                    val legacyPath = legacyBin.toPath()
+                    if (Files.isSymbolicLink(legacyPath) || !legacyBin.isFile || legacyBin.length() <= 1024L) {
+                        return@forEach
+                    }
+                    val cliBin = File(cliPluginData, "$pluginName/bin/${legacyBin.name}")
+                    val cliPath = cliBin.toPath()
+                    if (!Files.exists(cliPath, LinkOption.NOFOLLOW_LINKS)) {
+                        cliBin.parentFile?.mkdirs()
+                        if (!legacyBin.renameTo(cliBin)) {
+                            legacyBin.copyTo(cliBin, overwrite = true)
+                            legacyBin.delete()
+                        }
+                    } else if (Files.isSymbolicLink(cliPath) || (cliBin.isFile && cliBin.length() <= 1024L)) {
+                        Files.deleteIfExists(cliPath)
+                        if (!legacyBin.renameTo(cliBin)) {
+                            legacyBin.copyTo(cliBin, overwrite = true)
+                            legacyBin.delete()
+                        }
+                    }
+                    if (cliBin.isFile && cliBin.length() > 1024L) {
+                        cliBin.setExecutable(true, false)
+                        ensureRelativeSymlink(
+                            linkFile = legacyBin,
+                            target = "../../../../antigravity-cli/plugin_data/$pluginName/bin/${legacyBin.name}",
+                        )
+                    }
+                }
+            }
+
+            // 2. Ensure all binaries in `.gemini/antigravity-cli/plugin_data/<p>/bin/` are
+            //    executable and mirrored via relative symlink into `.gemini/antigravity`.
+            cliPluginData.listFiles()?.filter { it.isDirectory }?.forEach { pluginDir ->
+                val pluginName = pluginDir.name
+                val cliBinDir = File(pluginDir, "bin")
+                cliBinDir.listFiles()?.forEach { cliBin ->
+                    val cliPath = cliBin.toPath()
+                    if (Files.isSymbolicLink(cliPath) || !cliBin.isFile || cliBin.length() <= 1024L) {
+                        return@forEach
+                    }
+                    cliBin.setExecutable(true, false)
+                    val legacyBin = File(legacyPluginData, "$pluginName/bin/${cliBin.name}")
+                    ensureRelativeSymlink(
+                        linkFile = legacyBin,
+                        target = "../../../../antigravity-cli/plugin_data/$pluginName/bin/${cliBin.name}",
+                    )
+                }
+            }
+
+            // 3. Mirror `bin/<tool>` launcher shims in both directions.
+            mirrorBinShims(File(legacyRoot, "bin"), File(cliRoot, "bin"))
+            mirrorBinShims(File(cliRoot, "bin"), File(legacyRoot, "bin"))
+        }
+    }
+
+    private fun mirrorBinShims(srcBinDir: File, dstBinDir: File) {
+        srcBinDir.listFiles()?.forEach { src ->
+            runCatching {
+                val srcPath = src.toPath()
+                if (!Files.isSymbolicLink(srcPath)) return@runCatching
+                val target = Files.readSymbolicLink(srcPath).toString()
+                val dst = File(dstBinDir, src.name)
+                if (!Files.exists(dst.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    ensureRelativeSymlink(dst, target)
+                }
+            }
+        }
+    }
+
+    private fun ensureRelativeSymlink(linkFile: File, target: String) {
+        runCatching {
+            linkFile.parentFile?.mkdirs()
+            val p = linkFile.toPath()
+            if (Files.isSymbolicLink(p)) {
+                if (Files.readSymbolicLink(p).toString() == target) return
+                Files.deleteIfExists(p)
+            } else if (Files.exists(p, LinkOption.NOFOLLOW_LINKS)) {
+                return
+            }
+            Files.createSymbolicLink(p, Paths.get(target))
+        }
+    }
+
+    internal fun mergeManagedDocument(existing: String, managedBlock: String): String? {
+        val blockClean = managedBlock.trimEnd()
+
+        // 1. Modern block-delimited managed section: replace ONLY the managed block,
+        //    preserving any user-authored memory above and below it.
+        val startIdx = existing.indexOf(MARKER_START_PREFIX)
+        if (startIdx >= 0) {
+            val endIdx = existing.indexOf(MARKER_END, startIdx)
+            if (endIdx >= 0) {
+                val before = existing.substring(0, startIdx)
+                val after = existing.substring(endIdx + MARKER_END.length)
+                val merged = buildString {
+                    append(before)
+                    append(blockClean)
+                    if (after.isEmpty()) {
+                        append('\n')
+                    } else {
+                        append(after)
+                    }
+                }
+                return merged
+            }
+        }
+
+        // 2. Legacy single-line `<!-- agy-go:managed` file: upgrade to block-delimited format
+        //    while preserving any custom Markdown sections appended below AGY Go's block.
+        val trimmedStart = existing.trimStart()
+        if (trimmedStart.startsWith(MARKER_LEGACY)) {
+            val userTail = extractUserTailAfterLegacyManagedBlock(trimmedStart)
+            return if (userTail.isEmpty()) {
+                "$blockClean\n"
+            } else {
+                "$blockClean\n\n$userTail"
+            }
+        }
+
+        // 3. Previously auto-generated AGY Go environment block whose top comment line was
+        //    edited/removed: refresh ONLY that AGY Go environment block, keeping user content.
+        val headingIdx = existing.indexOf(MANAGED_HEADING)
+        if (headingIdx >= 0) {
+            val slice = existing.substring(headingIdx)
+            val firstLines = slice.lineSequence().take(6).joinToString("\n")
+            if (firstLines.contains("由 AGY Go 通过官方") && firstLines.contains("当前运行在")) {
+                val before = existing.substring(0, headingIdx)
+                val userTail = extractUserTailAfterLegacyManagedBlock(slice)
+                return buildString {
+                    append(before)
+                    append(blockClean)
+                    if (userTail.isEmpty()) {
+                        append('\n')
+                    } else {
+                        append("\n\n")
+                        append(userTail)
+                    }
+                }
+            }
+        }
+
+        // Purely user-authored file: do not touch.
+        return null
+    }
+
+    private fun extractUserTailAfterLegacyManagedBlock(section: String): String {
+        val lines = section.lines()
+        val headingPattern = Regex("^#{1,3}\\s+")
+        for (i in lines.indices) {
+            val trimmed = lines[i].trim()
+            if (!headingPattern.containsMatchIn(trimmed)) continue
+            if (trimmed == MANAGED_HEADING || trimmed == PHONE_HEADING) continue
+            return lines.subList(i, lines.size).joinToString("\n").trimStart('\n')
+        }
+        return ""
     }
 
     private const val VISUAL_CARDS_SKILL_MD =
@@ -147,22 +335,42 @@ Supported `chartType`: `"line"`, `"bar"`, `"pie"`, `"donut"`, `"radar"`, `"scatt
 - HTML Mini-App: `{"type":"html_app","title":"...","description":"...","html":"<!doctype html>..."}`
 """
 
-    private fun writeManagedIfAllowed(file: File, content: String) {
+    private fun writeManagedBlockIfAllowed(file: File, managedBlock: String) {
+        try {
+            val nextContent = if (file.exists()) {
+                val existing = file.readText()
+                val merged = mergeManagedDocument(existing, managedBlock) ?: return
+                if (merged == existing) return
+                merged
+            } else {
+                managedBlock
+            }
+            writeAtomic(file, nextContent)
+        } catch (_: Exception) {
+            // Non-fatal: never block engine launch.
+        }
+    }
+
+    private fun writeManagedSkillIfAllowed(file: File, content: String) {
         try {
             if (file.exists()) {
                 val existing = file.readText()
-                if (!existing.startsWith(MARKER)) return
+                if (!existing.startsWith(MARKER_LEGACY)) return
                 if (existing == content) return
             }
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, ".${file.name}.tmp")
-            tmp.writeText(content)
-            if (!tmp.renameTo(file)) {
-                file.writeText(content)
-                tmp.delete()
-            }
+            writeAtomic(file, content)
         } catch (_: Exception) {
             // Non-fatal: never block engine launch.
+        }
+    }
+
+    private fun writeAtomic(file: File, content: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, ".${file.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(file)) {
+            file.writeText(content)
+            tmp.delete()
         }
     }
 }

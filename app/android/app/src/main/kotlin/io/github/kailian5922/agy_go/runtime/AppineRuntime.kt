@@ -63,8 +63,8 @@ object AppineRuntime {
         """
         |export HOME=/root
         |export LANG=C.UTF-8
-        |export ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity
-        |export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin
+        |export ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli
+        |export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin
         |export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
         |export AGY_CLI_DISABLE_AUTO_UPDATE=true
         |
@@ -238,11 +238,11 @@ object AppineRuntime {
             add("--env"); add("XDG_CONFIG_HOME=/root/.config")
             add("--env"); add("XDG_CACHE_HOME=/root/.cache")
             add("--env"); add("XDG_DATA_HOME=/root/.local/share")
-            add("--env"); add("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity")
+            add("--env"); add("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli")
             add("--env"); add("AGY_CLI_DISABLE_AUTO_UPDATE=true")
             add("--env"); add("NO_PROXY=127.0.0.1,localhost,::1")
             add("--env"); add("no_proxy=127.0.0.1,localhost,::1")
-            add("--env"); add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin")
+            add("--env"); add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin")
             add("--env"); add("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt")
             for (proxyKey in listOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")) {
                 val v = hostEnvProvider(proxyKey)

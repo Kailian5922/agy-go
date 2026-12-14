@@ -784,18 +784,83 @@ exec "\$TARGET" "\$@"
           );
 
           final targetBin = File(launcher.binaryPathForHome(tmp.path));
+          expect(
+            targetBin.path,
+            '${tmp.path}/.gemini/antigravity-cli/plugin_data/gdrive/bin/gdrive-1015343799',
+          );
           expect(await targetBin.exists(), isTrue);
           expect(await targetBin.length(), payload.length);
           expect(await oldBin.exists(), isFalse);
           expect(progressEvents, isNotEmpty);
 
-          final shim = Link(launcher.shimPathForHome(tmp.path));
-          expect(await shim.exists(), isTrue);
+          final legacyBinLink = Link(launcher.legacyBinaryPathForHome(tmp.path));
+          expect(await legacyBinLink.exists(), isTrue);
           expect(
-            await shim.target(),
+            await legacyBinLink.target(),
+            '../../../../antigravity-cli/plugin_data/gdrive/bin/gdrive-1015343799',
+          );
+
+          final cliShim = Link(launcher.shimPathForHome(tmp.path));
+          expect(await cliShim.exists(), isTrue);
+          expect(
+            await cliShim.target(),
+            '../../config/plugins/gdrive/skills/gdrive/scripts/gdrive',
+          );
+          final legacyShim = Link(launcher.legacyShimPathForHome(tmp.path));
+          expect(await legacyShim.exists(), isTrue);
+          expect(
+            await legacyShim.target(),
             '../../config/plugins/gdrive/skills/gdrive/scripts/gdrive',
           );
         }, _DirectLoopbackHttpOverrides());
+      },
+    );
+
+    test(
+      'syncCliPluginBinaryLayout migrates existing binary from .gemini/antigravity into .gemini/antigravity-cli without re-downloading',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('agy-cli-migrate-');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+
+        final scriptPath =
+            '${tmp.path}/.gemini/config/plugins/gdrive/skills/gdrive/scripts/gdrive';
+        await File(scriptPath).parent.create(recursive: true);
+        await File(scriptPath).writeAsString('#!/bin/sh\necho ok\n');
+
+        final launcher = PluginCliLauncherInfo(
+          pluginId: 'gdrive',
+          pluginDir: '${tmp.path}/.gemini/config/plugins/gdrive',
+          pluginDirName: 'gdrive',
+          toolName: 'gdrive',
+          scriptPath: scriptPath,
+          cliVersion: '1015343799',
+          baseUrl: 'https://storage.googleapis.com/antigravity-public/plugin/cli/1015343799',
+        );
+
+        // Seed binary in old `.gemini/antigravity` location (from f09e43c).
+        final legacyFile = File(launcher.legacyBinaryPathForHome(tmp.path));
+        await legacyFile.parent.create(recursive: true);
+        await legacyFile.writeAsBytes(List<int>.filled(4096, 77));
+
+        await syncCliPluginBinaryLayout(
+          launcher: launcher,
+          homePath: tmp.path,
+        );
+
+        final cliFile = File(launcher.binaryPathForHome(tmp.path));
+        expect(await cliFile.exists(), isTrue);
+        expect(await cliFile.length(), 4096);
+        expect(
+          await FileSystemEntity.type(legacyFile.path, followLinks: false),
+          FileSystemEntityType.link,
+        );
+        expect(
+          await Link(legacyFile.path).target(),
+          '../../../../antigravity-cli/plugin_data/gdrive/bin/gdrive-1015343799',
+        );
+        expect(await Link(launcher.shimPathForHome(tmp.path)).exists(), isTrue);
       },
     );
 

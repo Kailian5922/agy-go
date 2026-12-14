@@ -111,6 +111,7 @@ class AgyProcess(
         installer.ensureDirectories()
         AgyAuthHelper.applySettings(installer.homeDir, authConfig, executionPolicy)
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageMounted)
+        GuestWorkspaceSetup.syncCliPluginBinaries(installer.homeDir)
         GuestWorkspaceSetup.writeInstructions(
             homeDir = installer.homeDir,
             workspaceDir = installer.workspaceDir,
@@ -148,7 +149,7 @@ class AgyProcess(
                 env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                 env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                 env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
-                env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity").absolutePath
+                env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                 env["TERM"] = "xterm-256color"
                 env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
                 val loopbackBypass = mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
@@ -158,8 +159,9 @@ class AgyProcess(
                     env["AGY_PHONE_STORAGE"] = if (activeBackend.isLinuxContainer) PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
                 }
                 val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
-                val pluginBinDir = File(installer.homeDir, ".gemini/antigravity/bin").absolutePath
-                env["PATH"] = "${installer.binDir.absolutePath}:$pluginBinDir:$currentPath"
+                val cliPluginBinDir = File(installer.homeDir, ".gemini/antigravity-cli/bin").absolutePath
+                val legacyPluginBinDir = File(installer.homeDir, ".gemini/antigravity/bin").absolutePath
+                env["PATH"] = "${installer.binDir.absolutePath}:$cliPluginBinDir:$legacyPluginBinDir:$currentPath"
                 if (activeBackend == RuntimeBackend.APPINE &&
                     safBridgePort != null &&
                     safBridgePort > 0 &&
@@ -771,11 +773,11 @@ class AgyProcess(
                 add("XDG_CONFIG_HOME=/root/.config")
                 add("XDG_CACHE_HOME=/root/.cache")
                 add("XDG_DATA_HOME=/root/.local/share")
-                add("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity")
+                add("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli")
                 add("AGY_CLI_DISABLE_AUTO_UPDATE=true")
                 add("NO_PROXY=127.0.0.1,localhost,::1")
                 add("no_proxy=127.0.0.1,localhost,::1")
-                add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin")
+                add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin")
                 if (caBundleExists) {
                     add("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt")
                 }
