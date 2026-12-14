@@ -118,6 +118,8 @@ class AppineRuntimeTest {
         assertTrue(cmd.contains("HOME=/root"))
         assertTrue(cmd.contains("SHELL=/bin/bash"))
         assertTrue(cmd.contains("TMPDIR=/root/.cache/tmp"))
+        assertTrue(cmd.contains("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity"))
+        assertTrue(cmd.any { it.startsWith("PATH=") && it.contains("/root/.gemini/antigravity/bin") })
         assertTrue(cmd.contains("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"))
         assertTrue(cmd.contains("HTTPS_PROXY=http://127.0.0.1:7890"))
         assertTrue(cmd.contains("AGY_PHONE_STORAGE=/sdcard"))

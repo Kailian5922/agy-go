@@ -349,9 +349,11 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           '--env',
           'XDG_DATA_HOME=/root/.local/share',
           '--env',
+          'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity',
+          '--env',
           'AGY_CLI_DISABLE_AUTO_UPDATE=true',
           '--env',
-          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin',
+          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin',
           '--env',
           'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
           if (runtime.phoneStorageMounted) ...[
@@ -479,8 +481,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           'LANG=C.UTF-8',
           'SHELL=$guestShell',
           'TMPDIR=/root/.cache/tmp',
+          'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity',
           'AGY_CLI_DISABLE_AUTO_UPDATE=true',
-          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin',
+          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity/bin',
           if (hasCaBundle)
             'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
           if (runtime.phoneStorageMounted) 'AGY_PHONE_STORAGE=/sdcard',
@@ -552,21 +555,27 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           await Directory(tmpDir).create(recursive: true);
         } catch (_) {}
       }
+      final pluginBinDir = hasHome ? '$home/.gemini/antigravity/bin' : '';
+      final pathParts = <String>[
+        if (runtime.binPath != null && runtime.binPath!.isNotEmpty)
+          runtime.binPath!,
+        if (pluginBinDir.isNotEmpty) pluginBinDir,
+        sysPath,
+      ];
       final env = <String, String>{
         if (hasHome) ...{
           'HOME': home,
           'XDG_CONFIG_HOME': '$home/.config',
           'XDG_CACHE_HOME': '$home/.cache',
           'XDG_DATA_HOME': '$home/.local/share',
+          'ANTIGRAVITY_APP_DATA_DIR': '$home/.gemini/antigravity',
         },
         'SHELL': shellBin,
         'TMPDIR': tmpDir,
         'AGY_CLI_DISABLE_AUTO_UPDATE': 'true',
         if (runtime.phoneStorageMounted)
           'AGY_PHONE_STORAGE': runtime.phoneStoragePath,
-        'PATH': runtime.binPath != null && runtime.binPath!.isNotEmpty
-            ? '${runtime.binPath}:$sysPath'
-            : sysPath,
+        'PATH': pathParts.join(':'),
         'TERM': 'xterm-256color',
       };
       final cwdExists = await Directory(cwd).exists();

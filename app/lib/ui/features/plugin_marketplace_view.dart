@@ -685,8 +685,14 @@ class _PluginCredentialsSheetState
   bool _saving = false;
   String? _busyOAuthKey;
   McpOAuthSession? _activeSession;
+  PluginCliOAuthSession? _activeCliSession;
   String? _activeSessionKey;
+  double? _cliDownloadProgress;
+  String? _cliStatusMessage;
   String? _oauthError;
+
+  Uri? get _activeAuthorizationUri =>
+      _activeCliSession?.authorizationUri ?? _activeSession?.authorizationUri;
 
   @override
   void initState() {
@@ -704,7 +710,7 @@ class _PluginCredentialsSheetState
       }
     }
     for (final s in spec.oauthServers) {
-      if (s.supportsInAppOAuth &&
+      if (s.supportsRemoteMcpOAuth &&
           !_manualTokenControllers.containsKey(s.serverKey)) {
         _manualTokenControllers[s.serverKey] = TextEditingController();
       }
@@ -717,6 +723,11 @@ class _PluginCredentialsSheetState
     _activeSession = null;
     if (session != null) {
       unawaited(session.cancel());
+    }
+    final cliSession = _activeCliSession;
+    _activeCliSession = null;
+    if (cliSession != null) {
+      unawaited(cliSession.cancel());
     }
     for (final c in _controllers.values) {
       c.dispose();
@@ -777,6 +788,10 @@ class _PluginCredentialsSheetState
 
   Future<void> _startBrowserOAuth(PluginOAuthServerInfo srv) async {
     if (_busyOAuthKey != null) return;
+    if (srv.cliLauncher != null) {
+      await _startCliBrowserOAuth(srv, srv.cliLauncher!);
+      return;
+    }
     setState(() {
       _busyOAuthKey = srv.serverKey;
       _oauthError = null;
@@ -839,19 +854,120 @@ class _PluginCredentialsSheetState
     }
   }
 
+  Future<void> _startCliBrowserOAuth(
+    PluginOAuthServerInfo srv,
+    PluginCliLauncherInfo launcher,
+  ) async {
+    setState(() {
+      _busyOAuthKey = srv.serverKey;
+      _oauthError = null;
+      _cliDownloadProgress = null;
+      _cliStatusMessage = '正在准备 ${launcher.toolName} 授权组件…';
+      _callbackController.clear();
+    });
+    PluginCliOAuthSession? cliSession;
+    try {
+      final runtime = ref.read(localRuntimeProvider).status;
+      cliSession = await PluginCliOAuthSession.start(
+        launcher: launcher,
+        runtime: runtime,
+        onProgress: (progress, stage) {
+          if (!mounted) return;
+          setState(() {
+            _cliDownloadProgress = progress;
+            _cliStatusMessage = stage;
+          });
+        },
+      );
+      if (!mounted) {
+        await cliSession.cancel();
+        return;
+      }
+      setState(() {
+        _activeCliSession = cliSession;
+        _activeSessionKey = srv.serverKey;
+        _cliDownloadProgress = null;
+        _cliStatusMessage = null;
+      });
+      final launched = await launchUrl(
+        cliSession.authorizationUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        showBriefNotice(context, '未能自动唤起浏览器，请复制下方授权链接在浏览器打开');
+      }
+      await cliSession.waitForCompletion();
+      if (!mounted) return;
+      await ref.read(agyConfigProvider.notifier).refresh();
+      await ref
+          .read(pluginMarketplaceProvider.notifier)
+          .setPluginEnabled(
+            _spec.pluginId,
+            true,
+            localPlugin: widget.localPlugin,
+          );
+      await _reloadSpec();
+      if (!mounted) return;
+      showBriefNotice(
+        context,
+        '已完成「${launcher.toolName}」账号授权，现在可以直接在对话中使用该插件！',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString();
+      if (!msg.contains('已取消')) {
+        setState(() => _oauthError = msg);
+        showBriefNotice(context, msg);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (_activeCliSession == cliSession) {
+            _activeCliSession = null;
+            _activeSessionKey = null;
+          }
+          _busyOAuthKey = null;
+          _cliDownloadProgress = null;
+          _cliStatusMessage = null;
+        });
+      }
+    }
+  }
+
   Future<void> _cancelActiveOAuth() async {
     final session = _activeSession;
+    final cliSession = _activeCliSession;
     _activeSession = null;
+    _activeCliSession = null;
     _activeSessionKey = null;
     if (session != null) {
       await session.cancel();
     }
+    if (cliSession != null) {
+      await cliSession.cancel();
+    }
     if (mounted) {
-      setState(() => _busyOAuthKey = null);
+      setState(() {
+        _busyOAuthKey = null;
+        _cliDownloadProgress = null;
+        _cliStatusMessage = null;
+      });
     }
   }
 
   void _submitManualCallback() {
+    final cliSession = _activeCliSession;
+    if (cliSession != null) {
+      try {
+        cliSession.submitManualCallback(_callbackController.text);
+        setState(() => _oauthError = null);
+        showBriefNotice(context, '已提交授权回调，正在完成登录…');
+      } catch (e) {
+        setState(() => _oauthError = e.toString());
+        showBriefNotice(context, e.toString());
+      }
+      return;
+    }
     final session = _activeSession;
     if (session == null) return;
     try {
@@ -899,13 +1015,17 @@ class _PluginCredentialsSheetState
       _oauthError = null;
     });
     try {
-      final res = await ref
-          .read(pluginMarketplaceProvider.notifier)
-          .clearOAuthAuthorization(
-            pluginId: _spec.pluginId,
-            serverKey: srv.serverKey,
-            serverUrl: srv.serverUrl,
-          );
+      final res = srv.cliLauncher != null
+          ? await ref
+                .read(pluginMarketplaceProvider.notifier)
+                .clearCliPluginAuthorization(launcher: srv.cliLauncher!)
+          : await ref
+                .read(pluginMarketplaceProvider.notifier)
+                .clearOAuthAuthorization(
+                  pluginId: _spec.pluginId,
+                  serverKey: srv.serverKey,
+                  serverUrl: srv.serverUrl,
+                );
       await _reloadSpec();
       if (!mounted) return;
       showBriefNotice(context, res.message);
@@ -914,7 +1034,27 @@ class _PluginCredentialsSheetState
     }
   }
 
-  void _openTerminalAuth() {
+  void _openTerminalAuth({PluginCliLauncherInfo? cliLauncher}) {
+    if (cliLauncher != null) {
+      final runtime = ref.read(localRuntimeProvider).status;
+      final homePath = runtime.homePath ?? '';
+      final isLinuxContainer =
+          runtime.executionMode == 'appine' ||
+          runtime.executionMode == 'proot';
+      final cmd = cliLauncher.terminalLoginCommand(
+        homePath,
+        isLinuxContainer: isLinuxContainer,
+      );
+      unawaited(Clipboard.setData(ClipboardData(text: cmd)));
+      Navigator.of(context).pop();
+      showBriefNotice(context, '正在终端运行 ${cliLauncher.toolName} auth login');
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => TerminalScreen(initialCommand: cmd),
+        ),
+      );
+      return;
+    }
     unawaited(Clipboard.setData(const ClipboardData(text: '/mcp')));
     Navigator.of(context).pop();
     showBriefNotice(context, '已复制 /mcp，正在终端启动 agy');
@@ -931,8 +1071,11 @@ class _PluginCredentialsSheetState
     ColorScheme scheme,
     DshColors dsh,
   ) {
-    final isWaiting = _activeSessionKey == srv.serverKey && _activeSession != null;
+    final isWaiting =
+        _activeSessionKey == srv.serverKey &&
+        (_activeSession != null || _activeCliSession != null);
     final isBusy = _busyOAuthKey == srv.serverKey;
+    final isCli = srv.supportsCliOAuth;
     final manualExpanded = _manualTokenExpanded[srv.serverKey] == true;
 
     if (!srv.supportsInAppOAuth) {
@@ -978,7 +1121,7 @@ class _PluginCredentialsSheetState
             const SizedBox(height: 10),
             FilledButton.icon(
               key: ValueKey('plugin-oauth-cli-${srv.serverKey}'),
-              onPressed: _openTerminalAuth,
+              onPressed: () => _openTerminalAuth(),
               icon: const Icon(AppIcons.terminal, size: 16),
               label: const Text('在终端启动 agy 完成登录'),
             ),
@@ -986,6 +1129,21 @@ class _PluginCredentialsSheetState
         ),
       );
     }
+
+    final cliLauncher = srv.cliLauncher;
+    final subtitleText = isCli
+        ? (srv.accountEmail.isNotEmpty
+              ? 'Google 账号：${srv.accountEmail} · 命令：${cliLauncher!.toolName}'
+              : 'CLI 技能插件 · 工具命令：${cliLauncher!.toolName}')
+        : srv.serverUrl;
+    final authorizedDescription = isCli
+        ? '已完成 Google 账号 OAuth 授权（凭据保存在 plugin_data/${cliLauncher!.pluginDirName}/token.json），现在可以直接在聊天中调用 ${cliLauncher.toolName}。'
+        : (srv.hasRefreshToken
+              ? '已完成 OAuth 授权（支持自动刷新 Token），已自动挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。'
+              : '已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。');
+    final unauthorizedDescription = isCli
+        ? '点击下方按钮将自动准备 ${cliLauncher!.toolName} 命令行组件并唤起系统浏览器完成 Google 账号 OAuth 授权（该插件为 CLI 技能插件，不会出现在 /mcp 中）。'
+        : '点击下方按钮将自动发现 OAuth 2.1 授权端点并唤起系统浏览器登录，完成后自动回传 Token 并挂载至聊天会话。';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1026,30 +1184,17 @@ class _PluginCredentialsSheetState
           ),
           const SizedBox(height: 4),
           SelectableText(
-            srv.serverUrl,
+            subtitleText,
             style: AppType.monoLabel(color: dsh.textTertiary),
           ),
-          if (srv.authorized) ...[
-            const SizedBox(height: 6),
-            Text(
-              srv.hasRefreshToken
-                  ? '已完成 OAuth 授权（支持自动刷新 Token），已自动挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。'
-                  : '已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: dsh.success,
-                height: 1.4,
-              ),
+          const SizedBox(height: 6),
+          Text(
+            srv.authorized ? authorizedDescription : unauthorizedDescription,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: srv.authorized ? dsh.success : scheme.onSurfaceVariant,
+              height: 1.4,
             ),
-          ] else ...[
-            const SizedBox(height: 6),
-            Text(
-              '点击下方按钮将自动发现 OAuth 2.1 授权端点并唤起系统浏览器登录，完成后自动回传 Token 并挂载至聊天会话。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-                height: 1.4,
-              ),
-            ),
-          ],
+          ),
           const SizedBox(height: 10),
           if (isWaiting) ...[
             Container(
@@ -1074,7 +1219,9 @@ class _PluginCredentialsSheetState
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '正在等待浏览器完成授权回调…',
+                          isCli
+                              ? '正在等待浏览器完成 Google 账号授权回调…'
+                              : '正在等待浏览器完成授权回调…',
                           style: Theme.of(context).textTheme.labelMedium
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
@@ -1088,7 +1235,7 @@ class _PluginCredentialsSheetState
                     children: [
                       OutlinedButton.icon(
                         onPressed: () {
-                          final uri = _activeSession?.authorizationUri;
+                          final uri = _activeAuthorizationUri;
                           if (uri != null) {
                             unawaited(
                               launchUrl(
@@ -1103,7 +1250,7 @@ class _PluginCredentialsSheetState
                       ),
                       OutlinedButton.icon(
                         onPressed: () {
-                          final uri = _activeSession?.authorizationUri;
+                          final uri = _activeAuthorizationUri;
                           if (uri != null) {
                             unawaited(
                               Clipboard.setData(
@@ -1124,7 +1271,9 @@ class _PluginCredentialsSheetState
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接粘贴到下方手动提交：',
+                    isCli
+                        ? '若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接或授权码粘贴到下方手动提交：'
+                        : '若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接粘贴到下方手动提交：',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontSize: 11.5,
@@ -1141,8 +1290,10 @@ class _PluginCredentialsSheetState
                           controller: _callbackController,
                           autocorrect: false,
                           enableSuggestions: false,
-                          decoration: const InputDecoration(
-                            hintText: 'http://127.0.0.1:.../callback?code=...',
+                          decoration: InputDecoration(
+                            hintText: isCli
+                                ? 'http://127.0.0.1:.../?code=... 或授权码'
+                                : 'http://127.0.0.1:.../callback?code=...',
                             isDense: true,
                           ),
                         ),
@@ -1158,6 +1309,17 @@ class _PluginCredentialsSheetState
               ),
             ),
           ] else ...[
+            if (isBusy && isCli && _cliStatusMessage != null) ...[
+              Text(
+                _cliStatusMessage!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              LinearProgressIndicator(value: _cliDownloadProgress),
+              const SizedBox(height: 8),
+            ],
             FilledButton.icon(
               key: ValueKey('plugin-oauth-login-${srv.serverKey}'),
               onPressed: _busyOAuthKey != null
@@ -1172,43 +1334,52 @@ class _PluginCredentialsSheetState
                   : const Icon(AppIcons.browser, size: 16),
               label: Text(
                 isBusy
-                    ? '正在发现 OAuth 端点…'
+                    ? (isCli
+                          ? (_cliStatusMessage ?? '正在启动授权…')
+                          : '正在发现 OAuth 端点…')
                     : (srv.authorized ? '重新通过浏览器 OAuth 登录' : '浏览器 OAuth 一键登录'),
               ),
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                TextButton.icon(
-                  key: ValueKey('plugin-oauth-manual-toggle-${srv.serverKey}'),
-                  onPressed: () => setState(() {
-                    _manualTokenExpanded[srv.serverKey] = !manualExpanded;
-                  }),
-                  icon: Icon(
-                    manualExpanded ? AppIcons.collapse : AppIcons.apiKey,
-                    size: 14,
-                  ),
-                  label: Text(
-                    manualExpanded ? '收起 API Token 输入' : '改用 API Token (Bearer)',
-                  ),
-                ),
-                if (srv.authorized)
-                  TextButton.icon(
-                    key: ValueKey('plugin-oauth-clear-${srv.serverKey}'),
-                    onPressed: _busyOAuthKey != null
-                        ? null
-                        : () => unawaited(_clearOAuth(srv)),
-                    icon: Icon(AppIcons.delete, size: 14, color: scheme.error),
-                    label: Text(
-                      '清除授权',
-                      style: TextStyle(color: scheme.error),
+            if (srv.supportsRemoteMcpOAuth || srv.authorized) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (srv.supportsRemoteMcpOAuth)
+                    TextButton.icon(
+                      key: ValueKey(
+                        'plugin-oauth-manual-toggle-${srv.serverKey}',
+                      ),
+                      onPressed: () => setState(() {
+                        _manualTokenExpanded[srv.serverKey] = !manualExpanded;
+                      }),
+                      icon: Icon(
+                        manualExpanded ? AppIcons.collapse : AppIcons.apiKey,
+                        size: 14,
+                      ),
+                      label: Text(
+                        manualExpanded
+                            ? '收起 API Token 输入'
+                            : '改用 API Token (Bearer)',
+                      ),
                     ),
-                  ),
-              ],
-            ),
-            if (manualExpanded) ...[
+                  if (srv.authorized)
+                    TextButton.icon(
+                      key: ValueKey('plugin-oauth-clear-${srv.serverKey}'),
+                      onPressed: _busyOAuthKey != null
+                          ? null
+                          : () => unawaited(_clearOAuth(srv)),
+                      icon: Icon(AppIcons.delete, size: 14, color: scheme.error),
+                      label: Text(
+                        '清除授权',
+                        style: TextStyle(color: scheme.error),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (srv.supportsRemoteMcpOAuth && manualExpanded) ...[
               const SizedBox(height: 6),
               TextField(
                 key: ValueKey('plugin-oauth-token-input-${srv.serverKey}'),
@@ -1242,6 +1413,10 @@ class _PluginCredentialsSheetState
     final scheme = Theme.of(context).colorScheme;
     final dsh = DshColors.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final firstCliLauncher = _spec.oauthServers
+        .map((s) => s.cliLauncher)
+        .whereType<PluginCliLauncherInfo>()
+        .firstOrNull;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -1296,9 +1471,23 @@ class _PluginCredentialsSheetState
                 if (_spec.hasOAuth) ...[
                   for (final srv in _spec.oauthServers)
                     _buildOAuthServerCard(context, srv, scheme, dsh),
-                  if (_spec.oauthServers.any((s) => s.supportsInAppOAuth))
+                  if (firstCliLauncher != null)
                     OutlinedButton.icon(
-                      onPressed: _openTerminalAuth,
+                      key: ValueKey(
+                        'plugin-oauth-terminal-${firstCliLauncher.toolName}',
+                      ),
+                      onPressed: () =>
+                          _openTerminalAuth(cliLauncher: firstCliLauncher),
+                      icon: const Icon(AppIcons.command, size: 16),
+                      label: Text(
+                        '改为在内置终端运行 ${firstCliLauncher.toolName} auth login',
+                      ),
+                    )
+                  else if (_spec.oauthServers.any(
+                    (s) => s.supportsRemoteMcpOAuth,
+                  ))
+                    OutlinedButton.icon(
+                      onPressed: () => _openTerminalAuth(),
                       icon: const Icon(AppIcons.command, size: 16),
                       label: const Text('改为在内置终端启动 agy (/mcp)'),
                     ),

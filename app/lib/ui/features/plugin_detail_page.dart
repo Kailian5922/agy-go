@@ -1391,52 +1391,92 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       if (installed &&
           (entry.mobileCompat == PluginMobileCompat.oauth ||
               entry.mobileCompat == PluginMobileCompat.apiKey ||
-              _detail.mcpServers.isNotEmpty))
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (dirPath.isNotEmpty ||
-                  entry.mobileCompat == PluginMobileCompat.oauth)
-                FilledButton.tonalIcon(
-                  onPressed: () =>
-                      unawaited(_openCredentialsSheet(local, dirPath)),
-                  icon: Icon(
-                    entry.mobileCompat == PluginMobileCompat.oauth
-                        ? AppIcons.browser
-                        : AppIcons.apiKey,
-                    size: 16,
-                  ),
-                  label: Text(
-                    entry.mobileCompat == PluginMobileCompat.oauth
-                        ? '浏览器 OAuth 授权 / 凭据'
-                        : '配置 API 密钥 / 变量',
-                  ),
-                ),
-              if (entry.mobileCompat == PluginMobileCompat.oauth ||
-                  _detail.mcpServers.any((s) => s.requiresOAuth))
-                OutlinedButton.icon(
-                  onPressed: () {
-                    unawaited(
-                      Clipboard.setData(const ClipboardData(text: '/mcp')),
-                    );
-                    showBriefNotice(context, '已复制 /mcp，正在终端启动 agy');
-                    unawaited(
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              const TerminalScreen(initialCommand: 'agy'),
-                        ),
+              _detail.mcpServers.isNotEmpty ||
+              (_credSpec?.hasAnyAuth ?? false)))
+        Builder(
+          builder: (context) {
+            final cliLauncher = _credSpec?.oauthServers
+                .map((s) => s.cliLauncher)
+                .whereType<PluginCliLauncherInfo>()
+                .firstOrNull;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (dirPath.isNotEmpty ||
+                      entry.mobileCompat == PluginMobileCompat.oauth)
+                    FilledButton.tonalIcon(
+                      onPressed: () =>
+                          unawaited(_openCredentialsSheet(local, dirPath)),
+                      icon: Icon(
+                        entry.mobileCompat == PluginMobileCompat.oauth ||
+                                cliLauncher != null
+                            ? AppIcons.browser
+                            : AppIcons.apiKey,
+                        size: 16,
                       ),
-                    );
-                  },
-                  icon: const Icon(AppIcons.terminal, size: 16),
-                  label: const Text('打开终端执行 /mcp 授权'),
-                ),
-            ],
-          ),
+                      label: Text(
+                        entry.mobileCompat == PluginMobileCompat.oauth ||
+                                cliLauncher != null
+                            ? '浏览器 OAuth 授权 / 凭据'
+                            : '配置 API 密钥 / 变量',
+                      ),
+                    ),
+                  if (cliLauncher != null)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final runtime = ref.read(localRuntimeProvider).status;
+                        final homePath = runtime.homePath ?? '';
+                        final isLinuxContainer =
+                            runtime.executionMode == 'appine' ||
+                            runtime.executionMode == 'proot';
+                        final cmd = cliLauncher.terminalLoginCommand(
+                          homePath,
+                          isLinuxContainer: isLinuxContainer,
+                        );
+                        unawaited(Clipboard.setData(ClipboardData(text: cmd)));
+                        showBriefNotice(
+                          context,
+                          '正在终端运行 ${cliLauncher.toolName} auth login',
+                        );
+                        unawaited(
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  TerminalScreen(initialCommand: cmd),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(AppIcons.terminal, size: 16),
+                      label: Text('终端运行 ${cliLauncher.toolName} auth login'),
+                    )
+                  else if (entry.mobileCompat == PluginMobileCompat.oauth ||
+                      _detail.mcpServers.any((s) => s.requiresOAuth))
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        unawaited(
+                          Clipboard.setData(const ClipboardData(text: '/mcp')),
+                        );
+                        showBriefNotice(context, '已复制 /mcp，正在终端启动 agy');
+                        unawaited(
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  const TerminalScreen(initialCommand: 'agy'),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(AppIcons.terminal, size: 16),
+                      label: const Text('打开终端执行 /mcp 授权'),
+                    ),
+                ],
+              ),
+            );
+          },
         ),
     ];
   }

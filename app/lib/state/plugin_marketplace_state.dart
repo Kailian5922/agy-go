@@ -8,11 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../runtime/runtime_channel.dart';
 import 'agy_config_state.dart';
 import 'mcp_oauth_client.dart';
+import 'plugin_cli_auth.dart';
 import 'plugin_marketplace_catalog.dart';
 import 'runtime_state.dart';
 import 'settings_state.dart';
 
 export 'mcp_oauth_client.dart';
+export 'plugin_cli_auth.dart';
 export 'plugin_marketplace_catalog.dart';
 
 /// Official Google Antigravity plugin marketplace identifiers shared by the
@@ -434,6 +436,8 @@ class PluginOAuthServerInfo {
     this.expiresAt,
     this.hasRefreshToken = false,
     this.isCliAuth = false,
+    this.cliLauncher,
+    this.accountEmail = '',
   });
 
   final String serverKey;
@@ -445,14 +449,20 @@ class PluginOAuthServerInfo {
   final DateTime? expiresAt;
   final bool hasRefreshToken;
   final bool isCliAuth;
+  final PluginCliLauncherInfo? cliLauncher;
+  final String accountEmail;
 
-  bool get supportsInAppOAuth {
+  bool get supportsCliOAuth => cliLauncher != null;
+
+  bool get supportsRemoteMcpOAuth {
     if (isCliAuth) return false;
     final u = serverUrl.trim();
     return u.startsWith('https://') ||
         u.startsWith('http://127.0.0.1') ||
         u.startsWith('http://localhost');
   }
+
+  bool get supportsInAppOAuth => supportsRemoteMcpOAuth || supportsCliOAuth;
 }
 
 class PluginCredentialSpec {
@@ -863,6 +873,19 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
       ? homePath.trim()
       : _inferHomeFromConfigPath(globalConfigJsonPath);
 
+  pluginDir = pluginDir.trim();
+  if (effectiveHomePath.isNotEmpty) {
+    final cleanHome = effectiveHomePath.replaceAll(RegExp(r'/+$'), '');
+    if (pluginDir.startsWith('/root/')) {
+      pluginDir = '$cleanHome/${pluginDir.substring(6)}';
+    } else if (pluginDir.isEmpty) {
+      final candidate = '$cleanHome/.gemini/config/plugins/$pluginId';
+      if (await Directory(candidate).exists()) {
+        pluginDir = candidate;
+      }
+    }
+  }
+
   final oauthTokens = await readMcpOAuthTokens(effectiveHomePath);
   final globalMcpJson = effectiveMcpPath.isNotEmpty
       ? await _readJsonFileSafe(effectiveMcpPath)
@@ -1082,36 +1105,114 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     }
   }
 
-  // 3. Inspect <pluginDir>/auth.json (API key and OAuth providers)
+  // 3. Discover official CLI-backed plugin launcher scripts (e.g. Google
+  // Workspace gdrive/gmail/gdocs/gsheets/gslides/gcalendar).
+  final cliLauncher = await discoverPluginCliLauncher(
+    pluginId: pluginId,
+    pluginDir: pluginDir,
+  );
+
+  // 4. Inspect <pluginDir>/auth.json (API key and OAuth providers).
+  // Supports official Map-form `{"providers": {"google": {...}}}`, List-form
+  // `{"providers": [...]}`, and flat single-provider objects.
   final authFile = File('$pluginDir/auth.json');
   if (await authFile.exists()) {
     final authJson = await _readJsonFileSafe(authFile.path);
-    final providers = <Map<Object?, Object?>>[];
-    if (authJson['providers'] is List) {
-      for (final p in authJson['providers'] as List) {
-        if (p is Map) providers.add(p);
+    final providers = <(String, Map<Object?, Object?>)>[];
+    final rawProviders = authJson['providers'];
+    if (rawProviders is Map) {
+      for (final kv in rawProviders.entries) {
+        if (kv.value is Map) {
+          providers.add((kv.key.toString().trim(), kv.value as Map));
+        }
+      }
+    } else if (rawProviders is List) {
+      for (final p in rawProviders) {
+        if (p is Map) providers.add(('', p));
       }
     } else if (authJson.isNotEmpty) {
-      providers.add(authJson);
+      providers.add(('', authJson));
     }
-    for (final p in providers) {
+
+    for (final (providerKey, p) in providers) {
       final type = (p['type'] as String? ?? '').trim().toLowerCase();
+      final oauth2Node = p['oauth2'] is Map ? p['oauth2'] as Map : p;
       final clientId =
-          (p['clientId'] as String? ?? p['client_id'] as String? ?? '').trim();
+          (oauth2Node['clientId'] as String? ??
+                  oauth2Node['client_id'] as String? ??
+                  p['clientId'] as String? ??
+                  p['client_id'] as String? ??
+                  '')
+              .trim();
       final authUrl =
-          (p['authUrl'] as String? ??
+          (oauth2Node['authorizeUrl'] as String? ??
+                  oauth2Node['authUrl'] as String? ??
+                  oauth2Node['authorizationUrl'] as String? ??
+                  oauth2Node['authorization_endpoint'] as String? ??
+                  p['authorizeUrl'] as String? ??
+                  p['authUrl'] as String? ??
                   p['authorizationUrl'] as String? ??
                   p['authorization_endpoint'] as String? ??
                   '')
               .trim();
+      final scopes = <String>[];
+      final rawScopes = oauth2Node['scopes'] ?? p['scopes'];
+      if (rawScopes is List) {
+        for (final s in rawScopes) {
+          final str = s?.toString().trim() ?? '';
+          if (str.isNotEmpty) scopes.add(str);
+        }
+      }
+
       final isOAuthProvider =
           type == 'oauth' ||
           type == 'oauth2' ||
+          p['oauth2'] is Map ||
           clientId.isNotEmpty ||
           authUrl.isNotEmpty;
       if (isOAuthProvider) {
+        if (cliLauncher != null) {
+          final enrichedLauncher = PluginCliLauncherInfo(
+            pluginId: cliLauncher.pluginId,
+            pluginDir: cliLauncher.pluginDir,
+            pluginDirName: cliLauncher.pluginDirName,
+            toolName: cliLauncher.toolName,
+            scriptPath: cliLauncher.scriptPath,
+            cliVersion: cliLauncher.cliVersion,
+            baseUrl: cliLauncher.baseUrl,
+            oauthClientId: clientId,
+            oauthScopes: scopes,
+          );
+          final tokenStatus = await readCliPluginTokenStatus(
+            homePath: effectiveHomePath,
+            pluginDirName: cliLauncher.pluginDirName,
+          );
+          final key = cliLauncher.toolName.isNotEmpty
+              ? cliLauncher.toolName
+              : (providerKey.isNotEmpty ? providerKey : pluginId);
+          if (key.isNotEmpty && seenOAuthKeys.add(key.toLowerCase())) {
+            oauthServers.add(
+              PluginOAuthServerInfo(
+                serverKey: key,
+                clientId: clientId,
+                scopes: scopes,
+                authorized: tokenStatus.authenticated,
+                expiresAt: tokenStatus.expiry,
+                hasRefreshToken: tokenStatus.hasRefreshToken,
+                isCliAuth: true,
+                cliLauncher: enrichedLauncher,
+                accountEmail: tokenStatus.email,
+              ),
+            );
+          }
+          continue;
+        }
+
         final key =
-            (p['name'] as String? ?? p['id'] as String? ?? pluginId).trim();
+            (p['name'] as String? ??
+                    p['id'] as String? ??
+                    (providerKey.isNotEmpty ? providerKey : pluginId))
+                .trim();
         final serverUrl = (p['serverUrl'] as String? ?? '').trim();
         final tokenRec = findTokenForUrl(serverUrl);
         if (key.isNotEmpty && seenOAuthKeys.add(key.toLowerCase())) {
@@ -1120,10 +1221,43 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
               serverKey: key,
               serverUrl: serverUrl,
               clientId: clientId,
+              scopes: scopes,
               authorized: tokenRec != null && tokenRec.hasAccessToken,
               expiresAt: tokenRec?.expiry,
               hasRefreshToken: tokenRec?.hasRefreshToken ?? false,
               isCliAuth: serverUrl.isEmpty,
+            ),
+          );
+        }
+        continue;
+      }
+
+      if (p['env'] is Map) {
+        final envMap = p['env'] as Map;
+        final desc = (p['description'] as String? ?? '').trim();
+        final helpUrl =
+            (p['setupUrl'] as String? ??
+                    p['helpUrl'] as String? ??
+                    p['url'] as String? ??
+                    '')
+                .trim();
+        final required = p['optional'] != true && p['required'] != false;
+        final explicitLabel = (p['label'] as String? ?? '').trim();
+        for (final envKeyRaw in envMap.keys) {
+          final envName = envKeyRaw.toString().trim();
+          if (envName.isEmpty) continue;
+          final label = explicitLabel.isNotEmpty
+              ? explicitLabel
+              : (providerKey.isNotEmpty ? '$providerKey ($envName)' : envName);
+          varsByName.putIfAbsent(
+            envName,
+            () => PluginCredentialVar(
+              name: envName,
+              label: label,
+              description: desc,
+              helpUrl: helpUrl,
+              secret: _looksSecretVarName(envName, p['secret']),
+              required: required,
             ),
           );
         }
@@ -1141,7 +1275,11 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
               : name,
           description: (p['description'] as String? ?? '').trim(),
           helpUrl:
-              (p['helpUrl'] as String? ?? p['url'] as String? ?? '').trim(),
+              (p['setupUrl'] as String? ??
+                      p['helpUrl'] as String? ??
+                      p['url'] as String? ??
+                      '')
+                  .trim(),
           secret: _looksSecretVarName(name, p['secret']),
           required: p['optional'] != true && p['required'] != false,
         ),
@@ -1149,10 +1287,27 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     }
   }
 
-  // 4. Fallback when catalog marks a plugin as requiring OAuth (e.g. Google
-  // Workspace CLI plugins like gdrive/gmail) even if no local mcp_config.json
-  // declares an endpoint yet.
-  if (oauthServers.isEmpty &&
+  // 5. Fallback for CLI-backed OAuth plugins (e.g. Google Workspace CLI tools)
+  // even when auth.json is absent or omitted.
+  if (oauthServers.isEmpty && cliLauncher != null) {
+    final tokenStatus = await readCliPluginTokenStatus(
+      homePath: effectiveHomePath,
+      pluginDirName: cliLauncher.pluginDirName,
+    );
+    oauthServers.add(
+      PluginOAuthServerInfo(
+        serverKey: cliLauncher.toolName.isNotEmpty
+            ? cliLauncher.toolName
+            : pluginId,
+        authorized: tokenStatus.authenticated,
+        expiresAt: tokenStatus.expiry,
+        hasRefreshToken: tokenStatus.hasRefreshToken,
+        isCliAuth: true,
+        cliLauncher: cliLauncher,
+        accountEmail: tokenStatus.email,
+      ),
+    );
+  } else if (oauthServers.isEmpty &&
       varsByName.isEmpty &&
       mobileCompatHint == PluginMobileCompat.oauth) {
     oauthServers.add(
@@ -1931,6 +2086,25 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       ok: true,
       message: '已清除「$serverKey」的本地 OAuth 授权',
       pluginId: pluginId,
+    );
+  }
+
+  /// Logs out a CLI-backed plugin (e.g. Google Workspace `gdrive`/`gmail`)
+  /// by removing its local `token.json` credential file.
+  Future<PluginActionResult> clearCliPluginAuthorization({
+    required PluginCliLauncherInfo launcher,
+  }) async {
+    final cfg = ref.read(agyConfigProvider);
+    final homePath = _resolveHomePath(cfg);
+    await logoutCliPlugin(
+      homePath: homePath,
+      pluginDirName: launcher.pluginDirName,
+    );
+    await ref.read(agyConfigProvider.notifier).refresh();
+    return PluginActionResult(
+      ok: true,
+      message: '已清除「${launcher.toolName}」的本地 OAuth 授权',
+      pluginId: launcher.pluginId,
     );
   }
 
