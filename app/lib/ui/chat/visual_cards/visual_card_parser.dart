@@ -25,8 +25,22 @@ class VisualCardSegment extends RichReplySegment {
   final bool isIncomplete;
 }
 
+/// Inline Antigravity `<plugin-card catalog-id="..."></plugin-card>` prompt
+/// rendered as a native interactive plugin authorization/install card.
+class PluginCardSegment extends RichReplySegment {
+  const PluginCardSegment({required this.catalogId});
+  final String catalogId;
+}
+
 final _kVisualFenceStartRe = RegExp(
   r'^[ \t]*(`{3,4})(agy-card|chart|interactive|dsh-ui)[ \t]*$',
+  caseSensitive: false,
+);
+
+final _kAnyFenceStartRe = RegExp(r'^[ \t]*(`{3,}|~{3,})');
+
+final _kPluginCardTagRe = RegExp(
+  r'''<plugin-card\b[^>]*\bcatalog-id\s*=\s*["']([^"']+)["'][^>]*(?:/>|>\s*</plugin-card>)''',
   caseSensitive: false,
 );
 
@@ -43,10 +57,19 @@ bool containsVisualCardFence(String text) {
       lower.contains('````dsh-ui');
 }
 
-/// Splits [markdown] into interleaved markdown prose and interactive visual
-/// card blocks. Handles unclosed streaming blocks cleanly.
+/// Fast check for `<plugin-card catalog-id="..."></plugin-card>` tags.
+bool containsInlinePluginCardTag(String text) =>
+    text.toLowerCase().contains('<plugin-card');
+
+/// Fast check for any visual card fence or inline plugin card tag.
+bool containsRichReplyDirective(String text) =>
+    containsVisualCardFence(text) || containsInlinePluginCardTag(text);
+
+/// Splits [markdown] into interleaved markdown prose, interactive visual
+/// card blocks, and inline `<plugin-card>` directives. Handles unclosed
+/// streaming blocks cleanly and preserves literal tags inside code fences.
 List<RichReplySegment> parseRichReplySegments(String markdown) {
-  if (!containsVisualCardFence(markdown)) {
+  if (!containsRichReplyDirective(markdown)) {
     return [MarkdownReplySegment(markdown)];
   }
   final lines = markdown.split('\n');
@@ -61,65 +84,118 @@ List<RichReplySegment> parseRichReplySegments(String markdown) {
     }
   }
 
+  void appendMdLine(String line) {
+    if (mdBuf.isNotEmpty) mdBuf.writeln();
+    mdBuf.write(line);
+  }
+
+  String? activeCodeFence;
   var i = 0;
   while (i < lines.length) {
-    final match = _kVisualFenceStartRe.firstMatch(lines[i]);
-    if (match == null) {
-      if (mdBuf.isNotEmpty) mdBuf.writeln();
-      mdBuf.write(lines[i]);
-      i++;
-      continue;
-    }
+    final line = lines[i];
 
-    flushMd();
-    final fenceTicks = match.group(1)!;
-    final lang = match.group(2)!.toLowerCase();
-    final bodyBuf = StringBuffer();
-    var closed = false;
-    i++;
-    while (i < lines.length) {
-      final trimmed = lines[i].trim();
-      if (trimmed == fenceTicks ||
-          (trimmed.startsWith(fenceTicks) &&
-              trimmed.replaceAll('`', '').trim().isEmpty)) {
-        closed = true;
-        i++;
-        break;
+    // Inside a regular (non-visual) fenced code block, preserve everything
+    // literally until the matching closing fence.
+    if (activeCodeFence != null) {
+      appendMdLine(line);
+      final trimmed = line.trim();
+      final fenceChar = activeCodeFence[0];
+      if (trimmed.startsWith(activeCodeFence) &&
+          trimmed.replaceAll(fenceChar, '').trim().isEmpty) {
+        activeCodeFence = null;
       }
-      if (bodyBuf.isNotEmpty) bodyBuf.writeln();
-      bodyBuf.write(lines[i]);
       i++;
-    }
-
-    final rawBody = bodyBuf.toString().trim();
-    if (!closed) {
-      segments.add(
-        VisualCardSegment(
-          fenceLang: lang,
-          rawBody: rawBody,
-          spec: _tryDecodeCardSpec(rawBody, lang),
-          isIncomplete: true,
-        ),
-      );
       continue;
     }
 
-    final decoded = _tryDecodeCardSpec(rawBody, lang);
-    if (decoded != null) {
-      segments.add(
-        VisualCardSegment(
-          fenceLang: lang,
-          rawBody: rawBody,
-          spec: decoded,
-        ),
-      );
-    } else {
-      // Fall back to regular markdown fenced code block when JSON is invalid.
-      if (mdBuf.isNotEmpty) mdBuf.writeln();
-      mdBuf.writeln('$fenceTicks$lang');
-      mdBuf.writeln(rawBody);
-      mdBuf.write(fenceTicks);
+    final visualMatch = _kVisualFenceStartRe.firstMatch(line);
+    if (visualMatch != null) {
+      flushMd();
+      final fenceTicks = visualMatch.group(1)!;
+      final lang = visualMatch.group(2)!.toLowerCase();
+      final bodyBuf = StringBuffer();
+      var closed = false;
+      i++;
+      while (i < lines.length) {
+        final trimmed = lines[i].trim();
+        if (trimmed == fenceTicks ||
+            (trimmed.startsWith(fenceTicks) &&
+                trimmed.replaceAll('`', '').trim().isEmpty)) {
+          closed = true;
+          i++;
+          break;
+        }
+        if (bodyBuf.isNotEmpty) bodyBuf.writeln();
+        bodyBuf.write(lines[i]);
+        i++;
+      }
+
+      final rawBody = bodyBuf.toString().trim();
+      if (!closed) {
+        segments.add(
+          VisualCardSegment(
+            fenceLang: lang,
+            rawBody: rawBody,
+            spec: _tryDecodeCardSpec(rawBody, lang),
+            isIncomplete: true,
+          ),
+        );
+        continue;
+      }
+
+      final decoded = _tryDecodeCardSpec(rawBody, lang);
+      if (decoded != null) {
+        segments.add(
+          VisualCardSegment(
+            fenceLang: lang,
+            rawBody: rawBody,
+            spec: decoded,
+          ),
+        );
+      } else {
+        // Fall back to regular markdown fenced code block when JSON is invalid.
+        appendMdLine('$fenceTicks$lang');
+        if (rawBody.isNotEmpty) appendMdLine(rawBody);
+        appendMdLine(fenceTicks);
+      }
+      continue;
     }
+
+    // Track regular fenced code blocks so literal `<plugin-card>` examples stay intact.
+    final codeFenceMatch = _kAnyFenceStartRe.firstMatch(line);
+    if (codeFenceMatch != null) {
+      activeCodeFence = codeFenceMatch.group(1)!;
+      appendMdLine(line);
+      i++;
+      continue;
+    }
+
+    // Extract inline `<plugin-card catalog-id="..."></plugin-card>` tags outside code fences.
+    final pluginMatches = _kPluginCardTagRe.allMatches(line).toList();
+    if (pluginMatches.isNotEmpty) {
+      var cursor = 0;
+      for (final m in pluginMatches) {
+        final before = line.substring(cursor, m.start);
+        if (before.trim().isNotEmpty) {
+          appendMdLine(before);
+        }
+        flushMd();
+        final catalogId = (m.group(1) ?? '').trim();
+        if (catalogId.isNotEmpty) {
+          segments.add(PluginCardSegment(catalogId: catalogId));
+        }
+        cursor = m.end;
+      }
+      final after = line.substring(cursor);
+      if (after.trim().isNotEmpty) {
+        appendMdLine(after);
+      }
+      i++;
+      continue;
+    }
+
+    appendMdLine(line);
+    i++;
   }
 
   flushMd();

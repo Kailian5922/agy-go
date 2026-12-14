@@ -7,6 +7,8 @@ import 'package:agy_go/state/agy_config_state.dart';
 import 'package:agy_go/state/plugin_detail_state.dart';
 import 'package:agy_go/state/plugin_marketplace_state.dart';
 import 'package:agy_go/state/plugin_preflight.dart';
+import 'package:agy_go/ui/chat/visual_cards/visual_card_parser.dart';
+import 'package:agy_go/ui/chat/visual_cards/visual_card_view.dart';
 import 'package:agy_go/ui/features/plugin_detail_page.dart';
 import 'package:agy_go/ui/features/plugin_marketplace_view.dart';
 import 'package:agy_go/ui/features/plugin_runtime_deps_sheet.dart';
@@ -1037,6 +1039,11 @@ echo "Authentication successful!"
         expect(find.text('无需额外凭据'), findsNothing);
         expect(find.text('浏览器 OAuth 一键登录'), findsOneWidget);
         expect(find.text('改为在内置终端运行 gdrive auth login'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('plugin-oauth-agy-managed-gdrive')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('GCLI_ACCESS_TOKEN'), findsOneWidget);
         expect(find.text('改为在内置终端启动 agy (/mcp)'), findsNothing);
         expect(
           find.byKey(const ValueKey('plugin-oauth-manual-toggle-gdrive')),
@@ -1775,6 +1782,242 @@ node=1
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    });
+  });
+
+  group('Inline <plugin-card> Rendering & CLI OAuth Flag Forwarding', () {
+    test('parseRichReplySegments extracts <plugin-card> tags while keeping code fence examples literal', () {
+      const reply = '''
+Gmail 目前尚未登录，请先完成授权：
+
+<plugin-card catalog-id="gmail"></plugin-card>
+
+也可以参考自闭合写法：
+<plugin-card catalog-id='gdrive' />
+
+```html
+<plugin-card catalog-id="should-stay-code"></plugin-card>
+```
+''';
+      final segments = parseRichReplySegments(reply);
+      final pluginIds = segments
+          .whereType<PluginCardSegment>()
+          .map((s) => s.catalogId)
+          .toList();
+      expect(pluginIds, ['gmail', 'gdrive']);
+      final markdownText = segments
+          .whereType<MarkdownReplySegment>()
+          .map((s) => s.text)
+          .join('\n');
+      expect(markdownText, contains('should-stay-code'));
+      expect(markdownText, isNot(contains('<plugin-card catalog-id="gmail"')));
+    });
+
+    test('PluginCliLauncherInfo forwards --client-id and --scopes safely per plugin type', () {
+      const gmailLauncher = PluginCliLauncherInfo(
+        pluginId: 'gmail',
+        pluginDir: '/tmp/home/.gemini/config/plugins/gmail',
+        pluginDirName: 'gmail',
+        toolName: 'gmail',
+        scriptPath: '/tmp/home/.gemini/config/plugins/gmail/skills/gmail/scripts/gmail',
+        oauthClientId: '1087654160852-test.apps.googleusercontent.com',
+        oauthScopes: [
+          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send',
+        ],
+      );
+      expect(gmailLauncher.shouldOverrideClientId, isTrue);
+      expect(gmailLauncher.authLoginArgs(), [
+        'auth',
+        'login',
+        '--client-id',
+        '1087654160852-test.apps.googleusercontent.com',
+        '--scopes',
+        'https://www.googleapis.com/auth/gmail.modify,https://www.googleapis.com/auth/gmail.send',
+      ]);
+      expect(
+        gmailLauncher.terminalLoginCommand('/tmp/home', isLinuxContainer: true),
+        contains("--client-id' '1087654160852-test.apps.googleusercontent.com'"),
+      );
+
+      // gdrive keeps its working built-in client unless clientSecret is also specified,
+      // while still passing --scopes during automated login.
+      const gdriveLauncher = PluginCliLauncherInfo(
+        pluginId: 'gdrive',
+        pluginDir: '/tmp/home/.gemini/config/plugins/gdrive',
+        pluginDirName: 'gdrive',
+        toolName: 'gdrive',
+        scriptPath: '/tmp/home/.gemini/config/plugins/gdrive/skills/gdrive/scripts/gdrive',
+        oauthClientId: '282635748054-test.apps.googleusercontent.com',
+        oauthScopes: [
+          'https://www.googleapis.com/auth/drive.file',
+          'https://www.googleapis.com/auth/drive',
+        ],
+      );
+      expect(gdriveLauncher.shouldOverrideClientId, isFalse);
+      expect(gdriveLauncher.authLoginArgs(), [
+        'auth',
+        'login',
+        '--scopes',
+        'https://www.googleapis.com/auth/drive.file,https://www.googleapis.com/auth/drive',
+      ]);
+
+      // Explicit clientId + clientSecret pair forwards both flags.
+      const customLauncher = PluginCliLauncherInfo(
+        pluginId: 'custom-cli',
+        pluginDir: '/tmp/home/.gemini/config/plugins/custom-cli',
+        pluginDirName: 'custom-cli',
+        toolName: 'custom-cli',
+        scriptPath: '/tmp/home/.gemini/config/plugins/custom-cli/skills/c/scripts/c',
+        oauthClientId: 'cid-123',
+        oauthClientSecret: 'sec-456',
+        oauthScopes: ['scope.a'],
+      );
+      expect(customLauncher.shouldOverrideClientId, isTrue);
+      expect(customLauncher.authLoginArgs(), [
+        'auth',
+        'login',
+        '--client-id',
+        'cid-123',
+        '--client-secret',
+        'sec-456',
+        '--scopes',
+        'scope.a',
+      ]);
+    });
+
+    testWidgets('AssistantRichContent renders interactive Mist Glass card for <plugin-card catalog-id="gmail">', (
+      tester,
+    ) async {
+      final gmailPlugin = const AgyPluginItem(
+        id: 'gmail',
+        name: 'Gmail',
+        description: 'Gmail CLI plugin',
+        dirPath: '/tmp/home/.gemini/config/plugins/gmail',
+        manifestPath: '/tmp/home/.gemini/config/plugins/gmail/plugin.json',
+        scope: 'global',
+        enabled: true,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigNotifier(
+                '/tmp/home/.gemini/config/config.json',
+                plugins: [gmailPlugin],
+              ),
+            ),
+          ],
+          child: AgyGoApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: AssistantRichContent(
+                  markdown:
+                      'Gmail 目前尚未登录：\n\n<plugin-card catalog-id="gmail"></plugin-card>\n\n以及未安装的插件：\n\n<plugin-card catalog-id="gcalendar"></plugin-card>',
+                  style: const TextStyle(fontSize: 14),
+                  onLinkTap: (_, _) {},
+                  imageBuilder: (_, _, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(
+        find.byKey(const ValueKey('inline-plugin-card-gmail')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('inline-plugin-card-auth-gmail')),
+        findsOneWidget,
+      );
+      expect(find.text('去授权 / 管理凭据'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('inline-plugin-card-gcalendar')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('inline-plugin-card-install-gcalendar')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('<plugin-card'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    test('official GitHub plugin is in curated catalog with bundled icon, merges over stale cache, and reads/writes token.json cleanly', () async {
+      final ghEntry = kCuratedMarketplacePlugins.firstWhere(
+        (e) => e.id == 'github',
+      );
+      expect(ghEntry.marketplace, kOfficialMarketplace);
+      expect(ghEntry.featured, isTrue);
+      expect(ghEntry.mobileCompat, PluginMobileCompat.oauth);
+      expect(kBundledPluginIconIds.contains('github'), isTrue);
+
+      // Merging over an older cached list lacking `github` preserves `github`.
+      final oldCache = kCuratedMarketplacePlugins
+          .where((e) => e.id != 'github')
+          .toList();
+      final merged = mergeCuratedBaselineIntoCatalog(oldCache);
+      expect(merged.any((e) => e.id == 'github'), isTrue);
+
+      // Verify `github/skills/github/scripts/gh` is NOT misclassified as Google loopback CLI
+      // and compact token.json is read/cleared accurately.
+      final tmp = await Directory.systemTemp.createTemp('agy-github-plugin-');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final ghDir = Directory('${tmp.path}/.gemini/config/plugins/github');
+      final scriptDir = Directory('${ghDir.path}/skills/github/scripts')
+        ..createSync(recursive: true);
+      File('${scriptDir.path}/gh').writeAsStringSync(
+        '#!/bin/sh\nTOOL=gh\nGH_VERSION=2.103.3\nGH_PROMPT_DISABLED=1\n# auth git-credential\n',
+      );
+      final cfgPath = '${tmp.path}/.gemini/config/config.json';
+
+      final before = await inspectPluginCredentials(
+        pluginId: 'github',
+        pluginDir: ghDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.oauth,
+      );
+      expect(before.hasOAuth, isTrue);
+      expect(before.oauthServers.single.cliLauncher, isNull);
+      expect(before.oauthServers.single.authorized, isFalse);
+
+      await saveCliPluginAccessToken(
+        homePath: tmp.path,
+        pluginDirName: 'github',
+        accessToken: 'ghp_test_token_12345',
+      );
+      final tokenFile = File(
+        '${tmp.path}/.gemini/antigravity-cli/plugin_data/github/token.json',
+      );
+      expect(tokenFile.readAsStringSync(), '{"access_token":"ghp_test_token_12345"}');
+
+      final after = await inspectPluginCredentials(
+        pluginId: 'github',
+        pluginDir: ghDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.oauth,
+      );
+      expect(after.oauthServers.single.authorized, isTrue);
+
+      await logoutCliPlugin(homePath: tmp.path, pluginDirName: 'github');
+      final loggedOut = await inspectPluginCredentials(
+        pluginId: 'github',
+        pluginDir: ghDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.oauth,
+      );
+      expect(loggedOut.oauthServers.single.authorized, isFalse);
     });
   });
 }

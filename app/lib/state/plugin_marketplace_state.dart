@@ -619,6 +619,23 @@ List<MarketplacePluginEntry> parseOfficialMarketplaceApiJson(
   return byKey.values.toList();
 }
 
+/// Ensures every plugin in [baseline] (e.g. newly added official plugins such
+/// as `github`) is present even when hydrating an older cached marketplace list
+/// from `SharedPreferences`.
+List<MarketplacePluginEntry> mergeCuratedBaselineIntoCatalog(
+  List<MarketplacePluginEntry> cached, {
+  List<MarketplacePluginEntry> baseline = kCuratedMarketplacePlugins,
+}) {
+  final byKey = <String, MarketplacePluginEntry>{
+    for (final item in baseline) '${item.id}@${item.marketplace}': item,
+  };
+  for (final item in cached) {
+    final key = '${item.id}@${item.marketplace}';
+    byKey[key] = item;
+  }
+  return byKey.values.toList();
+}
+
 /// Parses live official Google Antigravity Marketplace HTML
 /// (`https://antigravity.google/docs/marketplace/`) and merges any newly
 /// discovered Google/partner plugins (including official `data-plugin-logo`
@@ -1173,6 +1190,13 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
                   p['client_id'] as String? ??
                   '')
               .trim();
+      final clientSecret =
+          (oauth2Node['clientSecret'] as String? ??
+                  oauth2Node['client_secret'] as String? ??
+                  p['clientSecret'] as String? ??
+                  p['client_secret'] as String? ??
+                  '')
+              .trim();
       final authUrl =
           (oauth2Node['authorizeUrl'] as String? ??
                   oauth2Node['authUrl'] as String? ??
@@ -1210,6 +1234,7 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
             cliVersion: cliLauncher.cliVersion,
             baseUrl: cliLauncher.baseUrl,
             oauthClientId: clientId,
+            oauthClientSecret: clientSecret,
             oauthScopes: scopes,
           );
           final tokenStatus = await readCliPluginTokenStatus(
@@ -1339,8 +1364,25 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
   } else if (oauthServers.isEmpty &&
       varsByName.isEmpty &&
       mobileCompatHint == PluginMobileCompat.oauth) {
+    final dirName = pluginDir
+        .replaceAll(RegExp(r'/+$'), '')
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .lastOrNull ??
+        pluginId;
+    final tokenStatus = await readCliPluginTokenStatus(
+      homePath: effectiveHomePath,
+      pluginDirName: dirName,
+    );
     oauthServers.add(
-      PluginOAuthServerInfo(serverKey: pluginId, isCliAuth: true),
+      PluginOAuthServerInfo(
+        serverKey: pluginId,
+        authorized: tokenStatus.authenticated,
+        expiresAt: tokenStatus.expiry,
+        hasRefreshToken: tokenStatus.hasRefreshToken,
+        isCliAuth: true,
+        accountEmail: tokenStatus.email,
+      ),
     );
   }
 
@@ -1620,8 +1662,9 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       if (cachedRaw != null && cachedRaw.isNotEmpty) {
         final parsed = parseMarketplaceJson(cachedRaw);
         if (parsed.isNotEmpty && ref.mounted) {
+          final merged = mergeCuratedBaselineIntoCatalog(parsed);
           state = state.copyWith(
-            catalog: parsed,
+            catalog: merged,
             syncedFromLive: true,
             lastSyncedAt: cachedTs != null
                 ? DateTime.fromMillisecondsSinceEpoch(cachedTs)
@@ -2164,17 +2207,56 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   Future<PluginActionResult> clearCliPluginAuthorization({
     required PluginCliLauncherInfo launcher,
   }) async {
+    return clearPluginToken(
+      pluginId: launcher.pluginId,
+      pluginDirName: launcher.pluginDirName,
+      displayName: launcher.toolName,
+    );
+  }
+
+  /// Saves a Personal Access Token (e.g. GitHub PAT) into
+  /// `~/.gemini/antigravity-cli/plugin_data/<pluginDirName>/token.json` so
+  /// official CLI wrappers (`github/skills/github/scripts/gh`) read it natively.
+  Future<PluginActionResult> saveCliPluginToken({
+    required String pluginId,
+    required String pluginDirName,
+    required String rawToken,
+    AgyPluginItem? localPlugin,
+  }) async {
+    final cfg = ref.read(agyConfigProvider);
+    final homePath = _resolveHomePath(cfg);
+    await saveCliPluginAccessToken(
+      homePath: homePath,
+      pluginDirName: pluginDirName,
+      accessToken: rawToken,
+    );
+    await setPluginEnabled(pluginId, true, localPlugin: localPlugin);
+    await ref.read(agyConfigProvider.notifier).refresh();
+    return PluginActionResult(
+      ok: true,
+      message: '已保存「$pluginId」访问令牌至 plugin_data/$pluginDirName/token.json',
+      pluginId: pluginId,
+    );
+  }
+
+  /// Removes local `token.json` credentials for a CLI-backed plugin across both
+  /// `.gemini/antigravity` and `.gemini/antigravity-cli`.
+  Future<PluginActionResult> clearPluginToken({
+    required String pluginId,
+    required String pluginDirName,
+    String? displayName,
+  }) async {
     final cfg = ref.read(agyConfigProvider);
     final homePath = _resolveHomePath(cfg);
     await logoutCliPlugin(
       homePath: homePath,
-      pluginDirName: launcher.pluginDirName,
+      pluginDirName: pluginDirName,
     );
     await ref.read(agyConfigProvider.notifier).refresh();
     return PluginActionResult(
       ok: true,
-      message: '已清除「${launcher.toolName}」的本地 OAuth 授权',
-      pluginId: launcher.pluginId,
+      message: '已清除「${displayName ?? pluginId}」的本地授权',
+      pluginId: pluginId,
     );
   }
 

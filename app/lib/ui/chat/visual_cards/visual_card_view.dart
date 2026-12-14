@@ -6,16 +6,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../state/agy_config_state.dart';
+import '../../../state/plugin_detail_state.dart';
+import '../../../state/plugin_marketplace_state.dart';
 import '../../../state/system_state.dart';
 import '../../common/brief_notice.dart';
+import '../../features/agy_customizations_pages.dart';
+import '../../features/plugin_brand_icon.dart';
+import '../../features/plugin_detail_page.dart';
+import '../../features/plugin_marketplace_view.dart';
 import '../../theme/theme.dart';
 import '../chat_content_opener.dart';
 import 'visual_card_parser.dart';
 import 'visual_charts.dart';
 
 /// Renders an assistant markdown reply, seamlessly upgrading `agy-card` /
-/// `chart` / `interactive` / `dsh-ui` fenced blocks into live interactive cards
-/// while keeping plain markdown replies identical to standard [GptMarkdown].
+/// `chart` / `interactive` / `dsh-ui` fenced blocks and inline
+/// `<plugin-card catalog-id="..."></plugin-card>` tags into live interactive
+/// cards while keeping plain markdown replies identical to standard [GptMarkdown].
 class AssistantRichContent extends StatelessWidget {
   const AssistantRichContent({
     super.key,
@@ -34,7 +42,7 @@ class AssistantRichContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!containsVisualCardFence(markdown)) {
+    if (!containsRichReplyDirective(markdown)) {
       return SelectionArea(
         child: GptMarkdown(
           markdown,
@@ -67,9 +75,186 @@ class AssistantRichContent extends StatelessWidget {
                       onFillDraft: onFillDraft,
                     )
                   : _StreamingCardSkeleton(isIncomplete: isIncomplete),
+            PluginCardSegment(:final catalogId) => _InlinePluginCard(
+              catalogId: catalogId,
+            ),
           },
         ],
       ],
+    );
+  }
+}
+
+class _InlinePluginCard extends ConsumerWidget {
+  const _InlinePluginCard({required this.catalogId});
+
+  final String catalogId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cleanId = catalogId.trim();
+    final lowerId = cleanId.toLowerCase();
+    final market = ref.watch(pluginMarketplaceProvider);
+    final config = ref.watch(agyConfigProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final dsh = DshColors.of(context);
+
+    final catalogEntry = market.catalog
+        .cast<MarketplacePluginEntry?>()
+        .firstWhere(
+          (e) => e?.id.toLowerCase() == lowerId,
+          orElse: () => null,
+        );
+    final local = config.plugins.cast<AgyPluginItem?>().firstWhere(
+      (p) => p?.id.toLowerCase() == lowerId,
+      orElse: () => null,
+    );
+    final cli = market.cliInstalledById[lowerId];
+    final installed = local != null || cli != null;
+    final dirPath = (local?.dirPath.isNotEmpty == true
+            ? local!.dirPath
+            : cli?.path) ??
+        '';
+    final displayName = catalogEntry?.displayName ??
+        (local?.name.isNotEmpty == true ? local!.name : cleanId);
+    final subtitle = catalogEntry?.zhSubtitle.isNotEmpty == true
+        ? catalogEntry!.zhSubtitle
+        : (catalogEntry?.description.isNotEmpty == true
+              ? catalogEntry!.description
+              : '完成该插件的账号授权或安装后即可继续在对话中使用');
+
+    void openDetailOrManager() {
+      if (catalogEntry != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PluginDetailPage(
+              entry: catalogEntry,
+              initialLocalPlugin: local,
+              initialCliPlugin: cli,
+            ),
+          ),
+        );
+      } else {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const PluginsPage()),
+        );
+      }
+    }
+
+    return GlassSurface(
+      key: ValueKey('inline-plugin-card-$cleanId'),
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              PluginBrandIcon(
+                pluginId: cleanId,
+                displayName: displayName,
+                iconUrl: catalogEntry?.iconUrl ?? '',
+                localIconPath: resolveLocalPluginIconPath(dirPath),
+                shelf: catalogEntry?.shelf,
+                publisher:
+                    catalogEntry?.publisher ?? MarketplacePublisher.community,
+                size: 36,
+                borderRadius: 10,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (installed ? scheme.primary : dsh.warning)
+                                .withValues(alpha: 0.13),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            installed ? '已安装 · 去授权' : '需安装插件',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: installed ? scheme.primary : dsh.warning,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (installed) ...[
+                FilledButton.tonalIcon(
+                  key: ValueKey('inline-plugin-card-auth-$cleanId'),
+                  onPressed: () => unawaited(
+                    showPluginCredentialsSheet(
+                      context,
+                      ref,
+                      pluginId: cleanId,
+                      displayName: displayName,
+                      pluginDir: dirPath,
+                      iconUrl: catalogEntry?.iconUrl ?? '',
+                      localPlugin: local,
+                      mobileCompat:
+                          catalogEntry?.mobileCompat ?? PluginMobileCompat.oauth,
+                    ),
+                  ),
+                  icon: const Icon(AppIcons.lock, size: 15),
+                  label: const Text('去授权 / 管理凭据'),
+                ),
+                TextButton(
+                  key: ValueKey('inline-plugin-card-detail-$cleanId'),
+                  onPressed: openDetailOrManager,
+                  child: const Text('查看详情'),
+                ),
+              ] else
+                FilledButton.tonalIcon(
+                  key: ValueKey('inline-plugin-card-install-$cleanId'),
+                  onPressed: openDetailOrManager,
+                  icon: const Icon(AppIcons.download, size: 15),
+                  label: const Text('前往安装并授权'),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

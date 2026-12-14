@@ -18,6 +18,7 @@ class PluginCliLauncherInfo {
     this.cliVersion = '',
     this.baseUrl = '',
     this.oauthClientId = '',
+    this.oauthClientSecret = '',
     this.oauthScopes = const [],
   });
 
@@ -29,6 +30,7 @@ class PluginCliLauncherInfo {
   final String cliVersion;
   final String baseUrl;
   final String oauthClientId;
+  final String oauthClientSecret;
   final List<String> oauthScopes;
 
   /// Primary host path to the downloaded pinned CLI binary under
@@ -91,10 +93,47 @@ class PluginCliLauncherInfo {
     return scriptPath;
   }
 
+  /// Whether standalone `<tool> auth login` should pass `--client-id` from
+  /// `auth.json`. Official `gmail` / `gcalendar` Go binaries default to Drive's
+  /// OAuth client ID (causing `403 restricted_client`) unless overridden, while
+  /// `gdrive`/`gdocs`/`gsheets`/`gslides` already embed their working Drive
+  /// client credentials unless an explicit `clientSecret` pair is supplied.
+  bool get shouldOverrideClientId {
+    final id = oauthClientId.trim();
+    if (id.isEmpty) return false;
+    if (oauthClientSecret.trim().isNotEmpty) return true;
+    final tool = toolName.trim().toLowerCase();
+    return tool == 'gmail' || tool == 'gcalendar';
+  }
+
+  /// Subcommand + flags passed to `<tool>` during OAuth login (`auth login`,
+  /// optional `--client-id` / `--client-secret`, and `--scopes`).
+  List<String> authLoginArgs() {
+    final out = <String>['auth', 'login'];
+    if (shouldOverrideClientId) {
+      out.addAll(['--client-id', oauthClientId.trim()]);
+      if (oauthClientSecret.trim().isNotEmpty) {
+        out.addAll(['--client-secret', oauthClientSecret.trim()]);
+      }
+    }
+    final cleanScopes = oauthScopes
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (cleanScopes.isNotEmpty) {
+      out.addAll(['--scopes', cleanScopes.join(',')]);
+    }
+    return out;
+  }
+
   /// Shell command suitable for launching interactive login inside `TerminalScreen`.
   String terminalLoginCommand(String homePath, {bool isLinuxContainer = true}) {
     final path = isLinuxContainer ? guestScriptPath(homePath) : scriptPath;
-    return '/bin/sh ${_shellQuote(path)} auth login';
+    if (!shouldOverrideClientId) {
+      return '/bin/sh ${_shellQuote(path)} auth login';
+    }
+    final quotedArgs = authLoginArgs().map(_shellQuote).join(' ');
+    return '/bin/sh ${_shellQuote(path)} $quotedArgs';
   }
 
   String downloadUrlForArch(String osArch) {
@@ -183,10 +222,12 @@ Future<PluginCliLauncherInfo?> discoverPluginCliLauncher({
           .firstMatch(raw);
 
       final isKnownLauncher = toolM != null && verM != null && baseM != null;
+      final isDisabledPromptScript =
+          raw.contains('GH_PROMPT_DISABLED') || toolM?.group(1) == 'gh';
       final hasAuthSubcommand =
-          isKnownLauncher || raw.contains('auth login') || raw.contains('auth');
-      if (!hasAuthSubcommand &&
-          file.path.split('/').last.toLowerCase() != pluginId.toLowerCase()) {
+          isKnownLauncher ||
+          (!isDisabledPromptScript && raw.contains('auth login'));
+      if (!hasAuthSubcommand) {
         continue;
       }
 
@@ -312,6 +353,36 @@ Future<void> logoutCliPlugin({
       await tokenFile.delete();
     }
   }
+}
+
+/// Persists a manual OAuth/PAT `access_token` into
+/// `<homePath>/.gemini/antigravity-cli/plugin_data/<pluginDirName>/token.json`
+/// in compact JSON format (`{"access_token":"..."}`), matching what official
+/// CLI launchers like `github/skills/github/scripts/gh` read natively.
+Future<void> saveCliPluginAccessToken({
+  required String homePath,
+  required String pluginDirName,
+  required String accessToken,
+}) async {
+  final cleanHome = _trimTrailingSlash(homePath);
+  final cleanDirName = pluginDirName.trim();
+  final token = accessToken.trim().replaceFirst(
+    RegExp(r'^Bearer\s+', caseSensitive: false),
+    '',
+  ).trim();
+  if (cleanHome.isEmpty || cleanDirName.isEmpty || token.isEmpty) {
+    throw const McpOAuthException('无效的访问令牌或本地路径');
+  }
+  final tokenFile = File(
+    '$cleanHome/.gemini/antigravity-cli/plugin_data/$cleanDirName/token.json',
+  );
+  await tokenFile.parent.create(recursive: true);
+  // Keep compact JSON without spaces around ':' so POSIX `sed` extractors
+  // (like `github/skills/github/scripts/gh`) parse `"access_token":"..."` reliably.
+  await tokenFile.writeAsString(jsonEncode({'access_token': token}));
+  try {
+    await Process.run('chmod', ['600', tokenFile.path]);
+  } catch (_) {}
 }
 
 /// Resolves the target `linux_arm64` or `linux_x86_64` string for downloading
@@ -770,6 +841,7 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
     }
   }
 
+  final loginArgs = launcher.authLoginArgs();
   final useAppine = runtime.executionMode == 'appine' &&
       runtime.appineInstalled &&
       (runtime.appineBinPath?.isNotEmpty ?? false) &&
@@ -779,11 +851,11 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
     final guestScript = launcher.guestScriptPath(home);
     final guestBin = launcher.guestBinaryPath(home);
     final shCmd = guestBin.isNotEmpty
-        ? 'chmod +x "\$1" 2>/dev/null || true; exec /bin/sh "\$2" auth login'
-        : 'exec /bin/sh "\$1" auth login';
+        ? 'bin="\$1"; script="\$2"; shift 2; chmod +x "\$bin" 2>/dev/null || true; exec /bin/sh "\$script" "\$@"'
+        : 'script="\$1"; shift 1; exec /bin/sh "\$script" "\$@"';
     final guestArgs = guestBin.isNotEmpty
-        ? ['/bin/sh', '-c', shCmd, '_', guestBin, guestScript]
-        : ['/bin/sh', '-c', shCmd, '_', guestScript];
+        ? ['/bin/sh', '-c', shCmd, '_', guestBin, guestScript, ...loginArgs]
+        : ['/bin/sh', '-c', shCmd, '_', guestScript, ...loginArgs];
 
     final args = <String>[
       '--tier',
@@ -855,11 +927,11 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
     final guestScript = launcher.guestScriptPath(home);
     final guestBin = launcher.guestBinaryPath(home);
     final shCmd = guestBin.isNotEmpty
-        ? 'chmod +x "\$1" 2>/dev/null || true; exec /bin/sh "\$2" auth login'
-        : 'exec /bin/sh "\$1" auth login';
+        ? 'bin="\$1"; script="\$2"; shift 2; chmod +x "\$bin" 2>/dev/null || true; exec /bin/sh "\$script" "\$@"'
+        : 'script="\$1"; shift 1; exec /bin/sh "\$script" "\$@"';
     final guestArgs = guestBin.isNotEmpty
-        ? ['/bin/sh', '-c', shCmd, '_', guestBin, guestScript]
-        : ['/bin/sh', '-c', shCmd, '_', guestScript];
+        ? ['/bin/sh', '-c', shCmd, '_', guestBin, guestScript, ...loginArgs]
+        : ['/bin/sh', '-c', shCmd, '_', guestScript, ...loginArgs];
 
     final args = <String>[
       '--link2symlink',
@@ -938,7 +1010,7 @@ Future<_CliProcessSpec> _buildCliProcessSpec({
   };
   return _CliProcessSpec(
     executable: shellBin,
-    args: [launcher.scriptPath, 'auth', 'login'],
+    args: [launcher.scriptPath, ...loginArgs],
     workingDirectory: '$home/workspace',
     environment: env,
   );

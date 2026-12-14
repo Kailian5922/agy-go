@@ -740,7 +740,9 @@ class _PluginCredentialsSheetState
       }
     }
     for (final s in spec.oauthServers) {
-      if (s.supportsRemoteMcpOAuth &&
+      if ((s.supportsRemoteMcpOAuth ||
+              (!s.supportsInAppOAuth &&
+                  spec.pluginId.toLowerCase() == 'github')) &&
           !_manualTokenControllers.containsKey(s.serverKey)) {
         _manualTokenControllers[s.serverKey] = TextEditingController();
       }
@@ -1021,7 +1023,7 @@ class _PluginCredentialsSheetState
   Future<void> _saveManualToken(PluginOAuthServerInfo srv) async {
     final raw = _manualTokenControllers[srv.serverKey]?.text.trim() ?? '';
     if (raw.isEmpty) {
-      showBriefNotice(context, '请先输入 API Token');
+      showBriefNotice(context, '请先输入 Token');
       return;
     }
     setState(() {
@@ -1029,16 +1031,31 @@ class _PluginCredentialsSheetState
       _oauthError = null;
     });
     try {
-      final res = await ref
-          .read(pluginMarketplaceProvider.notifier)
-          .saveManualBearerToken(
-            pluginId: _spec.pluginId,
-            serverKey: srv.serverKey,
-            serverUrl: srv.serverUrl,
-            rawToken: raw,
-            transportType: srv.transportType,
-            localPlugin: widget.localPlugin,
-          );
+      final dirName = _spec.pluginDir
+          .replaceAll(RegExp(r'/+$'), '')
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .lastOrNull ??
+          _spec.pluginId;
+      final res = srv.isCliAuth && !srv.supportsRemoteMcpOAuth
+          ? await ref
+                .read(pluginMarketplaceProvider.notifier)
+                .saveCliPluginToken(
+                  pluginId: _spec.pluginId,
+                  pluginDirName: dirName,
+                  rawToken: raw,
+                  localPlugin: widget.localPlugin,
+                )
+          : await ref
+                .read(pluginMarketplaceProvider.notifier)
+                .saveManualBearerToken(
+                  pluginId: _spec.pluginId,
+                  serverKey: srv.serverKey,
+                  serverUrl: srv.serverUrl,
+                  rawToken: raw,
+                  transportType: srv.transportType,
+                  localPlugin: widget.localPlugin,
+                );
       _manualTokenControllers[srv.serverKey]?.clear();
       await _reloadSpec();
       if (!mounted) return;
@@ -1055,17 +1072,31 @@ class _PluginCredentialsSheetState
       _oauthError = null;
     });
     try {
+      final dirName = _spec.pluginDir
+          .replaceAll(RegExp(r'/+$'), '')
+          .split('/')
+          .where((s) => s.isNotEmpty)
+          .lastOrNull ??
+          _spec.pluginId;
       final res = srv.cliLauncher != null
           ? await ref
                 .read(pluginMarketplaceProvider.notifier)
                 .clearCliPluginAuthorization(launcher: srv.cliLauncher!)
-          : await ref
-                .read(pluginMarketplaceProvider.notifier)
-                .clearOAuthAuthorization(
-                  pluginId: _spec.pluginId,
-                  serverKey: srv.serverKey,
-                  serverUrl: srv.serverUrl,
-                );
+          : (srv.isCliAuth && !srv.supportsRemoteMcpOAuth
+                ? await ref
+                      .read(pluginMarketplaceProvider.notifier)
+                      .clearPluginToken(
+                        pluginId: _spec.pluginId,
+                        pluginDirName: dirName,
+                        displayName: srv.serverKey,
+                      )
+                : await ref
+                      .read(pluginMarketplaceProvider.notifier)
+                      .clearOAuthAuthorization(
+                        pluginId: _spec.pluginId,
+                        serverKey: srv.serverKey,
+                        serverUrl: srv.serverUrl,
+                      ));
       await _reloadSpec();
       if (!mounted) return;
       showBriefNotice(context, res.message);
@@ -1105,6 +1136,17 @@ class _PluginCredentialsSheetState
     );
   }
 
+  void _openTerminalPluginManager() {
+    unawaited(Clipboard.setData(const ClipboardData(text: '/plugin')));
+    Navigator.of(context).pop();
+    showBriefNotice(context, '已复制 /plugin，正在终端启动 agy 管理托管授权');
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const TerminalScreen(initialCommand: 'agy'),
+      ),
+    );
+  }
+
   Widget _buildOAuthServerCard(
     BuildContext context,
     PluginOAuthServerInfo srv,
@@ -1119,6 +1161,7 @@ class _PluginCredentialsSheetState
     final manualExpanded = _manualTokenExpanded[srv.serverKey] == true;
 
     if (!srv.supportsInAppOAuth) {
+      final isGithub = _spec.pluginId.toLowerCase() == 'github';
       return Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(13),
@@ -1126,7 +1169,8 @@ class _PluginCredentialsSheetState
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: scheme.outlineVariant.withValues(alpha: 0.45),
+            color: (srv.authorized ? dsh.success : scheme.outlineVariant)
+                .withValues(alpha: 0.45),
           ),
         ),
         child: Column(
@@ -1134,7 +1178,11 @@ class _PluginCredentialsSheetState
           children: [
             Row(
               children: [
-                Icon(AppIcons.lock, size: 16, color: scheme.primary),
+                Icon(
+                  srv.authorized ? AppIcons.verified : AppIcons.lock,
+                  size: 16,
+                  color: srv.authorized ? dsh.success : scheme.primary,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1152,19 +1200,93 @@ class _PluginCredentialsSheetState
             ),
             const SizedBox(height: 6),
             Text(
-              '该插件通过 Antigravity CLI 内部账号授权流程完成 OAuth 登录。点击下方按钮将在内置终端启动 agy，随后可输入 /mcp 或对应命令按提示完成浏览器登录。',
+              isGithub
+                  ? (srv.authorized
+                        ? '已写入 GitHub 访问令牌至 plugin_data/github/token.json，gh 与 git 将自动使用该凭据；也可在终端打开 agy 运行 /plugin 使用官方 GitHub OAuth 托管授权。'
+                        : '推荐使用 Antigravity 内置 /plugin 完成 GitHub OAuth 连接，或在下方直接粘贴 GitHub Personal Access Token（ghp_... / github_pat_...）立即启用 gh 与 git。')
+                  : '该插件通过 Antigravity CLI 内部账号授权流程完成 OAuth 登录。点击下方按钮将在内置终端启动 agy，随后可输入 ${srv.isCliAuth ? '/plugin' : '/mcp'} 按提示完成浏览器登录。',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+                color: srv.authorized ? dsh.success : scheme.onSurfaceVariant,
                 height: 1.45,
               ),
             ),
             const SizedBox(height: 10),
             FilledButton.icon(
               key: ValueKey('plugin-oauth-cli-${srv.serverKey}'),
-              onPressed: () => _openTerminalAuth(),
+              onPressed: srv.isCliAuth
+                  ? _openTerminalPluginManager
+                  : () => _openTerminalAuth(),
               icon: const Icon(AppIcons.terminal, size: 16),
-              label: const Text('在终端启动 agy 完成登录'),
+              label: Text(
+                isGithub
+                    ? '在终端打开 agy (/plugin) 连接 GitHub'
+                    : (srv.isCliAuth
+                          ? '在终端打开 agy (/plugin) 完成登录'
+                          : '在终端启动 agy 完成登录'),
+              ),
             ),
+            if (isGithub || srv.authorized) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (isGithub)
+                    TextButton.icon(
+                      key: ValueKey(
+                        'plugin-oauth-manual-toggle-${srv.serverKey}',
+                      ),
+                      onPressed: () => setState(() {
+                        _manualTokenExpanded[srv.serverKey] = !manualExpanded;
+                      }),
+                      icon: Icon(
+                        manualExpanded ? AppIcons.collapse : AppIcons.apiKey,
+                        size: 14,
+                      ),
+                      label: Text(
+                        manualExpanded
+                            ? '收起 GitHub Token 输入'
+                            : '改用 GitHub Token (PAT)',
+                      ),
+                    ),
+                  if (srv.authorized)
+                    TextButton.icon(
+                      key: ValueKey('plugin-oauth-clear-${srv.serverKey}'),
+                      onPressed: _busyOAuthKey != null
+                          ? null
+                          : () => unawaited(_clearOAuth(srv)),
+                      icon: Icon(AppIcons.delete, size: 14, color: scheme.error),
+                      label: Text(
+                        '清除授权',
+                        style: TextStyle(color: scheme.error),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (isGithub && manualExpanded) ...[
+              const SizedBox(height: 6),
+              TextField(
+                key: ValueKey('plugin-oauth-token-input-${srv.serverKey}'),
+                controller: _manualTokenControllers[srv.serverKey],
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  hintText: '粘贴 GitHub Personal Access Token (ghp_...)',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                key: ValueKey('plugin-oauth-token-save-${srv.serverKey}'),
+                onPressed: _busyOAuthKey != null
+                    ? null
+                    : () => unawaited(_saveManualToken(srv)),
+                icon: const Icon(AppIcons.done, size: 16),
+                label: const Text('保存 GitHub Token'),
+              ),
+            ],
           ],
         ),
       );
@@ -1511,7 +1633,7 @@ class _PluginCredentialsSheetState
                 if (_spec.hasOAuth) ...[
                   for (final srv in _spec.oauthServers)
                     _buildOAuthServerCard(context, srv, scheme, dsh),
-                  if (firstCliLauncher != null)
+                  if (firstCliLauncher != null) ...[
                     OutlinedButton.icon(
                       key: ValueKey(
                         'plugin-oauth-terminal-${firstCliLauncher.toolName}',
@@ -1522,8 +1644,28 @@ class _PluginCredentialsSheetState
                       label: Text(
                         '改为在内置终端运行 ${firstCliLauncher.toolName} auth login',
                       ),
-                    )
-                  else if (_spec.oauthServers.any(
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: ValueKey(
+                        'plugin-oauth-agy-managed-${firstCliLauncher.toolName}',
+                      ),
+                      onPressed: _openTerminalPluginManager,
+                      icon: const Icon(AppIcons.terminal, size: 16),
+                      label: const Text('在终端打开 agy (/plugin) 管理/重置托管授权'),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      firstCliLauncher.toolName == 'gdrive'
+                          ? '提示：若切换账号后聊天仍读取旧云盘或返回空，说明 agy 托管凭据（GCLI_ACCESS_TOKEN）仍在生效；可点击上方在终端运行 /plugin 断开后重连，并选择包含目标文件的 Google 账号与完整云盘权限。'
+                          : '提示：聊天中 agy 会优先使用其托管的 OAuth 凭据（GCLI_ACCESS_TOKEN）；如需切换 Google 账号或断开托管授权，可点击上方在终端运行 /plugin。',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 11.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ] else if (_spec.oauthServers.any(
                     (s) => s.supportsRemoteMcpOAuth,
                   ))
                     OutlinedButton.icon(
