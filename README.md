@@ -21,29 +21,22 @@
 
 ---
 
-## 📸 实机预览（横向滑动查看）
+## 📸 实机预览
 
 <table>
   <tr>
-    <th align="center">极光主页与液态玻璃</th>
-    <th align="center">模型切换与 5h / 周额度</th>
-    <th align="center">本机三态引擎（Appine）</th>
-    <th align="center">工作区与 SAF 零拷贝直挂</th>
-    <th align="center">Shizuku 后台虚拟屏接管</th>
+    <th align="center">极光主页</th>
+    <th align="center">模型与额度</th>
+    <th align="center">本机三态引擎</th>
+    <th align="center">SAF 直挂工作区</th>
+    <th align="center">Shizuku 虚拟屏</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/01_home_aurora.jpg" width="220" alt="极光主页与液态玻璃" /></td>
-    <td align="center"><img src="docs/screenshots/02_model_quota.jpg" width="220" alt="模型切换与实时额度" /></td>
-    <td align="center"><img src="docs/screenshots/03_local_engine_appine.jpg" width="220" alt="本机三态引擎 Appine Debian 13" /></td>
-    <td align="center"><img src="docs/screenshots/04_saf_fuse_workspace.jpg" width="220" alt="工作区与 SAF 零拷贝直挂" /></td>
-    <td align="center"><img src="docs/screenshots/05_virtual_display.jpg" width="220" alt="Shizuku 后台虚拟屏接管" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Prism Aurora 极光 + 快捷工作区</sub></td>
-    <td align="center"><sub>Gemini / Claude + 思考与权限调节</sub></td>
-    <td align="center"><sub>Appine / Bionic / PRoot 一键切换</sub></td>
-    <td align="center"><sub>手机存储 + 外部目录 SAF 直挂</sub></td>
-    <td align="center"><sub>1080×2400 虚拟屏实时预览与触控</sub></td>
+    <td align="center"><img src="docs/screenshots/01_home_aurora.jpg" width="220" alt="极光主页" /></td>
+    <td align="center"><img src="docs/screenshots/02_model_quota.jpg" width="220" alt="模型与额度" /></td>
+    <td align="center"><img src="docs/screenshots/03_local_engine_appine.jpg" width="220" alt="本机三态引擎" /></td>
+    <td align="center"><img src="docs/screenshots/04_saf_fuse_workspace.jpg" width="220" alt="SAF 直挂工作区" /></td>
+    <td align="center"><img src="docs/screenshots/05_virtual_display.jpg" width="220" alt="Shizuku 虚拟屏" /></td>
   </tr>
 </table>
 
