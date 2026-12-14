@@ -662,9 +662,12 @@ Future<PluginPreflightReport> runPluginPreflight({
             }
             try {
               final raw = await entity.readAsString();
-              // Official Google Workspace Go binary launchers are handled
-              // directly by Dart's `ensureCliPluginBinary`, no curl required.
-              if (raw.contains('CLI_VERSION=') && raw.contains('BASE_URL=')) {
+              // Official Google Workspace Go binary launchers (and the bundled
+              // GitHub Remote MCP's optional `gh` launcher) do not block
+              // primary functionality on missing curl.
+              if ((raw.contains('CLI_VERSION=') ||
+                      raw.contains('GH_VERSION=')) &&
+                  raw.contains('BASE_URL=')) {
                 continue;
               }
               final firstLine = raw.split('\n').first.toLowerCase();

@@ -1949,13 +1949,13 @@ Gmail 目前尚未登录，请先完成授权：
       await tester.pump();
     });
 
-    test('official GitHub plugin is in curated catalog with bundled icon, merges over stale cache, and reads/writes token.json cleanly', () async {
+    test('official GitHub plugin is in curated catalog with bundled icon, upgrades stale cache, and reads/writes token.json cleanly', () async {
       final ghEntry = kCuratedMarketplacePlugins.firstWhere(
         (e) => e.id == 'github',
       );
       expect(ghEntry.marketplace, kOfficialMarketplace);
       expect(ghEntry.featured, isTrue);
-      expect(ghEntry.mobileCompat, PluginMobileCompat.oauth);
+      expect(ghEntry.mobileCompat, PluginMobileCompat.apiKey);
       expect(kBundledPluginIconIds.contains('github'), isTrue);
 
       // Merging over an older cached list lacking `github` preserves `github`.
@@ -1964,6 +1964,16 @@ Gmail 目前尚未登录，请先完成授权：
           .toList();
       final merged = mergeCuratedBaselineIntoCatalog(oldCache);
       expect(merged.any((e) => e.id == 'github'), isTrue);
+
+      // Upgrading from an older APK cache with stale non-live `github` metadata
+      // refreshes it from the new curated baseline.
+      final staleCachedGh = ghEntry.copyWith(
+        mobileCompat: PluginMobileCompat.oauth,
+        fromLiveSync: false,
+      );
+      final upgraded = mergeCuratedBaselineIntoCatalog([staleCachedGh]);
+      final refreshedGh = upgraded.firstWhere((e) => e.id == 'github');
+      expect(refreshedGh.mobileCompat, PluginMobileCompat.apiKey);
 
       // Verify `github/skills/github/scripts/gh` is NOT misclassified as Google loopback CLI
       // and compact token.json is read/cleared accurately.
@@ -2018,6 +2028,206 @@ Gmail 目前尚未登录，请先完成授权：
         mobileCompatHint: PluginMobileCompat.oauth,
       );
       expect(loggedOut.oauthServers.single.authorized, isFalse);
+    });
+
+    test('bundled GitHub plugin auto-falls back when marketplace returns not-found, bridges Remote MCP + token.json, and passes preflight without curl', () async {
+      final tmp = await Directory.systemTemp.createTemp('agy-gh-bundled-');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final cfgPath = '${tmp.path}/.gemini/config/config.json';
+      final mcpPath = '${tmp.path}/.gemini/config/mcp_config.json';
+
+      expect(
+        isBundledGitHubInstallTarget('github@antigravity-plugins-official'),
+        isTrue,
+      );
+      expect(isBundledGitHubInstallTarget('github'), isTrue);
+      expect(
+        isBundledGitHubInstallTarget('https://github.com/owner/repo'),
+        isFalse,
+      );
+
+      // Mock agy CLI returning `not found in marketplace` for upstream github,
+      // and succeeding when handed our staged local plugin directory.
+      const runtimeChannel = MethodChannel('agy/runtime');
+      const runtimeEventsChannel = MethodChannel('agy/runtime/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final recordedPluginCalls = <List<String>>[];
+      messenger.setMockMethodCallHandler(runtimeEventsChannel, (_) async => null);
+      messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+        if (call.method == 'getStatus') {
+          return <String, Object?>{
+            'phase': 'installed',
+            'executionMode': 'appine',
+            'appineInstalled': true,
+            'homePath': tmp.path,
+          };
+        }
+        if (call.method == 'runPluginCommand') {
+          final args = ((call.arguments as Map)['args'] as List)
+              .map((e) => e.toString())
+              .toList();
+          recordedPluginCalls.add(args);
+          if (args.length >= 2 &&
+              args[0] == 'install' &&
+              args[1] == 'github@antigravity-plugins-official') {
+            return <String, Object?>{
+              'exitCode': 1,
+              'stdout': '',
+              'stderr':
+                  'Error: plugin "github" not found in marketplace "antigravity-plugins-official"',
+            };
+          }
+          if (args.length >= 2 &&
+              args[0] == 'install' &&
+              args[1].contains('agy-go-bundled-plugins/github')) {
+            // Simulate `agy plugin install <local-dir>` copying the staged dir
+            // into `~/.gemini/config/plugins/github`.
+            final src = Directory(args[1]);
+            expect(File('${src.path}/plugin.json').existsSync(), isTrue);
+            expect(File('${src.path}/mcp_config.json').existsSync(), isTrue);
+            expect(
+              File('${src.path}/skills/github/SKILL.md').existsSync(),
+              isTrue,
+            );
+            expect(
+              File('${src.path}/skills/github/scripts/gh').existsSync(),
+              isTrue,
+            );
+            await installBundledGitHubPluginDirect(
+              homePath: tmp.path,
+              globalConfigJsonPath: cfgPath,
+            );
+            return <String, Object?>{
+              'exitCode': 0,
+              'stdout':
+                  'Installed plugin "github" (disabled until its MCP variables are configured)',
+              'stderr': '',
+            };
+          }
+          if (args.isNotEmpty && args[0] == 'list') {
+            return <String, Object?>{'exitCode': 0, 'stdout': '[]', 'stderr': ''};
+          }
+          if (args.isNotEmpty && args[0] == 'enable') {
+            return <String, Object?>{'exitCode': 0, 'stdout': 'Enabled', 'stderr': ''};
+          }
+          return <String, Object?>{'exitCode': 0, 'stdout': '', 'stderr': ''};
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(runtimeChannel, null);
+        messenger.setMockMethodCallHandler(runtimeEventsChannel, null);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          agyConfigProvider.overrideWith(() => _StubAgyConfigNotifier(cfgPath)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 1. Trigger install of github@antigravity-plugins-official -> auto-fallback succeeds!
+      final installRes = await container
+          .read(pluginMarketplaceProvider.notifier)
+          .installPlugin(
+            'github@antigravity-plugins-official',
+            knownId: 'github',
+            mobileCompatHint: PluginMobileCompat.apiKey,
+          );
+      expect(installRes.ok, isTrue);
+      expect(installRes.pluginId, 'github');
+      expect(installRes.needsCredentialSetup, isTrue);
+      expect(
+        recordedPluginCalls.any(
+          (a) =>
+              a.length >= 2 &&
+              a[0] == 'install' &&
+              a[1].contains('agy-go-bundled-plugins/github'),
+        ),
+        isTrue,
+      );
+      // Temp staging dir must be cleaned up after install.
+      expect(
+        Directory(
+          '${tmp.path}/.gemini/tmp/agy-go-bundled-plugins/github',
+        ).existsSync(),
+        isFalse,
+      );
+
+      final installedDir = '${tmp.path}/.gemini/config/plugins/github';
+      // 2. Before PAT is entered, inspectPluginCredentials reports GITHUB_PERSONAL_ACCESS_TOKEN required.
+      final specBefore = await inspectPluginCredentials(
+        pluginId: 'github',
+        pluginDir: installedDir,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.apiKey,
+      );
+      expect(specBefore.hasVariables, isTrue);
+      expect(specBefore.missingRequiredVariables, isTrue);
+      expect(specBefore.variables.single.name, kGitHubPatVarName);
+      expect(specBefore.variables.single.helpUrl, kGitHubPatCreateUrl);
+      expect(specBefore.hasOAuth, isFalse);
+
+      // 3. Save PAT -> persists mcp_config.json override AND mirrors token.json.
+      final saveRes = await container
+          .read(pluginMarketplaceProvider.notifier)
+          .saveCredentialsAndEnable(
+            pluginId: 'github',
+            pluginDir: installedDir,
+            values: {kGitHubPatVarName: 'ghp_live_remote_mcp_token'},
+          );
+      expect(saveRes.ok, isTrue);
+
+      final mcpMap = jsonDecode(File(mcpPath).readAsStringSync()) as Map;
+      final ghMcp =
+          (mcpMap['mcpServers'] as Map)['github_github'] as Map<String, Object?>;
+      expect(ghMcp['serverUrl'], kGitHubRemoteMcpUrl);
+      expect(
+        (ghMcp['headers'] as Map)['Authorization'],
+        'Bearer ghp_live_remote_mcp_token',
+      );
+      final tokenFile = File(
+        '${tmp.path}/.gemini/antigravity-cli/plugin_data/github/token.json',
+      );
+      expect(
+        tokenFile.readAsStringSync(),
+        '{"access_token":"ghp_live_remote_mcp_token"}',
+      );
+
+      // 4. Preflight reports ready even with an empty toolchain (no curl needed for Remote MCP).
+      final specAfter = await inspectPluginCredentials(
+        pluginId: 'github',
+        pluginDir: installedDir,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.apiKey,
+      );
+      final preflight = await runPluginPreflight(
+        pluginId: 'github',
+        pluginDir: installedDir,
+        mobileCompat: PluginMobileCompat.apiKey,
+        credSpec: specAfter,
+        toolchain: const RuntimeToolchainStatus(
+          probed: true,
+          executionMode: 'native',
+          available: {},
+        ),
+        activeMcpServers: const [
+          AgyMcpServerEntry(
+            name: 'github_github',
+            transport: 'http',
+            url: kGitHubRemoteMcpUrl,
+            enabled: true,
+          ),
+        ],
+        homePath: tmp.path,
+      );
+      expect(preflight.level, PluginReadinessLevel.ready);
+      expect(preflight.missingTools, isEmpty);
     });
   });
 }

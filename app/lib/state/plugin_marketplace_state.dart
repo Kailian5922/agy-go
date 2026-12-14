@@ -7,12 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../runtime/runtime_channel.dart';
 import 'agy_config_state.dart';
+import 'bundled_github_plugin.dart';
 import 'mcp_oauth_client.dart';
 import 'plugin_cli_auth.dart';
 import 'plugin_marketplace_catalog.dart';
 import 'runtime_state.dart';
 import 'settings_state.dart';
 
+export 'bundled_github_plugin.dart';
 export 'mcp_oauth_client.dart';
 export 'plugin_cli_auth.dart';
 export 'plugin_marketplace_catalog.dart';
@@ -631,6 +633,9 @@ List<MarketplacePluginEntry> mergeCuratedBaselineIntoCatalog(
   };
   for (final item in cached) {
     final key = '${item.id}@${item.marketplace}';
+    if (byKey.containsKey(key) && !item.fromLiveSync) {
+      continue;
+    }
     byKey[key] = item;
   }
   return byKey.values.toList();
@@ -1824,8 +1829,14 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         !target.startsWith('/') &&
         !target.startsWith('~') &&
         !target.startsWith('.');
+    final isBundledGitHub = isBundledGitHubInstallTarget(
+      target,
+      knownId: knownId,
+    );
     final settings = ref.read(settingsProvider);
-    if (isOfficial && settings.authMode == LocalAuthMode.geminiApiKey) {
+    if (isOfficial &&
+        !isBundledGitHub &&
+        settings.authMode == LocalAuthMode.geminiApiKey) {
       return const PluginActionResult(
         ok: false,
         message:
@@ -1835,44 +1846,125 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
 
     _setBusy(busyKey, true);
     try {
-      var res = await _runtimeChannel.runPluginCommand(
-        ['install', target],
-        timeoutSeconds: 180,
-      );
-      if (res['unsupported'] == true) {
-        return const PluginActionResult(
-          ok: false,
-          message: '当前平台不支持调用本地 agy CLI 安装插件',
-        );
-      }
-      var exitCode = (res['exitCode'] as num?)?.toInt() ?? -1;
-      var stdout = stripAnsiEscapes(res['stdout'] as String? ?? '').trim();
-      var stderr = stripAnsiEscapes(res['stderr'] as String? ?? '').trim();
-      var combined = '$stdout\n$stderr'.trim();
+      var exitCode = -1;
+      var stdout = '';
+      var stderr = '';
+      var combined = '';
+      var installedViaBundledGitHub = false;
 
-      // If `id@antigravity-plugins-official` fails with an unknown-marketplace
-      // or not-found error, retry once using the bare plugin ID.
-      if (exitCode != 0 && target.endsWith('@$kOfficialMarketplace')) {
+      if (!(isBundledGitHub &&
+          settings.authMode == LocalAuthMode.geminiApiKey)) {
+        var res = await _runtimeChannel.runPluginCommand(
+          ['install', target],
+          timeoutSeconds: 180,
+        );
+        if (res['unsupported'] == true && !isBundledGitHub) {
+          return const PluginActionResult(
+            ok: false,
+            message: '当前平台不支持调用本地 agy CLI 安装插件',
+          );
+        }
+        if (res['unsupported'] != true) {
+          exitCode = (res['exitCode'] as num?)?.toInt() ?? -1;
+          stdout = stripAnsiEscapes(res['stdout'] as String? ?? '').trim();
+          stderr = stripAnsiEscapes(res['stderr'] as String? ?? '').trim();
+          combined = '$stdout\n$stderr'.trim();
+
+          // If `id@antigravity-plugins-official` fails with an unknown-marketplace
+          // or not-found error, retry once using the bare plugin ID (skipping
+          // the redundant retry for `github`, which has a built-in fallback).
+          if (exitCode != 0 &&
+              !isBundledGitHub &&
+              target.endsWith('@$kOfficialMarketplace')) {
+            final lowErr = combined.toLowerCase();
+            if (lowErr.contains('not found') ||
+                lowErr.contains('unknown marketplace') ||
+                lowErr.contains('no marketplace') ||
+                lowErr.contains('invalid marketplace')) {
+              final bareId = target.split('@').first.trim();
+              if (bareId.isNotEmpty) {
+                final retryRes = await _runtimeChannel.runPluginCommand(
+                  ['install', bareId],
+                  timeoutSeconds: 180,
+                );
+                final retryCode = (retryRes['exitCode'] as num?)?.toInt() ?? -1;
+                if (retryCode == 0) {
+                  res = retryRes;
+                  exitCode = 0;
+                  stdout = stripAnsiEscapes(retryRes['stdout'] as String? ?? '')
+                      .trim();
+                  stderr = stripAnsiEscapes(retryRes['stderr'] as String? ?? '')
+                      .trim();
+                  combined = '$stdout\n$stderr'.trim();
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Google's official `github` plugin currently ships only inside
+      // Antigravity Desktop / Remote Agents and is not published in `agy`
+      // CLI's `antigravity-plugins-official` marketplace. When upstream install
+      // reports not-found (or in API Key mode), stage AGY Go's built-in
+      // official-compatible GitHub plugin (GitHub Remote MCP + gh launcher)
+      // and install it via `agy plugin install <local-dir>` (with direct
+      // filesystem fallback).
+      if (exitCode != 0 && isBundledGitHub) {
         final lowErr = combined.toLowerCase();
-        if (lowErr.contains('not found') ||
+        final shouldFallback =
+            settings.authMode == LocalAuthMode.geminiApiKey ||
+            combined.isEmpty ||
+            lowErr.contains('not found') ||
             lowErr.contains('unknown marketplace') ||
             lowErr.contains('no marketplace') ||
-            lowErr.contains('invalid marketplace')) {
-          final bareId = target.split('@').first.trim();
-          if (bareId.isNotEmpty) {
-            final retryRes = await _runtimeChannel.runPluginCommand(
-              ['install', bareId],
-              timeoutSeconds: 180,
-            );
-            final retryCode = (retryRes['exitCode'] as num?)?.toInt() ?? -1;
-            if (retryCode == 0) {
-              res = retryRes;
-              exitCode = 0;
-              stdout = stripAnsiEscapes(retryRes['stdout'] as String? ?? '')
-                  .trim();
-              stderr = stripAnsiEscapes(retryRes['stderr'] as String? ?? '')
-                  .trim();
-              combined = '$stdout\n$stderr'.trim();
+            lowErr.contains('invalid marketplace');
+        if (shouldFallback) {
+          final cfgBefore = ref.read(agyConfigProvider);
+          final homePath = _resolveHomePath(cfgBefore).replaceAll(
+            RegExp(r'/+$'),
+            '',
+          );
+          if (homePath.isNotEmpty) {
+            final stagingDir =
+                '$homePath/.gemini/tmp/agy-go-bundled-plugins/$kBundledGitHubPluginId';
+            try {
+              await stageBundledGitHubPlugin(stagingDir);
+              final localRes = await _runtimeChannel.runPluginCommand(
+                ['install', stagingDir],
+                timeoutSeconds: 120,
+              );
+              final localCode = localRes['unsupported'] == true
+                  ? -1
+                  : ((localRes['exitCode'] as num?)?.toInt() ?? -1);
+              if (localCode == 0) {
+                exitCode = 0;
+                stdout = stripAnsiEscapes(localRes['stdout'] as String? ?? '')
+                    .trim();
+                stderr = stripAnsiEscapes(localRes['stderr'] as String? ?? '')
+                    .trim();
+                combined = '$stdout\n$stderr'.trim();
+                installedViaBundledGitHub = true;
+              } else {
+                // Direct global plugin staging per official Antigravity docs
+                // (`~/.gemini/config/plugins/github/`).
+                await installBundledGitHubPluginDirect(
+                  homePath: homePath,
+                  globalConfigJsonPath: cfgBefore.globalConfigJsonPath,
+                );
+                exitCode = 0;
+                stdout = 'Installed bundled GitHub plugin (Remote MCP + gh CLI)';
+                stderr = '';
+                combined = stdout;
+                installedViaBundledGitHub = true;
+              }
+            } finally {
+              try {
+                final dir = Directory(stagingDir);
+                if (await dir.exists()) {
+                  await dir.delete(recursive: true);
+                }
+              } catch (_) {}
             }
           }
         }
@@ -1900,12 +1992,13 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           lower.contains('disabled until its mcp') ||
           lower.contains('variables') ||
           lower.contains('configured');
-      final resolvedId =
-          _inferPluginIdFromInstallOutput(stdout) ??
-          (knownId ?? _inferPluginIdFromTarget(target));
+      final resolvedId = installedViaBundledGitHub
+          ? kBundledGitHubPluginId
+          : (_inferPluginIdFromInstallOutput(stdout) ??
+                (knownId ?? _inferPluginIdFromTarget(target)));
 
       // Inspect newly installed plugin files to detect OAuth or required vars
-      // so OAuth plugins immediately prompt the user to sign in after install.
+      // so OAuth / API-key plugins immediately prompt configuration after install.
       final catalogMatch = state.catalog.cast<MarketplacePluginEntry?>().firstWhere(
         (e) => e?.id.toLowerCase() == resolvedId.toLowerCase(),
         orElse: () => null,
@@ -1927,18 +2020,22 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           pluginId: resolvedId,
           pluginDir: installedDir,
           globalConfigJsonPath: cfg.globalConfigJsonPath,
-          homePath: ref.read(localRuntimeProvider).status.homePath ?? '',
+          homePath: _resolveHomePath(cfg),
           mobileCompatHint: effectiveHint,
         );
         needsOAuth = spec.hasUnauthorizedOAuth;
         needsCreds = cliNeedsCreds || spec.needsSetup;
       }
 
-      final message = needsOAuth
-          ? '已安装「$resolvedId」，请完成 OAuth 授权登录以启用远程服务'
-          : (needsCreds
-                ? '已安装「$resolvedId」，需要填写凭据变量后才能启用'
-                : '已安装插件「$resolvedId」');
+      final message = installedViaBundledGitHub
+          ? (needsCreds
+                ? '已安装内置 GitHub 插件，请填写 GitHub Token 以启用远程 MCP 与 gh CLI'
+                : '已安装内置 GitHub 插件（远程 MCP 与 gh CLI 已就绪）')
+          : (needsOAuth
+                ? '已安装「$resolvedId」，请完成 OAuth 授权登录以启用远程服务'
+                : (needsCreds
+                      ? '已安装「$resolvedId」，需要填写凭据变量后才能启用'
+                      : '已安装插件「$resolvedId」'));
 
       return PluginActionResult(
         ok: true,
@@ -1976,6 +2073,9 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       if (exitCode != 0 && localPlugin != null && localPlugin.scope != 'external') {
         // Fallback to local filesystem removal for manually scaffolded or workspace plugins.
         await ref.read(agyConfigProvider.notifier).deletePlugin(localPlugin);
+        if (cleanId.toLowerCase() == kBundledGitHubPluginId) {
+          await _cleanupGitHubCredentials(ref.read(agyConfigProvider));
+        }
         await refreshInstalledFromCli();
         return PluginActionResult(
           ok: true,
@@ -1996,6 +2096,10 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         );
       }
 
+      if (cleanId.toLowerCase() == kBundledGitHubPluginId) {
+        await _cleanupGitHubCredentials(ref.read(agyConfigProvider));
+      }
+
       await Future.wait([
         refreshInstalledFromCli(),
         ref.read(agyConfigProvider.notifier).refresh(),
@@ -2010,6 +2114,25 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       return PluginActionResult(ok: false, message: '卸载失败：$e');
     } finally {
       _setBusy(cleanId.toLowerCase(), false);
+    }
+  }
+
+  Future<void> _cleanupGitHubCredentials(AgyConfigState cfg) async {
+    final homePath = _resolveHomePath(cfg);
+    if (homePath.isNotEmpty) {
+      await logoutCliPlugin(
+        homePath: homePath,
+        pluginDirName: kBundledGitHubPluginId,
+      );
+    }
+    final mcpConfigPath = _resolveGlobalMcpConfigPath(cfg);
+    if (mcpConfigPath.isNotEmpty) {
+      await removePluginMcpAuthOverride(
+        globalMcpConfigPath: mcpConfigPath,
+        pluginId: kBundledGitHubPluginId,
+        serverKey: kBundledGitHubPluginId,
+        serverUrl: kGitHubRemoteMcpUrl,
+      );
     }
   }
 
@@ -2094,6 +2217,27 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       values: values,
       markEnabled: true,
     );
+    if (pluginId.toLowerCase() == kBundledGitHubPluginId) {
+      final homePath = _resolveHomePath(cfg);
+      if (homePath.isNotEmpty) {
+        final pat = (values[kGitHubPatVarName] ?? '').trim();
+        final dirName = pluginDir
+            .replaceAll(RegExp(r'/+$'), '')
+            .split('/')
+            .where((s) => s.isNotEmpty)
+            .lastOrNull ??
+            kBundledGitHubPluginId;
+        if (pat.isNotEmpty) {
+          await saveCliPluginAccessToken(
+            homePath: homePath,
+            pluginDirName: dirName,
+            accessToken: pat,
+          );
+        } else {
+          await logoutCliPlugin(homePath: homePath, pluginDirName: dirName);
+        }
+      }
+    }
     await ref.read(agyConfigProvider.notifier).refresh();
     final toggleRes = await setPluginEnabled(
       pluginId,
