@@ -673,12 +673,19 @@ List<PluginMcpServerDetail> parseMcpServersFromJson(
           : [command, ...args].where((s) => s.isNotEmpty).join(' ');
 
       var requiresOAuth = false;
+      var explicitOAuthDisabled = false;
       final scopes = <String>[];
       final oauth = cfg['oauth'];
       if (oauth == true) {
         requiresOAuth = true;
+      } else if (oauth == false) {
+        explicitOAuthDisabled = true;
       } else if (oauth is Map) {
-        requiresOAuth = oauth['enabled'] != false;
+        if (oauth['enabled'] == false) {
+          explicitOAuthDisabled = true;
+        } else {
+          requiresOAuth = true;
+        }
         if (oauth['scopes'] is List) {
           for (final s in oauth['scopes'] as List) {
             final str = s.toString().trim();
@@ -750,10 +757,38 @@ List<PluginMcpServerDetail> parseMcpServersFromJson(
         }
       }
 
+      // Remote HTTPS MCP servers with no static auth headers and no required
+      // variables rely on MCP OAuth 2.1 auto-discovery (e.g. Cloudflare, Linear).
+      final headers = cfg['headers'];
+      final hasStaticAuthHeader =
+          headers is Map &&
+          headers.entries.any((h) {
+            final hk = h.key.toString().toLowerCase();
+            final hv = (h.value?.toString() ?? '').trim();
+            return hv.isNotEmpty &&
+                (hk == 'authorization' ||
+                    hk == 'x-api-key' ||
+                    hk == 'api-key' ||
+                    hk == 'apikey' ||
+                    hk == 'x-auth-token');
+          });
+      final authProviderType = (cfg['authProviderType'] as String? ?? '')
+          .trim()
+          .toLowerCase();
+      if (!requiresOAuth &&
+          !explicitOAuthDisabled &&
+          isRemote &&
+          url.startsWith('https://') &&
+          vars.isEmpty &&
+          !hasStaticAuthHeader &&
+          authProviderType != 'google_credentials') {
+        requiresOAuth = true;
+      }
+
       servers.add(
         PluginMcpServerDetail(
           key: key,
-          namespacedKey: '${pluginId}_$key',
+          namespacedKey: pluginMcpOverrideKey(pluginId, key),
           isRemoteHttps: isRemote,
           target: target,
           requiresOAuth: requiresOAuth,
@@ -1211,15 +1246,22 @@ Future<PluginDetailBundle> _inspectLocalPluginDirectory(
   }
   skills.sort((a, b) => a.name.compareTo(b.name));
 
-  // 4. mcp_config.json
-  var mcpServers = const <PluginMcpServerDetail>[];
-  final mcpFile = File('$dirPath/mcp_config.json');
-  if (await mcpFile.exists()) {
+  // 4. mcp_config.json / .mcp.json / mcp.json
+  final mcpServers = <PluginMcpServerDetail>[];
+  final seenMcpKeys = <String>{};
+  for (final rel in const ['mcp_config.json', '.mcp.json', 'mcp.json']) {
+    final mcpFile = File('$dirPath/$rel');
+    if (!await mcpFile.exists()) continue;
     try {
-      mcpServers = parseMcpServersFromJson(
+      final parsed = parseMcpServersFromJson(
         await mcpFile.readAsString(),
         pluginId: entry.id,
       );
+      for (final srv in parsed) {
+        if (seenMcpKeys.add(srv.key)) {
+          mcpServers.add(srv);
+        }
+      }
     } catch (_) {}
   }
 

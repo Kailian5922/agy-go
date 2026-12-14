@@ -10,6 +10,7 @@ import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/settings_state.dart';
+import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
@@ -123,23 +124,42 @@ class _PluginMarketplaceDiscoverSectionState
     final result = await notifier.installPlugin(
       entry.installTarget,
       knownId: entry.id,
+      mobileCompatHint: entry.mobileCompat,
     );
     if (!mounted) return;
+    if (!result.ok) {
+      await showPluginInstallErrorDialog(
+        context,
+        target: entry.installTarget,
+        displayName: entry.displayName,
+        result: result,
+      );
+      return;
+    }
     showBriefNotice(context, result.message);
-    if (result.ok && result.needsCredentialSetup) {
+    if (result.needsCredentialSetup ||
+        entry.mobileCompat == PluginMobileCompat.oauth) {
       final config = ref.read(agyConfigProvider);
       final local = config.plugins.cast<AgyPluginItem?>().firstWhere(
         (p) => p?.id.toLowerCase() == result.pluginId.toLowerCase(),
         orElse: () => null,
       );
-      if (local != null) {
+      final cli = ref
+          .read(pluginMarketplaceProvider)
+          .cliInstalledById[result.pluginId.toLowerCase()];
+      final dir = local?.dirPath.isNotEmpty == true
+          ? local!.dirPath
+          : (cli?.path ?? '');
+      if (dir.isNotEmpty || entry.mobileCompat == PluginMobileCompat.oauth) {
         await showPluginCredentialsSheet(
           context,
           ref,
-          pluginId: local.id,
+          pluginId: local?.id ?? result.pluginId,
           displayName: entry.displayName,
-          pluginDir: local.dirPath,
+          pluginDir: dir,
+          iconUrl: entry.iconUrl,
           localPlugin: local,
+          mobileCompat: entry.mobileCompat,
         );
       }
     }
@@ -499,8 +519,108 @@ Future<void> showMarketplacePluginDetailSheet(
   );
 }
 
+/// Shows full CLI diagnostics when `agy plugin install` fails, with one-tap
+/// copy and a button to retry interactively in the embedded terminal.
+Future<void> showPluginInstallErrorDialog(
+  BuildContext context, {
+  required String target,
+  required String displayName,
+  required PluginActionResult result,
+}) async {
+  final cliCmd = 'agy plugin install $target';
+  final detailLines = <String>[
+    if (result.stderr.trim().isNotEmpty) result.stderr.trim(),
+    if (result.stdout.trim().isNotEmpty) result.stdout.trim(),
+  ];
+  final rawOutput = detailLines.isNotEmpty ? detailLines.join('\n\n') : cliCmd;
+  await showAppDialog<void>(
+    context: context,
+    builder: (d) {
+      final scheme = Theme.of(d).colorScheme;
+      return AlertDialog(
+        title: Text('安装「$displayName」失败'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  result.message,
+                  style: Theme.of(d).textTheme.bodyMedium?.copyWith(
+                    color: scheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(
+                      alpha: 0.65,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: SelectableText(
+                    rawOutput,
+                    style: TextStyle(
+                      fontFamily: 'JetBrainsMono',
+                      fontSize: 11.5,
+                      height: 1.4,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '可点击「在终端执行安装」查看实时进度，或确认已在「引擎」页完成 Google OAuth 登录且网络可访问 GitHub / Google 服务。',
+                  style: Theme.of(d).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              unawaited(
+                Clipboard.setData(
+                  ClipboardData(text: '${result.message}\n\n$rawOutput'),
+                ),
+              );
+              showBriefNotice(d, '已复制错误详情');
+            },
+            child: const Text('复制错误'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(),
+            child: const Text('关闭'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('plugin-install-error-terminal-btn'),
+            onPressed: () {
+              Navigator.of(d).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => TerminalScreen(initialCommand: cliCmd),
+                ),
+              );
+            },
+            icon: const Icon(AppIcons.terminal, size: 16),
+            label: const Text('在终端执行安装'),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 /// Opens the in-app Credential & OAuth configuration sheet for an installed
-/// plugin (`mcp_config.json` variables, `auth.json` providers, and OAuth hints).
+/// plugin (`mcp_config.json` variables, `auth.json` providers, and OAuth 2.1 login).
 Future<void> showPluginCredentialsSheet(
   BuildContext context,
   WidgetRef ref, {
@@ -509,12 +629,16 @@ Future<void> showPluginCredentialsSheet(
   required String pluginDir,
   String iconUrl = '',
   AgyPluginItem? localPlugin,
+  PluginMobileCompat? mobileCompat,
 }) async {
   final cfg = ref.read(agyConfigProvider);
+  final homePath = ref.read(localRuntimeProvider).status.homePath ?? '';
   final spec = await inspectPluginCredentials(
     pluginId: pluginId,
     pluginDir: pluginDir,
     globalConfigJsonPath: cfg.globalConfigJsonPath,
+    homePath: homePath,
+    mobileCompatHint: mobileCompat,
   );
   if (!context.mounted) return;
   await showAppSheet<void>(
@@ -525,6 +649,7 @@ Future<void> showPluginCredentialsSheet(
       displayName: displayName,
       iconUrl: iconUrl,
       localPlugin: localPlugin,
+      mobileCompat: mobileCompat,
     ),
   );
 }
@@ -535,12 +660,14 @@ class _PluginCredentialsSheet extends ConsumerStatefulWidget {
     required this.displayName,
     this.iconUrl = '',
     this.localPlugin,
+    this.mobileCompat,
   });
 
   final PluginCredentialSpec spec;
   final String displayName;
   final String iconUrl;
   final AgyPluginItem? localPlugin;
+  final PluginMobileCompat? mobileCompat;
 
   @override
   ConsumerState<_PluginCredentialsSheet> createState() =>
@@ -549,30 +676,77 @@ class _PluginCredentialsSheet extends ConsumerStatefulWidget {
 
 class _PluginCredentialsSheetState
     extends ConsumerState<_PluginCredentialsSheet> {
+  late PluginCredentialSpec _spec;
   final _controllers = <String, TextEditingController>{};
   final _obscured = <String, bool>{};
+  final _manualTokenExpanded = <String, bool>{};
+  final _manualTokenControllers = <String, TextEditingController>{};
+  final _callbackController = TextEditingController();
   bool _saving = false;
+  String? _busyOAuthKey;
+  McpOAuthSession? _activeSession;
+  String? _activeSessionKey;
+  String? _oauthError;
 
   @override
   void initState() {
     super.initState();
-    for (final v in widget.spec.variables) {
-      final initial = widget.spec.savedValues[v.name] ?? v.defaultValue;
-      _controllers[v.name] = TextEditingController(text: initial);
-      _obscured[v.name] = v.secret;
+    _spec = widget.spec;
+    _initControllersFromSpec(_spec);
+  }
+
+  void _initControllersFromSpec(PluginCredentialSpec spec) {
+    for (final v in spec.variables) {
+      if (!_controllers.containsKey(v.name)) {
+        final initial = spec.savedValues[v.name] ?? v.defaultValue;
+        _controllers[v.name] = TextEditingController(text: initial);
+        _obscured[v.name] = v.secret;
+      }
+    }
+    for (final s in spec.oauthServers) {
+      if (s.supportsInAppOAuth &&
+          !_manualTokenControllers.containsKey(s.serverKey)) {
+        _manualTokenControllers[s.serverKey] = TextEditingController();
+      }
     }
   }
 
   @override
   void dispose() {
+    final session = _activeSession;
+    _activeSession = null;
+    if (session != null) {
+      unawaited(session.cancel());
+    }
     for (final c in _controllers.values) {
       c.dispose();
     }
+    for (final c in _manualTokenControllers.values) {
+      c.dispose();
+    }
+    _callbackController.dispose();
     super.dispose();
   }
 
+  Future<void> _reloadSpec() async {
+    final cfg = ref.read(agyConfigProvider);
+    final homePath = ref.read(localRuntimeProvider).status.homePath ?? '';
+    final refreshed = await inspectPluginCredentials(
+      pluginId: _spec.pluginId,
+      pluginDir: _spec.pluginDir,
+      globalConfigJsonPath: cfg.globalConfigJsonPath,
+      homePath: homePath,
+      mobileCompatHint: widget.mobileCompat,
+    );
+    if (!mounted) return;
+    setState(() {
+      _spec = refreshed;
+      _initControllersFromSpec(refreshed);
+    });
+  }
+
   Future<void> _save() async {
-    for (final v in widget.spec.variables) {
+    for (final v in _spec.variables) {
       final val = _controllers[v.name]?.text.trim() ?? '';
       if (v.required && val.isEmpty) {
         showBriefNotice(context, '请填写必填项：${v.label}');
@@ -588,8 +762,8 @@ class _PluginCredentialsSheetState
       final res = await ref
           .read(pluginMarketplaceProvider.notifier)
           .saveCredentialsAndEnable(
-            pluginId: widget.spec.pluginId,
-            pluginDir: widget.spec.pluginDir,
+            pluginId: _spec.pluginId,
+            pluginDir: _spec.pluginDir,
             values: values,
             localPlugin: widget.localPlugin,
           );
@@ -599,6 +773,468 @@ class _PluginCredentialsSheetState
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _startBrowserOAuth(PluginOAuthServerInfo srv) async {
+    if (_busyOAuthKey != null) return;
+    setState(() {
+      _busyOAuthKey = srv.serverKey;
+      _oauthError = null;
+      _callbackController.clear();
+    });
+    McpOAuthSession? session;
+    try {
+      session = await McpOAuthSession.start(
+        serverUrl: srv.serverUrl,
+        clientId: srv.clientId,
+        scopes: srv.scopes,
+      );
+      if (!mounted) {
+        await session.cancel();
+        return;
+      }
+      setState(() {
+        _activeSession = session;
+        _activeSessionKey = srv.serverKey;
+      });
+      final launched = await launchUrl(
+        session.authorizationUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        showBriefNotice(context, '未能自动唤起浏览器，请复制下方授权链接在浏览器打开');
+      }
+      final tokenRecord = await session.waitForToken();
+      if (!mounted) return;
+      final res = await ref
+          .read(pluginMarketplaceProvider.notifier)
+          .saveOAuthAuthorization(
+            pluginId: _spec.pluginId,
+            serverKey: srv.serverKey,
+            serverUrl: srv.serverUrl,
+            tokenRecord: tokenRecord,
+            transportType: srv.transportType,
+            localPlugin: widget.localPlugin,
+          );
+      await _reloadSpec();
+      if (!mounted) return;
+      showBriefNotice(context, res.message);
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString();
+      if (!msg.contains('已取消')) {
+        setState(() => _oauthError = msg);
+        showBriefNotice(context, msg);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (_activeSession == session) {
+            _activeSession = null;
+            _activeSessionKey = null;
+          }
+          _busyOAuthKey = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _cancelActiveOAuth() async {
+    final session = _activeSession;
+    _activeSession = null;
+    _activeSessionKey = null;
+    if (session != null) {
+      await session.cancel();
+    }
+    if (mounted) {
+      setState(() => _busyOAuthKey = null);
+    }
+  }
+
+  void _submitManualCallback() {
+    final session = _activeSession;
+    if (session == null) return;
+    try {
+      session.submitManualCallback(_callbackController.text);
+    } catch (e) {
+      setState(() => _oauthError = e.toString());
+      showBriefNotice(context, e.toString());
+    }
+  }
+
+  Future<void> _saveManualToken(PluginOAuthServerInfo srv) async {
+    final raw = _manualTokenControllers[srv.serverKey]?.text.trim() ?? '';
+    if (raw.isEmpty) {
+      showBriefNotice(context, '请先输入 API Token');
+      return;
+    }
+    setState(() {
+      _busyOAuthKey = srv.serverKey;
+      _oauthError = null;
+    });
+    try {
+      final res = await ref
+          .read(pluginMarketplaceProvider.notifier)
+          .saveManualBearerToken(
+            pluginId: _spec.pluginId,
+            serverKey: srv.serverKey,
+            serverUrl: srv.serverUrl,
+            rawToken: raw,
+            transportType: srv.transportType,
+            localPlugin: widget.localPlugin,
+          );
+      _manualTokenControllers[srv.serverKey]?.clear();
+      await _reloadSpec();
+      if (!mounted) return;
+      setState(() => _manualTokenExpanded[srv.serverKey] = false);
+      showBriefNotice(context, res.message);
+    } finally {
+      if (mounted) setState(() => _busyOAuthKey = null);
+    }
+  }
+
+  Future<void> _clearOAuth(PluginOAuthServerInfo srv) async {
+    setState(() {
+      _busyOAuthKey = srv.serverKey;
+      _oauthError = null;
+    });
+    try {
+      final res = await ref
+          .read(pluginMarketplaceProvider.notifier)
+          .clearOAuthAuthorization(
+            pluginId: _spec.pluginId,
+            serverKey: srv.serverKey,
+            serverUrl: srv.serverUrl,
+          );
+      await _reloadSpec();
+      if (!mounted) return;
+      showBriefNotice(context, res.message);
+    } finally {
+      if (mounted) setState(() => _busyOAuthKey = null);
+    }
+  }
+
+  void _openTerminalAuth() {
+    unawaited(Clipboard.setData(const ClipboardData(text: '/mcp')));
+    Navigator.of(context).pop();
+    showBriefNotice(context, '已复制 /mcp，正在终端启动 agy');
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const TerminalScreen(initialCommand: 'agy'),
+      ),
+    );
+  }
+
+  Widget _buildOAuthServerCard(
+    BuildContext context,
+    PluginOAuthServerInfo srv,
+    ColorScheme scheme,
+    DshColors dsh,
+  ) {
+    final isWaiting = _activeSessionKey == srv.serverKey && _activeSession != null;
+    final isBusy = _busyOAuthKey == srv.serverKey;
+    final manualExpanded = _manualTokenExpanded[srv.serverKey] == true;
+
+    if (!srv.supportsInAppOAuth) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(AppIcons.lock, size: 16, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '账号 OAuth 授权 · ${srv.serverKey}',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                _TinyTag(
+                  label: srv.authorized ? '已授权' : '需登录',
+                  color: srv.authorized ? dsh.success : dsh.warning,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '该插件通过 Antigravity CLI 内部账号授权流程完成 OAuth 登录。点击下方按钮将在内置终端启动 agy，随后可输入 /mcp 或对应命令按提示完成浏览器登录。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              key: ValueKey('plugin-oauth-cli-${srv.serverKey}'),
+              onPressed: _openTerminalAuth,
+              icon: const Icon(AppIcons.terminal, size: 16),
+              label: const Text('在终端启动 agy 完成登录'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: (srv.authorized ? dsh.success : scheme.primary).withValues(
+            alpha: 0.32,
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                srv.authorized ? AppIcons.verified : AppIcons.lock,
+                size: 16,
+                color: srv.authorized ? dsh.success : scheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  srv.serverKey,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _TinyTag(
+                label: srv.authorized ? '已授权' : '未授权',
+                color: srv.authorized ? dsh.success : dsh.warning,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            srv.serverUrl,
+            style: AppType.monoLabel(color: dsh.textTertiary),
+          ),
+          if (srv.authorized) ...[
+            const SizedBox(height: 6),
+            Text(
+              srv.hasRefreshToken
+                  ? '已完成 OAuth 授权（支持自动刷新 Token），已自动挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。'
+                  : '已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: dsh.success,
+                height: 1.4,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 6),
+            Text(
+              '点击下方按钮将自动发现 OAuth 2.1 授权端点并唤起系统浏览器登录，完成后自动回传 Token 并挂载至聊天会话。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (isWaiting) ...[
+            Container(
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '正在等待浏览器完成授权回调…',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final uri = _activeSession?.authorizationUri;
+                          if (uri != null) {
+                            unawaited(
+                              launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(AppIcons.openExternal, size: 15),
+                        label: const Text('重新打开浏览器'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final uri = _activeSession?.authorizationUri;
+                          if (uri != null) {
+                            unawaited(
+                              Clipboard.setData(
+                                ClipboardData(text: uri.toString()),
+                              ),
+                            );
+                            showBriefNotice(context, '已复制授权链接');
+                          }
+                        },
+                        icon: const Icon(AppIcons.copy, size: 15),
+                        label: const Text('复制授权链接'),
+                      ),
+                      TextButton(
+                        onPressed: () => unawaited(_cancelActiveOAuth()),
+                        child: const Text('取消'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接粘贴到下方手动提交：',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: ValueKey(
+                            'plugin-oauth-callback-input-${srv.serverKey}',
+                          ),
+                          controller: _callbackController,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: const InputDecoration(
+                            hintText: 'http://127.0.0.1:.../callback?code=...',
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      FilledButton.tonal(
+                        onPressed: _submitManualCallback,
+                        child: const Text('提交'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            FilledButton.icon(
+              key: ValueKey('plugin-oauth-login-${srv.serverKey}'),
+              onPressed: _busyOAuthKey != null
+                  ? null
+                  : () => unawaited(_startBrowserOAuth(srv)),
+              icon: isBusy
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(AppIcons.browser, size: 16),
+              label: Text(
+                isBusy
+                    ? '正在发现 OAuth 端点…'
+                    : (srv.authorized ? '重新通过浏览器 OAuth 登录' : '浏览器 OAuth 一键登录'),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton.icon(
+                  key: ValueKey('plugin-oauth-manual-toggle-${srv.serverKey}'),
+                  onPressed: () => setState(() {
+                    _manualTokenExpanded[srv.serverKey] = !manualExpanded;
+                  }),
+                  icon: Icon(
+                    manualExpanded ? AppIcons.collapse : AppIcons.apiKey,
+                    size: 14,
+                  ),
+                  label: Text(
+                    manualExpanded ? '收起 API Token 输入' : '改用 API Token (Bearer)',
+                  ),
+                ),
+                if (srv.authorized)
+                  TextButton.icon(
+                    key: ValueKey('plugin-oauth-clear-${srv.serverKey}'),
+                    onPressed: _busyOAuthKey != null
+                        ? null
+                        : () => unawaited(_clearOAuth(srv)),
+                    icon: Icon(AppIcons.delete, size: 14, color: scheme.error),
+                    label: Text(
+                      '清除授权',
+                      style: TextStyle(color: scheme.error),
+                    ),
+                  ),
+              ],
+            ),
+            if (manualExpanded) ...[
+              const SizedBox(height: 6),
+              TextField(
+                key: ValueKey('plugin-oauth-token-input-${srv.serverKey}'),
+                controller: _manualTokenControllers[srv.serverKey],
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  hintText: '粘贴 ${srv.serverKey} API Token 或 Bearer Token',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                key: ValueKey('plugin-oauth-token-save-${srv.serverKey}'),
+                onPressed: _busyOAuthKey != null
+                    ? null
+                    : () => unawaited(_saveManualToken(srv)),
+                icon: const Icon(AppIcons.done, size: 16),
+                label: const Text('保存 Token 并挂载 MCP'),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
   }
 
   @override
@@ -619,22 +1255,22 @@ class _PluginCredentialsSheetState
               Row(
                 children: [
                   PluginBrandIcon(
-                    pluginId: widget.spec.pluginId,
+                    pluginId: _spec.pluginId,
                     displayName: widget.displayName,
                     iconUrl: widget.iconUrl,
                     localIconPath: resolveLocalPluginIconPath(
-                      widget.spec.pluginDir,
+                      _spec.pluginDir,
                     ),
                     size: 32,
                     borderRadius: 8,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: SheetHeader('凭据配置 · ${widget.displayName}'),
+                    child: SheetHeader('凭据与授权 · ${widget.displayName}'),
                   ),
                 ],
               ),
-              if (!widget.spec.hasAnyAuth) ...[
+              if (!_spec.hasAnyAuth) ...[
                 _MarketplaceNoticeBanner(
                   icon: AppIcons.verified,
                   tint: dsh.success,
@@ -648,7 +1284,27 @@ class _PluginCredentialsSheetState
                   child: const Text('知道了'),
                 ),
               ] else ...[
-                if (widget.spec.hasVariables) ...[
+                if (_oauthError != null) ...[
+                  _MarketplaceNoticeBanner(
+                    icon: AppIcons.warning,
+                    tint: scheme.error,
+                    title: 'OAuth 授权未完成',
+                    body: _oauthError!,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (_spec.hasOAuth) ...[
+                  for (final srv in _spec.oauthServers)
+                    _buildOAuthServerCard(context, srv, scheme, dsh),
+                  if (_spec.oauthServers.any((s) => s.supportsInAppOAuth))
+                    OutlinedButton.icon(
+                      onPressed: _openTerminalAuth,
+                      icon: const Icon(AppIcons.command, size: 16),
+                      label: const Text('改为在内置终端启动 agy (/mcp)'),
+                    ),
+                ],
+                if (_spec.hasVariables) ...[
+                  if (_spec.hasOAuth) const SizedBox(height: 16),
                   Text(
                     '填写下方变量后将自动写入 ~/.gemini/config/config.json 并生成命名空间 MCP 覆盖配置，无需手动切终端编辑 JSON。',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -657,7 +1313,7 @@ class _PluginCredentialsSheetState
                     ),
                   ),
                   const SizedBox(height: 14),
-                  for (final v in widget.spec.variables) ...[
+                  for (final v in _spec.variables) ...[
                     Row(
                       children: [
                         Expanded(
@@ -707,7 +1363,8 @@ class _PluginCredentialsSheetState
                                   size: 18,
                                 ),
                                 onPressed: () => setState(() {
-                                  _obscured[v.name] = !(_obscured[v.name] ?? true);
+                                  _obscured[v.name] =
+                                      !(_obscured[v.name] ?? true);
                                 }),
                               )
                             : null,
@@ -740,32 +1397,6 @@ class _PluginCredentialsSheetState
                           )
                         : const Icon(AppIcons.done, size: 17),
                     label: Text(_saving ? '正在保存…' : '保存凭据并启用插件'),
-                  ),
-                ],
-                if (widget.spec.hasOAuth) ...[
-                  if (widget.spec.hasVariables) const SizedBox(height: 16),
-                  _MarketplaceNoticeBanner(
-                    icon: AppIcons.link,
-                    tint: scheme.primary,
-                    title:
-                        '包含 OAuth 2.0 远程 MCP（${widget.spec.oauthServers.map((s) => s.serverKey).join(', ')}）',
-                    body:
-                        '首次连接需在内置终端运行 agy，输入 /mcp 选择对应服务器 → Authenticate，在系统浏览器完成授权后将授权码粘贴回终端即可。',
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Clipboard.setData(const ClipboardData(text: '/mcp'));
-                      Navigator.of(context).pop();
-                      showBriefNotice(context, '已复制 /mcp，正在打开终端');
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const TerminalScreen(),
-                        ),
-                      );
-                    },
-                    icon: const Icon(AppIcons.command, size: 16),
-                    label: const Text('复制 /mcp 并打开内置终端'),
                   ),
                 ],
               ],
@@ -810,28 +1441,35 @@ class _PluginCustomInstallCardState
           .read(pluginMarketplaceProvider.notifier)
           .installPlugin(target);
       if (!mounted) return;
+      if (!res.ok) {
+        await showPluginInstallErrorDialog(
+          context,
+          target: target,
+          displayName: target,
+          result: res,
+        );
+        return;
+      }
       showBriefNotice(context, res.message);
-      if (res.ok) {
-        _targetCtrl.clear();
-        if (res.needsCredentialSetup) {
-          final local = ref
-              .read(agyConfigProvider)
-              .plugins
-              .cast<AgyPluginItem?>()
-              .firstWhere(
-                (p) => p?.id.toLowerCase() == res.pluginId.toLowerCase(),
-                orElse: () => null,
-              );
-          if (local != null) {
-            await showPluginCredentialsSheet(
-              context,
-              ref,
-              pluginId: local.id,
-              displayName: local.name,
-              pluginDir: local.dirPath,
-              localPlugin: local,
+      _targetCtrl.clear();
+      if (res.needsCredentialSetup) {
+        final local = ref
+            .read(agyConfigProvider)
+            .plugins
+            .cast<AgyPluginItem?>()
+            .firstWhere(
+              (p) => p?.id.toLowerCase() == res.pluginId.toLowerCase(),
+              orElse: () => null,
             );
-          }
+        if (local != null) {
+          await showPluginCredentialsSheet(
+            context,
+            ref,
+            pluginId: local.id,
+            displayName: local.name,
+            pluginDir: local.dirPath,
+            localPlugin: local,
+          );
         }
       }
     } finally {

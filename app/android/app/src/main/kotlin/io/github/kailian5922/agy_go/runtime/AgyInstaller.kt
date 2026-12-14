@@ -1018,6 +1018,7 @@ class AgyInstaller(private val context: Context) {
         binDir.mkdirs()
         homeDir.mkdirs()
         workspaceDir.mkdirs()
+        File(homeDir, ".cache/tmp").mkdirs()
         File(context.cacheDir, "tmp").mkdirs()
         ensureShellShims()
     }

@@ -117,6 +117,7 @@ class AppineRuntimeTest {
         assertTrue(cmd.contains("--workdir") && cmd[cmd.indexOf("--workdir") + 1] == "/storage/emulated/0/Projects")
         assertTrue(cmd.contains("HOME=/root"))
         assertTrue(cmd.contains("SHELL=/bin/bash"))
+        assertTrue(cmd.contains("TMPDIR=/root/.cache/tmp"))
         assertTrue(cmd.contains("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"))
         assertTrue(cmd.contains("HTTPS_PROXY=http://127.0.0.1:7890"))
         assertTrue(cmd.contains("AGY_PHONE_STORAGE=/sdcard"))

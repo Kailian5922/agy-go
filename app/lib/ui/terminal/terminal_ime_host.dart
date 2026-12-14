@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
@@ -333,10 +334,14 @@ class TerminalImeController {
   }
 
   /// Opens or re-shows the soft keyboard for the bound terminal.
-  void requestKeyboard() => _state?.requestKeyboard();
+  void requestKeyboard({bool reattachIfHidden = true}) =>
+      _state?.requestKeyboard(reattachIfHidden: reattachIfHidden);
 
   /// Closes the soft keyboard for the bound terminal.
   void closeKeyboard() => _state?.closeKeyboard();
+
+  /// Toggles the soft keyboard visibility for the bound terminal.
+  void toggleKeyboard(BuildContext context) => _state?.toggleKeyboard(context);
 
   /// Commits any in-progress IME composition text to the terminal before an
   /// out-of-band keybar action (such as `Tab`, `↵`, or paste).
@@ -387,9 +392,15 @@ class TerminalImeView extends StatefulWidget {
 }
 
 class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient {
+  static const Duration _maxTapDuration = Duration(milliseconds: 500);
+
   final TerminalImeSession _session = TerminalImeSession();
   TextInputConnection? _connection;
+  int? _activePointer;
+  Offset? _pointerDownPosition;
+  DateTime? _pointerDownAt;
   bool _hadSelectionOnPointerDown = false;
+  bool _pointerMovedBeyondSlop = false;
   String? _composingPreview;
 
   bool get _hasInputConnection => _connection != null && _connection!.attached;
@@ -429,7 +440,7 @@ class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient 
     } else if (!oldWidget.active && widget.active) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_canConnect) return;
-        requestKeyboard();
+        requestKeyboard(reattachIfHidden: true);
       });
     } else if (oldWidget.readOnly &&
         !widget.readOnly &&
@@ -446,17 +457,33 @@ class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient 
     super.dispose();
   }
 
-  void requestKeyboard() {
-    if (!_canConnect) return;
-    if (widget.focusNode.hasFocus) {
-      _openInputConnection();
-    } else {
+  bool _isSoftKeyboardVisible(BuildContext ctx) {
+    final mediaBottom = MediaQuery.maybeViewInsetsOf(ctx)?.bottom ?? 0;
+    final viewBottom = View.maybeOf(ctx)?.viewInsets.bottom ?? 0;
+    return mediaBottom > 0 || viewBottom > 0;
+  }
+
+  void requestKeyboard({bool reattachIfHidden = false}) {
+    if (!_canConnect || !mounted) return;
+    final keyboardHidden = !_isSoftKeyboardVisible(context);
+    if (!widget.focusNode.hasFocus) {
       widget.focusNode.requestFocus();
     }
+    _openInputConnection(forceReattach: reattachIfHidden && keyboardHidden);
   }
 
   void closeKeyboard() {
     _closeInputConnectionIfNeeded();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide').ignore();
+  }
+
+  void toggleKeyboard(BuildContext context) {
+    if (!_canConnect || !mounted) return;
+    if (_isSoftKeyboardVisible(context)) {
+      closeKeyboard();
+    } else {
+      requestKeyboard(reattachIfHidden: true);
+    }
   }
 
   void commitComposing() {
@@ -486,20 +513,28 @@ class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient 
   }
 
   void _onFocusChange() {
-    if (_canConnect &&
-        widget.focusNode.hasFocus &&
-        widget.focusNode.consumeKeyboardToken()) {
+    if (_canConnect && widget.focusNode.hasFocus) {
+      widget.focusNode.consumeKeyboardToken();
       _openInputConnection();
     } else if (!widget.focusNode.hasFocus || !_canConnect) {
       _closeInputConnectionIfNeeded();
     }
   }
 
-  void _openInputConnection() {
+  void _openInputConnection({bool forceReattach = false}) {
     if (!mounted || !_canConnect) return;
     if (_hasInputConnection) {
-      _connection!.show();
-      return;
+      if (!forceReattach) {
+        _connection!.show();
+        return;
+      }
+      // On Android (especially HyperOS/HarmonyOS/OneUI), after the user hides
+      // the IME via the Back button, FocusNode.hasFocus and _connection.attached
+      // often stay true while show() alone is ignored. Re-attaching forces
+      // TextInputPlugin.restartInput() + showSoftInput() cleanly.
+      commitComposing();
+      _connection!.close();
+      _connection = null;
     }
     _session.reset();
     final config = TextInputConfiguration(
@@ -544,6 +579,57 @@ class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient 
       widget.scrollController.jumpTo(
         widget.scrollController.position.maxScrollExtent,
       );
+    }
+  }
+
+  void _resetPointerTracking() {
+    _activePointer = null;
+    _pointerDownPosition = null;
+    _pointerDownAt = null;
+    _pointerMovedBeyondSlop = false;
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (_activePointer != null) {
+      // Multi-touch gesture (e.g. pinch); suppress tap-to-keyboard.
+      _pointerMovedBeyondSlop = true;
+      return;
+    }
+    _activePointer = event.pointer;
+    _pointerDownPosition = event.position;
+    _pointerDownAt = DateTime.now();
+    _hadSelectionOnPointerDown = widget.controller.selection != null;
+    _pointerMovedBeyondSlop = false;
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (event.pointer != _activePointer || _pointerDownPosition == null) return;
+    if ((event.position - _pointerDownPosition!).distance > kTouchSlop) {
+      _pointerMovedBeyondSlop = true;
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    if (event.pointer != _activePointer) return;
+    final downPos = _pointerDownPosition;
+    final downAt = _pointerDownAt;
+    final moved = _pointerMovedBeyondSlop;
+    final hadSelection = _hadSelectionOnPointerDown;
+    _resetPointerTracking();
+
+    if (hadSelection || moved || downPos == null || downAt == null) return;
+    if ((event.position - downPos).distance > kTouchSlop) return;
+    if (DateTime.now().difference(downAt) > _maxTapDuration) return;
+    if (widget.controller.selection != null) return;
+
+    // xterm 4.0.0's TerminalGestureDetector accepts onTapUp but never invokes
+    // it, so we re-summon the soft keyboard directly on clean pointer taps.
+    requestKeyboard(reattachIfHidden: true);
+  }
+
+  void _handlePointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _activePointer) {
+      _resetPointerTracking();
     }
   }
 
@@ -627,9 +713,10 @@ class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient 
       children: [
         Listener(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) {
-            _hadSelectionOnPointerDown = widget.controller.selection != null;
-          },
+          onPointerDown: _handlePointerDown,
+          onPointerMove: _handlePointerMove,
+          onPointerUp: _handlePointerUp,
+          onPointerCancel: _handlePointerCancel,
           child: TerminalView(
             widget.terminal,
             key: widget.terminalViewKey,
@@ -643,11 +730,6 @@ class _TerminalImeViewState extends State<TerminalImeView> with TextInputClient 
             padding: widget.padding,
             textStyle: widget.textStyle,
             onKeyEvent: _handleKeyEvent,
-            onTapUp: (_, _) {
-              if (!_hadSelectionOnPointerDown) {
-                requestKeyboard();
-              }
-            },
           ),
         ),
         if (composing != null && composing.isNotEmpty)

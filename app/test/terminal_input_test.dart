@@ -356,6 +356,7 @@ void main() {
       );
       await tester.pump();
 
+      expect(find.byKey(const ValueKey('term-key-keyboard')), findsOneWidget);
       expect(find.byKey(const ValueKey('term-key-enter')), findsOneWidget);
       expect(tester.testTextInput.isVisible, isTrue);
 
@@ -374,5 +375,134 @@ void main() {
       expect(find.text('Shell 2'), findsOneWidget);
       expect(tester.testTextInput.isVisible, isTrue);
     });
+
+    testWidgets(
+      'tapping TerminalImeView re-opens soft keyboard after dismiss and ignores drags',
+      (tester) async {
+        final outputs = <String>[];
+        final terminal = Terminal(onOutput: outputs.add);
+        final controller = TerminalController();
+        final focusNode = FocusNode();
+        final scrollController = ScrollController();
+        final imeController = TerminalImeController();
+        addTearDown(() {
+          controller.dispose();
+          focusNode.dispose();
+          scrollController.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 360,
+                height: 300,
+                child: TerminalImeView(
+                  terminal: terminal,
+                  controller: controller,
+                  focusNode: focusNode,
+                  scrollController: scrollController,
+                  imeController: imeController,
+                  active: true,
+                  autofocus: true,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(focusNode.hasFocus, isTrue);
+
+        // Simulate Android Back dismissing the soft keyboard while FocusNode
+        // stays focused and TextInputConnection stays attached.
+        tester.testTextInput.hide();
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isFalse);
+
+        // Dragging to scroll should NOT spuriously summon the keyboard.
+        await tester.drag(
+          find.byType(TerminalImeView),
+          const Offset(0, -80),
+        );
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isFalse);
+
+        // A clean tap anywhere on the terminal MUST re-attach & show the keyboard.
+        await tester.tap(find.byType(TerminalImeView));
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        // Typing after re-summon still reaches the terminal cleanly.
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '  pwd',
+            selection: TextSelection.collapsed(offset: 5),
+          ),
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.newline);
+        await tester.pump();
+        expect(outputs, ['pwd', '\r']);
+
+        // Dismiss again and verify keyboard toggle button re-opens it.
+        tester.testTextInput.hide();
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isFalse);
+        final ctx = tester.element(find.byType(TerminalImeView));
+        imeController.toggleKeyboard(ctx);
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.testTextInput.isVisible, isTrue);
+      },
+    );
+
+    testWidgets(
+      'toggleKeyboard hides keyboard when viewInsets reports keyboard visible',
+      (tester) async {
+        final terminal = Terminal();
+        final controller = TerminalController();
+        final focusNode = FocusNode();
+        final scrollController = ScrollController();
+        final imeController = TerminalImeController();
+        addTearDown(() {
+          controller.dispose();
+          focusNode.dispose();
+          scrollController.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(360, 640),
+                viewInsets: EdgeInsets.only(bottom: 280),
+              ),
+              child: Scaffold(
+                resizeToAvoidBottomInset: false,
+                body: SizedBox(
+                  width: 360,
+                  height: 300,
+                  child: TerminalImeView(
+                    terminal: terminal,
+                    controller: controller,
+                    focusNode: focusNode,
+                    scrollController: scrollController,
+                    imeController: imeController,
+                    active: true,
+                    autofocus: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        final ctx = tester.element(find.byType(TerminalImeView));
+        imeController.toggleKeyboard(ctx);
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isFalse);
+      },
+    );
   });
 }

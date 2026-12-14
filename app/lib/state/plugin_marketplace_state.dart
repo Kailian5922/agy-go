@@ -7,10 +7,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../runtime/runtime_channel.dart';
 import 'agy_config_state.dart';
+import 'mcp_oauth_client.dart';
 import 'plugin_marketplace_catalog.dart';
 import 'runtime_state.dart';
 import 'settings_state.dart';
 
+export 'mcp_oauth_client.dart';
 export 'plugin_marketplace_catalog.dart';
 
 /// Official Google Antigravity plugin marketplace identifiers shared by the
@@ -128,7 +130,7 @@ enum PluginMobileCompat {
     PluginMobileCompat.apiKey =>
       '安装后可在 AGY Go 内点击「配置凭据」填写 API Key 或服务地址，保存后立即启用。',
     PluginMobileCompat.oauth =>
-      '远程 MCP 插件，安装后首次连接需在内置终端运行 /mcp 触发浏览器 OAuth 授权。',
+      '远程 MCP / OAuth 插件，安装后点击「登录授权 OAuth」即可通过系统浏览器一键授权并自动挂载至聊天会话。',
     PluginMobileCompat.desktopNote =>
       '包含桌面端工具或侧边栏 Sidecar；在手机端仍可正常加载其 Skills 与 Rules 指导能力。',
   };
@@ -426,11 +428,31 @@ class PluginOAuthServerInfo {
     required this.serverKey,
     this.serverUrl = '',
     this.clientId = '',
+    this.scopes = const [],
+    this.transportType = 'http',
+    this.authorized = false,
+    this.expiresAt,
+    this.hasRefreshToken = false,
+    this.isCliAuth = false,
   });
 
   final String serverKey;
   final String serverUrl;
   final String clientId;
+  final List<String> scopes;
+  final String transportType;
+  final bool authorized;
+  final DateTime? expiresAt;
+  final bool hasRefreshToken;
+  final bool isCliAuth;
+
+  bool get supportsInAppOAuth {
+    if (isCliAuth) return false;
+    final u = serverUrl.trim();
+    return u.startsWith('https://') ||
+        u.startsWith('http://127.0.0.1') ||
+        u.startsWith('http://localhost');
+  }
 }
 
 class PluginCredentialSpec {
@@ -455,6 +477,10 @@ class PluginCredentialSpec {
   bool get missingRequiredVariables => variables.any(
     (v) => v.required && (savedValues[v.name] ?? v.defaultValue).trim().isEmpty,
   );
+
+  bool get hasUnauthorizedOAuth => oauthServers.any((s) => !s.authorized);
+
+  bool get needsSetup => missingRequiredVariables || hasUnauthorizedOAuth;
 }
 
 class PluginActionResult {
@@ -810,15 +836,52 @@ List<MarketplacePluginEntry> parseMarketplaceJson(String raw) {
   }
 }
 
-/// Inspects an installed plugin's `mcp_config.json` and `auth.json` to extract
-/// user-prompted credential variables and OAuth servers.
+/// Inspects an installed plugin's `mcp_config.json` (`.mcp.json` / `mcp.json`)
+/// and `auth.json` to extract user-prompted credential variables, remote OAuth
+/// MCP servers, and live authorization status.
 Future<PluginCredentialSpec> inspectPluginCredentials({
   required String pluginId,
   required String pluginDir,
   required String globalConfigJsonPath,
+  String globalMcpConfigPath = '',
+  String homePath = '',
+  PluginMobileCompat? mobileCompatHint,
 }) async {
   final varsByName = <String, PluginCredentialVar>{};
   final oauthServers = <PluginOAuthServerInfo>[];
+  final seenOAuthKeys = <String>{};
+
+  final effectiveMcpPath = globalMcpConfigPath.trim().isNotEmpty
+      ? globalMcpConfigPath.trim()
+      : (globalConfigJsonPath.trim().endsWith('config.json')
+            ? globalConfigJsonPath.trim().replaceFirst(
+                RegExp(r'config\.json$'),
+                'mcp_config.json',
+              )
+            : '');
+  final effectiveHomePath = homePath.trim().isNotEmpty
+      ? homePath.trim()
+      : _inferHomeFromConfigPath(globalConfigJsonPath);
+
+  final oauthTokens = await readMcpOAuthTokens(effectiveHomePath);
+  final globalMcpJson = effectiveMcpPath.isNotEmpty
+      ? await _readJsonFileSafe(effectiveMcpPath)
+      : const <String, Object?>{};
+
+  McpOAuthTokenRecord? findTokenForUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return null;
+    final direct = oauthTokens[trimmed];
+    if (direct != null) return direct;
+    final normalized = trimmed.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+    for (final kv in oauthTokens.entries) {
+      if (kv.key.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase() ==
+          normalized) {
+        return kv.value;
+      }
+    }
+    return null;
+  }
 
   // 1. Read saved values from ~/.gemini/config/config.json -> plugins[id].variables
   final savedValues = <String, String>{};
@@ -837,95 +900,181 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     }
   }
 
-  // 2. Inspect <pluginDir>/mcp_config.json
-  final mcpFile = File('$pluginDir/mcp_config.json');
-  if (await mcpFile.exists()) {
+  // 2. Inspect <pluginDir>/mcp_config.json, .mcp.json, and mcp.json
+  final seenServerKeys = <String>{};
+  for (final rel in const ['mcp_config.json', '.mcp.json', 'mcp.json']) {
+    final mcpFile = File('$pluginDir/$rel');
+    if (!await mcpFile.exists()) continue;
     final mcpJson = await _readJsonFileSafe(mcpFile.path);
     final servers = mcpJson['mcpServers'];
-    if (servers is Map) {
-      for (final entry in servers.entries) {
-        final serverKey = entry.key.toString();
-        final server = entry.value;
-        if (server is! Map) continue;
+    if (servers is! Map) continue;
+    for (final entry in servers.entries) {
+      final serverKey = entry.key.toString().trim();
+      if (serverKey.isEmpty || !seenServerKeys.add(serverKey)) continue;
+      final server = entry.value;
+      if (server is! Map) continue;
 
-        final serverUrl =
-            (server['serverUrl'] as String? ?? server['url'] as String? ?? '')
-                .trim();
+      final serverUrl =
+          (server['serverUrl'] as String? ??
+                  server['url'] as String? ??
+                  server['httpUrl'] as String? ??
+                  '')
+              .trim();
+      final transportType =
+          ((server['type'] as String? ?? '').trim().toLowerCase() == 'sse')
+              ? 'sse'
+              : 'http';
 
-        // Check OAuth declaration
-        if (server['oauth'] is Map) {
-          final oauth = server['oauth'] as Map;
+      var serverHasVars = false;
+
+      // Check explicit `variables` (array or map form)
+      final rawVars = server['variables'];
+      if (rawVars is List) {
+        for (final item in rawVars) {
+          if (item is! Map) continue;
+          final name = (item['name'] as String? ?? '').trim();
+          if (name.isEmpty) continue;
+          serverHasVars = true;
+          varsByName[name] = PluginCredentialVar(
+            name: name,
+            label: (item['label'] as String? ?? '').trim().isNotEmpty
+                ? (item['label'] as String).trim()
+                : name,
+            description: (item['description'] as String? ?? '').trim(),
+            helpUrl:
+                (item['helpUrl'] as String? ?? item['url'] as String? ?? '')
+                    .trim(),
+            defaultValue: (item['default']?.toString() ?? '').trim(),
+            secret:
+                item['secret'] != false &&
+                _looksSecretVarName(name, item['secret']),
+            required: item['required'] != false && item['optional'] != true,
+            serverKey: serverKey,
+          );
+        }
+      } else if (rawVars is Map) {
+        for (final kv in rawVars.entries) {
+          final name = kv.key.toString().trim();
+          if (name.isEmpty) continue;
+          serverHasVars = true;
+          final meta = kv.value is Map ? kv.value as Map : const {};
+          varsByName[name] = PluginCredentialVar(
+            name: name,
+            label: (meta['label'] as String? ?? '').trim().isNotEmpty
+                ? (meta['label'] as String).trim()
+                : name,
+            description: (meta['description'] as String? ?? '').trim(),
+            helpUrl:
+                (meta['helpUrl'] as String? ?? meta['url'] as String? ?? '')
+                    .trim(),
+            defaultValue: (meta['default']?.toString() ?? '').trim(),
+            secret: _looksSecretVarName(name, meta['secret']),
+            required: meta['required'] != false && meta['optional'] != true,
+            serverKey: serverKey,
+          );
+        }
+      }
+
+      // Also scan ${VAR_NAME} placeholders in server definition as fallback
+      final serialized = jsonEncode(server);
+      for (final m in RegExp(
+        r'\$\{([A-Z][A-Z0-9_]{1,63})\}',
+      ).allMatches(serialized)) {
+        final varName = m.group(1)!;
+        if (varName == 'PLUGIN_ROOT' ||
+            varName == 'PLUGIN_DATA' ||
+            varName == 'HOME' ||
+            varName == 'PWD') {
+          continue;
+        }
+        serverHasVars = true;
+        varsByName.putIfAbsent(
+          varName,
+          () => PluginCredentialVar(
+            name: varName,
+            label: varName,
+            secret: _looksSecretVarName(varName, null),
+            required: true,
+            serverKey: serverKey,
+          ),
+        );
+      }
+
+      // Check explicit or implicit OAuth 2.1 declaration.
+      // Per official Antigravity MCP docs, remote HTTPS servers supporting
+      // MCP OAuth 2.1 auto-discovery (e.g. Cloudflare, Linear, Figma, Notion)
+      // declare only `serverUrl` without an explicit `oauth` block.
+      final rawOAuth = server['oauth'];
+      final explicitOAuthDisabled =
+          rawOAuth == false ||
+          (rawOAuth is Map && rawOAuth['enabled'] == false);
+      final explicitOAuthEnabled =
+          rawOAuth == true || (rawOAuth is Map && rawOAuth['enabled'] != false);
+
+      final headers = server['headers'];
+      final hasStaticAuthHeader =
+          headers is Map &&
+          headers.entries.any((h) {
+            final hk = h.key.toString().toLowerCase();
+            final hv = (h.value?.toString() ?? '').trim();
+            return hv.isNotEmpty &&
+                (hk == 'authorization' ||
+                    hk == 'x-api-key' ||
+                    hk == 'api-key' ||
+                    hk == 'apikey' ||
+                    hk == 'x-auth-token');
+          });
+      final authProviderType = (server['authProviderType'] as String? ?? '')
+          .trim()
+          .toLowerCase();
+      final isRemoteOAuthUrl =
+          serverUrl.startsWith('https://') ||
+          serverUrl.startsWith('http://127.0.0.1') ||
+          serverUrl.startsWith('http://localhost');
+      final implicitRemoteOAuth =
+          !explicitOAuthDisabled &&
+          isRemoteOAuthUrl &&
+          !serverHasVars &&
+          !hasStaticAuthHeader &&
+          authProviderType != 'google_credentials' &&
+          mobileCompatHint != PluginMobileCompat.full;
+
+      if (explicitOAuthEnabled || implicitRemoteOAuth) {
+        final oauthMap = rawOAuth is Map ? rawOAuth : const <Object?, Object?>{};
+        final scopes = <String>[];
+        if (oauthMap['scopes'] is List) {
+          for (final s in oauthMap['scopes'] as List) {
+            final str = s?.toString().trim() ?? '';
+            if (str.isNotEmpty) scopes.add(str);
+          }
+        }
+        final tokenRec = findTokenForUrl(serverUrl);
+        final inGlobalMcp = hasAuthorizedPluginMcpInConfig(
+          globalMcpJson: globalMcpJson,
+          pluginId: pluginId,
+          serverKey: serverKey,
+          serverUrl: serverUrl,
+        );
+        final authorized =
+            (tokenRec != null &&
+                tokenRec.hasAccessToken &&
+                (!tokenRec.isExpired || tokenRec.hasRefreshToken)) ||
+            inGlobalMcp;
+        if (seenOAuthKeys.add(serverKey.toLowerCase())) {
           oauthServers.add(
             PluginOAuthServerInfo(
               serverKey: serverKey,
               serverUrl: serverUrl,
-              clientId: (oauth['clientId'] as String? ?? '').trim(),
-            ),
-          );
-        }
-
-        // Check explicit `variables` (array or map form)
-        final rawVars = server['variables'];
-        if (rawVars is List) {
-          for (final item in rawVars) {
-            if (item is! Map) continue;
-            final name = (item['name'] as String? ?? '').trim();
-            if (name.isEmpty) continue;
-            varsByName[name] = PluginCredentialVar(
-              name: name,
-              label: (item['label'] as String? ?? '').trim().isNotEmpty
-                  ? (item['label'] as String).trim()
-                  : name,
-              description: (item['description'] as String? ?? '').trim(),
-              helpUrl:
-                  (item['helpUrl'] as String? ?? item['url'] as String? ?? '')
+              clientId:
+                  (oauthMap['clientId'] as String? ??
+                          oauthMap['client_id'] as String? ??
+                          '')
                       .trim(),
-              defaultValue: (item['default']?.toString() ?? '').trim(),
-              secret: item['secret'] != false && _looksSecretVarName(name, item['secret']),
-              required: item['required'] != false && item['optional'] != true,
-              serverKey: serverKey,
-            );
-          }
-        } else if (rawVars is Map) {
-          for (final kv in rawVars.entries) {
-            final name = kv.key.toString().trim();
-            if (name.isEmpty) continue;
-            final meta = kv.value is Map ? kv.value as Map : const {};
-            varsByName[name] = PluginCredentialVar(
-              name: name,
-              label: (meta['label'] as String? ?? '').trim().isNotEmpty
-                  ? (meta['label'] as String).trim()
-                  : name,
-              description: (meta['description'] as String? ?? '').trim(),
-              helpUrl:
-                  (meta['helpUrl'] as String? ?? meta['url'] as String? ?? '')
-                      .trim(),
-              defaultValue: (meta['default']?.toString() ?? '').trim(),
-              secret: _looksSecretVarName(name, meta['secret']),
-              required: meta['required'] != false && meta['optional'] != true,
-              serverKey: serverKey,
-            );
-          }
-        }
-
-        // Also scan ${VAR_NAME} placeholders in server definition as fallback
-        final serialized = jsonEncode(server);
-        for (final m in RegExp(r'\$\{([A-Z][A-Z0-9_]{1,63})\}').allMatches(serialized)) {
-          final varName = m.group(1)!;
-          if (varName == 'PLUGIN_ROOT' ||
-              varName == 'PLUGIN_DATA' ||
-              varName == 'HOME' ||
-              varName == 'PWD') {
-            continue;
-          }
-          varsByName.putIfAbsent(
-            varName,
-            () => PluginCredentialVar(
-              name: varName,
-              label: varName,
-              secret: _looksSecretVarName(varName, null),
-              required: true,
-              serverKey: serverKey,
+              scopes: scopes,
+              transportType: transportType,
+              authorized: authorized,
+              expiresAt: tokenRec?.expiry,
+              hasRefreshToken: tokenRec?.hasRefreshToken ?? false,
             ),
           );
         }
@@ -933,7 +1082,7 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     }
   }
 
-  // 3. Inspect <pluginDir>/auth.json (API key providers)
+  // 3. Inspect <pluginDir>/auth.json (API key and OAuth providers)
   final authFile = File('$pluginDir/auth.json');
   if (await authFile.exists()) {
     final authJson = await _readJsonFileSafe(authFile.path);
@@ -942,10 +1091,45 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
       for (final p in authJson['providers'] as List) {
         if (p is Map) providers.add(p);
       }
-    } else if (authJson['envVar'] is String || authJson['name'] is String) {
+    } else if (authJson.isNotEmpty) {
       providers.add(authJson);
     }
     for (final p in providers) {
+      final type = (p['type'] as String? ?? '').trim().toLowerCase();
+      final clientId =
+          (p['clientId'] as String? ?? p['client_id'] as String? ?? '').trim();
+      final authUrl =
+          (p['authUrl'] as String? ??
+                  p['authorizationUrl'] as String? ??
+                  p['authorization_endpoint'] as String? ??
+                  '')
+              .trim();
+      final isOAuthProvider =
+          type == 'oauth' ||
+          type == 'oauth2' ||
+          clientId.isNotEmpty ||
+          authUrl.isNotEmpty;
+      if (isOAuthProvider) {
+        final key =
+            (p['name'] as String? ?? p['id'] as String? ?? pluginId).trim();
+        final serverUrl = (p['serverUrl'] as String? ?? '').trim();
+        final tokenRec = findTokenForUrl(serverUrl);
+        if (key.isNotEmpty && seenOAuthKeys.add(key.toLowerCase())) {
+          oauthServers.add(
+            PluginOAuthServerInfo(
+              serverKey: key,
+              serverUrl: serverUrl,
+              clientId: clientId,
+              authorized: tokenRec != null && tokenRec.hasAccessToken,
+              expiresAt: tokenRec?.expiry,
+              hasRefreshToken: tokenRec?.hasRefreshToken ?? false,
+              isCliAuth: serverUrl.isEmpty,
+            ),
+          );
+        }
+        continue;
+      }
+
       final name = (p['envVar'] as String? ?? p['name'] as String? ?? '').trim();
       if (name.isEmpty) continue;
       varsByName.putIfAbsent(
@@ -965,6 +1149,17 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     }
   }
 
+  // 4. Fallback when catalog marks a plugin as requiring OAuth (e.g. Google
+  // Workspace CLI plugins like gdrive/gmail) even if no local mcp_config.json
+  // declares an endpoint yet.
+  if (oauthServers.isEmpty &&
+      varsByName.isEmpty &&
+      mobileCompatHint == PluginMobileCompat.oauth) {
+    oauthServers.add(
+      PluginOAuthServerInfo(serverKey: pluginId, isCliAuth: true),
+    );
+  }
+
   return PluginCredentialSpec(
     pluginId: pluginId,
     pluginDir: pluginDir,
@@ -972,6 +1167,12 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
     oauthServers: oauthServers,
     savedValues: savedValues,
   );
+}
+
+String _inferHomeFromConfigPath(String configPath) {
+  final idx = configPath.indexOf('/.gemini/');
+  if (idx <= 0) return '';
+  return configPath.substring(0, idx);
 }
 
 bool _looksSecretVarName(String name, Object? explicitSecret) {
@@ -1338,10 +1539,14 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   Future<PluginActionResult> installPlugin(
     String rawTarget, {
     String? knownId,
+    PluginMobileCompat? mobileCompatHint,
   }) async {
     final target = normalizePluginInstallTarget(rawTarget);
     if (target.isEmpty) {
-      return const PluginActionResult(ok: false, message: '请输入有效的插件 ID、GitHub 链接或本地目录');
+      return const PluginActionResult(
+        ok: false,
+        message: '请输入有效的插件 ID、GitHub 链接或本地目录',
+      );
     }
 
     final busyKey = (knownId ?? _inferPluginIdFromTarget(target)).toLowerCase();
@@ -1355,15 +1560,16 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     if (isOfficial && settings.authMode == LocalAuthMode.geminiApiKey) {
       return const PluginActionResult(
         ok: false,
-        message: '官方插件商店需要 Google 账号 OAuth 登录（当前为 API Key 模式，请先切换登录方式，或改用 GitHub 链接安装）',
+        message:
+            '官方插件商店需要 Google 账号 OAuth 登录（当前为 API Key 模式，请先切换登录方式，或改用 GitHub 链接安装）',
       );
     }
 
     _setBusy(busyKey, true);
     try {
-      final res = await _runtimeChannel.runPluginCommand(
+      var res = await _runtimeChannel.runPluginCommand(
         ['install', target],
-        timeoutSeconds: 120,
+        timeoutSeconds: 180,
       );
       if (res['unsupported'] == true) {
         return const PluginActionResult(
@@ -1371,15 +1577,46 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           message: '当前平台不支持调用本地 agy CLI 安装插件',
         );
       }
-      final exitCode = (res['exitCode'] as num?)?.toInt() ?? -1;
-      final stdout = stripAnsiEscapes(res['stdout'] as String? ?? '').trim();
-      final stderr = stripAnsiEscapes(res['stderr'] as String? ?? '').trim();
-      final combined = '$stdout\n$stderr'.trim();
+      var exitCode = (res['exitCode'] as num?)?.toInt() ?? -1;
+      var stdout = stripAnsiEscapes(res['stdout'] as String? ?? '').trim();
+      var stderr = stripAnsiEscapes(res['stderr'] as String? ?? '').trim();
+      var combined = '$stdout\n$stderr'.trim();
+
+      // If `id@antigravity-plugins-official` fails with an unknown-marketplace
+      // or not-found error, retry once using the bare plugin ID.
+      if (exitCode != 0 && target.endsWith('@$kOfficialMarketplace')) {
+        final lowErr = combined.toLowerCase();
+        if (lowErr.contains('not found') ||
+            lowErr.contains('unknown marketplace') ||
+            lowErr.contains('no marketplace') ||
+            lowErr.contains('invalid marketplace')) {
+          final bareId = target.split('@').first.trim();
+          if (bareId.isNotEmpty) {
+            final retryRes = await _runtimeChannel.runPluginCommand(
+              ['install', bareId],
+              timeoutSeconds: 180,
+            );
+            final retryCode = (retryRes['exitCode'] as num?)?.toInt() ?? -1;
+            if (retryCode == 0) {
+              res = retryRes;
+              exitCode = 0;
+              stdout = stripAnsiEscapes(retryRes['stdout'] as String? ?? '')
+                  .trim();
+              stderr = stripAnsiEscapes(retryRes['stderr'] as String? ?? '')
+                  .trim();
+              combined = '$stdout\n$stderr'.trim();
+            }
+          }
+        }
+      }
 
       if (exitCode != 0) {
         return PluginActionResult(
           ok: false,
-          message: _summarizeCliError(combined, fallback: '插件安装失败（退出码 $exitCode）'),
+          message: _summarizeCliError(
+            combined,
+            fallback: '插件安装失败（退出码 $exitCode）',
+          ),
           stdout: stdout,
           stderr: stderr,
         );
@@ -1391,25 +1628,60 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       ]).timeout(const Duration(seconds: 15), onTimeout: () => const []);
 
       final lower = combined.toLowerCase();
-      final needsCreds =
+      final cliNeedsCreds =
           lower.contains('disabled until its mcp') ||
           lower.contains('variables') ||
           lower.contains('configured');
-      final resolvedId = _inferPluginIdFromInstallOutput(stdout) ??
+      final resolvedId =
+          _inferPluginIdFromInstallOutput(stdout) ??
           (knownId ?? _inferPluginIdFromTarget(target));
+
+      // Inspect newly installed plugin files to detect OAuth or required vars
+      // so OAuth plugins immediately prompt the user to sign in after install.
+      final catalogMatch = state.catalog.cast<MarketplacePluginEntry?>().firstWhere(
+        (e) => e?.id.toLowerCase() == resolvedId.toLowerCase(),
+        orElse: () => null,
+      );
+      final effectiveHint = mobileCompatHint ?? catalogMatch?.mobileCompat;
+      final cfg = ref.read(agyConfigProvider);
+      final local = cfg.plugins.cast<AgyPluginItem?>().firstWhere(
+        (p) => p?.id.toLowerCase() == resolvedId.toLowerCase(),
+        orElse: () => null,
+      );
+      final cli = state.cliInstalledById[resolvedId.toLowerCase()];
+      final installedDir = local?.dirPath.isNotEmpty == true
+          ? local!.dirPath
+          : (cli?.path ?? '');
+      var needsOAuth = effectiveHint == PluginMobileCompat.oauth;
+      var needsCreds = cliNeedsCreds || needsOAuth;
+      if (installedDir.isNotEmpty) {
+        final spec = await inspectPluginCredentials(
+          pluginId: resolvedId,
+          pluginDir: installedDir,
+          globalConfigJsonPath: cfg.globalConfigJsonPath,
+          homePath: ref.read(localRuntimeProvider).status.homePath ?? '',
+          mobileCompatHint: effectiveHint,
+        );
+        needsOAuth = spec.hasUnauthorizedOAuth;
+        needsCreds = cliNeedsCreds || spec.needsSetup;
+      }
+
+      final message = needsOAuth
+          ? '已安装「$resolvedId」，请完成 OAuth 授权登录以启用远程服务'
+          : (needsCreds
+                ? '已安装「$resolvedId」，需要填写凭据变量后才能启用'
+                : '已安装插件「$resolvedId」');
 
       return PluginActionResult(
         ok: true,
-        message: needsCreds
-            ? '已安装「$resolvedId」，需要填写凭据变量后才能启用'
-            : '已安装插件「$resolvedId」',
+        message: message,
         stdout: stdout,
         stderr: stderr,
         needsCredentialSetup: needsCreds,
         pluginId: resolvedId,
       );
     } catch (e) {
-      return PluginActionResult(ok: false, message: '安装失败：$e');
+      return PluginActionResult(ok: false, message: '安装失败：$e', stderr: '$e');
     } finally {
       _setBusy(busyKey, false);
     }
@@ -1545,12 +1817,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     AgyPluginItem? localPlugin,
   }) async {
     final cfg = ref.read(agyConfigProvider);
-    final mcpConfigPath = cfg.globalConfigJsonPath.isEmpty
-        ? ''
-        : cfg.globalConfigJsonPath.replaceFirst(
-            RegExp(r'config\.json$'),
-            'mcp_config.json',
-          );
+    final mcpConfigPath = _resolveGlobalMcpConfigPath(cfg);
     await persistPluginCredentials(
       pluginId: pluginId,
       pluginDir: pluginDir,
@@ -1572,6 +1839,117 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           : '凭据已写入配置与 MCP 覆盖（重连会话即可生效）',
       pluginId: pluginId,
     );
+  }
+
+  /// Persists a freshly obtained OAuth 2.1 token for a plugin's remote MCP
+  /// server into both `~/.gemini/antigravity-cli/mcp_oauth_tokens.json` and
+  /// `~/.gemini/config/mcp_config.json`, then refreshes config & enables the plugin.
+  Future<PluginActionResult> saveOAuthAuthorization({
+    required String pluginId,
+    required String serverKey,
+    required String serverUrl,
+    required McpOAuthTokenRecord tokenRecord,
+    String transportType = 'http',
+    AgyPluginItem? localPlugin,
+  }) async {
+    final cfg = ref.read(agyConfigProvider);
+    final homePath = _resolveHomePath(cfg);
+    final mcpConfigPath = _resolveGlobalMcpConfigPath(cfg);
+
+    await saveMcpOAuthToken(homePath: homePath, record: tokenRecord);
+    await persistPluginMcpAuthOverride(
+      globalMcpConfigPath: mcpConfigPath,
+      pluginId: pluginId,
+      serverKey: serverKey,
+      serverUrl: serverUrl,
+      authorizationHeader: tokenRecord.authorizationHeader,
+      transportType: transportType,
+    );
+    await ref.read(agyConfigProvider.notifier).refresh();
+    await setPluginEnabled(pluginId, true, localPlugin: localPlugin);
+    return PluginActionResult(
+      ok: true,
+      message: '已完成「$serverKey」OAuth 授权并挂载至 MCP（新开对话立即生效）',
+      pluginId: pluginId,
+    );
+  }
+
+  /// Saves a manually entered Bearer/API token for a remote MCP server as an
+  /// authorized override in `~/.gemini/config/mcp_config.json`.
+  Future<PluginActionResult> saveManualBearerToken({
+    required String pluginId,
+    required String serverKey,
+    required String serverUrl,
+    required String rawToken,
+    String transportType = 'http',
+    AgyPluginItem? localPlugin,
+  }) async {
+    final trimmed = rawToken.trim();
+    if (trimmed.isEmpty) {
+      return const PluginActionResult(ok: false, message: '请输入有效的 API Token');
+    }
+    final authHeader = trimmed.toLowerCase().startsWith('bearer ')
+        ? trimmed
+        : 'Bearer $trimmed';
+    final cfg = ref.read(agyConfigProvider);
+    final mcpConfigPath = _resolveGlobalMcpConfigPath(cfg);
+    await persistPluginMcpAuthOverride(
+      globalMcpConfigPath: mcpConfigPath,
+      pluginId: pluginId,
+      serverKey: serverKey,
+      serverUrl: serverUrl,
+      authorizationHeader: authHeader,
+      transportType: transportType,
+    );
+    await ref.read(agyConfigProvider.notifier).refresh();
+    await setPluginEnabled(pluginId, true, localPlugin: localPlugin);
+    return PluginActionResult(
+      ok: true,
+      message: '已保存「$serverKey」API Token 并挂载至 MCP（新开对话立即生效）',
+      pluginId: pluginId,
+    );
+  }
+
+  /// Revokes stored local OAuth / Bearer authorization for a plugin MCP server.
+  Future<PluginActionResult> clearOAuthAuthorization({
+    required String pluginId,
+    required String serverKey,
+    required String serverUrl,
+  }) async {
+    final cfg = ref.read(agyConfigProvider);
+    final homePath = _resolveHomePath(cfg);
+    final mcpConfigPath = _resolveGlobalMcpConfigPath(cfg);
+    await removeMcpOAuthToken(homePath: homePath, serverUrl: serverUrl);
+    await removePluginMcpAuthOverride(
+      globalMcpConfigPath: mcpConfigPath,
+      pluginId: pluginId,
+      serverKey: serverKey,
+      serverUrl: serverUrl,
+    );
+    await ref.read(agyConfigProvider.notifier).refresh();
+    return PluginActionResult(
+      ok: true,
+      message: '已清除「$serverKey」的本地 OAuth 授权',
+      pluginId: pluginId,
+    );
+  }
+
+  String _resolveGlobalMcpConfigPath(AgyConfigState cfg) {
+    if (cfg.globalConfigJsonPath.isNotEmpty) {
+      return cfg.globalConfigJsonPath.replaceFirst(
+        RegExp(r'config\.json$'),
+        'mcp_config.json',
+      );
+    }
+    final home = _resolveHomePath(cfg);
+    if (home.isEmpty) return '';
+    return '$home/.gemini/config/mcp_config.json';
+  }
+
+  String _resolveHomePath(AgyConfigState cfg) {
+    final runtimeHome = ref.read(localRuntimeProvider).status.homePath ?? '';
+    if (runtimeHome.trim().isNotEmpty) return runtimeHome.trim();
+    return _inferHomeFromConfigPath(cfg.globalConfigJsonPath);
   }
 
   void _setBusy(String key, bool busy) {

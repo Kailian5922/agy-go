@@ -233,6 +233,7 @@ object AppineRuntime {
             add("--env"); add("TERM=xterm-256color")
             add("--env"); add("LANG=C.UTF-8")
             add("--env"); add("SHELL=/bin/bash")
+            add("--env"); add("TMPDIR=/root/.cache/tmp")
             add("--env"); add("XDG_CONFIG_HOME=/root/.config")
             add("--env"); add("XDG_CACHE_HOME=/root/.cache")
             add("--env"); add("XDG_DATA_HOME=/root/.local/share")

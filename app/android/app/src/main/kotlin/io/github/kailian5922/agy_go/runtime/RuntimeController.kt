@@ -1462,7 +1462,15 @@ class RuntimeController private constructor(private val context: Context) {
                     )
                 }
                 val pluginArgs = listOf("plugin") + mappedArgs
-                val guestEnv = listOf("NO_BROWSER=1", "NO_COLOR=1", "CLICOLOR=0")
+                val guestEnv = buildList {
+                    add("NO_BROWSER=1")
+                    add("NO_COLOR=1")
+                    add("CLICOLOR=0")
+                    add("TMPDIR=/root/.cache/tmp")
+                    for ((k, v) in AgyAuthHelper.environmentOverrides(currentAuth)) {
+                        add("$k=$v")
+                    }
+                }
                 val safBridge = if (activeBackend == RuntimeBackend.APPINE) ensureSafBridgeReady() else null
                 val cmd = when (activeBackend) {
                     RuntimeBackend.APPINE -> AgyProcess.buildAppineCommand(
@@ -1487,7 +1495,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["HOME"] = installer.homeDir.absolutePath
                     env["USER"] = "agy"
                     env["SHELL"] = if (activeBackend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
-                    env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
+                    env["TMPDIR"] = File(installer.homeDir, ".cache/tmp").apply { mkdirs() }.absolutePath
                     env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
@@ -1495,6 +1503,9 @@ class RuntimeController private constructor(private val context: Context) {
                     env["NO_BROWSER"] = "1"
                     env["NO_COLOR"] = "1"
                     env["CLICOLOR"] = "0"
+                    val loopbackBypass = AgyProcess.mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
+                    env["NO_PROXY"] = loopbackBypass
+                    env["no_proxy"] = loopbackBypass
                     val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                     env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
                     if (activeBackend == RuntimeBackend.APPINE && safBridge != null) {

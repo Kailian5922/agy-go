@@ -694,6 +694,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                   pluginDir: item.dirPath,
                                   iconUrl: catalogEntry?.iconUrl ?? '',
                                   localPlugin: item.localPlugin,
+                                  mobileCompat: catalogEntry?.mobileCompat,
                                 ),
                               ),
                             ),
@@ -730,6 +731,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                                     pluginDir: item.dirPath,
                                     iconUrl: catalogEntry?.iconUrl ?? '',
                                     localPlugin: item.localPlugin,
+                                    mobileCompat: catalogEntry?.mobileCompat,
                                   );
                                 } else if (!res.ok) {
                                   showBriefNotice(context, res.message);

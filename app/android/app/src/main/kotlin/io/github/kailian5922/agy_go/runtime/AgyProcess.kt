@@ -765,6 +765,7 @@ class AgyProcess(
                 add("TERM=xterm-256color")
                 add("LANG=C.UTF-8")
                 add("SHELL=$guestShell")
+                add("TMPDIR=/root/.cache/tmp")
                 add("XDG_CONFIG_HOME=/root/.config")
                 add("XDG_CACHE_HOME=/root/.cache")
                 add("XDG_DATA_HOME=/root/.local/share")

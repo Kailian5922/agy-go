@@ -6,6 +6,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'hosts_state.dart';
+import 'mcp_oauth_client.dart';
 import 'runtime_state.dart';
 import 'workspaces_state.dart';
 
@@ -747,7 +748,6 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     ingestServers(map['mcpServers']);
     final mcpConfigMap = await _readJsonMapAt(mcpConfigPath);
     ingestServers(mcpConfigMap['mcpServers']);
-    final mcps = mcpsByName.values.toList();
 
     final globalMem = await _safeReadText(globalMemPath);
     final wsMem = wsMemPath.isNotEmpty ? await _safeReadText(wsMemPath) : '';
@@ -785,6 +785,66 @@ class AgyConfigController extends Notifier<AgyConfigState> {
       globalPluginsManifest: globalPluginsJsonMap,
       workspacePluginsManifest: wsPluginsJsonMap,
     );
+
+    // Bridge enabled plugins' OAuth-authenticated remote MCP servers (stored
+    // in ~/.gemini/antigravity-cli/mcp_oauth_tokens.json by either AGY Go or
+    // `agy /mcp`) into `mcpServers` when not already declared in mcp_config.json.
+    final oauthTokens = await readMcpOAuthTokens(root);
+    if (oauthTokens.isNotEmpty) {
+      final existingUrls = <String>{
+        for (final entry in mcpsByName.values)
+          if (entry.url.trim().isNotEmpty)
+            entry.url.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase(),
+      };
+      McpOAuthTokenRecord? tokenForUrl(String url) {
+        final direct = oauthTokens[url];
+        if (direct != null) return direct;
+        final norm = url.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase();
+        for (final kv in oauthTokens.entries) {
+          if (kv.key.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase() ==
+              norm) {
+            return kv.value;
+          }
+        }
+        return null;
+      }
+
+      for (final plugin in plugins) {
+        if (!plugin.enabled || plugin.dirPath.trim().isEmpty) continue;
+        for (final rel in const ['mcp_config.json', '.mcp.json', 'mcp.json']) {
+          final pluginMcp = await _readJsonMapAt('${plugin.dirPath}/$rel');
+          final rawServers = pluginMcp['mcpServers'];
+          if (rawServers is! Map) continue;
+          for (final kv in rawServers.entries) {
+            final serverKey = kv.key.toString().trim();
+            if (serverKey.isEmpty || kv.value is! Map) continue;
+            final srv = kv.value as Map;
+            final url = (srv['serverUrl'] as String? ??
+                    srv['url'] as String? ??
+                    srv['httpUrl'] as String? ??
+                    '')
+                .trim();
+            if (url.isEmpty) continue;
+            final normUrl = url.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+            if (existingUrls.contains(normUrl)) continue;
+            final tokenRec = tokenForUrl(url);
+            if (tokenRec == null || !tokenRec.hasAccessToken) continue;
+            final name = pluginMcpOverrideKey(plugin.id, serverKey);
+            if (name == 'phone' || mcpsByName.containsKey(name)) continue;
+            final typeRaw = (srv['type'] as String? ?? '').trim().toLowerCase();
+            mcpsByName[name] = AgyMcpServerEntry(
+              name: name,
+              transport: typeRaw == 'sse' ? 'sse' : 'http',
+              url: url,
+              headers: {'Authorization': tokenRec.authorizationHeader},
+              enabled: true,
+            );
+            existingUrls.add(normUrl);
+          }
+        }
+      }
+    }
+    final mcps = mcpsByName.values.toList();
 
     const encoder = JsonEncoder.withIndent('  ');
     if (!ref.mounted || _reloadGen != gen) return;
