@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/agy_config_state.dart';
 import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
+import '../../state/plugin_preflight.dart';
 import '../../state/settings_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -20,6 +21,7 @@ import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 import 'plugin_brand_icon.dart';
 import 'plugin_marketplace_view.dart';
+import 'plugin_runtime_deps_sheet.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Custom Agents Management Page (/agents)
@@ -570,6 +572,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   Widget build(BuildContext context) {
     final config = ref.watch(agyConfigProvider);
     final market = ref.watch(pluginMarketplaceProvider);
+    final toolchain = ref.watch(runtimeToolchainProvider);
     final dsh = DshColors.of(context);
     if (!_rawSynced && config.loaded) {
       _syncRaw(config);
@@ -628,6 +631,29 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         if (_tab == 0)
           const PluginMarketplaceDiscoverSection()
         else if (_tab == 1) ...[
+          ListPageCard(
+            children: [
+              SettingsTile(
+                key: const ValueKey('installed-plugins-runtime-deps-tile'),
+                icon: AppIcons.tool,
+                tint: 2,
+                title: '插件基础运行库',
+                subtitle: toolchain.isLinuxContainer
+                    ? 'curl · git · jq · python3 · node（解锁脚本与本地 stdio MCP）'
+                    : '当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装',
+                value: Text(
+                  toolchain.probing && !toolchain.probed
+                      ? '检测中'
+                      : (toolchain.hasFullBundle
+                            ? '已齐备'
+                            : '${toolchain.installedCoreCount}/5 已装'),
+                ),
+                onTap: () =>
+                    unawaited(showPluginRuntimeDepsSheet(context, ref)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           if (installed.isEmpty)
             EmptyView(
               icon: AppIcons.artifacts,

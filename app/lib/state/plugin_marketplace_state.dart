@@ -457,6 +457,7 @@ class PluginOAuthServerInfo {
   bool get supportsRemoteMcpOAuth {
     if (isCliAuth) return false;
     final u = serverUrl.trim();
+    if (u.contains(r'${')) return false;
     return u.startsWith('https://') ||
         u.startsWith('http://127.0.0.1') ||
         u.startsWith('http://localhost');
@@ -937,12 +938,16 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
       final server = entry.value;
       if (server is! Map) continue;
 
-      final serverUrl =
+      final rawServerUrl =
           (server['serverUrl'] as String? ??
                   server['url'] as String? ??
                   server['httpUrl'] as String? ??
                   '')
               .trim();
+      final serverUrl = expandPluginTemplateValue(
+        rawServerUrl,
+        savedValues,
+      ).toString().trim();
       final transportType =
           ((server['type'] as String? ?? '').trim().toLowerCase() == 'sse')
               ? 'sse'
@@ -950,7 +955,8 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
 
       var serverHasVars = false;
 
-      // Check explicit `variables` (array or map form)
+      // Check explicit `variables` (array or map form; official plugins use
+      // either `label` or `title` for the display label).
       final rawVars = server['variables'];
       if (rawVars is List) {
         for (final item in rawVars) {
@@ -958,14 +964,19 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
           final name = (item['name'] as String? ?? '').trim();
           if (name.isEmpty) continue;
           serverHasVars = true;
+          final displayLabel =
+              (item['label'] as String? ?? item['title'] as String? ?? '')
+                  .trim();
           varsByName[name] = PluginCredentialVar(
             name: name,
-            label: (item['label'] as String? ?? '').trim().isNotEmpty
-                ? (item['label'] as String).trim()
-                : name,
+            label: displayLabel.isNotEmpty ? displayLabel : name,
             description: (item['description'] as String? ?? '').trim(),
             helpUrl:
-                (item['helpUrl'] as String? ?? item['url'] as String? ?? '')
+                (item['setupUrl'] as String? ??
+                        item['helpUrl'] as String? ??
+                        item['link'] as String? ??
+                        item['url'] as String? ??
+                        '')
                     .trim(),
             defaultValue: (item['default']?.toString() ?? '').trim(),
             secret:
@@ -981,14 +992,19 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
           if (name.isEmpty) continue;
           serverHasVars = true;
           final meta = kv.value is Map ? kv.value as Map : const {};
+          final displayLabel =
+              (meta['label'] as String? ?? meta['title'] as String? ?? '')
+                  .trim();
           varsByName[name] = PluginCredentialVar(
             name: name,
-            label: (meta['label'] as String? ?? '').trim().isNotEmpty
-                ? (meta['label'] as String).trim()
-                : name,
+            label: displayLabel.isNotEmpty ? displayLabel : name,
             description: (meta['description'] as String? ?? '').trim(),
             helpUrl:
-                (meta['helpUrl'] as String? ?? meta['url'] as String? ?? '')
+                (meta['setupUrl'] as String? ??
+                        meta['helpUrl'] as String? ??
+                        meta['link'] as String? ??
+                        meta['url'] as String? ??
+                        '')
                     .trim(),
             defaultValue: (meta['default']?.toString() ?? '').trim(),
             secret: _looksSecretVarName(name, meta['secret']),
@@ -998,10 +1014,10 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
         }
       }
 
-      // Also scan ${VAR_NAME} placeholders in server definition as fallback
+      // Also scan ${VAR_NAME} (including mixed-case like ${LookerFQDN}) placeholders.
       final serialized = jsonEncode(server);
       for (final m in RegExp(
-        r'\$\{([A-Z][A-Z0-9_]{1,63})\}',
+        r'\$\{([A-Za-z][A-Za-z0-9_]{1,63})\}',
       ).allMatches(serialized)) {
         final varName = m.group(1)!;
         if (varName == 'PLUGIN_ROOT' ||
@@ -1050,17 +1066,19 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
       final authProviderType = (server['authProviderType'] as String? ?? '')
           .trim()
           .toLowerCase();
-      final isRemoteOAuthUrl =
-          serverUrl.startsWith('https://') ||
-          serverUrl.startsWith('http://127.0.0.1') ||
-          serverUrl.startsWith('http://localhost');
+      final isResolvedRemoteUrl =
+          !serverUrl.contains(r'${') &&
+          (serverUrl.startsWith('https://') ||
+              serverUrl.startsWith('http://127.0.0.1') ||
+              serverUrl.startsWith('http://localhost'));
       final implicitRemoteOAuth =
           !explicitOAuthDisabled &&
-          isRemoteOAuthUrl &&
-          !serverHasVars &&
+          isResolvedRemoteUrl &&
           !hasStaticAuthHeader &&
           authProviderType != 'google_credentials' &&
-          mobileCompatHint != PluginMobileCompat.full;
+          ((!serverHasVars && mobileCompatHint != PluginMobileCompat.full) ||
+              (serverHasVars &&
+                  mobileCompatHint == PluginMobileCompat.oauth));
 
       if (explicitOAuthEnabled || implicitRemoteOAuth) {
         final oauthMap = rawOAuth is Map ? rawOAuth : const <Object?, Object?>{};
@@ -1071,6 +1089,15 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
             if (str.isNotEmpty) scopes.add(str);
           }
         }
+        final expandedClientId = expandPluginTemplateValue(
+          (oauthMap['clientId'] as String? ??
+                  oauthMap['client_id'] as String? ??
+                  '')
+              .trim(),
+          savedValues,
+        ).toString().trim();
+        final effectiveClientId =
+            expandedClientId.contains(r'${') ? '' : expandedClientId;
         final tokenRec = findTokenForUrl(serverUrl);
         final inGlobalMcp = hasAuthorizedPluginMcpInConfig(
           globalMcpJson: globalMcpJson,
@@ -1088,11 +1115,7 @@ Future<PluginCredentialSpec> inspectPluginCredentials({
             PluginOAuthServerInfo(
               serverKey: serverKey,
               serverUrl: serverUrl,
-              clientId:
-                  (oauthMap['clientId'] as String? ??
-                          oauthMap['client_id'] as String? ??
-                          '')
-                      .trim(),
+              clientId: effectiveClientId,
               scopes: scopes,
               transportType: transportType,
               authorized: authorized,
@@ -1342,6 +1365,8 @@ bool _looksSecretVarName(String name, Object? explicitSecret) {
   if (upper.endsWith('_URL') ||
       upper.endsWith('_HOST') ||
       upper.endsWith('_FQDN') ||
+      upper.endsWith('FQDN') ||
+      upper.endsWith('_ENVIRONMENT') ||
       upper.endsWith('_REGION') ||
       upper.endsWith('_ORG') ||
       upper.endsWith('_PROJECT') ||
@@ -1419,45 +1444,84 @@ Future<void> persistPluginCredentials({
 
   // 2. Write namespaced MCP overrides into ~/.gemini/config/mcp_config.json
   if (globalMcpConfigPath.isNotEmpty && pluginDir.isNotEmpty) {
-    final pluginMcpFile = File('$pluginDir/mcp_config.json');
-    if (await pluginMcpFile.exists()) {
+    final home = _inferHomeFromConfigPath(globalConfigJsonPath);
+    final dirName = pluginDir
+        .replaceAll(RegExp(r'/+$'), '')
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .lastOrNull ??
+        pluginId;
+    final pluginDataDir = home.isNotEmpty
+        ? '$home/.gemini/antigravity-cli/plugin_data/$dirName'
+        : '$pluginDir/.data';
+
+    final globalMcp = await _readJsonFileSafe(globalMcpConfigPath);
+    final mcpServers = globalMcp['mcpServers'] is Map
+        ? Map<String, Object?>.from(globalMcp['mcpServers'] as Map)
+        : <String, Object?>{};
+    var mutated = false;
+
+    final expansionMap = <String, String>{
+      ...cleaned,
+      'PLUGIN_ROOT': pluginDir,
+      'PLUGIN_DATA': pluginDataDir,
+    };
+
+    final seenKeys = <String>{};
+    for (final rel in const ['mcp_config.json', '.mcp.json', 'mcp.json']) {
+      final pluginMcpFile = File('$pluginDir/$rel');
+      if (!await pluginMcpFile.exists()) continue;
       final pluginMcp = await _readJsonFileSafe(pluginMcpFile.path);
       final pluginServers = pluginMcp['mcpServers'];
-      if (pluginServers is Map && pluginServers.isNotEmpty) {
-        final globalMcp = await _readJsonFileSafe(globalMcpConfigPath);
-        final mcpServers = globalMcp['mcpServers'] is Map
-            ? Map<String, Object?>.from(globalMcp['mcpServers'] as Map)
-            : <String, Object?>{};
+      if (pluginServers is! Map || pluginServers.isEmpty) continue;
 
-        final expansionMap = <String, String>{
-          ...cleaned,
-          'PLUGIN_ROOT': pluginDir,
-          'PLUGIN_DATA': '$pluginDir/.data',
-        };
-
-        for (final kv in pluginServers.entries) {
-          final serverKey = kv.key.toString().trim();
-          if (serverKey.isEmpty || kv.value is! Map) continue;
-          final namespacedKey = '${pluginId}_$serverKey';
-          final expanded = expandPluginTemplateValue(kv.value, expansionMap);
-          if (expanded is Map) {
-            final serverMap = Map<String, Object?>.from(expanded);
-            // Attach env entries for non-empty variables if command-based stdio server.
-            if (serverMap.containsKey('command') && cleaned.isNotEmpty) {
-              final env = serverMap['env'] is Map
-                  ? Map<String, Object?>.from(serverMap['env'] as Map)
-                  : <String, Object?>{};
-              for (final cv in cleaned.entries) {
-                env.putIfAbsent(cv.key, () => cv.value);
-              }
-              serverMap['env'] = env;
-            }
-            mcpServers[namespacedKey] = serverMap;
-          }
+      for (final kv in pluginServers.entries) {
+        final serverKey = kv.key.toString().trim();
+        if (serverKey.isEmpty || !seenKeys.add(serverKey) || kv.value is! Map) {
+          continue;
         }
-        globalMcp['mcpServers'] = mcpServers;
-        await _writeJsonFileSafe(globalMcpConfigPath, globalMcp);
+        final namespacedKey = '${pluginId}_$serverKey';
+        final expanded = expandPluginTemplateValue(kv.value, expansionMap);
+        if (expanded is Map) {
+          final serverMap = Map<String, Object?>.from(expanded);
+          // Skip persisting a server whose URL/headers still contain unresolved
+          // `${VAR}` placeholders (e.g. hybrid OAuth plugins awaiting further input).
+          final expandedUrl =
+              (serverMap['serverUrl'] as String? ??
+                      serverMap['url'] as String? ??
+                      serverMap['httpUrl'] as String? ??
+                      '')
+                  .trim();
+          if (expandedUrl.contains(r'${')) continue;
+          final rawOAuth = (kv.value as Map)['oauth'];
+          final requiresOAuth =
+              rawOAuth == true ||
+              (rawOAuth is Map && rawOAuth['enabled'] != false);
+          final headers = serverMap['headers'];
+          final hasAuthHeader =
+              headers is Map &&
+              headers.keys.any(
+                (k) => k.toString().toLowerCase() == 'authorization',
+              );
+          if (requiresOAuth && !hasAuthHeader) continue;
+          // Attach env entries for non-empty variables if command-based stdio server.
+          if (serverMap.containsKey('command') && cleaned.isNotEmpty) {
+            final env = serverMap['env'] is Map
+                ? Map<String, Object?>.from(serverMap['env'] as Map)
+                : <String, Object?>{};
+            for (final cv in cleaned.entries) {
+              env.putIfAbsent(cv.key, () => cv.value);
+            }
+            serverMap['env'] = env;
+          }
+          mcpServers[namespacedKey] = serverMap;
+          mutated = true;
+        }
       }
+    }
+    if (mutated) {
+      globalMcp['mcpServers'] = mcpServers;
+      await _writeJsonFileSafe(globalMcpConfigPath, globalMcp);
     }
   }
 }

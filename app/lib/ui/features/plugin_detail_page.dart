@@ -10,6 +10,7 @@ import '../../state/agy_config_state.dart';
 import '../../state/pet_state.dart';
 import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
+import '../../state/plugin_preflight.dart';
 import '../../state/runtime_state.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
@@ -23,6 +24,7 @@ import '../theme/theme.dart';
 import 'plugin_brand_icon.dart';
 import 'plugin_marketplace_view.dart';
 import 'plugin_readme_image.dart';
+import 'plugin_runtime_deps_sheet.dart';
 
 /// Full-page Antigravity Desktop-parity detail view for any Marketplace or
 /// installed plugin: real brand icon, starter prompts, Overview (screenshots +
@@ -48,6 +50,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
   int _tab = 0; // 0: 概览, 1: 操作技能, 2: 权限与MCP, 3: 智能体规则
   late PluginDetailBundle _detail;
   PluginCredentialSpec? _credSpec;
+  PluginPreflightReport? _preflight;
   bool _loadingDetail = false;
 
   @override
@@ -88,19 +91,31 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
         allowNetwork: allowNetwork,
       );
       PluginCredentialSpec? credSpec;
+      PluginPreflightReport? preflight;
       if (local != null || cli != null) {
+        final homePath = ref.read(localRuntimeProvider).status.homePath ?? '';
         credSpec = await inspectPluginCredentials(
           pluginId: widget.entry.id,
           pluginDir: dirPath,
           globalConfigJsonPath: config.globalConfigJsonPath,
-          homePath: ref.read(localRuntimeProvider).status.homePath ?? '',
+          homePath: homePath,
           mobileCompatHint: widget.entry.mobileCompat,
+        );
+        preflight = await runPluginPreflight(
+          pluginId: widget.entry.id,
+          pluginDir: dirPath,
+          credSpec: credSpec,
+          toolchain: ref.read(runtimeToolchainProvider),
+          activeMcpServers: config.mcpServers,
+          mobileCompat: widget.entry.mobileCompat,
+          homePath: homePath,
         );
       }
       if (mounted) {
         setState(() {
           _detail = loaded;
           _credSpec = credSpec;
+          _preflight = preflight;
           _loadingDetail = false;
         });
       }
@@ -124,6 +139,17 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       iconUrl: widget.entry.iconUrl,
       localPlugin: local,
       mobileCompat: widget.entry.mobileCompat,
+    );
+    if (mounted) {
+      unawaited(_loadRichDetail());
+    }
+  }
+
+  Future<void> _openRuntimeDepsSheet(List<String> highlightTools) async {
+    await showPluginRuntimeDepsSheet(
+      context,
+      ref,
+      highlightTools: highlightTools,
     );
     if (mounted) {
       unawaited(_loadRichDetail());
@@ -251,6 +277,15 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
               ? cli!.version
               : (local?.version ?? ''));
 
+    ref.listen<RuntimeToolchainStatus>(runtimeToolchainProvider, (prev, next) {
+      if (!installed) return;
+      if (prev?.probed != next.probed ||
+          prev?.installedCoreCount != next.installedCoreCount ||
+          prev?.available.length != next.available.length) {
+        unawaited(_loadRichDetail());
+      }
+    });
+
     final primaryExternalUrl = entry.repoUrl.isNotEmpty
         ? entry.repoUrl
         : (entry.homepageUrl.isNotEmpty ? entry.homepageUrl : entry.docsUrl);
@@ -286,6 +321,19 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
           dirPath: dirPath,
           local: local,
         ),
+
+        // 1.5 Live Preflight Health Check Card (for installed plugins)
+        if (installed && _preflight != null) ...[
+          const SizedBox(height: 12),
+          _buildPreflightCard(
+            context,
+            report: _preflight!,
+            scheme: scheme,
+            dsh: dsh,
+            local: local,
+            dirPath: dirPath,
+          ),
+        ],
 
         // 2. Starter Prompt Chips (mirrors Antigravity Desktop top card)
         if (_detail.suggestedPrompts.isNotEmpty) ...[
@@ -362,6 +410,164 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
 
         const SizedBox(height: 24),
       ],
+    );
+  }
+
+  Widget _buildPreflightCard(
+    BuildContext context, {
+    required PluginPreflightReport report,
+    required ColorScheme scheme,
+    required DshColors dsh,
+    required AgyPluginItem? local,
+    required String dirPath,
+  }) {
+    final tint = switch (report.level) {
+      PluginReadinessLevel.ready => dsh.success,
+      PluginReadinessLevel.needsAuth => scheme.primary,
+      PluginReadinessLevel.needsCredentials => dsh.warning,
+      PluginReadinessLevel.missingDeps => dsh.warning,
+      PluginReadinessLevel.desktopOnly => dsh.textTertiary,
+    };
+    final headerIcon = switch (report.level) {
+      PluginReadinessLevel.ready => AppIcons.verified,
+      PluginReadinessLevel.needsAuth => AppIcons.lock,
+      PluginReadinessLevel.needsCredentials => AppIcons.apiKey,
+      PluginReadinessLevel.missingDeps => AppIcons.download,
+      PluginReadinessLevel.desktopOnly => AppIcons.computer,
+    };
+
+    return Padding(
+      key: ValueKey('plugin-preflight-card-${report.pluginId}'),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: GlassSurface(
+        tier: GlassTier.card,
+        borderRadius: AppShape.radiusLg,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(headerIcon, size: 17, color: tint),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '运行前体检',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                _DetailTag(label: report.level.badge, color: tint),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              report.summary,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+            if (report.checks.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              for (var i = 0; i < report.checks.length; i++) ...[
+                if (i > 0) const SizedBox(height: 6),
+                Builder(
+                  builder: (context) {
+                    final item = report.checks[i];
+                    final itemColor = switch (item.tone) {
+                      PluginPreflightCheckTone.ok => dsh.success,
+                      PluginPreflightCheckTone.warn => dsh.warning,
+                      PluginPreflightCheckTone.info => scheme.onSurfaceVariant,
+                    };
+                    final itemIcon = switch (item.tone) {
+                      PluginPreflightCheckTone.ok => AppIcons.verified,
+                      PluginPreflightCheckTone.warn => AppIcons.warning,
+                      PluginPreflightCheckTone.info => AppIcons.info,
+                    };
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1.5),
+                          child: Icon(itemIcon, size: 14, color: itemColor),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.title,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.onSurface,
+                                    ),
+                              ),
+                              if (item.detail.isNotEmpty)
+                                Text(
+                                  item.detail,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        fontSize: 11.5,
+                                        color: scheme.onSurfaceVariant,
+                                        height: 1.35,
+                                      ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ],
+            if (report.needsCredentials ||
+                report.needsOAuth ||
+                report.missingTools.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (report.needsCredentials || report.needsOAuth)
+                    FilledButton.tonalIcon(
+                      key: ValueKey('plugin-preflight-auth-${report.pluginId}'),
+                      onPressed: () =>
+                          unawaited(_openCredentialsSheet(local, dirPath)),
+                      icon: Icon(
+                        report.needsCredentials
+                            ? AppIcons.apiKey
+                            : AppIcons.lock,
+                        size: 16,
+                      ),
+                      label: Text(
+                        report.needsCredentials
+                            ? '立即填写 API 密钥 / 变量'
+                            : '立即完成 OAuth 登录授权',
+                      ),
+                    ),
+                  if (report.missingTools.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      key: ValueKey(
+                        'plugin-preflight-install-deps-${report.pluginId}',
+                      ),
+                      onPressed: () =>
+                          unawaited(_openRuntimeDepsSheet(report.missingTools)),
+                      icon: const Icon(AppIcons.download, size: 16),
+                      label: Text(
+                        '一键安装缺失运行库 (${report.missingTools.join(' / ')})',
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 

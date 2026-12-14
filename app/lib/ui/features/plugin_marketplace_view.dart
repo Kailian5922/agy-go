@@ -809,6 +809,16 @@ class _PluginCredentialsSheetState
             localPlugin: widget.localPlugin,
           );
       if (!mounted) return;
+      if (!res.ok) {
+        showBriefNotice(context, res.message);
+        return;
+      }
+      await _reloadSpec();
+      if (!mounted) return;
+      if (_spec.hasUnauthorizedOAuth) {
+        showBriefNotice(context, '变量已保存，现在可点击上方按钮完成浏览器 OAuth 登录');
+        return;
+      }
       showBriefNotice(context, res.message);
       Navigator.of(context).pop();
     } finally {

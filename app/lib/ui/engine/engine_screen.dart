@@ -9,12 +9,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../runtime/runtime_models.dart';
 import '../../state/chat_state.dart';
+import '../../state/plugin_preflight.dart';
 import '../../state/runtime_state.dart';
 import '../../state/settings_state.dart';
 import '../common/brief_notice.dart';
 import '../common/overview_card.dart';
 import '../common/settings_widgets.dart';
 import '../common/status_dot.dart';
+import '../features/plugin_runtime_deps_sheet.dart';
 import '../settings/settings_screen.dart' show PhoneStoragePage;
 import '../shell/page_frame.dart';
 import '../system/keep_alive_screen.dart';
@@ -56,6 +58,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
   @override
   Widget build(BuildContext context) {
     final runtime = ref.watch(localRuntimeProvider);
+    final toolchain = ref.watch(runtimeToolchainProvider);
     final settings = ref.watch(settingsProvider);
     final authRequired = ref.watch(chatProvider.select((c) => c.authRequired));
     _syncFromSettings(settings);
@@ -300,6 +303,25 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               },
               value: Text(settings.localRuntimeMode.shortLabel),
               onTap: () => unawaited(showRuntimeModePickerSheet(context, ref)),
+            ),
+            SettingsTile(
+              key: const ValueKey('engine-plugin-runtime-deps-tile'),
+              icon: AppIcons.plugin,
+              tint: 2,
+              title: '插件基础运行库',
+              subtitle:
+                  settings.localRuntimeMode == LocalRuntimeMode.appine ||
+                      settings.localRuntimeMode == LocalRuntimeMode.proot
+                  ? 'curl / git / jq / python3 / node（解锁脚本与本地 stdio MCP 插件）'
+                  : '当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装运行库',
+              value: Text(
+                toolchain.probing && !toolchain.probed
+                    ? '检测中'
+                    : (toolchain.hasFullBundle
+                          ? '已齐备'
+                          : '${toolchain.installedCoreCount}/5 已装'),
+              ),
+              onTap: () => unawaited(showPluginRuntimeDepsSheet(context, ref)),
             ),
             SettingsSwitchTile(
               icon: AppIcons.running,

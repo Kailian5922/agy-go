@@ -6,7 +6,10 @@ import 'package:agy_go/runtime/runtime_models.dart';
 import 'package:agy_go/state/agy_config_state.dart';
 import 'package:agy_go/state/plugin_detail_state.dart';
 import 'package:agy_go/state/plugin_marketplace_state.dart';
+import 'package:agy_go/state/plugin_preflight.dart';
+import 'package:agy_go/ui/features/plugin_detail_page.dart';
 import 'package:agy_go/ui/features/plugin_marketplace_view.dart';
+import 'package:agy_go/ui/features/plugin_runtime_deps_sheet.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1078,16 +1081,731 @@ echo "Authentication successful!"
       },
     );
   });
+
+  group('Plugin Runtime Toolchain & Preflight Health Check', () {
+    test('parseToolchainProbeOutput, buildAptInstallCommand, and hasAptInstallableTool', () {
+      final parsed = parseToolchainProbeOutput('''
+curl=1
+git=1
+jq=0
+python3=0
+node=1
+''');
+      expect(parsed, {'curl', 'git', 'node'});
+      final status = RuntimeToolchainStatus(
+        probed: true,
+        executionMode: 'appine',
+        available: parsed,
+      );
+      expect(status.has('curl'), isTrue);
+      expect(status.has('agy-node'), isTrue);
+      expect(status.has('sh'), isTrue);
+      expect(status.has('python3'), isFalse);
+      expect(status.installedCoreCount, 3);
+      expect(status.hasBasicBundle, isFalse);
+      expect(status.hasFullBundle, isFalse);
+
+      final aptCmd = buildAptInstallCommand(['curl', 'node', 'python3']);
+      expect(aptCmd, contains('apt-get update'));
+      expect(aptCmd, contains('DEBIAN_FRONTEND=noninteractive'));
+      expect(aptCmd, contains('curl'));
+      expect(aptCmd, contains('ca-certificates'));
+      expect(aptCmd, contains('nodejs'));
+      expect(aptCmd, contains('npm'));
+      expect(aptCmd, contains('python3'));
+
+      expect(hasAptInstallableTool(['uv']), isFalse);
+      expect(hasAptInstallableTool(['uv', 'python3']), isTrue);
+    });
+
+    test('runPluginPreflight accurately reports ready, needsCredentials, needsAuth, missingDeps, and desktopOnly', () async {
+      final tmp = await Directory.systemTemp.createTemp('agy-preflight-');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final cfgPath = '${tmp.path}/.gemini/config/config.json';
+
+      // 1. Missing required variable -> needsCredentials
+      final meshyDir = Directory('${tmp.path}/.gemini/config/plugins/meshy')
+        ..createSync(recursive: true);
+      File('${meshyDir.path}/plugin.json').writeAsStringSync(jsonEncode({
+        'name': 'meshy',
+        'variables': {
+          'MESHY_API_KEY': {'title': 'Meshy API Key', 'required': true},
+        },
+      }));
+      File('${meshyDir.path}/.mcp.json').writeAsStringSync(jsonEncode({
+        'mcpServers': {
+          'meshy': {
+            'url': 'https://mcp.meshy.ai/mcp',
+            'headers': {'Authorization': r'Bearer ${MESHY_API_KEY}'},
+          },
+        },
+      }));
+      final meshySpec = await inspectPluginCredentials(
+        pluginId: 'meshy',
+        pluginDir: meshyDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+      );
+      final meshyReport = await runPluginPreflight(
+        pluginId: 'meshy',
+        pluginDir: meshyDir.path,
+        credSpec: meshySpec,
+        toolchain: const RuntimeToolchainStatus(
+          probed: true,
+          executionMode: 'appine',
+          available: {'curl', 'git', 'jq', 'python3', 'node'},
+        ),
+        activeMcpServers: const [],
+        homePath: tmp.path,
+      );
+      expect(meshyReport.level, PluginReadinessLevel.needsCredentials);
+      expect(meshyReport.needsCredentials, isTrue);
+
+      // 2. OAuth plugin without token -> needsAuth (and Google CLI_VERSION script does NOT flag curl!)
+      final gdriveDir = Directory('${tmp.path}/.gemini/config/plugins/gdrive');
+      Directory('${gdriveDir.path}/skills/gdrive/scripts')
+          .createSync(recursive: true);
+      File('${gdriveDir.path}/auth.json').writeAsStringSync(jsonEncode({
+        'providers': {
+          'google': {
+            'type': 'oauth2',
+            'oauth2': {
+              'authorizeUrl': 'https://accounts.google.com/o/oauth2/v2/auth',
+              'tokenUrl': 'https://oauth2.googleapis.com/token',
+              'clientId': 'test-client',
+              'scopes': ['https://www.googleapis.com/auth/drive'],
+            },
+          },
+        },
+      }));
+      File('${gdriveDir.path}/skills/gdrive/scripts/gdrive').writeAsStringSync(
+        '#!/bin/sh\nCLI_VERSION=1015343799\nBASE_URL=https://example.com\ncurl -fsSL "\$BASE_URL"\n',
+      );
+      final gdriveSpec = await inspectPluginCredentials(
+        pluginId: 'gdrive',
+        pluginDir: gdriveDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.oauth,
+      );
+      final gdriveReport = await runPluginPreflight(
+        pluginId: 'gdrive',
+        pluginDir: gdriveDir.path,
+        credSpec: gdriveSpec,
+        toolchain: const RuntimeToolchainStatus(
+          probed: true,
+          executionMode: 'appine',
+          available: {},
+        ),
+        activeMcpServers: const [],
+        mobileCompat: PluginMobileCompat.oauth,
+        homePath: tmp.path,
+      );
+      expect(gdriveReport.level, PluginReadinessLevel.needsAuth);
+      expect(gdriveReport.missingTools, isEmpty);
+
+      // 3. Local stdio node + python3 script missing tools -> missingDeps
+      final cadDir = Directory('${tmp.path}/.gemini/config/plugins/cad');
+      Directory('${cadDir.path}/skills/cad/scripts').createSync(recursive: true);
+      File('${cadDir.path}/mcp_config.json').writeAsStringSync(jsonEncode({
+        'mcpServers': {
+          'cad': {
+            'command': 'agy-node',
+            'args': [r'${PLUGIN_ROOT}/dist/index.js'],
+          },
+        },
+      }));
+      File('${cadDir.path}/skills/cad/scripts/render.py')
+          .writeAsStringSync('print("ok")\n');
+      final cadSpec = await inspectPluginCredentials(
+        pluginId: 'cad',
+        pluginDir: cadDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+      );
+      final cadMissingReport = await runPluginPreflight(
+        pluginId: 'cad',
+        pluginDir: cadDir.path,
+        credSpec: cadSpec,
+        toolchain: const RuntimeToolchainStatus(
+          probed: true,
+          executionMode: 'appine',
+          available: {'curl'},
+        ),
+        activeMcpServers: const [],
+        homePath: tmp.path,
+      );
+      expect(cadMissingReport.level, PluginReadinessLevel.missingDeps);
+      expect(cadMissingReport.missingTools, ['node', 'python3']);
+      expect(cadMissingReport.canAutoInstallMissingTools, isTrue);
+
+      // Once tools are installed and MCP mounted -> ready
+      final cadReadyReport = await runPluginPreflight(
+        pluginId: 'cad',
+        pluginDir: cadDir.path,
+        credSpec: cadSpec,
+        toolchain: const RuntimeToolchainStatus(
+          probed: true,
+          executionMode: 'appine',
+          available: {'curl', 'node', 'python3'},
+        ),
+        activeMcpServers: const [
+          AgyMcpServerEntry(
+            name: 'cad',
+            transport: 'stdio',
+            command: 'node',
+            args: ['/root/.gemini/config/plugins/cad/dist/index.js'],
+          ),
+        ],
+        homePath: tmp.path,
+      );
+      expect(cadReadyReport.level, PluginReadinessLevel.ready);
+      expect(cadReadyReport.mountedMcpCount, 1);
+      expect(cadReadyReport.totalMcpCount, 1);
+
+      // 4. Desktop-only plugin without missing deps -> desktopOnly
+      final desktopDir = Directory('${tmp.path}/.gemini/config/plugins/blender')
+        ..createSync(recursive: true);
+      final desktopSpec = await inspectPluginCredentials(
+        pluginId: 'blender',
+        pluginDir: desktopDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+      );
+      final desktopReport = await runPluginPreflight(
+        pluginId: 'blender',
+        pluginDir: desktopDir.path,
+        credSpec: desktopSpec,
+        toolchain: const RuntimeToolchainStatus(
+          probed: true,
+          executionMode: 'appine',
+          available: {'curl', 'node', 'python3'},
+        ),
+        activeMcpServers: const [],
+        mobileCompat: PluginMobileCompat.desktopNote,
+        homePath: tmp.path,
+      );
+      expect(desktopReport.level, PluginReadinessLevel.desktopOnly);
+    });
+  });
+
+  group('Systemic Plugin MCP Bridging & Hybrid Variable+OAuth', () {
+    test('inspectPluginCredentials & persistPluginCredentials handle title fallback, mixed-case LookerFQDN hybrid OAuth, and .mcp.json', () async {
+      final tmp = await Directory.systemTemp.createTemp('agy-hybrid-looker-');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      final cfgPath = '${tmp.path}/.gemini/config/config.json';
+      final mcpPath = '${tmp.path}/.gemini/config/mcp_config.json';
+
+      // Hybrid Variable + OAuth plugin (exact official Looker mcp_config.json schema)
+      final lookerDir = Directory('${tmp.path}/.gemini/config/plugins/looker')
+        ..createSync(recursive: true);
+      File('${lookerDir.path}/mcp_config.json').writeAsStringSync(jsonEncode({
+        'mcpServers': {
+          'looker': {
+            'url': r'https://${LookerFQDN}/mcp',
+            'oauth': {'clientId': 'antigravity'},
+            'variables': [
+              {
+                'name': 'LookerFQDN',
+                'title': 'Looker Instance FQDN',
+                'description': 'Your Looker host without https://',
+                'link': 'https://cloud.google.com/looker/docs',
+              },
+            ],
+          },
+        },
+      }));
+
+      final specBefore = await inspectPluginCredentials(
+        pluginId: 'looker',
+        pluginDir: lookerDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.oauth,
+      );
+      expect(specBefore.variables.single.name, 'LookerFQDN');
+      expect(specBefore.variables.single.label, 'Looker Instance FQDN');
+      expect(
+        specBefore.variables.single.helpUrl,
+        'https://cloud.google.com/looker/docs',
+      );
+      expect(specBefore.variables.single.secret, isFalse);
+      expect(specBefore.oauthServers.single.supportsRemoteMcpOAuth, isFalse);
+
+      // Save LookerFQDN -> expands OAuth URL so in-app Browser OAuth unlocks!
+      await persistPluginCredentials(
+        pluginId: 'looker',
+        pluginDir: lookerDir.path,
+        globalConfigJsonPath: cfgPath,
+        globalMcpConfigPath: mcpPath,
+        values: const {'LookerFQDN': 'analytics.example.com'},
+      );
+      final specAfter = await inspectPluginCredentials(
+        pluginId: 'looker',
+        pluginDir: lookerDir.path,
+        globalConfigJsonPath: cfgPath,
+        homePath: tmp.path,
+        mobileCompatHint: PluginMobileCompat.oauth,
+      );
+      expect(specAfter.missingRequiredVariables, isFalse);
+      expect(
+        specAfter.oauthServers.single.serverUrl,
+        'https://analytics.example.com/mcp',
+      );
+      expect(specAfter.oauthServers.single.clientId, 'antigravity');
+      expect(specAfter.oauthServers.single.supportsRemoteMcpOAuth, isTrue);
+
+      // Verify `.mcp.json` variable persistence (Meshy shape) writes resolved headers.
+      final meshyDir = Directory('${tmp.path}/.gemini/config/plugins/meshy')
+        ..createSync(recursive: true);
+      File('${meshyDir.path}/.mcp.json').writeAsStringSync(jsonEncode({
+        'mcpServers': {
+          'meshy': {
+            'url': 'https://mcp.meshy.ai/mcp',
+            'headers': {'Authorization': r'Bearer ${MESHY_API_KEY}'},
+          },
+        },
+      }));
+      await persistPluginCredentials(
+        pluginId: 'meshy',
+        pluginDir: meshyDir.path,
+        globalConfigJsonPath: cfgPath,
+        globalMcpConfigPath: mcpPath,
+        values: const {'MESHY_API_KEY': 'msy_secret_999'},
+      );
+      final savedMcp =
+          jsonDecode(File(mcpPath).readAsStringSync()) as Map<String, Object?>;
+      final mcpServers = savedMcp['mcpServers'] as Map;
+      expect(mcpServers.containsKey('looker_looker'), isFalse);
+      final meshyEntry = mcpServers['meshy_meshy'] as Map<String, Object?>;
+      expect(meshyEntry['url'], 'https://mcp.meshy.ai/mcp');
+      expect(
+        (meshyEntry['headers'] as Map)['Authorization'],
+        'Bearer msy_secret_999',
+      );
+    });
+
+    test('bridgeEnabledPluginMcpServers auto-bridges keyless, variable-configured, hybrid OAuth, and available stdio MCPs while gating unauthed/missing tools', () async {
+      final tmp = await Directory.systemTemp.createTemp('agy-bridge-all-');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      AgyPluginItem mkPlugin(String id, String fileName, Map<String, Object?> mcpJson) {
+        final dir = Directory('${tmp.path}/.gemini/config/plugins/$id')
+          ..createSync(recursive: true);
+        File('${dir.path}/$fileName').writeAsStringSync(jsonEncode(mcpJson));
+        return AgyPluginItem(
+          id: id,
+          name: id,
+          description: '',
+          dirPath: dir.path,
+          manifestPath: '${dir.path}/plugin.json',
+          scope: 'global',
+          enabled: true,
+        );
+      }
+
+      final pContext7 = mkPlugin('context7', 'mcp_config.json', {
+        'mcpServers': {
+          'context7': {'serverUrl': 'https://mcp.context7.com/mcp'},
+        },
+      });
+      final pMeshy = mkPlugin('meshy', '.mcp.json', {
+        'mcpServers': {
+          'meshy': {
+            'url': 'https://mcp.meshy.ai/mcp',
+            'headers': {'Authorization': r'Bearer ${MESHY_API_KEY}'},
+          },
+        },
+      });
+      final pLooker = mkPlugin('looker', 'mcp_config.json', {
+        'mcpServers': {
+          'looker': {
+            'serverUrl': r'https://${LookerFQDN}/mcp',
+            'oauth': {'enabled': true},
+          },
+        },
+      });
+      final pCloudflare = mkPlugin('cloudflare', 'mcp_config.json', {
+        'mcpServers': {
+          'cloudflare': {'serverUrl': 'https://mcp.cloudflare.com/mcp'},
+        },
+      });
+      final pGoogleDocs = mkPlugin('google-developer-knowledge', 'mcp_config.json', {
+        'mcpServers': {
+          'gdk': {
+            'serverUrl': 'https://developerknowledge.googleapis.com/mcp',
+            'authProviderType': 'google_credentials',
+          },
+        },
+      });
+      final pCad = mkPlugin('cad', 'mcp_config.json', {
+        'mcpServers': {
+          'cad': {
+            'command': 'agy-node',
+            'args': ['dist/index.js', '--data', r'${PLUGIN_DATA}'],
+          },
+        },
+      });
+      File('${pCad.dirPath}/dist/index.js')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('// cad server');
+
+      final plugins = [pContext7, pMeshy, pLooker, pCloudflare, pGoogleDocs, pCad];
+
+      // Pass 1: No vars, no OAuth tokens, node missing -> only keyless context7 bridges!
+      final pass1 = await bridgeEnabledPluginMcpServers(
+        plugins: plugins,
+        globalConfigMap: const {},
+        oauthTokens: const {},
+        existingByName: const {},
+        homeRoot: tmp.path,
+        isLinuxContainer: true,
+        availableCommands: const {'curl'},
+      );
+      expect(pass1.keys, ['context7']);
+      expect(pass1['context7']?.url, 'https://mcp.context7.com/mcp');
+
+      // Pass 2: Meshy API key + LookerFQDN saved (but NO Looker OAuth token yet) + node installed
+      final pass2 = await bridgeEnabledPluginMcpServers(
+        plugins: plugins,
+        globalConfigMap: const {
+          'plugins': {
+            'meshy': {'variables': {'MESHY_API_KEY': 'msy_123'}},
+            'looker': {'variables': {'LookerFQDN': 'bi.acme.io'}},
+          },
+        },
+        oauthTokens: const {},
+        existingByName: const {},
+        homeRoot: tmp.path,
+        isLinuxContainer: true,
+        availableCommands: const {'curl', 'node'},
+      );
+      expect(pass2.keys.toSet(), {'context7', 'meshy', 'cad'});
+      expect(pass2['meshy']?.headers['Authorization'], 'Bearer msy_123');
+      expect(pass2['cad']?.transport, 'stdio');
+      expect(pass2['cad']?.command, 'node');
+      expect(
+        pass2['cad']?.args,
+        [
+          '/root/.gemini/config/plugins/cad/dist/index.js',
+          '--data',
+          '/root/.gemini/antigravity-cli/plugin_data/cad',
+        ],
+      );
+
+      // Pass 3: Looker OAuth token added -> Looker bridges with Authorization header!
+      final pass3 = await bridgeEnabledPluginMcpServers(
+        plugins: plugins,
+        globalConfigMap: const {
+          'plugins': {
+            'meshy': {'variables': {'MESHY_API_KEY': 'msy_123'}},
+            'looker': {'variables': {'LookerFQDN': 'bi.acme.io'}},
+          },
+        },
+        oauthTokens: const {
+          'https://bi.acme.io/mcp': McpOAuthTokenRecord(
+            serverUrl: 'https://bi.acme.io/mcp',
+            accessToken: 'lkr_tok_abc',
+          ),
+        },
+        existingByName: const {},
+        homeRoot: tmp.path,
+        isLinuxContainer: true,
+        availableCommands: const {'curl', 'node'},
+      );
+      expect(pass3.keys.toSet(), {'context7', 'meshy', 'looker', 'cad'});
+      expect(pass3['looker']?.url, 'https://bi.acme.io/mcp');
+      expect(pass3['looker']?.headers['Authorization'], 'Bearer lkr_tok_abc');
+    });
+  });
+
+  group('Plugin Runtime Deps Sheet & Preflight Card UI', () {
+    testWidgets('showPluginRuntimeDepsSheet shows missing highlighted deps in Appine mode and switch CTA in Native Bionic mode', (
+      tester,
+    ) async {
+      const runtimeChannel = MethodChannel('agy/runtime');
+      const runtimeEventsChannel = MethodChannel('agy/runtime/events');
+      const phoneEventsChannel = MethodChannel('agy/phone/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var currentMode = 'appine';
+      messenger.setMockMethodCallHandler(runtimeEventsChannel, (_) async => null);
+      messenger.setMockMethodCallHandler(phoneEventsChannel, (_) async => null);
+      messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+        if (call.method == 'getStatus') {
+          return <String, Object?>{
+            'phase': 'installed',
+            'executionMode': currentMode,
+            'appineInstalled': true,
+            'homePath': '/tmp/agy-test-home',
+          };
+        }
+        if (call.method == 'getLogs') return const <String>[];
+        if (call.method == 'storageStatus') return const <String, Object?>{};
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(runtimeChannel, null);
+        messenger.setMockMethodCallHandler(runtimeEventsChannel, null);
+        messenger.setMockMethodCallHandler(phoneEventsChannel, null);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('appine-scope'),
+          overrides: [
+            runtimeToolchainProvider.overrideWith(
+              () => _StubToolchainController(
+                const RuntimeToolchainStatus(
+                  probed: true,
+                  executionMode: 'appine',
+                  available: {'curl', 'git'},
+                ),
+              ),
+            ),
+          ],
+          child: AgyGoApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => Center(
+                  child: FilledButton(
+                    key: const ValueKey('open-deps-sheet'),
+                    onPressed: () => showPluginRuntimeDepsSheet(
+                      context,
+                      ref,
+                      highlightTools: const ['node'],
+                    ),
+                    child: const Text('Deps'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.byKey(const ValueKey('open-deps-sheet')));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('插件基础运行库'), findsOneWidget);
+      expect(find.text('curl'), findsOneWidget);
+      expect(find.text('node'), findsOneWidget);
+      expect(find.text('当前缺少'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('runtime-deps-install-missing')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('runtime-deps-install-basic')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('runtime-deps-install-full')),
+        findsOneWidget,
+      );
+
+      // Now test Native Bionic mode with a fresh ProviderScope so getStatus re-reads native mode.
+      Navigator.of(tester.element(find.text('插件基础运行库'))).pop();
+      await tester.pump(const Duration(milliseconds: 300));
+      currentMode = 'native';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('native-scope'),
+          overrides: [
+            runtimeToolchainProvider.overrideWith(
+              () => _StubToolchainController(
+                const RuntimeToolchainStatus(
+                  probed: true,
+                  executionMode: 'native',
+                  available: {},
+                ),
+              ),
+            ),
+          ],
+          child: AgyGoApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => Center(
+                  child: FilledButton(
+                    key: const ValueKey('open-deps-sheet-native'),
+                    onPressed: () => showPluginRuntimeDepsSheet(context, ref),
+                    child: const Text('Deps Native'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.byKey(const ValueKey('open-deps-sheet-native')));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(
+        find.byKey(const ValueKey('runtime-deps-switch-appine')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('runtime-deps-install-basic')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('PluginDetailPage renders live preflight health check card with one-tap install CTA for missing stdio dependency', (
+      tester,
+    ) async {
+      final tmp = Directory.systemTemp.createTempSync('agy-detail-preflight-');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final cadDir = Directory('${tmp.path}/.gemini/config/plugins/cad')
+        ..createSync(recursive: true);
+      File('${cadDir.path}/mcp_config.json').writeAsStringSync(jsonEncode({
+        'mcpServers': {
+          'cad': {
+            'command': 'node',
+            'args': [r'${PLUGIN_ROOT}/index.js'],
+          },
+        },
+      }));
+      final cfgPath = '${tmp.path}/.gemini/config/config.json';
+
+      const runtimeChannel = MethodChannel('agy/runtime');
+      const runtimeEventsChannel = MethodChannel('agy/runtime/events');
+      const phoneEventsChannel = MethodChannel('agy/phone/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(runtimeEventsChannel, (_) async => null);
+      messenger.setMockMethodCallHandler(phoneEventsChannel, (_) async => null);
+      messenger.setMockMethodCallHandler(runtimeChannel, (call) async {
+        if (call.method == 'getStatus') {
+          return <String, Object?>{
+            'phase': 'installed',
+            'executionMode': 'appine',
+            'appineInstalled': true,
+            'homePath': tmp.path,
+          };
+        }
+        if (call.method == 'getLogs') return const <String>[];
+        if (call.method == 'storageStatus') return const <String, Object?>{};
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(runtimeChannel, null);
+        messenger.setMockMethodCallHandler(runtimeEventsChannel, null);
+        messenger.setMockMethodCallHandler(phoneEventsChannel, null);
+      });
+
+      const entry = MarketplacePluginEntry(
+        id: 'cad',
+        displayName: 'CAD Builder',
+        zhSubtitle: '3D 参数化建模插件',
+        description: '3D CAD MCP plugin',
+        marketplace: 'antigravity-plugins-official',
+        publisher: MarketplacePublisher.google,
+        shelf: MarketplaceShelf.designMedia,
+      );
+      final localPlugin = AgyPluginItem(
+        id: 'cad',
+        name: 'CAD Builder',
+        description: '3D CAD MCP plugin',
+        dirPath: cadDir.path,
+        manifestPath: '${cadDir.path}/plugin.json',
+        scope: 'global',
+        enabled: true,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pluginDetailAllowNetworkProvider.overrideWithValue(false),
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigNotifier(cfgPath, plugins: [localPlugin]),
+            ),
+            runtimeToolchainProvider.overrideWith(
+              () => _StubToolchainController(
+                const RuntimeToolchainStatus(
+                  probed: true,
+                  executionMode: 'appine',
+                  available: {'curl'},
+                ),
+              ),
+            ),
+          ],
+          child: AgyGoApp(
+            home: PluginDetailPage(
+              entry: entry,
+              initialLocalPlugin: localPlugin,
+            ),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 25));
+        if (find.byKey(const ValueKey('plugin-preflight-card-cad')).evaluate().isNotEmpty) {
+          break;
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(
+        find.byKey(const ValueKey('plugin-preflight-card-cad')),
+        findsOneWidget,
+      );
+      expect(find.text('运行前体检'), findsOneWidget);
+      expect(find.text('缺少运行库'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-preflight-install-deps-cad')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
 }
 
 class _StubAgyConfigNotifier extends AgyConfigController {
-  _StubAgyConfigNotifier(this._cfgPath);
+  _StubAgyConfigNotifier(
+    this._cfgPath, {
+    List<AgyPluginItem> plugins = const [],
+  }) : _plugins = plugins;
 
   final String _cfgPath;
+  final List<AgyPluginItem> _plugins;
 
   @override
-  AgyConfigState build() =>
-      AgyConfigState(loaded: true, globalConfigJsonPath: _cfgPath);
+  AgyConfigState build() => AgyConfigState(
+    loaded: true,
+    globalConfigJsonPath: _cfgPath,
+    plugins: _plugins,
+  );
+
+  @override
+  Future<void> refresh() async {}
+}
+
+class _StubToolchainController extends RuntimeToolchainController {
+  _StubToolchainController(this._initial);
+
+  final RuntimeToolchainStatus _initial;
+
+  @override
+  RuntimeToolchainStatus build() => _initial;
 
   @override
   Future<void> refresh() async {}
