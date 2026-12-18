@@ -208,6 +208,7 @@ class SshAcpConnection {
     required SshHostSecrets secrets,
     UnknownHostKeyCallback? onUnknownHostKey,
     Duration timeout = const Duration(seconds: 15),
+    String? agent,
   }) async {
     final SSHSocket socket;
     try {
@@ -343,7 +344,7 @@ class SshAcpConnection {
       } catch (_) {}
     }
 
-    final command = buildRemoteAcpCommand(config.agyCommand);
+    final command = buildRemoteAcpCommand(config.agyCommand, agent: agent);
     final SSHSession session;
     try {
       session = await client.execute(command).timeout(timeout);
@@ -413,12 +414,29 @@ class SshAcpConnection {
     return cleaned.isEmpty ? 'agy' : cleaned;
   }
 
+  static String _sanitizeAgentName(String? raw) {
+    final cleaned = (raw ?? '').replaceAll(RegExp(r'[\x00\r\n]+'), '').trim();
+    if (cleaned.isEmpty ||
+        cleaned.toLowerCase() == 'default' ||
+        cleaned.startsWith('-')) {
+      return '';
+    }
+    if (!RegExp(r'^[A-Za-z0-9._:@/-]{1,128}$').hasMatch(cleaned)) {
+      return '';
+    }
+    return cleaned;
+  }
+
   /// Builds a POSIX-safe shell command that ensures `~/.local/bin` is on PATH and execs `agy acp`.
-  static String buildRemoteAcpCommand(String agyCommand) {
+  static String buildRemoteAcpCommand(String agyCommand, {String? agent}) {
     final trimmed = _sanitizeAgyCommand(agyCommand);
     final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    final safeAgent = _sanitizeAgentName(agent);
+    final agentArgs = safeAgent.isNotEmpty
+        ? " --agent '${safeAgent.replaceAll("'", "'\\''")}'"
+        : '';
     return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
-        'exec $quoted acp';
+        'exec $quoted acp$agentArgs';
   }
 
   /// Builds a POSIX-safe command to fetch Antigravity 5h & weekly quota JSON on demand.

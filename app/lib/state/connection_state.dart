@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'hosts_state.dart';
 import 'runtime_state.dart';
+import 'settings_state.dart';
 
 /// Unified active connection to either the on-device Android runtime or a remote SSH host.
 class HostConnection {
@@ -170,6 +171,9 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
 
   Future<HostConnection?> _connectSsh(SshHostConfig config) async {
     final buildRef = ref;
+    final activeMainAgent = buildRef.watch(
+      settingsProvider.select((s) => s.activeMainAgent),
+    );
     var cancelled = false;
     buildRef.onDispose(() {
       cancelled = true;
@@ -182,6 +186,7 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
     final ssh = await SshAcpConnection.connect(
       config: config,
       secrets: secrets,
+      agent: activeMainAgent.isNotEmpty ? activeMainAgent : null,
       // On first connect without a pinned key, pin the observed key automatically on explicit connect.
       onUnknownHostKey: (type, fingerprint) async {
         await hostsCtrl.pinHostKey(config.id, fingerprint);

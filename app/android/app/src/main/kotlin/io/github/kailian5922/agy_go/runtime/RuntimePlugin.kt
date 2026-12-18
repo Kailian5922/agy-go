@@ -125,12 +125,14 @@ class RuntimePlugin(
                 val artifactReviewPolicy = call.argument<String>("artifactReviewPolicy") ?: "asks-for-review"
                 val allowNonWorkspaceAccess = call.argument<Boolean>("allowNonWorkspaceAccess") ?: false
                 val queuedMessages = call.argument<String>("queuedMessages") ?: "queue"
+                val activeMainAgent = call.argument<String>("activeMainAgent") ?: ""
                 controller.setExecutionPolicy(
                     agentMode = agentMode,
                     toolPermission = toolPermission,
                     artifactReviewPolicy = artifactReviewPolicy,
                     allowNonWorkspaceAccess = allowNonWorkspaceAccess,
                     queuedMessages = queuedMessages,
+                    activeMainAgent = activeMainAgent,
                 )
                 result.success(null)
             }

@@ -52,6 +52,7 @@ class RuntimeController private constructor(private val context: Context) {
         artifactReviewPolicy = prefs.getString(K_ARTIFACT_REVIEW, "asks-for-review") ?: "asks-for-review",
         allowNonWorkspaceAccess = prefs.getBoolean(K_ALLOW_NON_WS, false),
         queuedMessages = prefs.getString(K_QUEUED_MESSAGES, "queue") ?: "queue",
+        activeMainAgent = AgyAuthHelper.sanitizeMainAgentName(prefs.getString(K_ACTIVE_MAIN_AGENT, "")),
     )
     @Volatile private var phoneStorageEnabled: Boolean = prefs.getBoolean(K_PHONE_STORAGE, false)
     @Volatile private var phoneControlEnabled: Boolean = false
@@ -286,6 +287,7 @@ class RuntimeController private constructor(private val context: Context) {
             "error" to lastError,
             "authMode" to authConfig.mode,
             "oauthLoggedIn" to AgyAuthHelper.hasOAuthCredentials(installer.homeDir),
+            "activeMainAgent" to executionPolicy.sanitizedMainAgent,
             "remoteControlPhase" to remoteControlPhase,
             "remoteControlConfirmed" to remoteControlConfirmed,
             "remoteControlDeviceName" to rcDeviceName,
@@ -325,7 +327,9 @@ class RuntimeController private constructor(private val context: Context) {
         artifactReviewPolicy: String,
         allowNonWorkspaceAccess: Boolean,
         queuedMessages: String,
+        activeMainAgent: String = "",
     ) {
+        val safeAgent = AgyAuthHelper.sanitizeMainAgentName(activeMainAgent)
         val pol: AgyAuthHelper.ExecutionPolicy
         synchronized(lock) {
             pol = AgyAuthHelper.ExecutionPolicy(
@@ -334,6 +338,7 @@ class RuntimeController private constructor(private val context: Context) {
                 artifactReviewPolicy = artifactReviewPolicy,
                 allowNonWorkspaceAccess = allowNonWorkspaceAccess,
                 queuedMessages = queuedMessages,
+                activeMainAgent = safeAgent,
             )
             executionPolicy = pol
             prefs.edit()
@@ -342,6 +347,7 @@ class RuntimeController private constructor(private val context: Context) {
                 .putString(K_ARTIFACT_REVIEW, artifactReviewPolicy)
                 .putBoolean(K_ALLOW_NON_WS, allowNonWorkspaceAccess)
                 .putString(K_QUEUED_MESSAGES, queuedMessages)
+                .putString(K_ACTIVE_MAIN_AGENT, safeAgent)
                 .apply()
         }
         worker.execute {
@@ -2052,6 +2058,7 @@ class RuntimeController private constructor(private val context: Context) {
         private const val K_ARTIFACT_REVIEW = "artifact_review_policy"
         private const val K_ALLOW_NON_WS = "allow_non_workspace_access"
         private const val K_QUEUED_MESSAGES = "queued_messages"
+        private const val K_ACTIVE_MAIN_AGENT = "active_main_agent"
 
         private val ALLOWED_PLUGIN_SUBCOMMANDS = setOf(
             "list",

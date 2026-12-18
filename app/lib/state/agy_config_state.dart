@@ -136,16 +136,18 @@ class AgySkillItem {
   final String scope;
 }
 
-/// Discovered Antigravity Custom Agent (`~/.gemini/config/agents/` or `<workspace>/.agents/agents/`).
+/// Discovered Antigravity Custom Agent (`~/.gemini/config/agents/`,
+/// `<workspace>/.agents/agents/`, or enabled `<plugin>/agents/`).
 class AgyCustomAgentItem {
   const AgyCustomAgentItem({
     required this.name,
     required this.description,
     required this.body,
     required this.filePath,
-    required this.scope, // 'global' | 'workspace'
+    required this.scope, // 'global' | 'workspace' | 'plugin'
     this.mainAgent = true,
     this.subagent = true,
+    this.pluginId = '',
   });
 
   final String name;
@@ -155,12 +157,22 @@ class AgyCustomAgentItem {
   final String scope;
   final bool mainAgent;
   final bool subagent;
+  final String pluginId;
+
+  bool get isPlugin => scope == 'plugin';
+
+  String get scopeLabel => switch (scope) {
+    'workspace' => '工作区',
+    'plugin' => pluginId.isNotEmpty ? '插件 · $pluginId' : '插件',
+    _ => '全局',
+  };
 
   static AgyCustomAgentItem parseMarkdown({
     required String content,
     required String filePath,
     required String scope,
     required String fallbackName,
+    String pluginId = '',
   }) {
     var name = fallbackName;
     var description = '';
@@ -212,6 +224,7 @@ class AgyCustomAgentItem {
       scope: scope,
       mainAgent: mainAgent,
       subagent: subagent,
+      pluginId: pluginId,
     );
   }
 
@@ -581,6 +594,24 @@ class AgyConfigState {
   final String globalConfigJsonPath;
   final String? error;
 
+  /// All discovered custom & enabled-plugin agents that allow running as a
+  /// Main Agent (`mainAgent: true`), deduplicated by name with precedence
+  /// workspace > global > plugin.
+  List<AgyCustomAgentItem> get mainAgents {
+    final seen = <String>{};
+    final out = <AgyCustomAgentItem>[];
+    for (final scopeRank in const ['workspace', 'global', 'plugin']) {
+      for (final a in customAgents) {
+        if (a.scope == scopeRank &&
+            a.mainAgent &&
+            seen.add(a.name.toLowerCase())) {
+          out.add(a);
+        }
+      }
+    }
+    return out;
+  }
+
   AgyConfigState copyWith({
     bool? loaded,
     String? settingsPath,
@@ -786,7 +817,6 @@ class AgyConfigController extends Notifier<AgyConfigState> {
     final globalMem = await _safeReadText(globalMemPath);
     final wsMem = wsMemPath.isNotEmpty ? await _safeReadText(wsMemPath) : '';
     final skills = await _scanSkills(root, cleanCwd);
-    final customAgents = await _scanCustomAgents(root, cleanCwd);
 
     final globalHooksMap = await _readJsonMapAt(globalHooksPath);
     final wsHooksMap = wsHooksPath.isNotEmpty
@@ -818,6 +848,11 @@ class AgyConfigController extends Notifier<AgyConfigState> {
       configOverrides: pluginOverrides,
       globalPluginsManifest: globalPluginsJsonMap,
       workspacePluginsManifest: wsPluginsJsonMap,
+    );
+    final customAgents = await _scanCustomAgents(
+      root,
+      cleanCwd,
+      enabledPlugins: plugins.where((p) => p.enabled).toList(),
     );
 
     // Bridge ALL ready enabled plugin MCP servers into `mcpServers`:
@@ -983,18 +1018,21 @@ class AgyConfigController extends Notifier<AgyConfigState> {
 
   Future<List<AgyCustomAgentItem>> _scanCustomAgents(
     String root,
-    String cwd,
-  ) async {
-    final searchDirs = <(String, String)>[
-      if (cwd.isNotEmpty) ('$cwd/.agents/agents', 'workspace'),
-      if (cwd.isNotEmpty) ('$cwd/.gemini/agents', 'workspace'),
-      if (root.isNotEmpty) ('$root/.gemini/config/agents', 'global'),
-      if (root.isNotEmpty) ('$root/.gemini/agents', 'global'),
+    String cwd, {
+    List<AgyPluginItem> enabledPlugins = const [],
+  }) async {
+    final searchDirs = <(String, String, String)>[
+      if (cwd.isNotEmpty) ('$cwd/.agents/agents', 'workspace', ''),
+      if (cwd.isNotEmpty) ('$cwd/.gemini/agents', 'workspace', ''),
+      if (root.isNotEmpty) ('$root/.gemini/config/agents', 'global', ''),
+      if (root.isNotEmpty) ('$root/.gemini/agents', 'global', ''),
+      for (final p in enabledPlugins)
+        if (p.dirPath.isNotEmpty) ('${p.dirPath}/agents', 'plugin', p.id),
     ];
     final seenPaths = <String>{};
     final out = <AgyCustomAgentItem>[];
 
-    for (final (dirPath, scope) in searchDirs) {
+    for (final (dirPath, scope, pluginId) in searchDirs) {
       final dir = Directory(dirPath);
       if (!await dir.exists()) continue;
       try {
@@ -1028,6 +1066,7 @@ class AgyConfigController extends Notifier<AgyConfigState> {
                 filePath: target.path,
                 scope: scope,
                 fallbackName: fallbackName,
+                pluginId: pluginId,
               ),
             );
           } catch (_) {}

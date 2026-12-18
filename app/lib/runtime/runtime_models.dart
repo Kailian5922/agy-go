@@ -196,6 +196,7 @@ class RuntimeStatus {
     this.error,
     this.authMode = 'oauth',
     this.oauthLoggedIn = false,
+    this.activeMainAgent = '',
     this.remoteControlPhase = RemoteControlPhase.stopped,
     this.remoteControlConfirmed = false,
     this.remoteControlDeviceName,
@@ -282,6 +283,7 @@ class RuntimeStatus {
       error: raw['error'] as String?,
       authMode: raw['authMode'] as String? ?? 'oauth',
       oauthLoggedIn: raw['oauthLoggedIn'] == true,
+      activeMainAgent: (raw['activeMainAgent'] as String?)?.trim() ?? '',
       remoteControlPhase: RemoteControlPhase.parse(raw['remoteControlPhase']),
       remoteControlConfirmed: raw['remoteControlConfirmed'] == true,
       remoteControlDeviceName:
@@ -340,6 +342,7 @@ class RuntimeStatus {
   final String? error;
   final String authMode;
   final bool oauthLoggedIn;
+  final String activeMainAgent;
   final RemoteControlPhase remoteControlPhase;
   final bool remoteControlConfirmed;
   final String? remoteControlDeviceName;

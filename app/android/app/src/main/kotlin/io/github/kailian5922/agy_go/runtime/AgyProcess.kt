@@ -292,18 +292,8 @@ class AgyProcess(
         cleanupResources(graceMs = graceMs)
     }
 
-    private fun buildAcpArgs(logFilePath: String): List<String> {
-        // Never pass global `--add-dir` here: each ACP conversation specifies its own `cwd`
-        // (and optional per-session additionalDirectories via `/add-dir`), keeping workspaces isolated.
-        val args = ArrayList<String>()
-        args.add("acp")
-        args.add("--log-file")
-        args.add(logFilePath)
-        if (executionPolicy.skipPermissions) {
-            args.add("--dangerously-skip-permissions")
-        }
-        return args
-    }
+    private fun buildAcpArgs(logFilePath: String): List<String> =
+        Companion.buildAcpArgs(logFilePath = logFilePath, executionPolicy = executionPolicy)
 
     private fun buildCommand(acpLogFile: File, activeBackend: RuntimeBackend): List<String> {
         executionMode = activeBackend.wireValue
@@ -817,6 +807,27 @@ class AgyProcess(
                 guestArgs = guestArgs,
                 usePty = usePty,
             )
+        }
+
+        fun buildAcpArgs(
+            logFilePath: String,
+            executionPolicy: AgyAuthHelper.ExecutionPolicy,
+        ): List<String> {
+            // Never pass global `--add-dir` here: each ACP conversation specifies its own `cwd`
+            // (and optional per-session additionalDirectories via `/add-dir`), keeping workspaces isolated.
+            val args = ArrayList<String>()
+            args.add("acp")
+            args.add("--log-file")
+            args.add(logFilePath)
+            val safeAgent = executionPolicy.sanitizedMainAgent
+            if (safeAgent.isNotEmpty()) {
+                args.add("--agent")
+                args.add(safeAgent)
+            }
+            if (executionPolicy.skipPermissions) {
+                args.add("--dangerously-skip-permissions")
+            }
+            return args
         }
 
         fun mergeNoProxy(existing: String?): String {

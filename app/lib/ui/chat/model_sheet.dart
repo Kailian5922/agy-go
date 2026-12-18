@@ -10,8 +10,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/agy_config_state.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/quota_state.dart';
 import '../../state/settings_state.dart';
 import '../common/app_sheet.dart';
@@ -23,6 +25,7 @@ import '../common/pressable.dart';
 import '../common/segmented_pill.dart';
 import '../common/smooth_size.dart';
 import '../engine/engine_screen.dart';
+import '../features/agy_customizations_pages.dart';
 import '../theme/theme.dart';
 import 'permission_controls.dart';
 import 'quota_card.dart';
@@ -722,6 +725,150 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                       ),
                     ),
                   ],
+                ),
+
+                // Main Agent selector (`agy acp --agent <name>`)
+                Builder(
+                  builder: (context) {
+                    final agyConfig = ref.watch(agyConfigProvider);
+                    final isSshHost = ref.watch(
+                      hostsProvider.select((h) => !h.active.isLocal),
+                    );
+                    final activeAgent = settings.activeMainAgent;
+                    final mainAgents = agyConfig.mainAgents;
+                    final hasActiveInList =
+                        activeAgent.isEmpty ||
+                        mainAgents.any(
+                          (a) =>
+                              a.name.toLowerCase() ==
+                              activeAgent.toLowerCase(),
+                        );
+
+                    return Column(
+                      key: const ValueKey('model-sheet-main-agent-section'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            SheetTitleBar.inset + 4,
+                            0,
+                            SheetTitleBar.inset,
+                            8,
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                '主 Agent',
+                                style: groupTitleStyle(context)?.copyWith(
+                                  color: dsh.textTertiary,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  activeAgent.isEmpty ? '默认（官方）' : activeAgent,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: activeAgent.isNotEmpty
+                                        ? colors.primary
+                                        : dsh.textTertiary,
+                                    fontWeight: activeAgent.isNotEmpty
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                key: const ValueKey('model-sheet-manage-agents'),
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => const CustomAgentsPage(),
+                                    ),
+                                  );
+                                },
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                child: const Text('管理'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: SheetTitleBar.inset,
+                          ),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              ChoiceChip(
+                                key: const ValueKey('model-sheet-agent-default'),
+                                label: const Text('默认'),
+                                selected: activeAgent.isEmpty,
+                                onSelected: (_) => unawaited(
+                                  switchMainAgentFlow(context, ref, ''),
+                                ),
+                              ),
+                              for (final agent in mainAgents)
+                                ChoiceChip(
+                                  key: ValueKey(
+                                    'model-sheet-agent-${agent.name}',
+                                  ),
+                                  label: Text(
+                                    agent.isPlugin
+                                        ? '${agent.name} · 插件'
+                                        : agent.name,
+                                  ),
+                                  selected:
+                                      activeAgent.toLowerCase() ==
+                                      agent.name.toLowerCase(),
+                                  onSelected: (_) => unawaited(
+                                    switchMainAgentFlow(
+                                      context,
+                                      ref,
+                                      agent.name,
+                                    ),
+                                  ),
+                                ),
+                              if (!hasActiveInList)
+                                ChoiceChip(
+                                  key: ValueKey(
+                                    'model-sheet-agent-$activeAgent',
+                                  ),
+                                  label: Text(activeAgent),
+                                  selected: true,
+                                  onSelected: (_) => unawaited(
+                                    switchMainAgentFlow(context, ref, ''),
+                                  ),
+                                ),
+                              if (isSshHost || mainAgents.isEmpty)
+                                ActionChip(
+                                  key: const ValueKey(
+                                    'model-sheet-agent-custom-input',
+                                  ),
+                                  avatar: const Icon(AppIcons.edit, size: 14),
+                                  label: const Text('指定名称'),
+                                  onPressed: () => unawaited(
+                                    showCustomMainAgentInputDialog(
+                                      context,
+                                      ref,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
 
                 // Unobtrusive bottom link to Engine & Auth (matching DSH Go's ManageModelsLink)

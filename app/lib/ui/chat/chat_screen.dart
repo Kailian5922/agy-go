@@ -917,10 +917,19 @@ class _LiveChatHeaderState extends ConsumerState<_LiveChatHeader> {
       headerStatus = const HeaderStatus(StatusTone.idle, '未连接');
     }
 
+    final activeMainAgent = ref.watch(
+      settingsProvider.select((s) => s.activeMainAgent),
+    );
+    final effectiveDetail = activeMainAgent.isEmpty
+        ? widget.detail
+        : (widget.detail != null && widget.detail!.trim().isNotEmpty
+              ? 'Agent: $activeMainAgent · ${widget.detail}'
+              : 'Agent: $activeMainAgent');
+
     return ChatHeader(
       title: widget.title,
       status: headerStatus,
-      detail: widget.detail,
+      detail: effectiveDetail,
       scrolledUnder: widget.scrolledUnder,
       onOpenDrawer: widget.onOpenDrawer,
       onTitleTap: widget.onTitleTap,

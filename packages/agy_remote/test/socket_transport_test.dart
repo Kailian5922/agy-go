@@ -236,5 +236,37 @@ void main() {
       expect(stop, contains('.agy-go-hub.pid'));
       expect(stop, contains('grep -q -- "--hub"'));
     });
+
+    test('buildRemoteAcpCommand appends sanitized --agent flag and rejects unsafe or default values', () {
+      final bare = SshAcpConnection.buildRemoteAcpCommand('agy');
+      expect(bare, endsWith("exec 'agy' acp"));
+
+      final def = SshAcpConnection.buildRemoteAcpCommand('agy', agent: 'default');
+      expect(def, endsWith("exec 'agy' acp"));
+
+      final custom = SshAcpConnection.buildRemoteAcpCommand(
+        'agy',
+        agent: 'architect',
+      );
+      expect(custom, endsWith("exec 'agy' acp --agent 'architect'"));
+
+      final pluginAgent = SshAcpConnection.buildRemoteAcpCommand(
+        'agy',
+        agent: 'plugin:reviewer',
+      );
+      expect(pluginAgent, endsWith("exec 'agy' acp --agent 'plugin:reviewer'"));
+
+      final unsafeFlag = SshAcpConnection.buildRemoteAcpCommand(
+        'agy',
+        agent: '--evil',
+      );
+      expect(unsafeFlag, endsWith("exec 'agy' acp"));
+
+      final injection = SshAcpConnection.buildRemoteAcpCommand(
+        'agy',
+        agent: 'bad; rm -rf /',
+      );
+      expect(injection, endsWith("exec 'agy' acp"));
+    });
   });
 }

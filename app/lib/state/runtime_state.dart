@@ -93,6 +93,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
       if (prev == null ||
           prev.loaded != next.loaded ||
           prev.agentMode != next.agentMode ||
+          prev.activeMainAgent != next.activeMainAgent ||
           prev.toolPermission != next.toolPermission ||
           prev.artifactReviewPolicy != next.artifactReviewPolicy ||
           prev.allowNonWorkspaceAccess != next.allowNonWorkspaceAccess ||
@@ -104,6 +105,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
             artifactReviewPolicy: next.artifactReviewPolicy.wireValue,
             allowNonWorkspaceAccess: next.allowNonWorkspaceAccess,
             queuedMessages: next.queuedBehavior.wireValue,
+            activeMainAgent: next.activeMainAgent,
           ),
         );
       }
@@ -161,6 +163,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         artifactReviewPolicy: settings.artifactReviewPolicy.wireValue,
         allowNonWorkspaceAccess: settings.allowNonWorkspaceAccess,
         queuedMessages: settings.queuedBehavior.wireValue,
+        activeMainAgent: settings.activeMainAgent,
       );
       await channel.setPhoneStorage(settings.phoneStorage);
       await channel.setRuntimeMode(settings.localRuntimeMode.wireValue);
@@ -288,6 +291,35 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
       await stop();
       await start();
     }
+  }
+
+  /// Persists [agentName] (empty string = official default), pushes it to the
+  /// Android runtime policy, and smoothly hot-restarts local `agy acp` if running
+  /// so `--agent <name>` takes effect immediately for new sessions.
+  Future<bool> switchMainAgent(String agentName) async {
+    final clean = normalizeMainAgentName(agentName);
+    await ref.read(settingsProvider.notifier).setActiveMainAgent(clean);
+    if (!ref.mounted) return false;
+    final settings = ref.read(settingsProvider);
+    final channel = ref.read(runtimeChannelProvider);
+    await channel.setExecutionPolicy(
+      agentMode: settings.agentMode.wireValue,
+      toolPermission: settings.toolPermission.wireValue,
+      artifactReviewPolicy: settings.artifactReviewPolicy.wireValue,
+      allowNonWorkspaceAccess: settings.allowNonWorkspaceAccess,
+      queuedMessages: settings.queuedBehavior.wireValue,
+      activeMainAgent: clean,
+    );
+    final status = await channel.getStatus();
+    if (!ref.mounted) return false;
+    state = state.copyWith(status: status);
+    if (status.phase == RuntimePhase.running) {
+      await stop();
+      if (!ref.mounted) return false;
+      await start();
+      return true;
+    }
+    return false;
   }
 
   Future<void> installOrUpdate({LocalRuntimeMode? mode}) async {

@@ -92,6 +92,7 @@ class RuntimeChannel {
     required String artifactReviewPolicy,
     required bool allowNonWorkspaceAccess,
     required String queuedMessages,
+    String activeMainAgent = '',
   }) async {
     try {
       await _methods.invokeMethod<void>('setExecutionPolicy', {
@@ -100,6 +101,7 @@ class RuntimeChannel {
         'artifactReviewPolicy': artifactReviewPolicy,
         'allowNonWorkspaceAccess': allowNonWorkspaceAccess,
         'queuedMessages': queuedMessages,
+        'activeMainAgent': activeMainAgent,
       });
     } on MissingPluginException {
       // Non-Android desktop/test environments.

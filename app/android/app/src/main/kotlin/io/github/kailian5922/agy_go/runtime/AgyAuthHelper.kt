@@ -27,8 +27,19 @@ object AgyAuthHelper {
         val artifactReviewPolicy: String = "asks-for-review", // "asks-for-review" | "always-proceed"
         val allowNonWorkspaceAccess: Boolean = false,
         val queuedMessages: String = "queue", // "queue" | "send-immediately"
+        val activeMainAgent: String = "", // "" (official default) | custom/plugin agent name passed to `agy acp --agent`
     ) {
         val skipPermissions: Boolean get() = toolPermission == "always-proceed"
+        val sanitizedMainAgent: String get() = sanitizeMainAgentName(activeMainAgent)
+    }
+
+    private val SAFE_AGENT_NAME_REGEX = Regex("^[A-Za-z0-9._:@/-]{1,128}$")
+
+    fun sanitizeMainAgentName(raw: String?): String {
+        val trimmed = raw?.replace(Regex("[\\u0000\\r\\n]+"), "")?.trim() ?: ""
+        if (trimmed.isEmpty() || trimmed.equals("default", ignoreCase = true)) return ""
+        if (trimmed.startsWith("-")) return ""
+        return if (SAFE_AGENT_NAME_REGEX.matches(trimmed)) trimmed else ""
     }
 
     const val MODE_OAUTH = "oauth"

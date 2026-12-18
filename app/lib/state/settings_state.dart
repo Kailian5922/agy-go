@@ -343,6 +343,21 @@ class SlimModeConfig {
   );
 }
 
+/// Sanitizes a custom or plugin Main Agent name passed to `agy acp --agent <name>`.
+/// Returns `''` for the official default agent or any unsafe/malformed input.
+String normalizeMainAgentName(String? raw) {
+  final cleaned = (raw ?? '').replaceAll(RegExp(r'[\x00\r\n]+'), '').trim();
+  if (cleaned.isEmpty ||
+      cleaned.toLowerCase() == 'default' ||
+      cleaned.startsWith('-')) {
+    return '';
+  }
+  if (!RegExp(r'^[A-Za-z0-9._:@/-]{1,128}$').hasMatch(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
 class AppSettings {
   const AppSettings({
     this.loaded = false,
@@ -369,6 +384,7 @@ class AppSettings {
     this.runtimeModeChosen = false,
     this.phoneStorage = false,
     this.agentMode = AgyAgentMode.standard,
+    this.activeMainAgent = '',
     this.toolPermission = AgyToolPermission.requestReview,
     this.artifactReviewPolicy = AgyArtifactReviewPolicy.asksForReview,
     this.allowNonWorkspaceAccess = false,
@@ -411,6 +427,7 @@ class AppSettings {
   final bool runtimeModeChosen;
   final bool phoneStorage;
   final AgyAgentMode agentMode;
+  final String activeMainAgent;
   final AgyToolPermission toolPermission;
   final AgyArtifactReviewPolicy artifactReviewPolicy;
   final bool allowNonWorkspaceAccess;
@@ -469,6 +486,7 @@ class AppSettings {
     bool? runtimeModeChosen,
     bool? phoneStorage,
     AgyAgentMode? agentMode,
+    String? activeMainAgent,
     AgyToolPermission? toolPermission,
     AgyArtifactReviewPolicy? artifactReviewPolicy,
     bool? allowNonWorkspaceAccess,
@@ -519,6 +537,7 @@ class AppSettings {
     runtimeModeChosen: runtimeModeChosen ?? this.runtimeModeChosen,
     phoneStorage: phoneStorage ?? this.phoneStorage,
     agentMode: agentMode ?? this.agentMode,
+    activeMainAgent: activeMainAgent ?? this.activeMainAgent,
     toolPermission: toolPermission ?? this.toolPermission,
     artifactReviewPolicy: artifactReviewPolicy ?? this.artifactReviewPolicy,
     allowNonWorkspaceAccess:
@@ -574,6 +593,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kPhoneStorage = 'agy.phoneStorage';
   static const _kAutoApproveLegacy = 'agy.autoApproveCommands';
   static const _kAgentMode = 'agy.agentMode';
+  static const _kActiveMainAgent = 'agy.activeMainAgent';
   static const _kToolPermission = 'agy.toolPermission';
   static const _kArtifactReview = 'agy.artifactReviewPolicy';
   static const _kAllowNonWs = 'agy.allowNonWorkspaceAccess';
@@ -674,6 +694,9 @@ class SettingsController extends Notifier<AppSettings> {
         runtimeModeChosen: prefs.getBool(_kRuntimeModeChosen) ?? false,
         phoneStorage: prefs.getBool(_kPhoneStorage) ?? false,
         agentMode: AgyAgentMode.parse(prefs.getString(_kAgentMode)),
+        activeMainAgent: normalizeMainAgentName(
+          prefs.getString(_kActiveMainAgent),
+        ),
         toolPermission: toolPermission,
         artifactReviewPolicy: AgyArtifactReviewPolicy.parse(
           prefs.getString(_kArtifactReview),
@@ -903,6 +926,17 @@ class SettingsController extends Notifier<AppSettings> {
     state = state.copyWith(agentMode: mode);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kAgentMode, mode.wireValue);
+  }
+
+  Future<void> setActiveMainAgent(String agentName) async {
+    final clean = normalizeMainAgentName(agentName);
+    state = state.copyWith(activeMainAgent: clean);
+    final prefs = await SharedPreferences.getInstance();
+    if (clean.isEmpty) {
+      await prefs.remove(_kActiveMainAgent);
+    } else {
+      await prefs.setString(_kActiveMainAgent, clean);
+    }
   }
 
   Future<void> setToolPermission(AgyToolPermission permission) async {

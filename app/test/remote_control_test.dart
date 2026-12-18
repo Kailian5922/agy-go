@@ -66,6 +66,7 @@ class _FakeRuntimeChannel extends RuntimeChannel {
     required String artifactReviewPolicy,
     required bool allowNonWorkspaceAccess,
     required String queuedMessages,
+    String activeMainAgent = '',
   }) async {}
 
   @override

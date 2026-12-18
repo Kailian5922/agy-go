@@ -7,9 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/agy_config_state.dart';
+import '../../state/chat_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/plugin_detail_state.dart';
 import '../../state/plugin_marketplace_state.dart';
 import '../../state/plugin_preflight.dart';
+import '../../state/runtime_state.dart';
 import '../../state/settings_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -27,6 +30,129 @@ import 'plugin_runtime_deps_sheet.dart';
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Custom Agents Management Page (/agents)
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Switches the active Main Agent passed to `agy acp --agent <name>`, guarding
+/// in-flight turns and smoothly restarting the local ACP process or triggering
+/// SSH ACP reconnect so the selected agent takes effect immediately.
+Future<bool> switchMainAgentFlow(
+  BuildContext context,
+  WidgetRef ref,
+  String agentName,
+) async {
+  final target = normalizeMainAgentName(agentName);
+  final current = ref.read(settingsProvider).activeMainAgent;
+  if (target == current) return false;
+
+  final isBusy = ref.read(chatProvider).isBusy;
+  if (isBusy) {
+    final targetLabel = target.isEmpty ? '默认主 Agent（官方）' : '「$target」';
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('切换主 Agent 并重启引擎？'),
+        content: Text(
+          '当前对话正在生成回复。切换主 Agent 为 $targetLabel 需要重启 agy acp 会话引擎并中断本轮生成，是否继续？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(d).pop(true),
+            child: const Text('确认切换'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return false;
+  }
+
+  final isLocal = ref.read(hostsProvider).active.isLocal;
+  if (isLocal) {
+    final restarted = await ref
+        .read(localRuntimeProvider.notifier)
+        .switchMainAgent(target);
+    if (!context.mounted) return true;
+    showBriefNotice(
+      context,
+      target.isEmpty
+          ? (restarted ? '已切回默认主 Agent，正在重启本机引擎生效' : '已切回默认主 Agent')
+          : (restarted
+                ? '已切换主 Agent 为「$target」，正在重启本机引擎生效'
+                : '已设「$target」为主 Agent，启动引擎后生效'),
+    );
+    return true;
+  }
+
+  await ref.read(settingsProvider.notifier).setActiveMainAgent(target);
+  if (!context.mounted) return true;
+  showBriefNotice(
+    context,
+    target.isEmpty
+        ? '已切回默认主 Agent，正在重连 SSH 会话生效'
+        : '已切换主 Agent 为「$target」，正在重连 SSH 会话生效',
+  );
+  return true;
+}
+
+/// Prompts for an explicit Main Agent name (useful for SSH remote hosts or
+/// agents declared outside local scan paths) and switches to it cleanly.
+Future<bool> showCustomMainAgentInputDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final current = ref.read(settingsProvider).activeMainAgent;
+  final ctrl = TextEditingController(text: current);
+  final submitted = await showAppDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('指定主 Agent 名称'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '输入 agy agents 中可见的 Agent 名称（留空则切回官方默认）。启动会话时将透传 --agent <name>。',
+            style: Theme.of(d).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('custom-main-agent-input'),
+            controller: ctrl,
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Agent 名称',
+              hintText: '例如 architect 或 plugin-agent',
+            ),
+            onSubmitted: (v) => Navigator.of(d).pop(v),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(d).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const ValueKey('custom-main-agent-confirm'),
+          onPressed: () => Navigator.of(d).pop(ctrl.text),
+          child: const Text('应用'),
+        ),
+      ],
+    ),
+  );
+  ctrl.dispose();
+  if (submitted == null || !context.mounted) return false;
+  final trimmed = submitted.trim();
+  if (trimmed.isNotEmpty && normalizeMainAgentName(trimmed).isEmpty) {
+    showBriefNotice(context, 'Agent 名称仅支持字母、数字及 . _ : @ / -，且不能以 - 开头');
+    return false;
+  }
+  return switchMainAgentFlow(context, ref, trimmed);
+}
 
 class CustomAgentsPage extends ConsumerWidget {
   const CustomAgentsPage({super.key});
@@ -78,11 +204,72 @@ class CustomAgentsPage extends ConsumerWidget {
     }
   }
 
+  Future<void> _showPluginAgentPreview(
+    BuildContext context,
+    WidgetRef ref,
+    AgyCustomAgentItem agent,
+    bool isSelected,
+  ) async {
+    await showAppSheet<void>(
+      context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(agent.name),
+              Text(
+                '${agent.scopeLabel}${agent.mainAgent ? ' · 支持作为主 Agent' : ' · 仅作子智能体'}',
+                style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(sheetCtx).colorScheme.primary,
+                ),
+              ),
+              if (agent.description.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  agent.description,
+                  style: Theme.of(sheetCtx).textTheme.bodyMedium,
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (agent.mainAgent)
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.of(sheetCtx).pop();
+                    unawaited(
+                      switchMainAgentFlow(
+                        context,
+                        ref,
+                        isSelected ? '' : agent.name,
+                      ),
+                    );
+                  },
+                  icon: Icon(
+                    isSelected ? AppIcons.restart : AppIcons.selected,
+                    size: 16,
+                  ),
+                  label: Text(isSelected ? '切回默认主 Agent' : '设为当前主 Agent'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmDelete(
     BuildContext context,
     WidgetRef ref,
     AgyCustomAgentItem item,
   ) async {
+    if (item.isPlugin) {
+      showBriefNotice(context, '该 Agent 来自已启用插件，请在插件管理页停用或卸载对应插件');
+      return;
+    }
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -101,7 +288,13 @@ class CustomAgentsPage extends ConsumerWidget {
       ),
     );
     if (ok == true) {
+      final wasActive =
+          ref.read(settingsProvider).activeMainAgent.toLowerCase() ==
+          item.name.toLowerCase();
       await ref.read(agyConfigProvider.notifier).deleteCustomAgent(item);
+      if (wasActive && context.mounted) {
+        await switchMainAgentFlow(context, ref, '');
+      }
       if (context.mounted) showBriefNotice(context, '已删除 ${item.name}');
     }
   }
@@ -109,11 +302,16 @@ class CustomAgentsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(agyConfigProvider);
+    final activeMainAgent = ref.watch(
+      settingsProvider.select((s) => s.activeMainAgent),
+    );
+    final scheme = Theme.of(context).colorScheme;
+    final dsh = DshColors.of(context);
 
     return AppPage.list(
       title: '自定义 Agents',
       subtitle: const Text(
-        '管理 ~/.gemini/config/agents 与工作区 .agents/agents 中的专职智能体',
+        '管理全局、工作区与已启用插件中的智能体，并选择主会话 Agent（--agent）',
       ),
       actions: [
         GlassIconButton(
@@ -129,34 +327,146 @@ class CustomAgentsPage extends ConsumerWidget {
         ),
       ],
       children: [
+        ListPageCard(
+          key: const ValueKey('agents-active-main-card'),
+          title: '当前主会话 Agent',
+          children: [
+            ListPageRow(
+              icon: AppIcons.subagents,
+              iconColor: activeMainAgent.isNotEmpty ? scheme.primary : null,
+              title: activeMainAgent.isEmpty
+                  ? '默认主 Agent（官方）'
+                  : activeMainAgent,
+              subtitle: activeMainAgent.isEmpty
+                  ? '当前未指定自定义主 Agent；选中下方支持 Main 的智能体后，将自动通过 agy acp --agent <name> 启动。'
+                  : '已启用 agy acp --agent $activeMainAgent（新会话生效，切换时自动重启引擎）',
+              subtitleMaxLines: 3,
+              chevron: false,
+              trailing: Wrap(
+                spacing: 6,
+                children: [
+                  if (activeMainAgent.isNotEmpty)
+                    OutlinedButton(
+                      key: const ValueKey('agent-reset-default-btn'),
+                      onPressed: () =>
+                          unawaited(switchMainAgentFlow(context, ref, '')),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      child: const Text('切回默认'),
+                    ),
+                  TextButton(
+                    key: const ValueKey('agent-custom-name-btn'),
+                    onPressed: () =>
+                        unawaited(showCustomMainAgentInputDialog(context, ref)),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    child: const Text('指定名称'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         if (config.customAgents.isEmpty)
           EmptyView(
             icon: AppIcons.subagents,
             title: '还没有自定义 Agent',
             message:
-                'Custom Agents 可将代码审查、架构规划或排障等角色拆分为独立 Markdown 配置（含 mainAgent / subagent 开关），由官方 Antigravity 原生发现并调度。',
+                'Custom Agents 可将代码审查、架构规划或排障等角色拆分为独立 Markdown 配置（含 mainAgent / subagent 开关），启用 mainAgent 后即可设为主会话角色。',
             actionLabel: '新建第一个 Agent',
             onAction: () => unawaited(_showEditSheet(context, ref)),
           )
         else
           ListPageCard(
-            title: '已发现的 Custom Agents (${config.customAgents.length})',
+            title: '已发现的 Agents (${config.customAgents.length})',
             children: [
               for (final agent in config.customAgents)
-                ListPageRow(
-                  icon: AppIcons.subagents,
-                  title: agent.name,
-                  titleNote: [
-                    agent.scope == 'workspace' ? '工作区' : '全局',
-                    if (agent.mainAgent) 'Main',
-                    if (agent.subagent) 'Sub',
-                  ].join(' · '),
-                  subtitle: agent.description,
-                  subtitleMaxLines: 2,
-                  onTap: () =>
-                      unawaited(_showEditSheet(context, ref, initial: agent)),
-                  onLongPress: () =>
-                      unawaited(_confirmDelete(context, ref, agent)),
+                Builder(
+                  builder: (context) {
+                    final isSelected =
+                        activeMainAgent.isNotEmpty &&
+                        activeMainAgent.toLowerCase() ==
+                            agent.name.toLowerCase();
+                    return ListPageRow(
+                      icon: AppIcons.subagents,
+                      iconColor: isSelected ? scheme.primary : null,
+                      title: agent.name,
+                      titleNote: [
+                        agent.scopeLabel,
+                        if (agent.mainAgent) 'Main',
+                        if (agent.subagent) 'Sub',
+                      ].join(' · '),
+                      subtitle: agent.description,
+                      subtitleMaxLines: 2,
+                      chevron: !agent.isPlugin,
+                      trailing: agent.mainAgent
+                          ? (isSelected
+                                ? FilledButton.tonalIcon(
+                                    key: ValueKey(
+                                      'agent-set-main-${agent.name}',
+                                    ),
+                                    onPressed: () => unawaited(
+                                      switchMainAgentFlow(context, ref, ''),
+                                    ),
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                    ),
+                                    icon: Icon(
+                                      AppIcons.selected,
+                                      size: 14,
+                                      color: dsh.success,
+                                    ),
+                                    label: const Text('当前主用'),
+                                  )
+                                : OutlinedButton(
+                                    key: ValueKey(
+                                      'agent-set-main-${agent.name}',
+                                    ),
+                                    onPressed: () => unawaited(
+                                      switchMainAgentFlow(
+                                        context,
+                                        ref,
+                                        agent.name,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                    ),
+                                    child: const Text('设为主用'),
+                                  ))
+                          : Text(
+                              '仅子智能体',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: dsh.textTertiary),
+                            ),
+                      onTap: () => agent.isPlugin
+                          ? unawaited(
+                              _showPluginAgentPreview(
+                                context,
+                                ref,
+                                agent,
+                                isSelected,
+                              ),
+                            )
+                          : unawaited(
+                              _showEditSheet(context, ref, initial: agent),
+                            ),
+                      onLongPress: agent.isPlugin
+                          ? null
+                          : () => unawaited(_confirmDelete(context, ref, agent)),
+                    );
+                  },
                 ),
             ],
           ),
@@ -1068,6 +1378,17 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
                               global: _global,
                               existingFilePath: initial?.filePath,
                             );
+                        if (!_mainAgent && initial != null) {
+                          final curMain = ref
+                              .read(settingsProvider)
+                              .activeMainAgent;
+                          if (curMain.isNotEmpty &&
+                              curMain.toLowerCase() ==
+                                  initial.name.toLowerCase() &&
+                              context.mounted) {
+                            await switchMainAgentFlow(context, ref, '');
+                          }
+                        }
                         if (context.mounted) Navigator.of(context).pop(true);
                       },
                       child: Text(initial == null ? '创建 agent.md' : '保存修改'),
