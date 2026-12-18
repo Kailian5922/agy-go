@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/chat_state.dart';
+import '../../state/hub_state.dart';
 import '../../state/remote_control_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
@@ -90,6 +91,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(ref.read(remoteControlProvider.notifier).onAppResumed());
+      unawaited(ref.read(hubProvider.notifier).onAppResumed());
     }
   }
 

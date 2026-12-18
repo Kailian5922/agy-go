@@ -1,0 +1,118 @@
+package io.github.kailian5922.agy_go.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class AgyHubProcessTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun extractHubUrl_parsesOpenUrlPrefixAndNormalizesToLocalhost() {
+        val openLine = "\u001B[32mANTIGRAVITY_OPEN_URL: http://127.0.0.1:4400/#t=secret-boot-123\u001B[0m"
+        val extracted = AgyHubProcess.extractHubUrl(openLine)
+        assertEquals("http://127.0.0.1:4400/#t=secret-boot-123", extracted)
+        assertEquals(
+            "http://localhost:4400/#t=secret-boot-123",
+            AgyHubProcess.normalizeToLocalhost(extracted!!),
+        )
+        assertEquals(4400, AgyHubProcess.extractPortFromUrl(extracted))
+        assertEquals("secret-boot-123", AgyHubProcess.extractBootstrapToken(extracted))
+
+        val plainLine = "Local Web UI available at http://localhost:51418/ (use ssh -L 51418:localhost:51418)."
+        assertEquals(
+            "http://localhost:51418/",
+            AgyHubProcess.extractHubUrl(plainLine),
+        )
+        assertNull(AgyHubProcess.extractHubUrl("https://antigravity.google.com/r/abc"))
+    }
+
+    @Test
+    fun buildHubEntryUrl_buildsLocalhostRouteThemeWorkspaceAndBootstrapToken() {
+        val url = AgyHubProcess.buildHubEntryUrl(
+            port = 4400,
+            route = "/c/conv-42",
+            hostTheme = "dark",
+            workspaceUri = "file:///root/workspace",
+            bootstrapToken = "tok-abc",
+        )
+        assertEquals(
+            "http://localhost:4400/c/conv-42?hostTheme=dark&workspaceUri=file%3A%2F%2F%2Froot%2Fworkspace#t=tok-abc",
+            url,
+        )
+        assertEquals(
+            "http://localhost:4400/",
+            AgyHubProcess.buildHubEntryUrl(port = 4400),
+        )
+    }
+
+    @Test
+    fun redactHubLogLine_stripsBootstrapTokensCsrfTokensAndApiKeys() {
+        val line =
+            "ANTIGRAVITY_OPEN_URL: http://localhost:4400/#t=boot_super_secret {\"csrfToken\":\"csrf_secret_99\",\"bootstrapToken\":\"b2\"} x-codeium-csrf-token: hdr_secret AIzaSyD123456789012345678901234"
+        val redacted = AgyHubProcess.redactHubLogLine(line, apiKey = "my-custom-secret-key")
+        assertFalse(redacted.contains("boot_super_secret"))
+        assertFalse(redacted.contains("csrf_secret_99"))
+        assertFalse(redacted.contains("hdr_secret"))
+        assertFalse(redacted.contains("AIzaSyD"))
+        assertTrue(redacted.contains("#t=[REDACTED_TOKEN]"))
+        assertTrue(redacted.contains("\"csrfToken\":\"[REDACTED_TOKEN]\""))
+    }
+
+    @Test
+    fun parseDiscoveryFile_validatesPortCsrfAndFreshnessAcrossCliAndLegacyDirs() {
+        val home = tempFolder.newFolder("home")
+        val cliDaemon = File(home, ".gemini/antigravity-cli/daemon").apply { mkdirs() }
+        val file = File(cliDaemon, "hub_4400.json")
+        file.writeText(
+            """
+            {
+              "pid": 42,
+              "httpPort": 4400,
+              "httpsPort": 4401,
+              "lsVersion": "2.42.0",
+              "csrfToken": "master-csrf-123"
+            }
+            """.trimIndent(),
+        )
+        val now = file.lastModified()
+
+        val found = AgyHubProcess.findFreshDiscoveryRecord(home, port = 4400, minModifiedMs = now - 5000)
+        assertNotNull(found)
+        assertEquals(4400, found!!.httpPort)
+        assertEquals("master-csrf-123", found.csrfToken)
+        assertEquals("2.42.0", found.lsVersion)
+
+        // Stale file older than minModifiedMs must be ignored.
+        assertNull(
+            AgyHubProcess.findFreshDiscoveryRecord(home, port = 4400, minModifiedMs = now + 10_000),
+        )
+        // Wrong port must be ignored.
+        assertNull(
+            AgyHubProcess.parseDiscoveryFile(file, expectedPort = 5500, minModifiedMs = 0L),
+        )
+    }
+
+    @Test
+    fun detectHubError_mapsUnknownHubFlagPortConflictAndSignInErrors() {
+        assertTrue(
+            AgyHubProcess.detectHubError("Error: unknown flag: --hub")?.contains("v1.6.0") == true,
+        )
+        assertTrue(
+            AgyHubProcess.detectHubError("listen tcp 127.0.0.1:4400: bind: address already in use")
+                ?.contains("端口被占用") == true,
+        )
+        assertTrue(
+            AgyHubProcess.detectHubError("not signed in: run agy first")?.contains("Google 账号") == true,
+        )
+        assertNull(AgyHubProcess.detectHubError("Serving embedded Web UI on http://localhost:4400"))
+    }
+}

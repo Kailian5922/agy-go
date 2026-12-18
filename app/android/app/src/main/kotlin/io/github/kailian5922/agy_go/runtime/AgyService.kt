@@ -43,6 +43,7 @@ class AgyService : Service() {
                 turnActive = false
                 phoneControlActive = false
                 remoteControlActive = false
+                hubActive = false
                 nativeTrafficUntilMs = 0L
                 isInForeground = false
                 startPending = false
@@ -59,6 +60,7 @@ class AgyService : Service() {
                     turnActive = false
                     phoneControlActive = false
                     remoteControlActive = false
+                    hubActive = false
                     nativeTrafficUntilMs = 0L
                     startPending = false
                     releaseActiveTurnLocksLocked()
@@ -104,6 +106,7 @@ class AgyService : Service() {
                         turnActive = false
                         phoneControlActive = false
                         remoteControlActive = false
+                        hubActive = false
                         nativeTrafficUntilMs = 0L
                         isInForeground = false
                         startPending = false
@@ -182,6 +185,7 @@ class AgyService : Service() {
             turnActive = false
             phoneControlActive = false
             remoteControlActive = false
+            hubActive = false
             nativeTrafficUntilMs = 0L
             isInForeground = false
             startPending = false
@@ -197,6 +201,7 @@ class AgyService : Service() {
             turnActive = false
             phoneControlActive = false
             remoteControlActive = false
+            hubActive = false
             nativeTrafficUntilMs = 0L
             isInForeground = false
             startPending = false
@@ -215,6 +220,7 @@ class AgyService : Service() {
             turnActive = false
             phoneControlActive = false
             remoteControlActive = false
+            hubActive = false
             nativeTrafficUntilMs = 0L
             isInForeground = false
             startPending = false
@@ -297,6 +303,7 @@ class AgyService : Service() {
         private const val TURN_ONLY_TEXT = "模型任务后台运行中…"
         private const val PHONE_ACTIVE_TEXT = "手机操控 / 虚拟屏后台运行中…"
         private const val REMOTE_CONTROL_ACTIVE_TEXT = "官方网页版远程隧道运行中…"
+        private const val HUB_ACTIVE_TEXT = "本地官方网页版 (agy --hub) 运行中…"
         private const val SILENT_AUDIO_TEXT = "强力防冻结保活运行中…"
         private const val WAKE_LOCK_TIMEOUT_MS = 45L * 60L * 1000L
         private const val NATIVE_TRAFFIC_WINDOW_MS = 90L * 1000L
@@ -307,6 +314,7 @@ class AgyService : Service() {
         @Volatile private var turnActive: Boolean = false
         @Volatile private var phoneControlActive: Boolean = false
         @Volatile private var remoteControlActive: Boolean = false
+        @Volatile private var hubActive: Boolean = false
         @Volatile private var keepEngineAwake: Boolean = false
         @Volatile private var silentAudioEnabled: Boolean = false
         @Volatile private var appInBackground: Boolean = false
@@ -420,6 +428,15 @@ class AgyService : Service() {
             updateLockState(context, nextRemoteControlActive = active)
         }
 
+        /**
+         * Holds ForegroundService + CPU/Wi-Fi locks while the on-device `agy --hub` local Web UI
+         * is running so switching to Chrome Custom Tabs for plugin/Google OAuth never kills the
+         * localhost server underneath.
+         */
+        fun setHubActive(context: Context, active: Boolean) {
+            updateLockState(context, nextHubActive = active)
+        }
+
         /** Live keep-alive telemetry exposed to KeepAliveScreen via SystemPlugin. */
         fun diagnostics(): Map<String, Any?> = synchronized(lockGuard) {
             mapOf(
@@ -441,6 +458,7 @@ class AgyService : Service() {
             turnActive ||
                 phoneControlActive ||
                 remoteControlActive ||
+                hubActive ||
                 (keepEngineAwake && runtimeRunning) ||
                 (runtimeRunning && isNativeTrafficFreshLocked())
 
@@ -450,6 +468,7 @@ class AgyService : Service() {
         private fun currentNotificationTextLocked(): String = when {
             shouldPlaySilentAudioLocked() -> SILENT_AUDIO_TEXT
             phoneControlActive -> PHONE_ACTIVE_TEXT
+            hubActive -> HUB_ACTIVE_TEXT
             remoteControlActive -> REMOTE_CONTROL_ACTIVE_TEXT
             runtimeRunning -> runtimeNotificationText
             else -> TURN_ONLY_TEXT
@@ -473,6 +492,7 @@ class AgyService : Service() {
             nextTurnActive: Boolean? = null,
             nextPhoneActive: Boolean? = null,
             nextRemoteControlActive: Boolean? = null,
+            nextHubActive: Boolean? = null,
             nextKeepEngineAwake: Boolean? = null,
             nextSilentAudioEnabled: Boolean? = null,
             nextAppInBackground: Boolean? = null,
@@ -490,6 +510,7 @@ class AgyService : Service() {
                 }
                 if (nextPhoneActive != null) phoneControlActive = nextPhoneActive
                 if (nextRemoteControlActive != null) remoteControlActive = nextRemoteControlActive
+                if (nextHubActive != null) hubActive = nextHubActive
                 if (nextKeepEngineAwake != null) keepEngineAwake = nextKeepEngineAwake
                 if (nextSilentAudioEnabled != null) silentAudioEnabled = nextSilentAudioEnabled
                 if (nextAppInBackground != null) appInBackground = nextAppInBackground
@@ -505,6 +526,7 @@ class AgyService : Service() {
                 (nextTurnActive == true ||
                     nextPhoneActive == true ||
                     nextRemoteControlActive == true ||
+                    nextHubActive == true ||
                     silentChanged ||
                     textChanged)
             ) {

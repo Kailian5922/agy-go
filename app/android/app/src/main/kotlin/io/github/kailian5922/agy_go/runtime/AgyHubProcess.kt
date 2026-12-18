@@ -1,0 +1,611 @@
+package io.github.kailian5922.agy_go.runtime
+
+import android.content.Context
+import io.github.kailian5922.agy_go.storage.SafBridgeServer
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/**
+ * Supervises an on-device `agy --hub --hub-port <port>` local Web UI process directly under
+ * Android's foreground service (`AgyService`) across Appine Debian 13, PRoot Ubuntu, and
+ * Native Bionic backends.
+ *
+ * Key design invariants:
+ *  - Uses the EXACT same `ANTIGRAVITY_APP_DATA_DIR` (`~/.gemini/antigravity-cli`) and OAuth
+ *    environment as [AgyProcess] (`agy acp`), so login state, plugins, `mcp_config.json`, and
+ *    conversation history stay 100% unified (never diverges via `--app_data_dir`).
+ *  - Allocates an available loopback port >= 1024 (preferring 4400) so Appine exposes it 1:1
+ *    without low-port remapping.
+ *  - Always emits browser-facing URLs with host `localhost` (not `127.0.0.1`) so Google OAuth
+ *    loopback checks and web fetch origins succeed cleanly on Android.
+ *  - Supports fresh single-use `#t=<bootstrapToken>` minting via `POST /auth/mint` when a fresh
+ *    `daemon/hub_<port>.json` discovery file is present, with graceful fallback when absent or
+ *    unsupported.
+ *  - Redacts `#t=...`, `csrfToken`, `bootstrapToken`, and API keys before emitting any log line.
+ *  - Reaps the entire process tree via [ProcessReaper] on stop/destroy to prevent orphan leaks.
+ */
+class AgyHubProcess(
+    private val context: Context,
+    private val installer: AgyInstaller,
+    private val authConfig: AgyAuthHelper.AuthConfig,
+    private val backend: RuntimeBackend,
+    private val phoneStorageMounted: Boolean,
+    private val extraWorkspaceBinds: List<String>,
+    private val initialWorkingDir: String? = null,
+    private val preferredPort: Int = DEFAULT_HUB_PORT,
+    private val safBridgePort: Int? = null,
+    private val safBridgeToken: String? = null,
+    private val listener: Listener,
+) {
+    interface Listener {
+        fun onLog(line: String, stream: String)
+        fun onReady(port: Int, url: String)
+        fun onWarning(message: String?)
+        fun onExit(code: Int, expected: Boolean, lastError: String?)
+    }
+
+    data class DiscoveryRecord(
+        val pid: Int,
+        val httpPort: Int,
+        val httpsPort: Int?,
+        val lsVersion: String?,
+        val csrfToken: String,
+    )
+
+    @Volatile private var process: Process? = null
+    @Volatile private var stopping = false
+    @Volatile private var boundPort: Int = preferredPort
+    @Volatile private var spawnStartedAtMs: Long = 0L
+    @Volatile private var initialBootstrapToken: String? = null
+    @Volatile private var initialTokenConsumed = false
+    @Volatile private var mintUnsupported = false
+    @Volatile private var lastErrorDetail: String? = null
+    @Volatile private var lastStdOutputLine: String? = null
+    private val readyEmitted = AtomicBoolean(false)
+
+    var executionMode: String = backend.wireValue
+        private set
+
+    fun activePort(): Int = boundPort
+
+    private fun resolveActiveBackend(): RuntimeBackend = when (backend) {
+        RuntimeBackend.APPINE -> if (installer.isAppineAvailable()) RuntimeBackend.APPINE else RuntimeBackend.NATIVE_BIONIC
+        RuntimeBackend.PROOT -> if (installer.isProotAvailable()) RuntimeBackend.PROOT else RuntimeBackend.NATIVE_BIONIC
+        RuntimeBackend.NATIVE_BIONIC -> RuntimeBackend.NATIVE_BIONIC
+    }
+
+    fun start() {
+        val activeBackend = resolveActiveBackend()
+        installer.ensureDirectories()
+        runCatching { AgyAuthHelper.applySettings(installer.homeDir, authConfig) }
+
+        val port = allocateAvailablePort(preferredPort)
+        boundPort = port
+        spawnStartedAtMs = System.currentTimeMillis()
+        initialBootstrapToken = null
+        initialTokenConsumed = false
+        mintUnsupported = false
+
+        val requestedDir = initialWorkingDir?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
+        val startDir = if (requestedDir != null && requestedDir.isDirectory) {
+            requestedDir
+        } else {
+            installer.workspaceDir
+        }
+
+        val cmd = buildCommand(activeBackend, port)
+        val pb = ProcessBuilder(cmd).apply {
+            directory(startDir)
+            val devNull = File("/dev/null")
+            if (devNull.exists()) {
+                redirectInput(ProcessBuilder.Redirect.from(devNull))
+            }
+            val env = environment()
+            env["HOME"] = installer.homeDir.absolutePath
+            env["USER"] = "agy"
+            env["SHELL"] = if (activeBackend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
+            env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
+            env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
+            env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
+            env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+            env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
+            env["TERM"] = "xterm-256color"
+            env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+            env["NO_BROWSER"] = "1"
+            // Never force Go's pure-Go DNS resolver on Android; native netd is required for OAuth.
+            env.remove("GODEBUG")
+            val loopbackBypass = AgyProcess.mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
+            env["NO_PROXY"] = loopbackBypass
+            env["no_proxy"] = loopbackBypass
+            if (phoneStorageMounted) {
+                env["AGY_PHONE_STORAGE"] =
+                    if (activeBackend.isLinuxContainer) PhoneStorage.GUEST_PATH else PhoneStorage.hostRoot()
+            }
+            val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
+            env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
+            if (activeBackend == RuntimeBackend.APPINE &&
+                safBridgePort != null &&
+                safBridgePort > 0 &&
+                !safBridgeToken.isNullOrBlank()
+            ) {
+                env[SafBridgeServer.ENV_TOKEN] = safBridgeToken
+            }
+            if (activeBackend == RuntimeBackend.PROOT) {
+                AgyProcess.applyProotHostEnvironment(context, installer, env)
+            }
+            for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
+                env[k] = v
+            }
+        }
+
+        listener.onLog(
+            "[hub] launching ($executionMode, port=$port, cwd=${startDir.absolutePath}): agy --hub --hub-port $port",
+            "system",
+        )
+        val proc = pb.start()
+        process = proc
+        if (!File("/dev/null").exists()) {
+            runCatching { proc.outputStream.close() }
+        }
+
+        val outThread = thread(name = "agy-hub-stdout", isDaemon = true) {
+            pumpStream(proc.inputStream, "hub-stdout")
+        }
+        val errThread = thread(name = "agy-hub-stderr", isDaemon = true) {
+            pumpStream(proc.errorStream, "hub-stderr")
+        }
+        thread(name = "agy-hub-probe", isDaemon = true) {
+            probeUntilReady(proc, port)
+        }
+        thread(name = "agy-hub-waiter", isDaemon = true) {
+            val code = try {
+                proc.waitFor()
+            } catch (_: InterruptedException) {
+                -1
+            }
+            val expected = stopping
+            runCatching { outThread.join(400) }
+            runCatching { errThread.join(400) }
+            cleanupProcessOnly()
+            val exitReason = lastErrorDetail
+                ?: lastStdOutputLine?.takeIf { it.isNotBlank() }
+            listener.onExit(code, expected, exitReason)
+        }
+    }
+
+    fun isAlive(): Boolean = process?.isAlive == true
+
+    fun stop(graceMs: Long = 1500L) {
+        stopping = true
+        cleanupProcessOnly(graceMs = graceMs)
+    }
+
+    /**
+     * Mints a fresh browser-ready `http://localhost:<port>/...#t=<bootstrapToken>` URL for
+     * opening or reopening the local Hub Web UI without hitting `Missing LS CSRF token cookie`.
+     */
+    fun mintFreshUrl(
+        route: String? = null,
+        hostTheme: String? = null,
+        workspaceUri: String? = null,
+    ): String {
+        val port = boundPort
+        var freshToken: String? = null
+
+        if (!mintUnsupported) {
+            val discovery = findFreshDiscoveryRecord(
+                homeDir = installer.homeDir,
+                port = port,
+                minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
+            )
+            if (discovery != null) {
+                val minted = requestMintedBootstrapToken(port, discovery.csrfToken)
+                when (minted) {
+                    is MintOutcome.Token -> freshToken = minted.token
+                    MintOutcome.Unsupported -> mintUnsupported = true
+                    MintOutcome.Failed -> Unit
+                }
+            }
+        }
+
+        if (freshToken == null) {
+            val fallbackToken = initialBootstrapToken
+            if (!fallbackToken.isNullOrBlank() && !initialTokenConsumed) {
+                initialTokenConsumed = true
+                freshToken = fallbackToken
+            }
+        }
+
+        return buildHubEntryUrl(
+            port = port,
+            route = route,
+            hostTheme = hostTheme,
+            workspaceUri = workspaceUri,
+            bootstrapToken = freshToken,
+        )
+    }
+
+    private fun buildCommand(activeBackend: RuntimeBackend, port: Int): List<String> {
+        executionMode = activeBackend.wireValue
+        val extraGuestEnv = buildList {
+            add("NO_BROWSER=1")
+            for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
+                add("$k=$v")
+            }
+        }
+
+        return when (activeBackend) {
+            RuntimeBackend.APPINE -> {
+                val guestCwd = AppineRuntime.resolveGuestWorkdir(
+                    requestedDir = initialWorkingDir,
+                    homeDir = installer.homeDir,
+                    phoneStorageMounted = phoneStorageMounted,
+                )
+                val args = buildList {
+                    add(AppineRuntime.GUEST_AGY_PATH)
+                    add("--hub")
+                    add("--hub-port")
+                    add(port.toString())
+                    if (guestCwd.isNotBlank()) {
+                        add("--add-dir")
+                        add(guestCwd)
+                    }
+                }
+                AgyProcess.buildAppineCommand(
+                    installer = installer,
+                    guestWorkDir = guestCwd,
+                    phoneStorageMounted = phoneStorageMounted,
+                    extraWorkspaceBinds = extraWorkspaceBinds,
+                    safBridgePort = safBridgePort.takeIf { !safBridgeToken.isNullOrBlank() },
+                    guestEnv = extraGuestEnv,
+                    guestArgs = args,
+                )
+            }
+            RuntimeBackend.PROOT -> {
+                val guestCwd = AgyProcess.resolveProotGuestWorkdir(
+                    requestedDir = initialWorkingDir,
+                    homeDir = installer.homeDir,
+                    phoneStorageMounted = phoneStorageMounted,
+                )
+                val args = buildList {
+                    add(installer.resolveProotAgyGuestPath())
+                    add("--hub")
+                    add("--hub-port")
+                    add(port.toString())
+                    if (guestCwd.isNotBlank()) {
+                        add("--add-dir")
+                        add(guestCwd)
+                    }
+                }
+                AgyProcess.buildProotCommand(
+                    installer = installer,
+                    guestWorkDir = guestCwd,
+                    phoneStorageMounted = phoneStorageMounted,
+                    extraWorkspaceBinds = extraWorkspaceBinds,
+                    guestEnv = extraGuestEnv,
+                    guestArgs = args,
+                )
+            }
+            RuntimeBackend.NATIVE_BIONIC -> {
+                val hostCwd = initialWorkingDir?.trim()?.takeIf { it.startsWith("/") && File(it).isDirectory }
+                    ?: installer.workspaceDir.absolutePath
+                buildList {
+                    add(installer.agyBinary.absolutePath)
+                    add("--hub")
+                    add("--hub-port")
+                    add(port.toString())
+                    if (hostCwd.isNotBlank()) {
+                        add("--add-dir")
+                        add(hostCwd)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pumpStream(stream: java.io.InputStream, label: String) {
+        try {
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    handleLine(line, label)
+                }
+            }
+        } catch (_: Exception) {
+            // Stream closed on process exit/stop.
+        }
+    }
+
+    private fun handleLine(rawLine: String, label: String) {
+        val redacted = redactHubLogLine(rawLine, authConfig.apiKey)
+        if (redacted.isNotBlank()) {
+            lastStdOutputLine = redacted
+            listener.onLog(redacted, label)
+        }
+
+        val detectedErr = detectHubError(rawLine)
+        if (detectedErr != null) {
+            lastErrorDetail = detectedErr
+            listener.onWarning(detectedErr)
+        }
+
+        val extractedUrl = extractHubUrl(rawLine)
+        if (extractedUrl != null) {
+            val normalized = normalizeToLocalhost(extractedUrl)
+            val parsedPort = extractPortFromUrl(normalized)
+            if (parsedPort != null && parsedPort > 0) {
+                boundPort = parsedPort
+            }
+            val tok = extractBootstrapToken(normalized)
+            if (!tok.isNullOrBlank()) {
+                initialBootstrapToken = tok
+            }
+            emitReadyOnce(boundPort, normalized)
+        }
+    }
+
+    private fun probeUntilReady(proc: Process, port: Int) {
+        val deadline = System.currentTimeMillis() + STARTUP_PROBE_TIMEOUT_MS
+        while (!stopping && proc.isAlive && !readyEmitted.get() && System.currentTimeMillis() < deadline) {
+            val discovery = findFreshDiscoveryRecord(
+                homeDir = installer.homeDir,
+                port = port,
+                minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
+            )
+            if (discovery != null && isLoopbackPortReachable(port)) {
+                val url = mintFreshUrl()
+                emitReadyOnce(port, url)
+                return
+            }
+            if (isLoopbackPortReachable(port)) {
+                // Give stdout a brief window to print `#t=<token>` before falling back to bare localhost URL.
+                if (System.currentTimeMillis() - spawnStartedAtMs >= STDOUT_TOKEN_GRACE_MS) {
+                    val url = mintFreshUrl()
+                    emitReadyOnce(port, url)
+                    return
+                }
+            }
+            try {
+                Thread.sleep(PROBE_INTERVAL_MS)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    private fun emitReadyOnce(port: Int, url: String) {
+        if (readyEmitted.compareAndSet(false, true)) {
+            listener.onReady(port, normalizeToLocalhost(url))
+        }
+    }
+
+    private fun cleanupProcessOnly(graceMs: Long = 1500L) {
+        val p = process
+        process = null
+        if (p != null) {
+            runCatching { ProcessReaper.terminateProcessTree(p, graceMs = graceMs) }
+            runCatching { p.inputStream.close() }
+            runCatching { p.errorStream.close() }
+            runCatching { p.outputStream.close() }
+        }
+    }
+
+    private sealed class MintOutcome {
+        data class Token(val token: String) : MintOutcome()
+        data object Unsupported : MintOutcome()
+        data object Failed : MintOutcome()
+    }
+
+    private fun requestMintedBootstrapToken(port: Int, csrfToken: String): MintOutcome {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("http://127.0.0.1:$port/auth/mint")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 1500
+                readTimeout = 2000
+                doOutput = false
+                setRequestProperty("x-codeium-csrf-token", csrfToken)
+                setRequestProperty("Content-Length", "0")
+            }
+            val code = conn.responseCode
+            if (code == 404 || code == 405) {
+                return MintOutcome.Unsupported
+            }
+            if (code !in 200..299) {
+                return MintOutcome.Failed
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val tok = json.optString("bootstrapToken", "").trim()
+            if (tok.isNotEmpty()) MintOutcome.Token(tok) else MintOutcome.Failed
+        } catch (_: Exception) {
+            MintOutcome.Failed
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_HUB_PORT = 4400
+        private const val STARTUP_PROBE_TIMEOUT_MS = 22_000L
+        private const val STDOUT_TOKEN_GRACE_MS = 2_000L
+        private const val PROBE_INTERVAL_MS = 250L
+        private const val DISCOVERY_SKEW_MS = 2_000L
+
+        private val ANSI_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
+        private val LOCAL_HUB_URL_REGEX = Regex(
+            """http://(?:127\.0\.0\.1|localhost):(\d{2,5})(?:/[^\s"'<>`]*)?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val FRAGMENT_TOKEN_REGEX = Regex("""(?i)(#(?:[^&\s"'<>]*&)?t=)([^&\s"'<>]+)""")
+        private val JSON_SECRET_FIELD_REGEX = Regex(
+            """(?i)("(?:csrfToken|bootstrapToken|x-codeium-csrf-token)"\s*:\s*")[^"]+(")""",
+        )
+        private val HEADER_CSRF_REGEX = Regex(
+            """(?i)(x-codeium-csrf-token\s*[:=]\s*)[^\s"',}]+""",
+        )
+
+        fun allocateAvailablePort(preferredPort: Int = DEFAULT_HUB_PORT): Int {
+            if (preferredPort in 1024..65535) {
+                try {
+                    ServerSocket(preferredPort, 1, InetAddress.getByName("127.0.0.1")).use {
+                        return it.localPort
+                    }
+                } catch (_: Exception) {
+                    // Preferred port busy; fall back to an ephemeral port >= 1024.
+                }
+            }
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use {
+                return it.localPort
+            }
+        }
+
+        private fun isLoopbackPortReachable(port: Int): Boolean {
+            return try {
+                Socket().use { sock ->
+                    sock.connect(java.net.InetSocketAddress("127.0.0.1", port), 350)
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun extractHubUrl(rawLine: String): String? {
+            if (rawLine.isBlank()) return null
+            val cleaned = rawLine.replace(ANSI_REGEX, "").trim()
+            val afterPrefix = if (cleaned.contains("ANTIGRAVITY_OPEN_URL:")) {
+                cleaned.substringAfter("ANTIGRAVITY_OPEN_URL:").trim()
+            } else {
+                cleaned
+            }
+            val match = LOCAL_HUB_URL_REGEX.find(afterPrefix) ?: return null
+            return match.value.trimEnd('.', ',', ';', ')', ']', '}')
+        }
+
+        fun normalizeToLocalhost(url: String): String {
+            return url.replaceFirst(
+                Regex("""^http://127\.0\.0\.1(?=:\d)""", RegexOption.IGNORE_CASE),
+                "http://localhost",
+            )
+        }
+
+        fun extractPortFromUrl(url: String): Int? {
+            val match = LOCAL_HUB_URL_REGEX.find(url) ?: return null
+            return match.groupValues.getOrNull(1)?.toIntOrNull()
+        }
+
+        fun extractBootstrapToken(url: String): String? {
+            val match = FRAGMENT_TOKEN_REGEX.find(url) ?: return null
+            return match.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
+        }
+
+        /**
+         * Constructs the canonical `http://localhost:<port>/...` URL with optional deep-link
+         * route (e.g. `c/<conversationId>`), theme hint, workspace URI, and single-use `#t=`.
+         */
+        fun buildHubEntryUrl(
+            port: Int,
+            route: String? = null,
+            hostTheme: String? = null,
+            workspaceUri: String? = null,
+            bootstrapToken: String? = null,
+        ): String {
+            val sb = StringBuilder("http://localhost:").append(port).append('/')
+            val cleanRoute = route?.trim()?.trimStart('/')
+            if (!cleanRoute.isNullOrEmpty()) {
+                sb.append(cleanRoute)
+            }
+            val params = mutableListOf<String>()
+            val theme = hostTheme?.trim()
+            if (!theme.isNullOrEmpty()) {
+                params.add("hostTheme=${URLEncoder.encode(theme, "UTF-8")}")
+            }
+            val ws = workspaceUri?.trim()
+            if (!ws.isNullOrEmpty()) {
+                params.add("workspaceUri=${URLEncoder.encode(ws, "UTF-8")}")
+            }
+            if (params.isNotEmpty()) {
+                sb.append('?').append(params.joinToString("&"))
+            }
+            val tok = bootstrapToken?.trim()
+            if (!tok.isNullOrEmpty()) {
+                sb.append("#t=").append(tok)
+            }
+            return sb.toString()
+        }
+
+        fun redactHubLogLine(rawLine: String, apiKey: String = ""): String {
+            val base = AgyAuthHelper.redactLine(rawLine.replace(ANSI_REGEX, ""), apiKey)
+            return base
+                .replace(FRAGMENT_TOKEN_REGEX, "$1[REDACTED_TOKEN]")
+                .replace(JSON_SECRET_FIELD_REGEX, "$1[REDACTED_TOKEN]$2")
+                .replace(HEADER_CSRF_REGEX, "$1[REDACTED_TOKEN]")
+        }
+
+        fun candidateDiscoveryFiles(homeDir: File, port: Int): List<File> = listOf(
+            File(homeDir, ".gemini/antigravity-cli/daemon/hub_$port.json"),
+            File(homeDir, ".gemini/antigravity/daemon/hub_$port.json"),
+        )
+
+        fun parseDiscoveryFile(file: File, expectedPort: Int, minModifiedMs: Long = 0L): DiscoveryRecord? {
+            if (!file.isFile) return null
+            if (minModifiedMs > 0L && file.lastModified() < minModifiedMs) return null
+            return try {
+                val json = JSONObject(file.readText(Charsets.UTF_8))
+                val httpPort = json.optInt("httpPort", -1)
+                if (httpPort != expectedPort) return null
+                val csrf = json.optString("csrfToken", "").trim()
+                if (csrf.isEmpty()) return null
+                DiscoveryRecord(
+                    pid = json.optInt("pid", -1),
+                    httpPort = httpPort,
+                    httpsPort = json.optInt("httpsPort", -1).takeIf { it > 0 },
+                    lsVersion = json.optString("lsVersion", "").takeIf { it.isNotBlank() },
+                    csrfToken = csrf,
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun findFreshDiscoveryRecord(homeDir: File, port: Int, minModifiedMs: Long): DiscoveryRecord? {
+            for (file in candidateDiscoveryFiles(homeDir, port)) {
+                val parsed = parseDiscoveryFile(file, expectedPort = port, minModifiedMs = minModifiedMs)
+                if (parsed != null) return parsed
+            }
+            return null
+        }
+
+        fun detectHubError(rawLine: String): String? {
+            val lower = rawLine.replace(ANSI_REGEX, "").lowercase()
+            if (lower.isBlank()) return null
+            if ((lower.contains("unknown flag") || lower.contains("flag provided but not defined")) &&
+                lower.contains("hub")
+            ) {
+                return "当前 agy CLI 版本暂不支持 --hub 本地网页版，请在「本机引擎」更新 CLI 至 v1.6.0+。"
+            }
+            if (lower.contains("address already in use") || lower.contains("eaddrinuse")) {
+                return "本地 Hub 端口被占用，请重试自动分配空闲端口。"
+            }
+            if (lower.contains("not signed in") ||
+                lower.contains("not logged into antigravity") ||
+                lower.contains("no oauth token")
+            ) {
+                return "尚未登录 Google 账号，请先在「本机引擎」完成登录，或打开网页版后按引导登录。"
+            }
+            return null
+        }
+    }
+}

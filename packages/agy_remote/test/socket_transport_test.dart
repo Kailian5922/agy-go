@@ -213,5 +213,28 @@ void main() {
         contains("'/opt/my'\\''bin/agy' conversations clean -y 'conv-11111111' 'conv-22222222'"),
       );
     });
+
+    test('builds POSIX-safe SSH agy --hub start, mint, and stop commands without splitting app_data_dir', () {
+      final start = SshAcpConnection.buildRemoteHubStartCommand(
+        "/opt/my'bin/agy\nrm -rf /",
+        preferredPort: 4400,
+        workingDir: "/srv/my'repo",
+      );
+      expect(start, contains("AGY_BIN='/opt/my'\\''bin/agyrm -rf /'"));
+      expect(start, contains('--hub --hub-port'));
+      expect(start, contains("--add-dir '/srv/my'\\''repo'"));
+      expect(start, contains('NO_BROWSER=1'));
+      expect(start, contains('unset GODEBUG'));
+      expect(start, isNot(contains('--app_data_dir')));
+
+      final mint = SshAcpConnection.buildRemoteHubMintCommand(4400);
+      expect(mint, contains('hub_4400.json'));
+      expect(mint, contains('http://127.0.0.1:4400/auth/mint'));
+      expect(mint, contains('x-codeium-csrf-token'));
+
+      final stop = SshAcpConnection.buildRemoteHubStopCommand('agy');
+      expect(stop, contains('.agy-go-hub.pid'));
+      expect(stop, contains('grep -q -- "--hub"'));
+    });
   });
 }

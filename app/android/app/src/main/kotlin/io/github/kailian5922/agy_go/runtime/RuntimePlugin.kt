@@ -272,6 +272,31 @@ class RuntimePlugin(
                 controller.stopRemoteControl()
                 result.success(null)
             }
+            "startHub" -> {
+                val preferredPort = call.argument<Number>("port")?.toInt() ?: AgyHubProcess.DEFAULT_HUB_PORT
+                val workingDir = call.argument<String>("workingDir")
+                controller.startHub(preferredPort = preferredPort, workingDir = workingDir)
+                result.success(null)
+            }
+            "stopHub" -> {
+                controller.stopHub()
+                result.success(null)
+            }
+            "mintHubUrl" -> {
+                val route = call.argument<String>("route")
+                val hostTheme = call.argument<String>("hostTheme")
+                val workspaceUri = call.argument<String>("workspaceUri")
+                controller.mintHubUrl(
+                    route = route,
+                    hostTheme = hostTheme,
+                    workspaceUri = workspaceUri,
+                ) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("MINT_HUB_URL_FAILED", it.message, null) }
+                    }
+                }
+            }
             "scanEmptyConversations" -> {
                 val excludeIds = call.argument<List<String>>("excludeIds") ?: emptyList()
                 val knownNonEmptyIds = call.argument<List<String>>("knownNonEmptyIds") ?: emptyList()

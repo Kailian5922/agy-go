@@ -323,6 +323,41 @@ class RuntimeChannel {
     }
   }
 
+  Future<void> startHub({int port = 4400, String? workingDir}) async {
+    try {
+      await _methods.invokeMethod<void>('startHub', {
+        'port': port,
+        'workingDir': ?workingDir,
+      });
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
+  Future<void> stopHub() async {
+    try {
+      await _methods.invokeMethod<void>('stopHub');
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
+  Future<String?> mintHubUrl({
+    String? route,
+    String? hostTheme,
+    String? workspaceUri,
+  }) async {
+    try {
+      return await _methods.invokeMethod<String>('mintHubUrl', {
+        'route': ?route,
+        'hostTheme': ?hostTheme,
+        'workspaceUri': ?workspaceUri,
+      });
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   Future<Map<String, Object?>> scanEmptyConversations({
     List<String> excludeIds = const [],
     List<String> knownNonEmptyIds = const [],

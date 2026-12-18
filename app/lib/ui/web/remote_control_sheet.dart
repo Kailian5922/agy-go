@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../runtime/runtime_models.dart';
 import '../../state/chat_state.dart';
+import '../../state/hub_state.dart';
 import '../../state/remote_control_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
@@ -18,20 +19,119 @@ import '../engine/engine_screen.dart';
 import '../shell/drawer/drawer_actions.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'hub_webview_page.dart';
 
-/// Quick 1-tap entry for switching to the official Antigravity Web UI via Remote Control.
+String? _activeConversationRoute(WidgetRef ref) {
+  final sid = ref.read(chatProvider).sessionId?.trim();
+  if (sid == null || sid.isEmpty) return null;
+  return 'c/$sid';
+}
+
+String? _activeWorkspaceUri(WidgetRef ref) {
+  final cwd = ref.read(chatProvider).sessionCwd?.trim();
+  if (cwd == null || !cwd.startsWith('/')) return null;
+  return Uri.file(cwd).toString();
+}
+
+/// Launches the local/SSH `agy --hub` official Web UI directly inside
+/// [HubWebViewPage] (or Chrome Custom Tabs when [preferBrowser] is true),
+/// automatically minting a fresh single-use `#t=` bootstrap token.
 ///
-/// - When the tunnel is already running and no native ACP turn is actively streaming,
-///   opens Chrome Custom Tabs immediately for zero-friction switching.
-/// - Otherwise opens [showRemoteControlSheet] (auto-starting when idle & stopped) so the
-///   user can see tunnel progress, active-turn conflict hints, or auth diagnostics.
+/// Reused by both the primary "官方网页版" entry and the Plugin OAuth handoff.
+Future<bool> openLocalHubWebUiFlow(
+  BuildContext context,
+  WidgetRef ref, {
+  String title = '官方本地网页版',
+  String? route,
+  String? bannerHint,
+  bool preferBrowser = false,
+  VoidCallback? onBeforeOpen,
+}) async {
+  final hostTheme = Theme.of(context).brightness == Brightness.dark
+      ? 'dark'
+      : 'light';
+  final workspaceCwd = ref.read(chatProvider).sessionCwd;
+  final workspaceUri = _activeWorkspaceUri(ref);
+
+  final started = await ref
+      .read(hubProvider.notifier)
+      .ensureStarted(workingDir: workspaceCwd);
+  if (!context.mounted) return false;
+  if (!started.ok) {
+    showBriefNotice(context, started.error ?? '启动本地官方网页版失败');
+    return false;
+  }
+
+  final freshUrl = await ref
+      .read(hubProvider.notifier)
+      .resolveOpenUrl(
+        route: route,
+        hostTheme: hostTheme,
+        workspaceUri: workspaceUri,
+      );
+  if (!context.mounted) return false;
+  final targetUrl = freshUrl ?? started.url;
+  if (targetUrl == null || targetUrl.isEmpty) {
+    showBriefNotice(context, '未能获取本地官方网页版入口地址');
+    return false;
+  }
+
+  onBeforeOpen?.call();
+  if (preferBrowser) {
+    final opened = await ref
+        .read(hubProvider.notifier)
+        .openInBrowser(url: targetUrl, external: false);
+    if (!opened && context.mounted) {
+      showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome 或浏览器应用');
+    }
+    return opened;
+  }
+
+  final isLocal = ref.read(hubProvider).isLocal;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => HubWebViewPage(
+        initialUrl: targetUrl,
+        title: title,
+        route: route,
+        workspaceUri: workspaceUri,
+        bannerHint: bannerHint,
+        isLocal: isLocal,
+      ),
+    ),
+  );
+  return true;
+}
+
+/// Quick 1-tap entry for switching to the official Antigravity Web UI.
+///
+/// Priority:
+/// 1. If local/SSH `agy --hub` is already running and idle, jump straight into
+///    embedded [HubWebViewPage] at the current conversation route.
+/// 2. If legacy cloud Remote Control is already active and confirmed (e.g. for
+///    cross-device PC control), jump directly into Chrome Custom Tabs.
+/// 3. If cloud Remote Control is running but unconfirmed, open the diagnostic
+///    sheet with the cloud section expanded so logs/warnings are immediately visible.
+/// 4. Otherwise open [showRemoteControlSheet] focused on local `agy --hub`
+///    (auto-starting when idle & stopped), with cloud Remote Control folded below.
 Future<void> openOfficialWebUiFlow(
   BuildContext context,
   WidgetRef ref, {
   VoidCallback? onBeforeOpen,
 }) async {
+  final hub = ref.read(hubProvider);
   final rc = ref.read(remoteControlProvider);
   final busy = ref.read(chatProvider).isBusy;
+
+  if (hub.isRunning && !busy) {
+    await openLocalHubWebUiFlow(
+      context,
+      ref,
+      route: _activeConversationRoute(ref),
+      onBeforeOpen: onBeforeOpen,
+    );
+    return;
+  }
 
   if (rc.isConfirmedConnected && !busy) {
     onBeforeOpen?.call();
@@ -43,23 +143,34 @@ Future<void> openOfficialWebUiFlow(
   }
 
   if (!context.mounted) return;
-  final shouldAutoStart =
-      !busy &&
-      rc.phase == RemoteControlPhase.stopped &&
-      (!rc.isLocal ||
-          ref.read(settingsProvider).authMode != LocalAuthMode.geminiApiKey);
-  await showRemoteControlSheet(context, autoStartAndOpen: shouldAutoStart);
+  if (rc.isRunning && !rc.confirmed) {
+    await showRemoteControlSheet(
+      context,
+      autoStartAndOpen: false,
+      expandCloudSection: true,
+    );
+    return;
+  }
+
+  final shouldAutoStartHub = !busy && hub.phase == HubPhase.stopped;
+  await showRemoteControlSheet(
+    context,
+    autoStartAndOpen: shouldAutoStartHub,
+  );
 }
 
-/// Frosted-glass bottom sheet for managing the Antigravity Remote Control web tunnel.
+/// Frosted-glass bottom sheet for managing the local official Web UI (`agy --hub`)
+/// and the folded cross-device cloud Remote Control tunnel (`agy remote-control`).
 Future<void> showRemoteControlSheet(
   BuildContext context, {
   bool autoStartAndOpen = false,
+  bool expandCloudSection = false,
 }) => showAppSheet<void>(
   context,
   isScrollControlled: true,
   builder: (sheetContext) => _RemoteControlSheet(
     autoStartAndOpen: autoStartAndOpen,
+    expandCloudSection: expandCloudSection,
   ),
 );
 
@@ -71,10 +182,11 @@ class RemoteControlPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppPage.list(
       title: '官方网页版',
-      subtitle: const Text('通过 Antigravity Remote Control 切换网页版或跨设备访问'),
+      subtitle: const Text('本地 agy --hub 原生网页版，及跨设备云端远程控制'),
       children: const [
         _RemoteControlBody(
           autoStartAndOpen: false,
+          expandCloudSection: false,
           inSheet: false,
         ),
       ],
@@ -83,13 +195,17 @@ class RemoteControlPage extends StatelessWidget {
 }
 
 class _RemoteControlSheet extends StatelessWidget {
-  const _RemoteControlSheet({required this.autoStartAndOpen});
+  const _RemoteControlSheet({
+    required this.autoStartAndOpen,
+    required this.expandCloudSection,
+  });
 
   final bool autoStartAndOpen;
+  final bool expandCloudSection;
 
   @override
   Widget build(BuildContext context) {
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.88;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: Column(
@@ -112,6 +228,7 @@ class _RemoteControlSheet extends StatelessWidget {
               ),
               child: _RemoteControlBody(
                 autoStartAndOpen: autoStartAndOpen,
+                expandCloudSection: expandCloudSection,
                 inSheet: true,
               ),
             ),
@@ -125,10 +242,12 @@ class _RemoteControlSheet extends StatelessWidget {
 class _RemoteControlBody extends ConsumerStatefulWidget {
   const _RemoteControlBody({
     required this.autoStartAndOpen,
+    required this.expandCloudSection,
     required this.inSheet,
   });
 
   final bool autoStartAndOpen;
+  final bool expandCloudSection;
   final bool inSheet;
 
   @override
@@ -136,18 +255,28 @@ class _RemoteControlBody extends ConsumerStatefulWidget {
 }
 
 class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
-  bool _launching = false;
-  bool _showLogs = false;
+  bool _launchingHub = false;
+  bool _launchingCloud = false;
+  bool _showHubLogs = false;
+  bool _showCloudLogs = false;
+  late bool _cloudExpanded;
   bool _scanningEmpty = false;
   int? _scannedEmptyCount;
 
   @override
   void initState() {
     super.initState();
+    final rc = ref.read(remoteControlProvider);
+    _cloudExpanded =
+        widget.expandCloudSection ||
+        rc.isRunning ||
+        rc.isStarting ||
+        rc.error != null ||
+        rc.warning != null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.autoStartAndOpen) {
-        unawaited(_startAndOpen(external: false, allowUnconfirmedOpen: false));
+        unawaited(_startAndOpenHub(preferBrowser: false));
       } else {
         unawaited(ref.read(remoteControlProvider.notifier).refreshStatus());
       }
@@ -181,12 +310,120 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     }
   }
 
-  Future<void> _startAndOpen({
+  Future<void> _startAndOpenHub({required bool preferBrowser}) async {
+    if (_launchingHub) return;
+    setState(() => _launchingHub = true);
+    try {
+      final route = _activeConversationRoute(ref);
+      final nav = Navigator.of(context);
+      final hostTheme = Theme.of(context).brightness == Brightness.dark
+          ? 'dark'
+          : 'light';
+      final workspaceCwd = ref.read(chatProvider).sessionCwd;
+      final workspaceUri = _activeWorkspaceUri(ref);
+      final hubCtrl = ref.read(hubProvider.notifier);
+
+      final started = await hubCtrl.ensureStarted(workingDir: workspaceCwd);
+      if (!mounted) return;
+      if (!started.ok) {
+        showBriefNotice(context, started.error ?? '启动本地官方网页版失败');
+        return;
+      }
+
+      final freshUrl = await hubCtrl.resolveOpenUrl(
+        route: route,
+        hostTheme: hostTheme,
+        workspaceUri: workspaceUri,
+      );
+      if (!mounted) return;
+      final targetUrl = freshUrl ?? started.url;
+      if (targetUrl == null || targetUrl.isEmpty) {
+        showBriefNotice(context, '未能获取本地官方网页版地址');
+        return;
+      }
+
+      if (preferBrowser) {
+        final opened = await hubCtrl.openInBrowser(
+          url: targetUrl,
+          external: false,
+        );
+        if (!mounted) return;
+        if (!opened) {
+          showBriefNotice(context, '未能打开浏览器，请先复制下方链接手动打开');
+          return;
+        }
+        if (widget.inSheet) {
+          nav.maybePop();
+        }
+        return;
+      }
+
+      final isLocal = ref.read(hubProvider).isLocal;
+      if (widget.inSheet) {
+        nav.pop();
+      }
+      await nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => HubWebViewPage(
+            initialUrl: targetUrl,
+            route: route,
+            workspaceUri: workspaceUri,
+            isLocal: isLocal,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _launchingHub = false);
+    }
+  }
+
+  Future<void> _restartHub() async {
+    if (_launchingHub) return;
+    setState(() => _launchingHub = true);
+    try {
+      final res = await ref
+          .read(hubProvider.notifier)
+          .restart(workingDir: ref.read(chatProvider).sessionCwd);
+      if (!mounted) return;
+      if (!res.ok) {
+        showBriefNotice(context, res.error ?? '重启本地官方网页版失败');
+      } else {
+        showBriefNotice(context, '本地官方网页版已重启就绪 (localhost:${res.port})');
+      }
+    } finally {
+      if (mounted) setState(() => _launchingHub = false);
+    }
+  }
+
+  Future<void> _copyHubLink() async {
+    final hubCtrl = ref.read(hubProvider.notifier);
+    final fresh = await hubCtrl.resolveOpenUrl(
+      route: _activeConversationRoute(ref),
+      hostTheme: Theme.of(context).brightness == Brightness.dark
+          ? 'dark'
+          : 'light',
+      workspaceUri: _activeWorkspaceUri(ref),
+    );
+    final text = fresh ?? ref.read(hubProvider).displayAddress;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      showBriefNotice(context, '已复制本地官方网页版入口链接');
+    }
+  }
+
+  Future<void> _stopHub() async {
+    await ref.read(hubProvider.notifier).stop();
+    if (mounted) {
+      showBriefNotice(context, '已停止本地官方网页版并释放内存');
+    }
+  }
+
+  Future<void> _startAndOpenCloud({
     required bool external,
     bool allowUnconfirmedOpen = true,
   }) async {
-    if (_launching) return;
-    setState(() => _launching = true);
+    if (_launchingCloud) return;
+    setState(() => _launchingCloud = true);
     try {
       final ctrl = ref.read(remoteControlProvider.notifier);
       final wasRunning = ref.read(remoteControlProvider).isRunning;
@@ -213,13 +450,13 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         Navigator.of(context).maybePop();
       }
     } finally {
-      if (mounted) setState(() => _launching = false);
+      if (mounted) setState(() => _launchingCloud = false);
     }
   }
 
-  Future<void> _restartTunnel() async {
-    if (_launching) return;
-    setState(() => _launching = true);
+  Future<void> _restartCloudTunnel() async {
+    if (_launchingCloud) return;
+    setState(() => _launchingCloud = true);
     try {
       final res = await ref.read(remoteControlProvider.notifier).restart();
       if (!mounted) return;
@@ -231,11 +468,11 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         showBriefNotice(context, '隧道已重启，但暂未收到云端注册确认，请查看下方日志');
       }
     } finally {
-      if (mounted) setState(() => _launching = false);
+      if (mounted) setState(() => _launchingCloud = false);
     }
   }
 
-  Future<void> _copyLink() async {
+  Future<void> _copyCloudLink() async {
     final rc = ref.read(remoteControlProvider);
     await Clipboard.setData(ClipboardData(text: rc.effectiveUrl));
     if (mounted) {
@@ -243,7 +480,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     }
   }
 
-  Future<void> _stopTunnel() async {
+  Future<void> _stopCloudTunnel() async {
     await ref.read(remoteControlProvider.notifier).stop();
     if (mounted) {
       showBriefNotice(context, '已停止 Remote Control 远程隧道');
@@ -263,14 +500,15 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
+    final hub = ref.watch(hubProvider);
     final rc = ref.watch(remoteControlProvider);
     final chatBusy = ref.watch(chatProvider.select((c) => c.isBusy));
     final runningIds = ref.watch(
       chatProvider.select((c) => c.runningSessionIds),
     );
     final draftId = ref.watch(chatProvider.select((c) => c.draftSessionId));
-    // Watch sessions list so empty-count updates immediately after cleanup.
     ref.watch(sessionsProvider.select((s) => s.sessions.length));
+
     final busyAndDraftIds = {
       ...runningIds,
       ?draftId,
@@ -287,10 +525,32 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     final apiKeyMode = ref.watch(
       settingsProvider.select((s) => s.authMode == LocalAuthMode.geminiApiKey),
     );
-    final busy = _launching || rc.isStarting;
-    final unconfirmedRunning = rc.isRunning && !rc.confirmed;
 
-    final (tone, statusHeadline) = switch (rc.phase) {
+    final hubBusy = _launchingHub || hub.isStarting;
+    final cloudBusy = _launchingCloud || rc.isStarting;
+    final unconfirmedCloudRunning = rc.isRunning && !rc.confirmed;
+    final cloudSectionExpanded =
+        _cloudExpanded ||
+        rc.isRunning ||
+        rc.isStarting ||
+        rc.error != null ||
+        rc.warning != null;
+
+    final (hubTone, hubHeadline) = switch (hub.phase) {
+      HubPhase.running => (StatusTone.ok, '本地官方网页版已就绪'),
+      HubPhase.starting => (StatusTone.busy, '正在启动 agy --hub…'),
+      HubPhase.error => (StatusTone.error, '本地网页版未就绪'),
+      HubPhase.stopped => (StatusTone.idle, '本地网页版未启动（按需启动省内存）'),
+    };
+    final hubHostDesc = hub.isLocal
+        ? '本机监听 · agy --hub（零云端中继，与原生共享登录与插件）'
+        : '${hub.hostLabel} · SSH 本地端口转发 (dartssh2)';
+    final hubLogsExpanded = _showHubLogs || hub.error != null;
+    final visibleHubLogs = hub.logs.length > 20
+        ? hub.logs.sublist(hub.logs.length - 20)
+        : hub.logs;
+
+    final (rcTone, rcHeadline) = switch (rc.phase) {
       RemoteControlPhase.running => rc.confirmed
           ? (StatusTone.ok, '远程隧道已连接')
           : (StatusTone.busy, '进程已启动，等待云端注册…'),
@@ -298,37 +558,40 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
       RemoteControlPhase.error => (StatusTone.error, '远程隧道未就绪'),
       RemoteControlPhase.stopped => (StatusTone.idle, '远程隧道未启动'),
     };
-
-    final hostModeDesc = rc.isLocal
-        ? '本机托管 · agy remote-control serve（前台保活）'
+    final rcHostDesc = rc.isLocal
+        ? '本机托管 · agy remote-control serve（供电脑远程连手机）'
         : rc.usedFallbackDaemon
         ? '${rc.hostLabel} · 后台 serve 托管模式'
         : '${rc.hostLabel} · 远端守护服务';
-
     final deviceNameLabel = rc.deviceName;
-    final urlLabel = rc.effectiveUrl.replaceFirst(RegExp(r'^https://'), '');
-    final logsExpanded =
-        _showLogs || rc.error != null || rc.warning != null || unconfirmedRunning;
-    final visibleLogs = rc.logs.length > 20
+    final rcUrlLabel = rc.effectiveUrl.replaceFirst(RegExp(r'^https://'), '');
+    final cloudLogsExpanded =
+        _showCloudLogs ||
+        rc.error != null ||
+        rc.warning != null ||
+        unconfirmedCloudRunning;
+    final visibleCloudLogs = rc.logs.length > 20
         ? rc.logs.sublist(rc.logs.length - 20)
         : rc.logs;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // ────────────────── Primary: Local / SSH agy --hub ──────────────────
         OverviewCard(
+          key: const ValueKey('hub-status-card'),
           margin: const EdgeInsets.symmetric(horizontal: 16),
           leading: OverviewGlyph(
             AppIcons.webConsole,
-            tint: rc.isConfirmedConnected ? 2 : 0,
+            tint: hub.isRunning ? 2 : 0,
           ),
           title: Row(
             children: [
-              StatusDot(tone: tone, size: 7),
+              StatusDot(tone: hubTone, size: 7),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  statusHeadline,
+                  hubHeadline,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -338,22 +601,14 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(hostModeDesc),
-              if (deviceNameLabel != null) ...[
-                const SizedBox(height: 2),
-                Text(
-                  '网页端机器名：$deviceNameLabel',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
+              Text(hubHostDesc),
               const SizedBox(height: 2),
               Text(
-                urlLabel,
+                hub.isRunning
+                    ? (hub.remotePort != null
+                          ? '${hub.displayAddress}  →  远端 :${hub.remotePort}'
+                          : hub.displayAddress)
+                    : '默认 localhost:$kDefaultHubPort（冲突自动顺延空闲端口）',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppType.monoLabel(color: colors.textTertiary),
@@ -369,24 +624,23 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               icon: AppIcons.warning,
               iconColor: colors.warning,
               message:
-                  '当前原生对话正在生成中。由于 agy acp 与 Remote Control 共享磁盘会话历史，建议等本轮完成后再在网页版操作同一对话，或先在网页版开启新对话。',
+                  '当前原生对话正在生成中。由于 agy acp 与本地网页版共享磁盘会话历史，建议等本轮完成后再在网页版操作同一对话，或先在网页版开启新对话。',
             ),
           ),
         ],
-        if (rc.isLocal && apiKeyMode) ...[
+        if (!hub.isLocal) ...[
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _NoticeBanner(
-              icon: AppIcons.error,
-              iconColor: colors.danger,
+              icon: AppIcons.info,
+              iconColor: scheme.primary,
               message:
-                  '当前本机引擎使用 Gemini API Key 模式。官方 Remote Control 网页版仅支持 Google 账号 OAuth 登录。',
-              actionLabel: '前往本机引擎切换认证',
-              onAction: _openEngineSettings,
+                  'SSH 端口转发适合在 Wi-Fi 下使用官方完整界面与插件页；移动网络下长对话建议继续使用原生 agy acp 界面以节省流量。',
             ),
           ),
-        ] else if (rc.error case final err?) ...[
+        ],
+        if (hub.error case final err?) ...[
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -394,11 +648,11 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               icon: AppIcons.error,
               iconColor: colors.danger,
               message: err,
-              actionLabel: rc.isLocal ? '前往本机引擎检查安装与登录' : null,
-              onAction: rc.isLocal ? _openEngineSettings : null,
+              actionLabel: hub.isLocal ? '前往本机引擎检查更新' : null,
+              onAction: hub.isLocal ? _openEngineSettings : null,
             ),
           ),
-        ] else if (rc.warning case final warn?) ...[
+        ] else if (hub.warning case final warn?) ...[
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -406,24 +660,8 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               icon: AppIcons.warning,
               iconColor: colors.warning,
               message: warn,
-              actionLabel: rc.isRunning ? '重启隧道' : (rc.isLocal ? '前往本机引擎检查更新/登录' : null),
-              onAction: rc.isRunning
-                  ? () => unawaited(_restartTunnel())
-                  : (rc.isLocal ? _openEngineSettings : null),
-            ),
-          ),
-        ] else if (unconfirmedRunning) ...[
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _NoticeBanner(
-              icon: AppIcons.warning,
-              iconColor: colors.warning,
-              message: deviceNameLabel != null
-                  ? '尚未收到云端注册确认。请确认浏览器与 AGY Go 登录了同一个 Google 账号，并在网页左上角设备列表查找「$deviceNameLabel」，或查看下方隧道日志。'
-                  : '尚未收到云端注册确认。请确认浏览器与 AGY Go 登录了同一个 Google 账号，或查看下方隧道日志排查网络/认证状态。',
-              actionLabel: '重启隧道',
-              onAction: () => unawaited(_restartTunnel()),
+              actionLabel: hub.isLocal ? '前往本机引擎' : null,
+              onAction: hub.isLocal ? _openEngineSettings : null,
             ),
           ),
         ],
@@ -431,58 +669,48 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: FilledButton.icon(
-            key: const ValueKey('remote-control-primary-btn'),
-            onPressed: busy
+            key: const ValueKey('hub-primary-btn'),
+            onPressed: hubBusy
                 ? null
-                : () => unawaited(
-                    _startAndOpen(
-                      external: false,
-                      allowUnconfirmedOpen: rc.isRunning,
-                    ),
-                  ),
-            icon: busy
+                : () => unawaited(_startAndOpenHub(preferBrowser: false)),
+            icon: hubBusy
                 ? const SizedBox.square(
                     dimension: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : Icon(
-                    rc.isRunning ? AppIcons.browser : AppIcons.webConsole,
+                    hub.isRunning ? AppIcons.browser : AppIcons.webConsole,
                     size: 18,
                   ),
             label: Text(
-              busy
-                  ? '正在建立云端隧道…'
-                  : unconfirmedRunning
-                  ? '仍然打开官方网页版'
-                  : rc.isRunning
-                  ? '打开官方网页版（应用内浏览器）'
-                  : '启动隧道并打开官方网页版',
+              hubBusy
+                  ? '正在启动本地官方网页版…'
+                  : hub.isRunning
+                  ? '进入本地官方网页版（应用内）'
+                  : '启动并进入本地官方网页版（应用内）',
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         ListPageCard(
           children: [
             ListPageRow(
+              key: const ValueKey('hub-open-browser-row'),
               icon: AppIcons.openExternal,
-              title: '在外部浏览器打开',
-              subtitle: '使用系统 Chrome / 浏览器打开，支持添加到主屏幕 PWA',
-              onTap: busy
+              title: '在 Chrome 应用内标签页打开（Custom Tabs）',
+              subtitle: '遇到插件 OAuth Cookie 或文件上传时一键切换系统 Chrome',
+              onTap: hubBusy
                   ? null
-                  : () => unawaited(
-                      _startAndOpen(
-                        external: true,
-                        allowUnconfirmedOpen: true,
-                      ),
-                    ),
+                  : () => unawaited(_startAndOpenHub(preferBrowser: true)),
             ),
-            ListPageRow(
-              icon: AppIcons.copy,
-              title: '复制网页版链接',
-              subtitle: '发给电脑或平板浏览器，远程操控当前主机的 agy',
-              onTap: () => unawaited(_copyLink()),
-            ),
-            if (emptyCount > 0 || rc.isLocal)
+            if (hub.isRunning)
+              ListPageRow(
+                icon: AppIcons.copy,
+                title: '复制本地网页链接',
+                subtitle: '自动铸签一次性访问令牌（${hub.displayAddress}）',
+                onTap: () => unawaited(_copyHubLink()),
+              ),
+            if (emptyCount > 0 || hub.isLocal)
               ListPageRow(
                 icon: AppIcons.clearAll,
                 title: emptyCount > 0
@@ -495,105 +723,351 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
                     : '检查本机与网页端残留的 Untitled Conversation',
                 onTap: () => unawaited(_cleanEmpty()),
               ),
-            ListPageRow(
-              icon: AppIcons.refresh,
-              title: '刷新隧道状态',
-              subtitle: rc.checking ? '正在检测…' : '重新检查本机或 SSH 远端的 Remote Control 状态',
-              onTap: (busy || rc.checking)
-                  ? null
-                  : () => unawaited(
-                      ref.read(remoteControlProvider.notifier).refreshStatus(),
-                    ),
-            ),
-            if (rc.isRunning)
+            if (hub.isRunning)
               ListPageRow(
                 icon: AppIcons.restart,
-                title: '重启 Remote Control 隧道',
-                subtitle: '重新向 Google 云端注册本机（网页未看到机器或令牌刷新断连时使用）',
-                onTap: busy ? null : () => unawaited(_restartTunnel()),
+                title: '重启本地网页版',
+                subtitle: '重新绑定端口并刷新 agy --hub 服务',
+                onTap: hubBusy ? null : () => unawaited(_restartHub()),
               ),
-            if (rc.logs.isNotEmpty)
+            if (hub.logs.isNotEmpty)
               ListPageRow(
                 icon: AppIcons.terminal,
-                title: logsExpanded ? '收起隧道诊断日志' : '查看隧道诊断日志',
-                subtitle: '最近 ${rc.logs.length} 条 agy remote-control 输出',
-                onTap: () => setState(() => _showLogs = !logsExpanded),
+                title: hubLogsExpanded ? '收起本地 Hub 日志' : '查看本地 Hub 日志',
+                subtitle: '最近 ${hub.logs.length} 条 agy --hub 输出（已自动脱敏令牌）',
+                onTap: () => setState(() => _showHubLogs = !hubLogsExpanded),
               ),
-            if (rc.isRunning || rc.isStarting)
+            if (hub.isRunning || hub.isStarting)
               ListPageRow(
+                key: const ValueKey('hub-stop-row'),
                 icon: AppIcons.stop,
-                title: '停止 Remote Control 隧道',
-                subtitle: '关闭后台隧道进程并释放前台保活锁',
+                title: '停止本地网页版（释放内存）',
+                subtitle: '退出不再需要时建议关闭，避免与 agy acp 双进程常驻占内存',
                 danger: true,
-                onTap: () => unawaited(_stopTunnel()),
+                onTap: () => unawaited(_stopHub()),
               ),
           ],
         ),
-        if (logsExpanded && rc.logs.isNotEmpty) ...[
+        if (hubLogsExpanded && hub.logs.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GlassSurface(
-              tier: GlassTier.card,
-              borderRadius: AppShape.radiusMd,
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '隧道日志',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: rc.logs.join('\n')),
-                          );
-                          if (context.mounted) {
-                            showBriefNotice(context, '已复制隧道诊断日志');
-                          }
-                        },
-                        child: const Text('复制'),
-                      ),
-                    ],
+          _LogsCard(
+            title: '本地 Hub 日志',
+            logs: visibleHubLogs,
+            allLogs: hub.logs,
+          ),
+        ],
+
+        // ──────── Secondary Folded: Cross-Device Cloud Remote Control ────────
+        const SizedBox(height: 16),
+        ListPageCard(
+          title: '跨设备远程访问',
+          children: [
+            ListPageRow(
+              key: const ValueKey('cloud-remote-control-toggle'),
+              icon: AppIcons.remoteHosts,
+              title: '跨设备云端远程控制（用电脑连手机）',
+              subtitle: rc.isConfirmedConnected
+                  ? '云端隧道已在线 · ${deviceNameLabel ?? rcUrlLabel}'
+                  : rc.isRunning
+                  ? '云端隧道进程运行中，等待注册确认…'
+                  : '通过 antigravity.google.com 中继，在电脑或平板浏览器远程控制本机',
+              trailing: Icon(
+                cloudSectionExpanded ? AppIcons.collapse : AppIcons.expand,
+                size: 18,
+                color: colors.textTertiary,
+              ),
+              onTap: () => setState(() => _cloudExpanded = !cloudSectionExpanded),
+            ),
+          ],
+        ),
+
+        if (cloudSectionExpanded) ...[
+          const SizedBox(height: 12),
+          OverviewCard(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            leading: OverviewGlyph(
+              AppIcons.remoteHosts,
+              tint: rc.isConfirmedConnected ? 2 : 0,
+            ),
+            title: Row(
+              children: [
+                StatusDot(tone: rcTone, size: 7),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    rcHeadline,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: colors.codeWellBg,
-                      borderRadius: AppShape.radiusSm,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 220),
-                      child: SingleChildScrollView(
-                        child: SelectableText(
-                          visibleLogs.join('\n'),
-                          style: AppType.monoLabel(color: colors.codeWellFg),
-                        ),
-                      ),
+                ),
+              ],
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(rcHostDesc),
+                if (deviceNameLabel != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    '网页端机器名：$deviceNameLabel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ],
+                const SizedBox(height: 2),
+                Text(
+                  rcUrlLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.monoLabel(color: colors.textTertiary),
+                ),
+              ],
+            ),
+          ),
+          if (rc.isLocal && apiKeyMode) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _NoticeBanner(
+                icon: AppIcons.error,
+                iconColor: colors.danger,
+                message:
+                    '当前本机引擎使用 Gemini API Key 模式。云端 Remote Control 仅支持 Google 账号 OAuth 登录（本地 agy --hub 不受此限制）。',
+                actionLabel: '前往本机引擎切换认证',
+                onAction: _openEngineSettings,
+              ),
+            ),
+          ] else if (rc.error case final err?) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _NoticeBanner(
+                icon: AppIcons.error,
+                iconColor: colors.danger,
+                message: err,
+                actionLabel: rc.isLocal ? '前往本机引擎检查安装与登录' : null,
+                onAction: rc.isLocal ? _openEngineSettings : null,
+              ),
+            ),
+          ] else if (rc.warning case final warn?) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _NoticeBanner(
+                icon: AppIcons.warning,
+                iconColor: colors.warning,
+                message: warn,
+                actionLabel: rc.isRunning
+                    ? '重启隧道'
+                    : (rc.isLocal ? '前往本机引擎检查更新/登录' : null),
+                onAction: rc.isRunning
+                    ? () => unawaited(_restartCloudTunnel())
+                    : (rc.isLocal ? _openEngineSettings : null),
+              ),
+            ),
+          ] else if (unconfirmedCloudRunning) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _NoticeBanner(
+                icon: AppIcons.warning,
+                iconColor: colors.warning,
+                message: deviceNameLabel != null
+                    ? '尚未收到云端注册确认。请确认浏览器与 AGY Go 登录了同一个 Google 账号，并在网页左上角设备列表查找「$deviceNameLabel」，或查看下方隧道日志。'
+                    : '尚未收到云端注册确认。请确认浏览器与 AGY Go 登录了同一个 Google 账号，或查看下方隧道日志排查网络/认证状态。',
+                actionLabel: '重启隧道',
+                onAction: () => unawaited(_restartCloudTunnel()),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('remote-control-primary-btn'),
+              onPressed: cloudBusy
+                  ? null
+                  : () => unawaited(
+                      _startAndOpenCloud(
+                        external: false,
+                        allowUnconfirmedOpen: rc.isRunning,
+                      ),
+                    ),
+              icon: cloudBusy
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      rc.isRunning ? AppIcons.browser : AppIcons.remoteHosts,
+                      size: 18,
+                    ),
+              label: Text(
+                cloudBusy
+                    ? '正在建立云端隧道…'
+                    : unconfirmedCloudRunning
+                    ? '仍然打开官方网页版'
+                    : rc.isRunning
+                    ? '打开云端 Remote Control 网页'
+                    : '启动云端隧道（跨设备远程访问）',
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          ListPageCard(
+            children: [
+              ListPageRow(
+                icon: AppIcons.openExternal,
+                title: '在外部浏览器打开云端网页',
+                subtitle: '打开 antigravity.google.com，支持电脑远程连接或 PWA',
+                onTap: cloudBusy
+                    ? null
+                    : () => unawaited(
+                        _startAndOpenCloud(
+                          external: true,
+                          allowUnconfirmedOpen: true,
+                        ),
+                      ),
+              ),
+              ListPageRow(
+                icon: AppIcons.copy,
+                title: '复制云端网页版链接',
+                subtitle: '发给电脑或平板浏览器，远程操控当前主机的 agy',
+                onTap: () => unawaited(_copyCloudLink()),
+              ),
+              ListPageRow(
+                icon: AppIcons.refresh,
+                title: '刷新隧道状态',
+                subtitle: rc.checking
+                    ? '正在检测…'
+                    : '重新检查本机或 SSH 远端的 Remote Control 状态',
+                onTap: (cloudBusy || rc.checking)
+                    ? null
+                    : () => unawaited(
+                        ref.read(remoteControlProvider.notifier).refreshStatus(),
+                      ),
+              ),
+              if (rc.isRunning)
+                ListPageRow(
+                  icon: AppIcons.restart,
+                  title: '重启 Remote Control 隧道',
+                  subtitle: '重新向 Google 云端注册本机（网页未看到机器或令牌刷新断连时使用）',
+                  onTap: cloudBusy
+                      ? null
+                      : () => unawaited(_restartCloudTunnel()),
+                ),
+              if (rc.logs.isNotEmpty)
+                ListPageRow(
+                  icon: AppIcons.terminal,
+                  title: cloudLogsExpanded ? '收起隧道诊断日志' : '查看隧道诊断日志',
+                  subtitle: '最近 ${rc.logs.length} 条 agy remote-control 输出',
+                  onTap: () =>
+                      setState(() => _showCloudLogs = !cloudLogsExpanded),
+                ),
+              if (rc.isRunning || rc.isStarting)
+                ListPageRow(
+                  icon: AppIcons.stop,
+                  title: '停止 Remote Control 隧道',
+                  subtitle: '关闭后台隧道进程并释放前台保活锁',
+                  danger: true,
+                  onTap: () => unawaited(_stopCloudTunnel()),
+                ),
+            ],
+          ),
+          if (cloudLogsExpanded && rc.logs.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _LogsCard(
+              title: '隧道日志',
+              logs: visibleCloudLogs,
+              allLogs: rc.logs,
+            ),
+          ],
         ],
         const SizedBox(height: 14),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Text(
-            '说明：官方网页版需在浏览器登录与本机 agy 相同的 Google 账号；打开后点击左上角设备列表选择「${deviceNameLabel ?? '本机设备'}」（如未刷新可点右上角刷新按钮）。切后台易断流时可在「保活与更新」开启 Shizuku 深度保活。',
+            '说明：默认通过 agy --hub (v1.6.0+) 在本机直接提供官方网页版，零云端中继且共享登录与插件；退出后建议顺手停止 Hub 以节省手机内存。如需用电脑远程控制手机，展开上方「跨设备云端远程控制」即可。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.textTertiary,
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _LogsCard extends StatelessWidget {
+  const _LogsCard({
+    required this.title,
+    required this.logs,
+    required this.allLogs,
+  });
+
+  final String title;
+  final List<String> logs;
+  final List<String> allLogs;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final colors = DshColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: GlassSurface(
+        tier: GlassTier.card,
+        borderRadius: AppShape.radiusMd,
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () async {
+                    await Clipboard.setData(
+                      ClipboardData(text: allLogs.join('\n')),
+                    );
+                    if (context.mounted) {
+                      showBriefNotice(context, '已复制$title');
+                    }
+                  },
+                  child: const Text('复制'),
+                ),
+              ],
+            ),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: colors.codeWellBg,
+                borderRadius: AppShape.radiusSm,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    logs.join('\n'),
+                    style: AppType.monoLabel(color: colors.codeWellFg),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

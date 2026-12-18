@@ -34,6 +34,22 @@ enum RemoteControlPhase {
   bool get isRunning => this == running;
 }
 
+/// Lifecycle of the local official Web UI (`agy --hub`).
+enum HubPhase {
+  stopped,
+  starting,
+  running,
+  error;
+
+  static HubPhase parse(Object? raw) => HubPhase.values.firstWhere(
+    (p) => p.name == raw,
+    orElse: () => HubPhase.stopped,
+  );
+
+  bool get isBusy => this == starting;
+  bool get isRunning => this == running;
+}
+
 class RuntimeProgress {
   const RuntimeProgress({
     required this.stage,
@@ -187,6 +203,12 @@ class RuntimeStatus {
     this.remoteControlError,
     this.remoteControlWarning,
     this.remoteControlLogs = const [],
+    this.hubPhase = HubPhase.stopped,
+    this.hubPort,
+    this.hubUrl,
+    this.hubError,
+    this.hubWarning,
+    this.hubLogs = const [],
   });
 
   const RuntimeStatus.initial() : this(phase: RuntimePhase.notInstalled);
@@ -203,6 +225,10 @@ class RuntimeStatus {
     final rcLogsRaw = raw['remoteControlLogs'];
     final rcLogs = rcLogsRaw is List
         ? rcLogsRaw.whereType<String>().toList()
+        : const <String>[];
+    final hubLogsRaw = raw['hubLogs'];
+    final hubLogs = hubLogsRaw is List
+        ? hubLogsRaw.whereType<String>().toList()
         : const <String>[];
     final rcDeviceRaw = (raw['remoteControlDeviceName'] as String?)?.trim();
     final safMountsRaw = raw['safMounts'];
@@ -264,6 +290,12 @@ class RuntimeStatus {
       remoteControlError: raw['remoteControlError'] as String?,
       remoteControlWarning: raw['remoteControlWarning'] as String?,
       remoteControlLogs: rcLogs,
+      hubPhase: HubPhase.parse(raw['hubPhase']),
+      hubPort: (raw['hubPort'] as num?)?.toInt(),
+      hubUrl: raw['hubUrl'] as String?,
+      hubError: raw['hubError'] as String?,
+      hubWarning: raw['hubWarning'] as String?,
+      hubLogs: hubLogs,
     );
   }
 
@@ -315,6 +347,12 @@ class RuntimeStatus {
   final String? remoteControlError;
   final String? remoteControlWarning;
   final List<String> remoteControlLogs;
+  final HubPhase hubPhase;
+  final int? hubPort;
+  final String? hubUrl;
+  final String? hubError;
+  final String? hubWarning;
+  final List<String> hubLogs;
 
   bool get isRunning =>
       phase == RuntimePhase.running && port != null && token != null;
@@ -324,6 +362,8 @@ class RuntimeStatus {
 
   bool get isRemoteControlConfirmed =>
       isRemoteControlRunning && remoteControlConfirmed;
+
+  bool get isHubRunning => hubPhase == HubPhase.running;
 
   bool get isAnyLocalBackendSupported =>
       appineSupported || nativeSupported || prootSupported;

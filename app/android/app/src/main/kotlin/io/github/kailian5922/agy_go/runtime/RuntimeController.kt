@@ -70,6 +70,16 @@ class RuntimeController private constructor(private val context: Context) {
     @Volatile private var lastRcLogEmitMs: Long = 0L
     private val remoteControlLogRing = ArrayDeque<String>(MAX_RC_LOG_LINES)
 
+    // On-device local official Web UI (`agy --hub --hub-port <port>`), if active.
+    @Volatile private var hubPhase: String = "stopped"
+    @Volatile private var hubPort: Int? = null
+    @Volatile private var hubUrl: String? = null
+    @Volatile private var hubError: String? = null
+    @Volatile private var hubWarning: String? = null
+    @Volatile private var hubProcess: AgyHubProcess? = null
+    @Volatile private var lastHubLogEmitMs: Long = 0L
+    private val hubLogRing = ArrayDeque<String>(MAX_RC_LOG_LINES)
+
     // Interactive OAuth login helper process (`agy acp --login`), if active.
     private val loginLock = Any()
     @Volatile private var loginProcess: Process? = null
@@ -229,6 +239,7 @@ class RuntimeController private constructor(private val context: Context) {
         val nativeInfo = installer.installedInfo(RuntimeBackend.NATIVE_BIONIC)
         val prootInfo = installer.installedInfo(RuntimeBackend.PROOT)
         val rcLogs = synchronized(remoteControlLogRing) { remoteControlLogRing.toList() }
+        val hubLogs = synchronized(hubLogRing) { hubLogRing.toList() }
         val rcDeviceName = remoteControlDeviceName
             ?: AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
         val safPort = if (safBridgeServer.isRunning) safBridgeServer.port else null
@@ -282,6 +293,12 @@ class RuntimeController private constructor(private val context: Context) {
             "remoteControlError" to remoteControlError,
             "remoteControlWarning" to remoteControlWarning,
             "remoteControlLogs" to rcLogs,
+            "hubPhase" to hubPhase,
+            "hubPort" to hubPort,
+            "hubUrl" to hubUrl,
+            "hubError" to hubError,
+            "hubWarning" to hubWarning,
+            "hubLogs" to hubLogs,
         )
     }
 
@@ -341,6 +358,7 @@ class RuntimeController private constructor(private val context: Context) {
     fun setRuntimeBackend(backend: RuntimeBackend) {
         val prevProc: AgyProcess?
         val prevRcProc: AgyRemoteControlProcess?
+        val prevHubProc: AgyHubProcess?
         val storageOn: Boolean
         val phoneCtrl: Boolean
         val effectiveBackend: RuntimeBackend
@@ -375,6 +393,7 @@ class RuntimeController private constructor(private val context: Context) {
                 null
             }
             prevRcProc = detachRemoteControlLocked()
+            prevHubProc = detachHubLocked()
             persistBackendLocked(backend)
             lastError = null
             refreshInstalledStateLocked()
@@ -384,6 +403,10 @@ class RuntimeController private constructor(private val context: Context) {
         }
         emitStatus()
         worker.execute {
+            if (prevHubProc != null) {
+                prevHubProc.stop()
+                AgyService.setHubActive(context, false)
+            }
             if (prevRcProc != null) {
                 prevRcProc.stop()
                 AgyService.setRemoteControlActive(context, false)
@@ -471,10 +494,12 @@ class RuntimeController private constructor(private val context: Context) {
             val targetBackend: RuntimeBackend
             val prevProc: AgyProcess?
             val prevRcProc: AgyRemoteControlProcess?
+            val prevHubProc: AgyHubProcess?
             synchronized(lock) {
                 if (phase == "installing") return@execute
                 prevProc = if (phase == "running" || phase == "starting") detachProcessLocked() else null
                 prevRcProc = detachRemoteControlLocked()
+                prevHubProc = detachHubLocked()
                 if (backend != null) {
                     persistBackendLocked(backend)
                 }
@@ -482,6 +507,10 @@ class RuntimeController private constructor(private val context: Context) {
                 executionMode = targetBackend.wireValue
                 phase = "installing"
                 lastError = null
+            }
+            if (prevHubProc != null) {
+                prevHubProc.stop()
+                AgyService.setHubActive(context, false)
             }
             if (prevRcProc != null) {
                 prevRcProc.stop()
@@ -740,12 +769,15 @@ class RuntimeController private constructor(private val context: Context) {
     fun stop() {
         worker.execute {
             stopLoginProcess()
-            val (prevProc, prevRcProc) = synchronized(lock) {
+            val (prevProc, prevRcProc, prevHubProc) = synchronized(lock) {
                 val p = detachProcessLocked()
                 val rc = detachRemoteControlLocked()
+                val hub = detachHubLocked()
                 refreshInstalledStateLocked()
-                p to rc
+                Triple(p, rc, hub)
             }
+            prevHubProc?.stop()
+            AgyService.setHubActive(context, false)
             prevRcProc?.stop()
             AgyService.setRemoteControlActive(context, false)
             prevProc?.stop()
@@ -773,21 +805,23 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     private fun reapManagedProcessesFast(reason: String) {
-        val (prevProc, prevRcProc) = synchronized(lock) {
+        val (prevProc, prevRcProc, prevHubProc) = synchronized(lock) {
             val p = detachProcessLocked()
             val rc = detachRemoteControlLocked()
-            if (p != null || rc != null) {
+            val hub = detachHubLocked()
+            if (p != null || rc != null || hub != null) {
                 refreshInstalledStateLocked()
             }
-            p to rc
+            Triple(p, rc, hub)
         }
         val loginProcActive = synchronized(loginLock) { loginProcess != null }
-        if (prevProc == null && prevRcProc == null && !loginProcActive) return
+        if (prevProc == null && prevRcProc == null && prevHubProc == null && !loginProcActive) return
         appendLog("[runtime] reaping managed processes ($reason)", "system")
         // Execute teardown on a short-lived daemon thread with bounded wait so we never block
         // Android's main looper ANR watchdog while still reaping before the process exits.
         val reaperThread = Thread({
             runCatching { stopLoginProcess() }
+            runCatching { prevHubProc?.stop(graceMs = FAST_REAP_GRACE_MS) }
             runCatching { prevRcProc?.stop(graceMs = FAST_REAP_GRACE_MS) }
             runCatching { prevProc?.stop(graceMs = FAST_REAP_GRACE_MS) }
         }, "agy-reap-$reason").apply { isDaemon = true }
@@ -799,9 +833,11 @@ class RuntimeController private constructor(private val context: Context) {
     fun reset(keepHome: Boolean) {
         worker.execute {
             stopLoginProcess()
-            val (prevProc, prevRcProc) = synchronized(lock) {
-                detachProcessLocked() to detachRemoteControlLocked()
+            val (prevProc, prevRcProc, prevHubProc) = synchronized(lock) {
+                Triple(detachProcessLocked(), detachRemoteControlLocked(), detachHubLocked())
             }
+            prevHubProc?.stop()
+            AgyService.setHubActive(context, false)
             prevRcProc?.stop()
             AgyService.setRemoteControlActive(context, false)
             prevProc?.stop()
@@ -1034,6 +1070,232 @@ class RuntimeController private constructor(private val context: Context) {
             AgyService.setRemoteControlActive(context, false)
             appendLog("[remote-control] stopped", "system")
             emitStatus()
+        }
+    }
+
+    /**
+     * Starts an on-device `agy --hub --hub-port <port>` local Web UI server under [AgyService].
+     * Launched on demand to conserve mobile RAM when idle.
+     */
+    fun startHub(
+        preferredPort: Int = AgyHubProcess.DEFAULT_HUB_PORT,
+        workingDir: String? = null,
+    ) {
+        worker.execute {
+            val targetBackend: RuntimeBackend
+            val currentAuth: AgyAuthHelper.AuthConfig
+            val mountStorage: Boolean
+            val binds: List<String>
+            val startDir: String?
+            synchronized(lock) {
+                if (hubPhase == "running" && hubProcess?.isAlive() == true) {
+                    emitStatus()
+                    return@execute
+                }
+                if (hubPhase == "starting") {
+                    emitStatus()
+                    return@execute
+                }
+                if (phase == "installing") {
+                    hubPhase = "error"
+                    hubError = "正在安装或更新 Antigravity CLI，请稍后再试。"
+                    emitStatus()
+                    return@execute
+                }
+                val info = installer.installedInfo(preferredBackend)
+                if (info == null) {
+                    hubPhase = "error"
+                    hubPort = null
+                    hubUrl = null
+                    hubError = when (preferredBackend) {
+                        RuntimeBackend.APPINE -> "Appine Debian 13 环境尚未安装，请先在「本机引擎」完成安装。"
+                        RuntimeBackend.PROOT -> "PRoot Ubuntu 环境尚未安装，请先在「本机引擎」完成安装。"
+                        RuntimeBackend.NATIVE_BIONIC -> "Antigravity CLI 尚未安装，请先在「本机引擎」完成安装。"
+                    }
+                    emitStatus()
+                    return@execute
+                }
+                targetBackend = activeBackendLocked()
+                if (targetBackend == RuntimeBackend.NATIVE_BIONIC &&
+                    (!installer.agyBinary.exists() || !installer.agyBinary.canExecute())
+                ) {
+                    hubPhase = "error"
+                    hubPort = null
+                    hubUrl = null
+                    hubError = "本机 agy 可执行文件缺失，请在「本机引擎」重新安装。"
+                    emitStatus()
+                    return@execute
+                }
+                hubPhase = "starting"
+                hubPort = null
+                hubUrl = null
+                hubError = null
+                hubWarning = null
+                lastHubLogEmitMs = 0L
+                synchronized(hubLogRing) { hubLogRing.clear() }
+                currentAuth = authConfig
+                mountStorage = phoneStorageEnabled && PhoneStorage.isGranted(context)
+                binds = extraWorkspaceBinds
+                startDir = workingDir?.trim()?.takeIf { it.startsWith("/") } ?: preferredWorkingDir
+            }
+
+            AgyService.setHubActive(context, true)
+            val safBridge = if (targetBackend == RuntimeBackend.APPINE) ensureSafBridgeReady() else null
+            emitStatus()
+
+            var launchedProc: AgyHubProcess? = null
+            try {
+                lateinit var proc: AgyHubProcess
+                proc = AgyHubProcess(
+                    context = context,
+                    installer = installer,
+                    authConfig = currentAuth,
+                    backend = targetBackend,
+                    phoneStorageMounted = mountStorage,
+                    extraWorkspaceBinds = binds,
+                    initialWorkingDir = startDir,
+                    preferredPort = preferredPort,
+                    safBridgePort = safBridge?.first,
+                    safBridgeToken = safBridge?.second,
+                    listener = object : AgyHubProcess.Listener {
+                        override fun onLog(line: String, stream: String) {
+                            appendLog(line, stream)
+                            appendHubLog("[$stream] $line")
+                            val shouldPush = synchronized(lock) {
+                                if (hubProcess !== proc) return@synchronized false
+                                val now = System.currentTimeMillis()
+                                if (now - lastHubLogEmitMs >= RC_LOG_STATUS_THROTTLE_MS) {
+                                    lastHubLogEmitMs = now
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            if (shouldPush) emitStatus()
+                        }
+
+                        override fun onReady(port: Int, url: String) {
+                            val active = synchronized(lock) {
+                                if (hubProcess !== proc) return@synchronized false
+                                hubPhase = "running"
+                                hubPort = port
+                                hubUrl = url
+                                hubError = null
+                                true
+                            }
+                            if (active) emitStatus()
+                        }
+
+                        override fun onWarning(message: String?) {
+                            val changed = synchronized(lock) {
+                                if (hubProcess !== proc) return@synchronized false
+                                if (hubWarning == message) return@synchronized false
+                                hubWarning = message
+                                true
+                            }
+                            if (changed) emitStatus()
+                        }
+
+                        override fun onExit(code: Int, expected: Boolean, lastError: String?) {
+                            appendLog("[hub] exited (code=$code, expected=$expected)", "system")
+                            appendHubLog("[system] exited (code=$code, expected=$expected)")
+                            val wasActive = synchronized(lock) {
+                                if (hubProcess !== proc) return@synchronized false
+                                hubProcess = null
+                                hubPort = null
+                                hubUrl = null
+                                hubWarning = null
+                                if (expected) {
+                                    hubPhase = "stopped"
+                                    hubError = null
+                                } else {
+                                    hubPhase = "error"
+                                    hubError = lastError
+                                        ?: "本地官方网页版已退出（exit $code），请查看日志或确认 agy CLI 已升级至 v1.6.0+。"
+                                }
+                                true
+                            }
+                            if (!wasActive) return
+                            AgyService.setHubActive(context, false)
+                            emitStatus()
+                        }
+                    },
+                )
+                launchedProc = proc
+                val committed = synchronized(lock) {
+                    if (hubPhase != "starting") {
+                        false
+                    } else {
+                        hubProcess = proc
+                        true
+                    }
+                }
+                if (!committed) {
+                    AgyService.setHubActive(context, false)
+                    emitStatus()
+                    return@execute
+                }
+                proc.start()
+            } catch (e: Throwable) {
+                val msg = e.message ?: e.javaClass.simpleName
+                appendLog("[hub] start failed: $msg", "error")
+                appendHubLog("[error] start failed: $msg")
+                val wasActive = synchronized(lock) {
+                    if (launchedProc != null && hubProcess !== launchedProc) return@synchronized false
+                    hubProcess = null
+                    hubPhase = "error"
+                    hubPort = null
+                    hubUrl = null
+                    hubError = msg
+                    hubWarning = null
+                    true
+                }
+                if (wasActive) {
+                    AgyService.setHubActive(context, false)
+                    emitStatus()
+                }
+            }
+        }
+    }
+
+    fun stopHub() {
+        worker.execute {
+            val prevHubProc = synchronized(lock) { detachHubLocked() }
+            prevHubProc?.stop()
+            AgyService.setHubActive(context, false)
+            appendLog("[hub] stopped", "system")
+            emitStatus()
+        }
+    }
+
+    /**
+     * Mints a fresh `http://localhost:<port>/...#t=<token>` URL on a background worker thread
+     * for the currently running local `agy --hub` process.
+     */
+    fun mintHubUrl(
+        route: String? = null,
+        hostTheme: String? = null,
+        workspaceUri: String? = null,
+        callback: (Result<String?>) -> Unit,
+    ) {
+        quotaWorker.execute {
+            try {
+                val proc = synchronized(lock) {
+                    hubProcess?.takeIf { it.isAlive() && hubPhase == "running" }
+                }
+                if (proc == null) {
+                    callback(Result.success(null))
+                    return@execute
+                }
+                val url = proc.mintFreshUrl(
+                    route = route,
+                    hostTheme = hostTheme,
+                    workspaceUri = workspaceUri,
+                )
+                callback(Result.success(url))
+            } catch (t: Throwable) {
+                callback(Result.failure(t))
+            }
         }
     }
 
@@ -1728,6 +1990,24 @@ class RuntimeController private constructor(private val context: Context) {
         synchronized(remoteControlLogRing) {
             if (remoteControlLogRing.size >= MAX_RC_LOG_LINES) remoteControlLogRing.removeFirst()
             remoteControlLogRing.addLast(formatted)
+        }
+    }
+
+    private fun detachHubLocked(): AgyHubProcess? {
+        val current = hubProcess
+        hubProcess = null
+        hubPhase = "stopped"
+        hubPort = null
+        hubUrl = null
+        hubError = null
+        hubWarning = null
+        return current
+    }
+
+    private fun appendHubLog(formatted: String) {
+        synchronized(hubLogRing) {
+            if (hubLogRing.size >= MAX_RC_LOG_LINES) hubLogRing.removeFirst()
+            hubLogRing.addLast(formatted)
         }
     }
 

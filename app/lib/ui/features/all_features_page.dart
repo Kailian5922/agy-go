@@ -240,7 +240,10 @@ class AllFeaturesPage extends ConsumerWidget {
               icon: AppIcons.webConsole,
               tint: 2,
               title: s.tr('官方网页版', 'Official Web UI'),
-              subtitle: s.tr('Remote Control 切换网页版与远程访问', 'Remote Control tunnel & web handoff'),
+              subtitle: s.tr(
+                '本地 agy --hub 网页版与跨设备远程控制',
+                'Local agy --hub Web UI & cross-device Remote Control',
+              ),
               onTap: () => unawaited(showRemoteControlSheet(context)),
             ),
           ],

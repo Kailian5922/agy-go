@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:acp_client/acp_client.dart';
@@ -98,6 +99,44 @@ class SshAcpConnection {
     };
     return _execBounded(cmd, timeout: timeout);
   }
+
+  /// Starts or reuses `agy --hub --hub-port <port>` on the remote SSH host and
+  /// prints its bound remote port + fresh tokenized URL (when available).
+  Future<SshCommandOutput> startRemoteHub({
+    int preferredPort = 4400,
+    String? workingDir,
+    Duration timeout = const Duration(seconds: 25),
+  }) => _execBounded(
+    buildRemoteHubStartCommand(
+      agyCommand,
+      preferredPort: preferredPort,
+      workingDir: workingDir,
+    ),
+    timeout: timeout,
+  );
+
+  /// Mints a fresh single-use `#t=<bootstrapToken>` from the remote host's running
+  /// `agy --hub` discovery file + `/auth/mint` endpoint (over remote loopback).
+  Future<SshCommandOutput> mintRemoteHubBootstrapToken({
+    required int remotePort,
+    Duration timeout = const Duration(seconds: 10),
+  }) => _execBounded(
+    buildRemoteHubMintCommand(remotePort),
+    timeout: timeout,
+  );
+
+  /// Stops the tracked `agy --hub` process on the remote SSH host.
+  Future<SshCommandOutput> stopRemoteHub({
+    Duration timeout = const Duration(seconds: 15),
+  }) => _execBounded(
+    buildRemoteHubStopCommand(agyCommand),
+    timeout: timeout,
+  );
+
+  /// Opens a local loopback TCP port forwarder (`127.0.0.1:<localPort>` ->
+  /// remote `127.0.0.1:<remotePort>`) over this active SSH connection.
+  Future<SshLocalPortTunnel> openLocalPortForward(int remotePort) =>
+      SshLocalPortTunnel.start(sshClient: sshClient, remotePort: remotePort);
 
   /// Cleans the specified conversation IDs on the remote SSH host via `agy conversations clean -y`.
   Future<SshCommandOutput> cleanRemoteConversations(
@@ -464,6 +503,115 @@ class SshAcpConnection {
         'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" remote-control status </dev/null 2>&1';
   }
 
+  /// Builds a POSIX-safe command to start or reuse `agy --hub` on an SSH host,
+  /// probing a free remote loopback port starting from [preferredPort] and emitting
+  /// `AGY_GO_HUB_PORT=<port>` + any bootstrap `#t=` URL.
+  static String buildRemoteHubStartCommand(
+    String agyCommand, {
+    int preferredPort = 4400,
+    String? workingDir,
+  }) {
+    final trimmed = _sanitizeAgyCommand(agyCommand);
+    final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    final safePort = (preferredPort >= 1024 && preferredPort <= 65500)
+        ? preferredPort
+        : 4400;
+    final cleanCwd = workingDir
+        ?.replaceAll(RegExp(r'[\x00\r\n]+'), '')
+        .trim();
+    final addDirExpr = (cleanCwd != null && cleanCwd.startsWith('/'))
+        ? "--add-dir '${cleanCwd.replaceAll("'", "'\\''")}'"
+        : '';
+    return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
+        'AGY_BIN=$quoted; '
+        'STATE_DIR="\$HOME/.gemini/antigravity-cli"; '
+        'mkdir -p "\$STATE_DIR"; '
+        'PID_FILE="\$STATE_DIR/.agy-go-hub.pid"; '
+        'PORT_FILE="\$STATE_DIR/.agy-go-hub.port"; '
+        'LOG_FILE="\$STATE_DIR/.agy-go-hub.log"; '
+        'if [ -f "\$PID_FILE" ] && [ -f "\$PORT_FILE" ]; then '
+        'PID="\$(cat "\$PID_FILE" 2>/dev/null || true)"; '
+        'PORT="\$(cat "\$PORT_FILE" 2>/dev/null || true)"; '
+        'if [ -n "\$PID" ] && [ -n "\$PORT" ] && kill -0 "\$PID" 2>/dev/null && ps -p "\$PID" -o args= 2>/dev/null | grep -q -- "--hub"; then '
+        'echo "AGY_GO_HUB_RUNNING port=\$PORT pid=\$PID"; '
+        '${_mintShellSnippet("\$PORT")} '
+        'cat "\$LOG_FILE" 2>/dev/null | tail -n 30 || true; '
+        'exit 0; '
+        'fi; '
+        'rm -f "\$PID_FILE" "\$PORT_FILE"; '
+        'fi; '
+        'PORT=$safePort; '
+        'if command -v python3 >/dev/null 2>&1; then '
+        'PORT="\$(python3 -c "import socket; s=socket.socket(); '
+        'p=$safePort; '
+        'res=None\n'
+        'for cand in [p, 0]:\n'
+        ' try:\n'
+        '  t=socket.socket(); t.bind((\'127.0.0.1\', cand)); res=t.getsockname()[1]; t.close(); break\n'
+        ' except OSError:\n'
+        '  pass\n'
+        'print(res or p)" 2>/dev/null || echo $safePort)"; '
+        'fi; '
+        ': > "\$LOG_FILE"; '
+        'unset GODEBUG; '
+        'nohup env AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" --hub --hub-port "\$PORT" $addDirExpr </dev/null >>"\$LOG_FILE" 2>&1 & '
+        'PID=\$!; '
+        'echo "\$PID" > "\$PID_FILE"; '
+        'echo "\$PORT" > "\$PORT_FILE"; '
+        'i=0; '
+        'while [ "\$i" -lt 24 ]; do '
+        'if ! kill -0 "\$PID" 2>/dev/null; then '
+        'rm -f "\$PID_FILE" "\$PORT_FILE"; '
+        'cat "\$LOG_FILE" 2>/dev/null || true; '
+        'exit 1; '
+        'fi; '
+        'if grep -Eq "http://(127\\.0\\.0\\.1|localhost):[0-9]+" "\$LOG_FILE" 2>/dev/null; then break; fi; '
+        'if [ -f "\$STATE_DIR/daemon/hub_\$PORT.json" ] || [ -f "\$HOME/.gemini/antigravity/daemon/hub_\$PORT.json" ]; then break; fi; '
+        'sleep 0.25; i=\$((i+1)); '
+        'done; '
+        'echo "AGY_GO_HUB_STARTED port=\$PORT pid=\$PID"; '
+        '${_mintShellSnippet("\$PORT")} '
+        'cat "\$LOG_FILE" 2>/dev/null | tail -n 40 || true';
+  }
+
+  /// Builds a POSIX-safe command to mint a fresh single-use bootstrap token on the
+  /// remote SSH host over its own loopback interface (`POST /auth/mint`).
+  static String buildRemoteHubMintCommand(int remotePort) {
+    final safePort = remotePort.clamp(1024, 65535);
+    return _mintShellSnippet('$safePort');
+  }
+
+  static String _mintShellSnippet(String portExpr) {
+    return 'for DISC in "\$HOME/.gemini/antigravity-cli/daemon/hub_$portExpr.json" "\$HOME/.gemini/antigravity/daemon/hub_$portExpr.json"; do '
+        'if [ -f "\$DISC" ] && command -v curl >/dev/null 2>&1; then '
+        'CSRF="\$(sed -n \'s/.*"csrfToken"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "\$DISC" 2>/dev/null | head -n 1)"; '
+        'if [ -n "\$CSRF" ]; then '
+        'MINT="\$(curl -fsS --max-time 2 -X POST -H "x-codeium-csrf-token: \$CSRF" -H "Content-Length: 0" "http://127.0.0.1:$portExpr/auth/mint" 2>/dev/null || true)"; '
+        'TOK="\$(printf "%s" "\$MINT" | sed -n \'s/.*"bootstrapToken"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' | head -n 1)"; '
+        'if [ -n "\$TOK" ]; then echo "AGY_GO_HUB_MINT_TOKEN=\$TOK"; break; fi; '
+        'fi; '
+        'fi; '
+        'done;';
+  }
+
+  /// Builds a POSIX-safe command to stop the tracked remote `agy --hub` daemon.
+  static String buildRemoteHubStopCommand(String agyCommand) {
+    final trimmed = _sanitizeAgyCommand(agyCommand);
+    final quoted = "'${trimmed.replaceAll("'", "'\\''")}'";
+    return 'AGY_BIN=$quoted; '
+        'STATE_DIR="\$HOME/.gemini/antigravity-cli"; '
+        'PID_FILE="\$STATE_DIR/.agy-go-hub.pid"; '
+        'PORT_FILE="\$STATE_DIR/.agy-go-hub.port"; '
+        'if [ -f "\$PID_FILE" ]; then '
+        'PID="\$(cat "\$PID_FILE" 2>/dev/null || true)"; '
+        'if [ -n "\$PID" ] && kill -0 "\$PID" 2>/dev/null && ps -p "\$PID" -o args= 2>/dev/null | grep -q -- "--hub"; then '
+        'kill "\$PID" 2>/dev/null || true; '
+        'fi; '
+        'rm -f "\$PID_FILE" "\$PORT_FILE"; '
+        'fi; '
+        'true';
+  }
+
   /// Builds a POSIX-safe command to delete conversation IDs on an SSH host via `agy conversations clean -y`.
   static String buildRemoteCleanConversationsCommand(
     String agyCommand,
@@ -476,5 +624,138 @@ class SshAcpConnection {
         .join(' ');
     return 'export PATH="\$HOME/.local/bin:\$HOME/.gemini/antigravity-cli/bin:/usr/local/bin:\$PATH"; '
         'AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 $quoted conversations clean -y $args </dev/null 2>&1';
+  }
+}
+
+/// Active local TCP loopback port forwarder (`127.0.0.1:<localPort>` -> remote
+/// `127.0.0.1:<remotePort>`) multiplexed over an existing [SSHClient].
+class SshLocalPortTunnel {
+  SshLocalPortTunnel._({
+    required ServerSocket server,
+    required this.remotePort,
+  }) : _server = server,
+       localPort = server.port;
+
+  final ServerSocket _server;
+  final int localPort;
+  final int remotePort;
+  final Set<Socket> _sockets = {};
+  final Set<SSHForwardChannel> _channels = {};
+  bool _closed = false;
+
+  bool get isOpen => !_closed;
+
+  static Future<SshLocalPortTunnel> start({
+    required SSHClient sshClient,
+    required int remotePort,
+    int localBindPort = 0,
+  }) async {
+    final server = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      localBindPort,
+    );
+    final tunnel = SshLocalPortTunnel._(server: server, remotePort: remotePort);
+    server.listen(
+      (socket) => unawaited(tunnel._handleClient(sshClient, socket)),
+      onError: (_) {},
+      onDone: () {
+        tunnel._closed = true;
+      },
+    );
+    return tunnel;
+  }
+
+  Future<void> _handleClient(SSHClient sshClient, Socket socket) async {
+    if (_closed) {
+      socket.destroy();
+      return;
+    }
+    _sockets.add(socket);
+    SSHForwardChannel? channel;
+    try {
+      channel = await sshClient.forwardLocal('127.0.0.1', remotePort);
+      if (_closed) {
+        channel.close();
+        socket.destroy();
+        return;
+      }
+      _channels.add(channel);
+
+      final done = Completer<void>();
+      void finish() {
+        if (!done.isCompleted) done.complete();
+      }
+
+      final sockSub = socket.listen(
+        (data) {
+          if (!_closed) {
+            channel?.sink.add(data);
+          }
+        },
+        onError: (_) => finish(),
+        onDone: () {
+          try {
+            channel?.sink.close();
+          } catch (_) {}
+          finish();
+        },
+        cancelOnError: true,
+      );
+
+      final chanSub = channel.stream.listen(
+        (data) {
+          if (!_closed) {
+            socket.add(data);
+          }
+        },
+        onError: (_) => finish(),
+        onDone: () {
+          try {
+            socket.close();
+          } catch (_) {}
+          finish();
+        },
+        cancelOnError: true,
+      );
+
+      await done.future;
+      await Future.wait([
+        sockSub.cancel(),
+        chanSub.cancel(),
+      ]);
+    } catch (_) {
+      // Connection dropped or SSH tunnel closed.
+    } finally {
+      _sockets.remove(socket);
+      if (channel != null) {
+        _channels.remove(channel);
+        try {
+          channel.close();
+        } catch (_) {}
+      }
+      try {
+        socket.destroy();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    for (final ch in _channels.toList()) {
+      try {
+        ch.close();
+      } catch (_) {}
+    }
+    _channels.clear();
+    for (final s in _sockets.toList()) {
+      try {
+        s.destroy();
+      } catch (_) {}
+    }
+    _sockets.clear();
+    try {
+      await _server.close();
+    } catch (_) {}
   }
 }

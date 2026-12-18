@@ -15,6 +15,7 @@ import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/hub_state.dart';
 import '../../state/remote_control_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
@@ -104,9 +105,18 @@ class SessionsDrawer extends ConsumerWidget {
     final selecting = ref.watch(
       drawerSelectionProvider.select((s) => s != null),
     );
+    final hubPhase = ref.watch(hubProvider.select((s) => s.phase));
     final rc = ref.watch(
       remoteControlProvider.select((s) => (phase: s.phase, confirmed: s.confirmed)),
     );
+    final effectiveWebPhase = switch (hubPhase) {
+      HubPhase.running => RemoteControlPhase.running,
+      HubPhase.starting => RemoteControlPhase.starting,
+      HubPhase.error when rc.phase == RemoteControlPhase.stopped =>
+        RemoteControlPhase.error,
+      _ => rc.phase,
+    };
+    final effectiveWebConfirmed = hubPhase == HubPhase.running || rc.confirmed;
     // Keep unread tracking active while the drawer stays mounted with the shell.
     ref.listen(unreadSessionIdsProvider, (_, _) {});
     // Folders forget conversations the host no longer has once loaded.
@@ -154,8 +164,8 @@ class SessionsDrawer extends ConsumerWidget {
                       ),
                       const SizedBox(width: 8),
                       WebModeButton(
-                        phase: rc.phase,
-                        confirmed: rc.confirmed,
+                        phase: effectiveWebPhase,
+                        confirmed: effectiveWebConfirmed,
                         onTap: openWebMode,
                         onLongPress: manageWebMode,
                       ),

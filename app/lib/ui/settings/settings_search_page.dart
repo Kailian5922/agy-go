@@ -52,17 +52,21 @@ class _SettingSearchEntry {
 
 final _catalog = <_SettingSearchEntry>[
   _SettingSearchEntry(
-    title: '官方网页版 (Remote Control)',
-    subtitle: '启动本机/SSH 远程隧道并通过 Chrome Custom Tabs 切换 Antigravity 网页版',
+    title: '官方网页版 (agy --hub / Remote Control)',
+    subtitle: '应用内打开本地/SSH agy --hub 官方网页版，或启用跨设备云端远程控制',
     group: 'AI 与工作区',
     icon: AppIcons.webConsole,
     keywords: [
       'web',
+      'hub',
+      '--hub',
+      'localhost',
       'remote-control',
       'remote control',
       'antigravity.google.com',
       'chrome',
       'browser',
+      'webview',
       '网页',
       '网页版',
       '官方网页版',

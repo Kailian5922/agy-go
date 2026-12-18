@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../runtime/runtime_models.dart';
+import 'agy_config_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'plugin_marketplace_state.dart';
 import 'runtime_state.dart';
 import 'sessions_state.dart';
 import 'settings_state.dart';
@@ -597,16 +599,21 @@ class RemoteControlController extends Notifier<RemoteControlState> {
   }
 
   /// Called by [HomeShell] on `AppLifecycleState.resumed` to sync any conversations
-  /// created or updated while the user was working in the official Web UI.
+  /// or plugins/MCP servers created or updated while working in the official Web UI.
   Future<void> onAppResumed() async {
     if (!_pendingRefreshOnResume) return;
     _pendingRefreshOnResume = false;
     if (!ref.mounted) return;
     await refreshStatus();
     if (!ref.mounted) return;
+    final futures = <Future<void>>[
+      ref.read(agyConfigProvider.notifier).refresh(),
+      ref.read(pluginMarketplaceProvider.notifier).refreshInstalledFromCli(),
+    ];
     if (ref.read(activeConnectionProvider).value != null) {
-      await ref.read(sessionsProvider.notifier).refresh();
+      futures.add(ref.read(sessionsProvider.notifier).refresh());
     }
+    await Future.wait(futures.map((f) => f.catchError((_) {})));
   }
 }
 
