@@ -22,6 +22,11 @@ on:
         required: false
         default: ""
         type: string
+      prerelease:
+        description: "Publish as a GitHub pre-release (experimental build) instead of latest"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -292,6 +297,7 @@ jobs:
           REL_TAG: ${{ inputs.tag }}
           REL_TITLE: ${{ inputs.title }}
           NOTES_FILE: ${{ inputs.notes_file }}
+          REL_PRERELEASE: ${{ inputs.prerelease }}
           TARGET_REF: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -314,9 +320,19 @@ jobs:
 
           Google Antigravity CLI (\`agy\`) Android 手机客户端、本机运行环境与全功能助手。
 
+          EOF
+
+          if [ "${REL_PRERELEASE:-false}" = "true" ]; then
+            cat <<'EOF' >> release-notes.md
+          > ⚠️ **实验性预览版（Pre-Release）**：包含最新主用 Agent 切换、本机 `agy --hub` WebView 集成、插件官方 Hub 兜底及运行态升级，适合提前体验与真机测试；稳定版渠道仍保留 `v2.0.0` 为 `Latest`。
+
+          EOF
+          fi
+
+          cat <<EOF >> release-notes.md
           ### 📦 安装包选择（Android 8+ / \`arm64-v8a\`）
 
-          两个安装包使用相同包名（\`io.github.kailian5922.agy_go\`）与固定发布签名，可从 \`v1.0.0\` 及旧测试包直接覆盖升级，并支持应用内「设置 › 检查应用更新」一键校验更新：
+          两个安装包使用相同包名（\`io.github.kailian5922.agy_go\`）与固定发布签名，可从 \`v2.0.0\` / \`v1.0.0\` 及旧测试包直接覆盖升级，并支持应用内「设置 › 检查应用更新」一键校验更新：
 
           1. **标准版（推荐）— \`agy-go-arm64.apk\`（$STD_SIZE）**
              - 内置 **Appine Linux 无头引擎（\`libappine_run.so\`）** 与 136 套官方插件图标，Android 11+ 默认使用 **Appine Debian 13**（应用内按需拉取校验镜像），同时支持一键切换 **原生 Android Bionic** 及按需下载 **PRoot Ubuntu 24.04**。
@@ -331,34 +347,31 @@ jobs:
             cat "$NOTES_FILE" >> release-notes.md
           else
             cat <<'EOF' >> release-notes.md
-          ### 🚀 主要更新（自 v1.0.0 以来 · 25 次提交）
+          ### 🚀 主要更新（自 v2.0.0 以来）
 
-          #### 1. 全新默认本机引擎：Appine Linux（Debian 13）+ 三态引擎切换
-          - 内置无头用户态 Linux 内核引擎 `libappine_run.so`（免 Root、零 `ptrace` 开销、真 PTY 交互与隔离 `TMPDIR`），默认使用 **Appine Debian 13 (`trixie`)**，支持在 **Appine Debian 13 / 原生 Android Bionic / PRoot Ubuntu 24.04** 三态间一键切换，共享宿主机 `$HOME` 与登录态。
-          - 切换运行引擎时自动同步全局 `GEMINI.md` 环境上下文，避免模型误判当前系统环境。
+          #### 1. 支持主用 Agent（Main Agent）选择与一键切换（#13）
+          - **多源 Agent 发现**：除扫描工作区 `.agents/agents/` 与全局 `~/.gemini/config/agents/` 外，同步扫描所有已启用插件的 `<pluginDir>/agents/`，按 `工作区 > 全局 > 插件` 优先级自动去重，并清晰区分 `mainAgent: true` 主用角色与 `仅子智能体`。
+          - **双入口交互 + 顶栏状态显示**：在 `/agents`（「自定义 Agents」）页面顶部新增当前主用 Agent 卡片与逐条「设为主用」按钮，同时在聊天页模型/配置弹窗（`/plan` 下方）新增主用 Agent 快速切换芯片、一键「恢复官方默认」与「指定名称」（适配 SSH 远端独有 Agent）；启用自定义/插件主用 Agent 时，聊天顶栏自动前缀展示 `Agent: <name>`，且在回复进行中切换时会弹窗二次确认。
+          - **本机 + SSH 全链路透传 `--agent`**：本地 Android `AgyProcess` 与远程 SSH `SshAcpConnection` 均自动拼接经过安全校验的 `--agent <name>` 参数，本地运行时自动平滑热重启 `agy acp`、SSH 自动重连生效（不修改官方 `settings.json`）。
 
-          #### 2. 官方 Antigravity 插件商店（136 款插件）与完整认证闭环
-          - 接入官方 Google Antigravity 插件商店（实时同步 + 离线全量 136 款 Google & Partner 插件 + 136 套 96×96 官方品牌 WebP 图标），新增桌面端同款详情页（截图画廊、完整 README、`Shields.io` 原生徽章、示例提示词一键填槽与多标签组件面板）及「更多插件」入口。
-          - **原生 MCP OAuth 2.1**：支持自动发现、PKCE、DCR、回环回调与手动粘贴回退，一键完成 Cloudflare、Linear、Figma、Notion 等远程 MCP 授权。
-          - **原生 Google Workspace CLI OAuth 2.0**：支持 `gdrive` / `gmail` / `gdocs` / `gsheets` / `gslides` / `gcalendar`，纯 Dart 预下载二进制（零 `curl` 依赖）、统一 `.gemini/antigravity-cli` 数据目录、安全透传 `--client-id` / `--scopes`，并提供 `agy /plugin` 托管授权管理入口。
-          - **内置官方兼容 GitHub 插件**：当 `agy` CLI 公共源缺少 `github` 时自动部署内置兼容版（直连 GitHub 官方远程 MCP `https://api.githubcopilot.com/mcp/` + `gh` CLI 启动器），保存 PAT 后同时激活远程 MCP 与本地 `gh` / `git` 认证。
-          - **系统级 MCP 自动桥接 + 插件运行库 + 实时预检 + 聊天内 `<plugin-card>` 卡片**：自动桥接就绪的插件 MCP 服务；支持 Appine / PRoot 一键安装插件运行库（`curl` / `git` / `jq` / `python3` / `node` / `gh`）；详情页提供实时预检体检卡；聊天流原生渲染 `<plugin-card>` 毛玻璃授权卡片。
+          #### 2. 本机官方 `agy --hub` WebView 集成与 SSH 端口转发
+          - 新增本机 `AgyHubProcess` 与 `HubWebViewPage`，可在应用内直接拉起并操作官方 `agy --hub` 完整 Web UI（仅监听回环地址、自动脱敏 bootstrap token、外部 OAuth 自动转交系统 Custom Tabs）。
+          - 新增基于 `dartssh2` 的 SSH 本地端口转发（`SshLocalPortTunnel`），可直接打开远端主机的 `agy --hub`，并将跨设备云端远程控制折叠收拢于本机 Hub 之下。
 
-          #### 3. SAF Host-FUSE 直挂与系统文件选择器（DocumentsProvider）
-          - 无需全盘存储权限，通过 Android SAF 授权外部文件夹后以 Host-FUSE 直接挂载至 Appine 容器 `/mnt/saf/...`。
-          - 新增 `AgyDocumentsProvider`，在系统「文件」App 及第三方编辑器中可直接浏览和编辑 AGY Go 工作区与容器文件。
+          #### 3. 全插件通用官方 Hub 授权与配置兜底
+          - 在插件商店、插件详情页、凭据配置面板及聊天内 `<plugin-card>` 全面接入官方本地 Hub 授权/配置入口，并为非 OAuth 或未来新增格式的所有已安装插件提供通用官方 Hub 兜底，同时完整保留原生液态玻璃商店、自动 MCP 桥接与 Appine 运行库一键安装。
 
-          #### 4. 全套生产力升级、多标签终端与视觉打磨
-          - 新增一键文件交付卡片（`phone_deliver_file`）、纯 Dart CSV/ZIP 富预览、7 种 `CustomPainter` 交互式可视化卡片（`agy-card`，支持 3x PNG 导出）、本地定时任务（`AlarmManager` + `agy -p`）、52 周「来过的日子」活跃热力图、子代理血缘并发面板与轨迹直达。
-          - 多标签 `xterm` 终端（最多 8 标签并发、粘性 `Ctrl`/`Alt`），修复 Android 软键盘回车/退格失效与二次点击无法唤起输入法的问题。
-          - 支持中英双语切换、平板横屏可折叠分屏（`>= 840dp`）、壁纸动态取色、精简模式，升级为 **6 套 Metrolist 风格高对比前背景配对自适应桌面图标**，并统一 32dp 对话内联状态胶囊。
-
-          #### 5. Android 12–16 防冻结保活 v2 & 纯 Shizuku 虚拟屏修复
-          - `AgyService` 新增三级前台服务回退、原生 ACP 流量滚动 WakeLock 心跳、可选常驻 WakeLock 与无焦点静音防冻结锚点、实时 FGS/WakeLock 遥测以及免 Root `/proc` 进程树回收器 `ProcessReaper`。
-          - Shizuku 保活 v2 完整覆盖待机/休眠/幽灵进程豁免并在断线重连后自动续期；纯 Shizuku 虚拟屏改用进程内 `UiAutomation.getWindowsOnAllDisplays()` + WebView 懒加载唤醒重试，并新增分应用 `SafetyGate` 规则与脚本录制回放。
+          #### 4. 对话运行态、脉冲节奏与会话配置记忆升级
+          - 升级 `RunActivity` / `RunPulse` 驱动与极其喵动画节拍、新增 `SessionConfigMemory` LRU 模型/思考力度自动恢复，以及更紧凑的 3 行 `ThinkingTicker`。
+          - 优化应用内更新器的 SemVer 预发布版本比对，确保安装实验版后未来可直接检测并升级至正式版。
 
           完整更新日志请查看 [CHANGELOG.md](https://github.com/Kailian5922/agy-go/blob/main/CHANGELOG.md)。
           EOF
+          fi
+
+          RELEASE_FLAG="--latest"
+          if [ "${REL_PRERELEASE:-false}" = "true" ]; then
+            RELEASE_FLAG="--prerelease"
           fi
 
           # Upload PRoot APK first and standard APK second so both legacy 0.2.0
@@ -368,6 +381,6 @@ jobs:
             "$STD_APK#agy-go-arm64.apk" \
             -R "$GITHUB_REPOSITORY" \
             --target "$TARGET_REF" \
-            --latest \
+            "$RELEASE_FLAG" \
             --title "$TITLE" \
             --notes-file release-notes.md

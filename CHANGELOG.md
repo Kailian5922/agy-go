@@ -2,6 +2,34 @@
 
 All notable changes to **AGY Go** are documented in this file.
 
+## [v2.1.0-beta.1] - 2026-12-18 (Experimental Pre-Release)
+
+> **Experimental preview build (`Pre-release`)** from `feat/local-hub-and-state-upgrade`.
+> Same package ID (`io.github.kailian5922.agy_go`) and release signing key (`versionCode: 4`) — upgrades cleanly in-place over `v2.0.0` (`versionCode: 3`) while keeping `v2.0.0` as the stable `Latest` release.
+
+### Highlights & New Features
+
+1. **Main Agent Selection Across `/agents`, Chat Sheet, Local ACP & SSH (#13)**
+   - Extended agent discovery to scan enabled plugins' `<pluginDir>/agents/` alongside workspace `.agents/agents/` and global `~/.gemini/config/agents/`, deduplicating `mainAgent: true` candidates by `workspace > global > plugin` priority.
+   - Added Main Agent selector cards and quick chips in both `/agents` (`CustomAgentsPage`) and the Chat model/config sheet (`showModelModeSheet`), including one-tap reset to official default, explicit agent name input (for SSH remote hosts), active `Agent: <name>` header indicator, and mid-turn confirmation guard.
+   - Persisted `activeMainAgent` safely without touching official `settings.json`, passing sanitized `--agent <name>` to both on-device `AgyProcess.buildAcpArgs()` (with smooth local ACP hot-restart) and remote `SshAcpConnection.buildRemoteAcpCommand()` (with automatic SSH reconnect).
+
+2. **On-Device Official `agy --hub` WebView & SSH Local Port Forwarding**
+   - Added on-device `AgyHubProcess.kt` + `HubWebViewPage` for running and interacting with official `agy --hub` directly inside AGY Go (loopback-locked with bootstrap token redaction and Custom Tabs handoff for external OAuth).
+   - Added `SshLocalPortTunnel` (`dartssh2` direct-tcpip forwarding) to open remote hosts' `agy --hub` Web UI over SSH, and folded cross-device Cloud Remote Control cleanly behind local Hub.
+
+3. **Universal Official Local Hub Handoff for All Installed Plugins**
+   - Added official local Hub OAuth & configuration handoff across `PluginsPage`, `PluginDetailPage`, `_PluginCredentialsSheet`, and inline `<plugin-card>` widgets — including a universal fallback for non-OAuth or future unrecognized plugin types — while preserving the native Liquid Glass Marketplace, automatic MCP bridging, and Appine runtime dependency installer.
+
+4. **Chat Activity State, Pulse Tempo & Session Config Memory Upgrade**
+   - Upgraded `RunActivity`, `RunPulse`, pixel pet animation tempo, LRU `SessionConfigMemory` model/effort restoration, and compact 3-row `ThinkingTicker`.
+
+5. **CI & Android Build Stability**
+   - Disabled AGP 9.3.1 release `lintVital` builds in `app/android/app/build.gradle.kts` to avoid upstream `LintDriver` crashes on Pigeon-generated `webview_flutter_android` Kotlin sources.
+   - Improved in-app updater SemVer comparison so pre-release builds smoothly detect future stable releases (e.g. `v2.1.0` > `2.1.0-beta.1`).
+
+---
+
 ## [v2.0.0] - 2026-12-14
 
 > **25 commits · 299 files changed (+47,105 / -1,261)** since `v1.0.0`.

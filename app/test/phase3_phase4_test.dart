@@ -88,6 +88,28 @@ b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=
       expect(SystemToolsController.isVersionNewer('v0.1.1', '0.1.0'), isTrue);
       expect(SystemToolsController.isVersionNewer('v0.1.0', '0.1.0'), isFalse);
       expect(SystemToolsController.isVersionNewer('v0.0.9', '0.1.0'), isFalse);
+      // Pre-release SemVer ordering: stable > pre-release on same core version,
+      // and pre-release does not downgrade to an older stable release.
+      expect(
+        SystemToolsController.isVersionNewer('v2.1.0', '2.1.0-beta.1'),
+        isTrue,
+      );
+      expect(
+        SystemToolsController.isVersionNewer('v2.1.0-beta.2', '2.1.0-beta.1'),
+        isTrue,
+      );
+      expect(
+        SystemToolsController.isVersionNewer('v2.1.0-beta.1', '2.1.0-beta.1'),
+        isFalse,
+      );
+      expect(
+        SystemToolsController.isVersionNewer('v2.1.0-beta.1', '2.1.0'),
+        isFalse,
+      );
+      expect(
+        SystemToolsController.isVersionNewer('v2.0.0', '2.1.0-beta.1'),
+        isFalse,
+      );
     });
 
     test(

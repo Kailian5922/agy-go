@@ -38,8 +38,8 @@ class DeviceSystemInfo {
     this.model = '',
     this.sdkInt = 0,
     this.ignoringBatteryOptimizations = false,
-    this.versionName = '2.0.0',
-    this.versionCode = 3,
+    this.versionName = '2.1.0-beta.1',
+    this.versionCode = 4,
     this.foregroundServiceActive = false,
     this.wakeLockHeld = false,
     this.wifiLockHeld = false,
@@ -55,8 +55,8 @@ class DeviceSystemInfo {
         sdkInt: (raw['sdkInt'] as num?)?.toInt() ?? 0,
         ignoringBatteryOptimizations:
             raw['ignoringBatteryOptimizations'] == true,
-        versionName: raw['versionName'] as String? ?? '2.0.0',
-        versionCode: (raw['versionCode'] as num?)?.toInt() ?? 3,
+        versionName: raw['versionName'] as String? ?? '2.1.0-beta.1',
+        versionCode: (raw['versionCode'] as num?)?.toInt() ?? 4,
         foregroundServiceActive: raw['foregroundServiceActive'] == true,
         wakeLockHeld: raw['wakeLockHeld'] == true,
         wifiLockHeld: raw['wifiLockHeld'] == true,
@@ -511,24 +511,43 @@ class SystemToolsController extends Notifier<SystemToolsState> {
   }
 
   static bool isVersionNewer(String remoteTag, String localVersion) {
-    List<int> parseParts(String v) => v
-        .replaceFirst(RegExp(r'^[vV]'), '')
-        .split('+')
-        .first
-        .split('-')
-        .first
-        .split('.')
-        .map((s) => int.tryParse(s) ?? 0)
-        .toList();
+    (List<int>, List<String>) parseSemVer(String v) {
+      final clean = v.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+      final dash = clean.indexOf('-');
+      final coreStr = dash >= 0 ? clean.substring(0, dash) : clean;
+      final preStr = dash >= 0 ? clean.substring(dash + 1) : '';
+      final core = coreStr.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+      final pre = preStr.isEmpty
+          ? const <String>[]
+          : preStr.split('.').where((s) => s.isNotEmpty).toList();
+      return (core, pre);
+    }
 
-    final r = parseParts(remoteTag);
-    final l = parseParts(localVersion);
+    final (r, rPre) = parseSemVer(remoteTag);
+    final (l, lPre) = parseSemVer(localVersion);
     final len = r.length > l.length ? r.length : l.length;
     for (var i = 0; i < len; i++) {
       final rv = i < r.length ? r[i] : 0;
       final lv = i < l.length ? l[i] : 0;
       if (rv > lv) return true;
       if (rv < lv) return false;
+    }
+    // Same core version: stable (no pre-release) > pre-release.
+    if (rPre.isEmpty && lPre.isEmpty) return false;
+    if (rPre.isEmpty && lPre.isNotEmpty) return true;
+    if (rPre.isNotEmpty && lPre.isEmpty) return false;
+    final preLen = rPre.length > lPre.length ? rPre.length : lPre.length;
+    for (var i = 0; i < preLen; i++) {
+      if (i >= rPre.length) return false;
+      if (i >= lPre.length) return true;
+      final ri = int.tryParse(rPre[i]);
+      final li = int.tryParse(lPre[i]);
+      if (ri != null && li != null) {
+        if (ri != li) return ri > li;
+      } else {
+        final cmp = rPre[i].compareTo(lPre[i]);
+        if (cmp != 0) return cmp > 0;
+      }
     }
     return false;
   }
