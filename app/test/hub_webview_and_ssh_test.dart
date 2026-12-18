@@ -732,6 +732,112 @@ void main() {
         expect(find.textContaining('官方插件授权 · Google Drive'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Non-OAuth / unrecognized installed plugins also expose official local Hub fallback in detail and credentials sheet',
+      (tester) async {
+        final flutterEntry = kCuratedMarketplacePlugins.firstWhere(
+          (e) => e.id == 'flutter',
+        );
+        const flutterLocal = AgyPluginItem(
+          id: 'flutter',
+          name: 'Dart and Flutter',
+          description: 'Official Dart and Flutter skills.',
+          version: '1.0.0',
+          dirPath: '/tmp/nonexistent-flutter-plugin',
+          manifestPath: '/tmp/nonexistent-flutter-plugin/plugin.json',
+          scope: 'global',
+          enabled: true,
+          skillCount: 1,
+        );
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.installed,
+            nativeInstalled: true,
+            installedVersion: '1.6.0',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/#t=ready',
+          ),
+        );
+        addTearDown(fake.dispose);
+
+        Future<void> drainAsync() async {
+          for (var i = 0; i < 6; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 25)),
+            );
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+        }
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              agyConfigProvider.overrideWith(
+                () => _StubAgyConfigController(
+                  const AgyConfigState(plugins: [flutterLocal]),
+                ),
+              ),
+              pluginMarketplaceProvider.overrideWith(
+                () => _StubPluginMarketplaceNotifier(
+                  const PluginMarketplaceState(),
+                ),
+              ),
+              runtimeToolchainProvider.overrideWith(
+                () => _StubToolchainController(
+                  const RuntimeToolchainStatus(
+                    probed: true,
+                    executionMode: 'appine',
+                    available: {'curl', 'git', 'jq', 'python3', 'node'},
+                  ),
+                ),
+              ),
+              pluginDetailAllowNetworkProvider.overrideWithValue(false),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) => Text('HUB_PAGE:$currentUrl'),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: PluginDetailPage(
+                entry: flutterEntry,
+                initialLocalPlugin: flutterLocal,
+              ),
+            ),
+          ),
+        );
+        await drainAsync();
+
+        expect(
+          find.byKey(const ValueKey('detail-hub-auth-flutter')),
+          findsOneWidget,
+        );
+        expect(find.text('在官方本地网页版配置'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('detail-cred-flutter')));
+        await drainAsync();
+
+        final fallbackBtn = find.byKey(
+          const ValueKey('plugin-cred-hub-fallback-flutter'),
+        );
+        expect(fallbackBtn, findsOneWidget);
+        await tester.ensureVisible(fallbackBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(fallbackBtn);
+        await drainAsync();
+
+        expect(find.byType(HubWebViewPage), findsOneWidget);
+        expect(find.textContaining('官方插件授权 ·'), findsOneWidget);
+      },
+    );
   });
 }
 

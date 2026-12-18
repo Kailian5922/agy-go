@@ -836,16 +836,20 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         alignment: WrapAlignment.spaceBetween,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (needsOAuthLogin ||
-                              allOAuthReady ||
-                              entry.mobileCompat == PluginMobileCompat.oauth)
-                            TextButton.icon(
-                              key: ValueKey('detail-hub-auth-${entry.id}'),
-                              onPressed: () =>
-                                  unawaited(_openOfficialHubForPlugin()),
-                              icon: const Icon(AppIcons.webConsole, size: 15),
-                              label: const Text('在官方本地网页版授权'),
+                          TextButton.icon(
+                            key: ValueKey('detail-hub-auth-${entry.id}'),
+                            onPressed: () =>
+                                unawaited(_openOfficialHubForPlugin()),
+                            icon: const Icon(AppIcons.webConsole, size: 15),
+                            label: Text(
+                              (needsOAuthLogin ||
+                                      allOAuthReady ||
+                                      entry.mobileCompat ==
+                                          PluginMobileCompat.oauth)
+                                  ? '在官方本地网页版授权'
+                                  : '在官方本地网页版配置',
                             ),
+                          ),
                           TextButton.icon(
                             onPressed: () =>
                                 unawaited(_confirmUninstall(local, dirPath)),

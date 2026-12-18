@@ -1698,9 +1698,26 @@ class _PluginCredentialsSheetState
                   tint: dsh.success,
                   title: '无需额外凭据',
                   body:
-                      '该插件未在 mcp_config.json 或 auth.json 中声明需要手动填写的密钥或 OAuth 参数，启用后即可直接使用。',
+                      '该插件未在 mcp_config.json 或 auth.json 中声明需要手动填写的密钥或 OAuth 参数，启用后即可直接使用。若该插件使用官方新型托管授权，也可直接打开官方本地网页版完成配置。',
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: ValueKey('plugin-cred-hub-fallback-${_spec.pluginId}'),
+                  onPressed: _openingHub
+                      ? null
+                      : () => unawaited(_openOfficialHubOAuth()),
+                  icon: _openingHub
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(AppIcons.webConsole, size: 16),
+                  label: Text(
+                    _openingHub ? '正在启动官方本地网页版…' : '在官方本地网页版中配置 / 授权',
+                  ),
+                ),
+                const SizedBox(height: 10),
                 FilledButton(
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('知道了'),
@@ -1855,6 +1872,29 @@ class _PluginCredentialsSheetState
                         : const Icon(AppIcons.done, size: 17),
                     label: Text(_saving ? '正在保存…' : '保存凭据并启用插件'),
                   ),
+                  if (!_spec.hasOAuth) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      key: ValueKey(
+                        'plugin-cred-hub-fallback-${_spec.pluginId}',
+                      ),
+                      onPressed: _openingHub
+                          ? null
+                          : () => unawaited(_openOfficialHubOAuth()),
+                      icon: _openingHub
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(AppIcons.webConsole, size: 16),
+                      label: Text(
+                        _openingHub
+                            ? '正在启动官方本地网页版…'
+                            : '改在官方本地网页版中配置 / 授权',
+                      ),
+                    ),
+                  ],
                 ],
               ],
             ],
