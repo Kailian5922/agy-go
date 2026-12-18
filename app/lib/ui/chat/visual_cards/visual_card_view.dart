@@ -16,6 +16,7 @@ import '../../features/plugin_brand_icon.dart';
 import '../../features/plugin_detail_page.dart';
 import '../../features/plugin_marketplace_view.dart';
 import '../../theme/theme.dart';
+import '../../web/remote_control_sheet.dart';
 import '../chat_content_opener.dart';
 import 'visual_card_parser.dart';
 import 'visual_charts.dart';
@@ -238,6 +239,20 @@ class _InlinePluginCard extends ConsumerWidget {
                   ),
                   icon: const Icon(AppIcons.lock, size: 15),
                   label: const Text('去授权 / 管理凭据'),
+                ),
+                OutlinedButton.icon(
+                  key: ValueKey('inline-plugin-card-hub-auth-$cleanId'),
+                  onPressed: () => unawaited(
+                    openLocalHubWebUiFlow(
+                      context,
+                      ref,
+                      title: '官方插件授权 · $displayName',
+                      bannerHint:
+                          '请在官方本地网页版中进入插件页完成「$displayName」的账号授权，关闭返回后将自动同步配置',
+                    ),
+                  ),
+                  icon: const Icon(AppIcons.webConsole, size: 15),
+                  label: const Text('官方网页授权'),
                 ),
                 TextButton(
                   key: ValueKey('inline-plugin-card-detail-$cleanId'),

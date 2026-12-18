@@ -19,6 +19,7 @@ import '../common/list_page_row.dart';
 import '../common/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import 'plugin_brand_icon.dart';
 import 'plugin_marketplace_view.dart';
 import 'plugin_runtime_deps_sheet.dart';
@@ -586,6 +587,23 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         'Google Antigravity 官方插件商店、GitHub 直装、凭据配置与启停管理',
       ),
       actions: [
+        GlassIconButton(
+          key: const ValueKey('plugins-open-hub-btn'),
+          icon: AppIcons.webConsole,
+          tooltip: '在官方本地网页版管理插件与 OAuth',
+          onPressed: () async {
+            final opened = await openLocalHubWebUiFlow(
+              context,
+              ref,
+              title: '官方本地网页版 · 插件管理',
+              bannerHint:
+                  '可在此直接使用 Antigravity 官方页面完成插件 OAuth 连接、账号切换或重连，关闭返回后将自动同步到本地清单',
+            );
+            if (opened && context.mounted) {
+              _syncRaw(ref.read(agyConfigProvider));
+            }
+          },
+        ),
         GlassIconButton(
           icon: AppIcons.refresh,
           tooltip: '刷新商店与已安装插件',

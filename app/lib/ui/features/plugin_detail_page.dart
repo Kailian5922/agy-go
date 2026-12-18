@@ -21,6 +21,7 @@ import '../common/status_chip.dart';
 import '../shell/page_frame.dart';
 import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import 'plugin_brand_icon.dart';
 import 'plugin_marketplace_view.dart';
 import 'plugin_readme_image.dart';
@@ -141,6 +142,19 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       mobileCompat: widget.entry.mobileCompat,
     );
     if (mounted) {
+      unawaited(_loadRichDetail());
+    }
+  }
+
+  Future<void> _openOfficialHubForPlugin() async {
+    final opened = await openLocalHubWebUiFlow(
+      context,
+      ref,
+      title: '官方插件管理 · ${widget.entry.displayName}',
+      bannerHint:
+          '请在官方本地网页版中进入插件 / Customizations 完成「${widget.entry.displayName}」的 OAuth 授权或凭据配置，关闭返回后将自动刷新状态',
+    );
+    if (opened && mounted) {
       unawaited(_loadRichDetail());
     }
   }
@@ -550,6 +564,15 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                             : '立即完成 OAuth 登录授权',
                       ),
                     ),
+                  if (report.needsOAuth)
+                    OutlinedButton.icon(
+                      key: ValueKey(
+                        'plugin-preflight-hub-auth-${report.pluginId}',
+                      ),
+                      onPressed: () => unawaited(_openOfficialHubForPlugin()),
+                      icon: const Icon(AppIcons.webConsole, size: 16),
+                      label: const Text('官方本地网页版授权（推荐）'),
+                    ),
                   if (report.missingTools.isNotEmpty)
                     FilledButton.tonalIcon(
                       key: ValueKey(
@@ -807,18 +830,36 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      TextButton.icon(
-                        onPressed: () =>
-                            unawaited(_confirmUninstall(local, dirPath)),
-                        icon: Icon(
-                          AppIcons.delete,
-                          size: 16,
-                          color: scheme.error,
-                        ),
-                        label: Text(
-                          '卸载插件',
-                          style: TextStyle(color: scheme.error),
-                        ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (needsOAuthLogin ||
+                              allOAuthReady ||
+                              entry.mobileCompat == PluginMobileCompat.oauth)
+                            TextButton.icon(
+                              key: ValueKey('detail-hub-auth-${entry.id}'),
+                              onPressed: () =>
+                                  unawaited(_openOfficialHubForPlugin()),
+                              icon: const Icon(AppIcons.webConsole, size: 15),
+                              label: const Text('在官方本地网页版授权'),
+                            ),
+                          TextButton.icon(
+                            onPressed: () =>
+                                unawaited(_confirmUninstall(local, dirPath)),
+                            icon: Icon(
+                              AppIcons.delete,
+                              size: 16,
+                              color: scheme.error,
+                            ),
+                            label: Text(
+                              '卸载插件',
+                              style: TextStyle(color: scheme.error),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   );

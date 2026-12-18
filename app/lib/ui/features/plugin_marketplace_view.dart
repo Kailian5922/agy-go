@@ -20,6 +20,7 @@ import '../common/segmented_pill.dart';
 import '../common/status_chip.dart';
 import '../terminal/terminal_screen.dart';
 import '../theme/theme.dart';
+import '../web/remote_control_sheet.dart';
 import 'plugin_brand_icon.dart';
 import 'plugin_detail_page.dart';
 
@@ -713,6 +714,7 @@ class _PluginCredentialsSheetState
   final _manualTokenControllers = <String, TextEditingController>{};
   final _callbackController = TextEditingController();
   bool _saving = false;
+  bool _openingHub = false;
   String? _busyOAuthKey;
   McpOAuthSession? _activeSession;
   PluginCliOAuthSession? _activeCliSession;
@@ -1143,6 +1145,89 @@ class _PluginCredentialsSheetState
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const TerminalScreen(initialCommand: 'agy'),
+      ),
+    );
+  }
+
+  Future<void> _openOfficialHubOAuth() async {
+    if (_openingHub) return;
+    setState(() => _openingHub = true);
+    try {
+      final opened = await openLocalHubWebUiFlow(
+        context,
+        ref,
+        title: '官方插件授权 · ${widget.displayName}',
+        bannerHint:
+            '请在官方本地网页版中进入插件 / Customizations，找到「${widget.displayName}」完成 OAuth 连接或账号切换；关闭返回后将自动刷新状态',
+      );
+      if (opened && mounted) {
+        await _reloadSpec();
+      }
+    } finally {
+      if (mounted) setState(() => _openingHub = false);
+    }
+  }
+
+  Widget _buildOfficialHubOAuthCard(
+    BuildContext context,
+    ColorScheme scheme,
+    DshColors dsh,
+  ) {
+    return Container(
+      key: ValueKey('plugin-oauth-hub-card-${_spec.pluginId}'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.24),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: scheme.primary.withValues(alpha: 0.32),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(AppIcons.webConsole, size: 16, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '官方本地网页版授权',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _TinyTag(label: '推荐', color: scheme.primary),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '通过官方 agy --hub 本地页面完成托管 OAuth / 账号重连，外部登录页自动调用 Chrome Custom Tabs，关闭返回后配置立即同步到原生聊天。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.tonalIcon(
+            key: ValueKey('plugin-oauth-hub-${_spec.pluginId}'),
+            onPressed: _openingHub ? null : () => unawaited(_openOfficialHubOAuth()),
+            icon: _openingHub
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(AppIcons.webConsole, size: 16),
+            label: Text(
+              _openingHub
+                  ? '正在启动官方本地网页版…'
+                  : '通过官方本地网页版完成授权（推荐）',
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1631,6 +1716,7 @@ class _PluginCredentialsSheetState
                   const SizedBox(height: 12),
                 ],
                 if (_spec.hasOAuth) ...[
+                  _buildOfficialHubOAuthCard(context, scheme, dsh),
                   for (final srv in _spec.oauthServers)
                     _buildOAuthServerCard(context, srv, scheme, dsh),
                   if (firstCliLauncher != null) ...[

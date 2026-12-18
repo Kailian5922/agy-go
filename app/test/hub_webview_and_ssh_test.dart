@@ -1,0 +1,769 @@
+import 'dart:async';
+
+import 'package:agy_go/runtime/runtime_channel.dart';
+import 'package:agy_go/runtime/runtime_models.dart';
+import 'package:agy_go/state/agy_config_state.dart';
+import 'package:agy_go/state/hub_state.dart';
+import 'package:agy_go/state/plugin_detail_state.dart';
+import 'package:agy_go/state/plugin_marketplace_state.dart';
+import 'package:agy_go/state/plugin_preflight.dart';
+import 'package:agy_go/state/remote_control_state.dart';
+import 'package:agy_go/state/runtime_state.dart';
+import 'package:agy_go/ui/chat/visual_cards/visual_card_view.dart';
+import 'package:agy_go/ui/features/agy_customizations_pages.dart';
+import 'package:agy_go/ui/features/plugin_detail_page.dart';
+import 'package:agy_go/ui/shell/sessions_drawer.dart';
+import 'package:agy_go/ui/theme/theme.dart';
+import 'package:agy_go/ui/web/hub_webview_page.dart';
+import 'package:agy_go/ui/web/remote_control_sheet.dart';
+import 'package:agy_remote/agy_remote.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeHubRuntimeChannel extends RuntimeChannel {
+  _FakeHubRuntimeChannel({RuntimeStatus? initial})
+    : _status =
+          initial ??
+          const RuntimeStatus(
+            phase: RuntimePhase.installed,
+            nativeInstalled: true,
+            installedVersion: '1.6.0',
+          );
+
+  final _events = StreamController<RuntimeEvent>.broadcast();
+  RuntimeStatus _status;
+  int startHubCalls = 0;
+  int stopHubCalls = 0;
+  int mintCalls = 0;
+  String? nextHubError;
+  int nextPort = 4400;
+
+  @override
+  Future<RuntimeStatus> getStatus() async => _status;
+
+  @override
+  Future<List<String>> getLogs() async => const [];
+
+  @override
+  Future<PhoneStorageStatus> storageStatus() async => const PhoneStorageStatus();
+
+  @override
+  Future<void> setAuthConfig({
+    required String mode,
+    required String apiKey,
+    required String baseUrl,
+  }) async {}
+
+  @override
+  Future<void> setExecutionPolicy({
+    required String agentMode,
+    required String toolPermission,
+    required String artifactReviewPolicy,
+    required bool allowNonWorkspaceAccess,
+    required String queuedMessages,
+  }) async {}
+
+  @override
+  Future<PhoneStorageStatus> setPhoneStorage(bool enabled) async =>
+      const PhoneStorageStatus();
+
+  @override
+  Future<void> setRuntimeMode(String mode) async {}
+
+  @override
+  Future<void> setPreferProot(bool enabled) async {}
+
+  @override
+  Future<Map<String, Object?>> scanEmptyConversations({
+    List<String> excludeIds = const [],
+    List<String> knownNonEmptyIds = const [],
+  }) async => const {'emptyIds': <String>[]};
+
+  @override
+  Future<void> startHub({int port = 4400, String? workingDir}) async {
+    startHubCalls++;
+    if (nextHubError != null) {
+      _emitStatus(
+        RuntimeStatus(
+          phase: _status.phase,
+          nativeInstalled: _status.nativeInstalled,
+          installedVersion: _status.installedVersion,
+          hubPhase: HubPhase.error,
+          hubError: nextHubError,
+        ),
+      );
+      return;
+    }
+    _emitStatus(
+      RuntimeStatus(
+        phase: _status.phase,
+        nativeInstalled: _status.nativeInstalled,
+        installedVersion: _status.installedVersion,
+        hubPhase: HubPhase.running,
+        hubPort: nextPort,
+        hubUrl: 'http://localhost:$nextPort/#t=initial-boot-token',
+        hubLogs: const ['[hub-stdout] Serving embedded Web UI on http://localhost:4400/#t=[REDACTED_TOKEN]'],
+      ),
+    );
+  }
+
+  @override
+  Future<void> stopHub() async {
+    stopHubCalls++;
+    _emitStatus(
+      RuntimeStatus(
+        phase: _status.phase,
+        nativeInstalled: _status.nativeInstalled,
+        installedVersion: _status.installedVersion,
+        hubPhase: HubPhase.stopped,
+      ),
+    );
+  }
+
+  @override
+  Future<String?> mintHubUrl({
+    String? route,
+    String? hostTheme,
+    String? workspaceUri,
+  }) async {
+    mintCalls++;
+    if (_status.hubPhase != HubPhase.running || _status.hubPort == null) {
+      return null;
+    }
+    return buildHubTargetUrl(
+      port: _status.hubPort!,
+      route: route,
+      hostTheme: hostTheme,
+      workspaceUri: workspaceUri,
+      bootstrapToken: 'minted-tok-$mintCalls',
+    );
+  }
+
+  void _emitStatus(RuntimeStatus next) {
+    _status = next;
+    _events.add(RuntimeStatusEvent(next));
+  }
+
+  @override
+  Stream<RuntimeEvent> events() => _events.stream;
+
+  void dispose() {
+    unawaited(_events.close());
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const phoneEventsChannel = MethodChannel('agy/phone/events');
+  const phoneMethodChannel = MethodChannel('agy/phone');
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(phoneEventsChannel, (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(phoneMethodChannel, (_) async => null);
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(phoneEventsChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(phoneMethodChannel, null);
+  });
+
+  group('Local agy --hub pure helpers & SSH command builders', () {
+    test('extractLocalHubUrl, normalizeHubUrlToLocalhost, and buildHubTargetUrl enforce localhost', () {
+      final raw = '\x1B[32mANTIGRAVITY_OPEN_URL: http://127.0.0.1:4400/#t=boot123.\x1B[0m';
+      final extracted = extractLocalHubUrl(raw);
+      expect(extracted, 'http://127.0.0.1:4400/#t=boot123');
+      expect(extractHubBootstrapToken(extracted!), 'boot123');
+      expect(
+        normalizeHubUrlToLocalhost(extracted),
+        'http://localhost:4400/#t=boot123',
+      );
+      expect(
+        normalizeHubUrlToLocalhost(extracted, overridePort: 51234),
+        'http://localhost:51234/#t=boot123',
+      );
+
+      final built = buildHubTargetUrl(
+        port: 4400,
+        route: '/c/conv-9',
+        hostTheme: 'dark',
+        workspaceUri: 'file:///root/workspace',
+        bootstrapToken: 'fresh-tok',
+      );
+      expect(
+        built,
+        'http://localhost:4400/c/conv-9?hostTheme=dark&workspaceUri=file%3A%2F%2F%2Froot%2Fworkspace#t=fresh-tok',
+      );
+    });
+
+    test('isLoopbackNavigationUri keeps localhost in WebView and sends OAuth domains to Custom Tabs', () {
+      expect(isLoopbackNavigationUri(Uri.parse('http://localhost:4400/')), isTrue);
+      expect(isLoopbackNavigationUri(Uri.parse('http://127.0.0.1:51234/c/1')), isTrue);
+      expect(isLoopbackNavigationUri(Uri.parse('about:blank')), isTrue);
+      expect(
+        isLoopbackNavigationUri(Uri.parse('https://accounts.google.com/o/oauth2/v2/auth')),
+        isFalse,
+      );
+      expect(
+        isLoopbackNavigationUri(Uri.parse('https://github.com/login/oauth/authorize')),
+        isFalse,
+      );
+    });
+
+    test('redactHubSecrets strips #t=, csrfToken, and bootstrapToken cleanly', () {
+      const sample =
+          'http://localhost:4400/#t=secret123 {"csrfToken":"abc","bootstrapToken":"xyz"}';
+      final redacted = redactHubSecrets(sample);
+      expect(redacted, isNot(contains('secret123')));
+      expect(redacted, isNot(contains('"abc"')));
+      expect(redacted, isNot(contains('"xyz"')));
+      expect(redacted, contains('#t=[REDACTED_TOKEN]'));
+    });
+
+    test('SSH Hub command builders use official --hub/--hub-port flags without --app_data_dir override', () {
+      final startCmd = SshAcpConnection.buildRemoteHubStartCommand(
+        'agy',
+        preferredPort: 4400,
+        workingDir: '/home/dev/proj',
+      );
+      expect(startCmd, contains('--hub --hub-port'));
+      expect(startCmd, contains('NO_BROWSER=1'));
+      expect(startCmd, contains("--add-dir '/home/dev/proj'"));
+      expect(startCmd, isNot(contains('--app_data_dir')));
+      expect(startCmd, contains('/auth/mint'));
+
+      final mintCmd = SshAcpConnection.buildRemoteHubMintCommand(4400);
+      expect(mintCmd, contains('http://127.0.0.1:4400/auth/mint'));
+
+      final stopCmd = SshAcpConnection.buildRemoteHubStopCommand('agy');
+      expect(stopCmd, contains('.agy-go-hub.pid'));
+
+      expect(
+        extractRemoteHubPort('AGY_GO_HUB_STARTED port=4405 pid=912\n'),
+        4405,
+      );
+      expect(
+        extractMintedHubToken('AGY_GO_HUB_MINT_TOKEN=tok-998\n'),
+        'tok-998',
+      );
+    });
+
+    test('RuntimeStatus.fromMap parses hubPhase, hubPort, hubUrl, hubLogs', () {
+      final status = RuntimeStatus.fromMap({
+        'phase': 'running',
+        'nativeInstalled': true,
+        'hubPhase': 'running',
+        'hubPort': 4400,
+        'hubUrl': 'http://localhost:4400/#t=tok',
+        'hubLogs': ['[hub] ready'],
+      });
+      expect(status.hubPhase, HubPhase.running);
+      expect(status.isHubRunning, isTrue);
+      expect(status.hubPort, 4400);
+      expect(status.hubUrl, 'http://localhost:4400/#t=tok');
+      expect(status.hubLogs, ['[hub] ready']);
+    });
+  });
+
+  group('HubController & HubWebViewPage UI', () {
+    test('HubController starts local Hub, mints fresh localhost URL, and stops cleanly', () async {
+      final fake = _FakeHubRuntimeChannel();
+      addTearDown(fake.dispose);
+
+      final container = ProviderContainer(
+        overrides: [runtimeChannelProvider.overrideWithValue(fake)],
+      );
+      addTearDown(container.dispose);
+
+      container.read(localRuntimeProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final res = await container.read(hubProvider.notifier).ensureStarted();
+      expect(res.ok, isTrue);
+      expect(res.port, 4400);
+      expect(fake.startHubCalls, 1);
+
+      final fresh = await container
+          .read(hubProvider.notifier)
+          .resolveOpenUrl(route: 'c/conv-1', hostTheme: 'dark');
+      expect(fresh, 'http://localhost:4400/c/conv-1?hostTheme=dark#t=minted-tok-1');
+
+      await container.read(hubProvider.notifier).stop();
+      expect(fake.stopHubCalls, 1);
+      expect(container.read(hubProvider).phase, HubPhase.stopped);
+    });
+
+    testWidgets('HubWebViewPage delegates external OAuth to Custom Tabs and Stop Hub reclaims process', (tester) async {
+      final fake = _FakeHubRuntimeChannel(
+        initial: const RuntimeStatus(
+          phase: RuntimePhase.running,
+          nativeInstalled: true,
+          installedVersion: '1.6.0',
+          hubPhase: HubPhase.running,
+          hubPort: 4400,
+          hubUrl: 'http://localhost:4400/#t=boot',
+        ),
+      );
+      addTearDown(fake.dispose);
+
+      final launched = <(Uri, bool)>[];
+      late ValueChanged<String> triggerExternal;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            webUrlLauncherProvider.overrideWithValue((uri, {external = false}) async {
+              launched.add((uri, external));
+              return true;
+            }),
+            hubWebViewBodyBuilderProvider.overrideWithValue(
+              (
+                context, {
+                required currentUrl,
+                required onExternalNavigation,
+                required onProgress,
+                required onError,
+              }) {
+                triggerExternal = onExternalNavigation;
+                return Center(child: Text('WEBVIEW:$currentUrl'));
+              },
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: const HubWebViewPage(
+              initialUrl: 'http://127.0.0.1:4400/#t=boot',
+              title: '官方本地网页版',
+              bannerHint: '测试提示横幅',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Normalized to localhost in WebView.
+      expect(find.text('WEBVIEW:http://localhost:4400/#t=boot'), findsOneWidget);
+      expect(find.text('本机 · localhost:4400'), findsOneWidget);
+      expect(find.text('测试提示横幅'), findsOneWidget);
+
+      // External OAuth navigation opens in Chrome Custom Tabs (external == false).
+      triggerExternal('https://accounts.google.com/o/oauth2/v2/auth');
+      await tester.pumpAndSettle();
+      expect(launched.length, 1);
+      expect(launched.single.$1.host, 'accounts.google.com');
+      expect(launched.single.$2, isFalse);
+
+      // Tapping browser fallback mints a fresh #t= token and launches Custom Tabs.
+      await tester.tap(find.byKey(const ValueKey('hub-webview-browser-btn')));
+      await tester.pumpAndSettle();
+      expect(launched.length, 2);
+      expect(launched.last.$1.host, 'localhost');
+      expect(launched.last.$1.fragment, 't=minted-tok-1');
+      expect(launched.last.$2, isFalse);
+
+      // Tapping Stop Hub stops local process immediately.
+      await tester.tap(find.byKey(const ValueKey('hub-webview-stop-btn')));
+      await tester.pumpAndSettle();
+      expect(fake.stopHubCalls, 1);
+    });
+
+    testWidgets('RemoteControlSheet leads with local agy --hub and folds cross-device Cloud Remote Control by default', (tester) async {
+      final fake = _FakeHubRuntimeChannel();
+      addTearDown(fake.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [runtimeChannelProvider.overrideWithValue(fake)],
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: const RemoteControlPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('hub-primary-btn')), findsOneWidget);
+      expect(find.text('启动并进入本地官方网页版（应用内）'), findsOneWidget);
+      // Cloud remote-control is folded by default when stopped.
+      expect(find.byKey(const ValueKey('cloud-remote-control-toggle')), findsOneWidget);
+      expect(find.byKey(const ValueKey('remote-control-primary-btn')), findsNothing);
+
+      // Expanding reveals cross-device cloud tunnel controls.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('cloud-remote-control-toggle')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const ValueKey('cloud-remote-control-toggle')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('remote-control-primary-btn')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.byKey(const ValueKey('remote-control-primary-btn')), findsOneWidget);
+    });
+
+    testWidgets('SessionsDrawer jumps directly into HubWebViewPage when local Hub is running', (tester) async {
+      final fake = _FakeHubRuntimeChannel(
+        initial: const RuntimeStatus(
+          phase: RuntimePhase.running,
+          nativeInstalled: true,
+          installedVersion: '1.6.0',
+          hubPhase: HubPhase.running,
+          hubPort: 4400,
+          hubUrl: 'http://localhost:4400/#t=boot',
+        ),
+      );
+      addTearDown(fake.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            hubWebViewBodyBuilderProvider.overrideWithValue(
+              (
+                context, {
+                required currentUrl,
+                required onExternalNavigation,
+                required onProgress,
+                required onError,
+              }) => Center(child: Text('HUB_PAGE:$currentUrl')),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 280,
+                child: SessionsDrawer(
+                  onClose: () {},
+                  onOpen: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('drawer-web-mode-btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HubWebViewPage), findsOneWidget);
+      expect(
+        find.textContaining('HUB_PAGE:http://localhost:4400/'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('Plugin official local Hub OAuth handoff', () {
+    final gdriveEntry = kCuratedMarketplacePlugins.firstWhere(
+      (e) => e.id == 'gdrive',
+    );
+    const gdriveLocal = AgyPluginItem(
+      id: 'gdrive',
+      name: 'Google Drive',
+      description: 'Browse, search, and manage Google Drive files.',
+      version: '1.0.0',
+      dirPath: '/tmp/nonexistent-gdrive-plugin',
+      manifestPath: '/tmp/nonexistent-gdrive-plugin/plugin.json',
+      scope: 'global',
+      enabled: true,
+      skillCount: 1,
+    );
+
+    testWidgets(
+      'PluginsPage opens official local Hub from header and preserves Appine runtime deps tile',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.installed,
+            nativeInstalled: true,
+            installedVersion: '1.6.0',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/#t=ready',
+          ),
+        );
+        addTearDown(fake.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              agyConfigProvider.overrideWith(
+                () => _StubAgyConfigController(
+                  const AgyConfigState(plugins: [gdriveLocal]),
+                ),
+              ),
+              pluginMarketplaceProvider.overrideWith(
+                () => _StubPluginMarketplaceNotifier(
+                  const PluginMarketplaceState(),
+                ),
+              ),
+              pluginDetailAllowNetworkProvider.overrideWithValue(false),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) => Text('HUB_PAGE:$currentUrl'),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: const PluginsPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Native Liquid Glass marketplace stays intact & header shortcut opens local Hub.
+        expect(find.byKey(const ValueKey('plugins-open-hub-btn')), findsOneWidget);
+
+        // Switching to "已安装" tab preserves the Appine runtime deps tile.
+        await tester.tap(find.text('已安装 (1)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('installed-plugins-runtime-deps-tile')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('plugins-open-hub-btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(HubWebViewPage), findsOneWidget);
+        expect(find.textContaining('官方本地网页版 · 插件管理'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'PluginDetailPage and _PluginCredentialsSheet offer official local Hub OAuth handoff',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.installed,
+            nativeInstalled: true,
+            installedVersion: '1.6.0',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/#t=ready',
+          ),
+        );
+        addTearDown(fake.dispose);
+
+        Future<void> drainAsync() async {
+          for (var i = 0; i < 6; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 25)),
+            );
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+        }
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              agyConfigProvider.overrideWith(
+                () => _StubAgyConfigController(
+                  const AgyConfigState(plugins: [gdriveLocal]),
+                ),
+              ),
+              pluginMarketplaceProvider.overrideWith(
+                () => _StubPluginMarketplaceNotifier(
+                  const PluginMarketplaceState(),
+                ),
+              ),
+              runtimeToolchainProvider.overrideWith(
+                () => _StubToolchainController(
+                  const RuntimeToolchainStatus(
+                    probed: true,
+                    executionMode: 'appine',
+                    available: {'curl', 'git', 'jq', 'python3', 'node'},
+                  ),
+                ),
+              ),
+              pluginDetailAllowNetworkProvider.overrideWithValue(false),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) => Text('HUB_PAGE:$currentUrl'),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: PluginDetailPage(
+                entry: gdriveEntry,
+                initialLocalPlugin: gdriveLocal,
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          if (find
+              .byKey(const ValueKey('plugin-preflight-card-gdrive'))
+              .evaluate()
+              .isNotEmpty) {
+            break;
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+        }
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byKey(const ValueKey('detail-hub-auth-gdrive')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('plugin-preflight-card-gdrive')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('plugin-preflight-hub-auth-gdrive')),
+          findsOneWidget,
+        );
+
+        // Open native credentials sheet and verify official local Hub OAuth card is rendered.
+        await tester.tap(find.byKey(const ValueKey('detail-oauth-gdrive')));
+        await drainAsync();
+
+        expect(
+          find.byKey(const ValueKey('plugin-oauth-hub-gdrive')),
+          findsOneWidget,
+        );
+        expect(find.text('通过官方本地网页版完成授权（推荐）'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('plugin-oauth-hub-gdrive')));
+        await drainAsync();
+
+        expect(find.byType(HubWebViewPage), findsOneWidget);
+        expect(find.textContaining('官方插件授权 · Google Drive'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Inline <plugin-card> offers official local Hub OAuth alongside native credential sheet',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.installed,
+            nativeInstalled: true,
+            installedVersion: '1.6.0',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/#t=ready',
+          ),
+        );
+        addTearDown(fake.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              agyConfigProvider.overrideWith(
+                () => _StubAgyConfigController(
+                  const AgyConfigState(plugins: [gdriveLocal]),
+                ),
+              ),
+              pluginMarketplaceProvider.overrideWith(
+                () => _StubPluginMarketplaceNotifier(
+                  const PluginMarketplaceState(),
+                ),
+              ),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) => Text('HUB_PAGE:$currentUrl'),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: Scaffold(
+                body: AssistantRichContent(
+                  markdown:
+                      '请先连接 Google Drive：\n\n<plugin-card catalog-id="gdrive"></plugin-card>',
+                  style: const TextStyle(fontSize: 14),
+                  onLinkTap: (_, _) {},
+                  imageBuilder: (_, _, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('inline-plugin-card-auth-gdrive')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-plugin-card-hub-auth-gdrive')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('inline-plugin-card-hub-auth-gdrive')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(HubWebViewPage), findsOneWidget);
+        expect(find.textContaining('官方插件授权 · Google Drive'), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _StubAgyConfigController extends AgyConfigController {
+  _StubAgyConfigController(this._initial);
+
+  final AgyConfigState _initial;
+
+  @override
+  AgyConfigState build() => _initial;
+
+  @override
+  Future<void> refresh() async {}
+}
+
+class _StubPluginMarketplaceNotifier extends PluginMarketplaceNotifier {
+  _StubPluginMarketplaceNotifier(this._initial);
+
+  final PluginMarketplaceState _initial;
+
+  @override
+  PluginMarketplaceState build() => _initial;
+
+  @override
+  Future<void> refreshInstalledFromCli() async {}
+}
+
+class _StubToolchainController extends RuntimeToolchainController {
+  _StubToolchainController(this._initial);
+
+  final RuntimeToolchainStatus _initial;
+
+  @override
+  RuntimeToolchainStatus build() => _initial;
+}
