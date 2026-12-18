@@ -76,6 +76,7 @@ class GeminiPixelSprite extends StatefulWidget {
     this.landSquash = 0,
     this.pokeBounce = 0,
     this.showShadow = true,
+    this.tempo = 1.0,
   });
 
   final PetMood mood;
@@ -85,6 +86,9 @@ class GeminiPixelSprite extends StatefulWidget {
   final double landSquash;
   final double pokeBounce;
   final bool showShadow;
+
+  /// Playback speed multiplier (e.g. driven by RunPulse.petTempo).
+  final double tempo;
 
   @override
   State<GeminiPixelSprite> createState() => _GeminiPixelSpriteState();
@@ -170,7 +174,7 @@ class _GeminiPixelSpriteState extends State<GeminiPixelSprite>
     final seq = widget.mood.frameSequence;
     if (seq.length > 1) {
       _frameAccumMs += dtSec * 1000.0;
-      final stepMs = widget.mood.frameMs.toDouble();
+      final stepMs = widget.mood.frameMs.toDouble() / widget.tempo.clamp(0.5, 2.0);
       if (_frameAccumMs >= stepMs) {
         final advance = (_frameAccumMs / stepMs).floor();
         _frameAccumMs -= advance * stepMs;

@@ -390,6 +390,26 @@ class AcpConfigOption {
   );
 }
 
+/// Merges an incoming `config_option_update` list with [previous] while keeping
+/// the last known model selector sticky if the server sends a partial update
+/// that omits the model option (a common ACP quirk during mode/effort updates).
+List<AcpConfigOption> mergeStickyConfigOptions(
+  List<AcpConfigOption> previous,
+  List<AcpConfigOption> incoming,
+) {
+  if (incoming.isEmpty) return previous;
+  if (incoming.any((o) => o.isModelOption)) return incoming;
+  AcpConfigOption? prevModel;
+  for (final opt in previous) {
+    if (opt.isModelOption) {
+      prevModel = opt;
+      break;
+    }
+  }
+  if (prevModel == null) return incoming;
+  return <AcpConfigOption>[prevModel, ...incoming];
+}
+
 /// Handle returned from `session/new`, `session/load`, or `session/resume`.
 class AcpSessionHandle {
   const AcpSessionHandle({
@@ -1121,12 +1141,17 @@ class AcpToolCall {
         ? meta
         : <String, Object?>{...?meta, ...patchMeta};
 
+    // Anti-resurrection guard (settledTools semantics): once a tool call reaches
+    // a terminal state (completed/failed/cancelled), late out-of-order patches
+    // may still attach content/diffs/output, but must never reopen its status.
+    final nextStatus = status.isTerminal ? status : (parsedStatus ?? status);
+
     return AcpToolCall(
       toolCallId: toolCallId,
       title: nextTitle,
       name: nextName,
       kind: nextKind,
-      status: parsedStatus ?? status,
+      status: nextStatus,
       locations: (patchLocations != null && patchLocations.isNotEmpty)
           ? patchLocations
           : locations,
@@ -1169,11 +1194,15 @@ class AcpToolCall {
     final mergedMeta = incoming.meta == null
         ? meta
         : <String, Object?>{...?meta, ...incoming.meta!};
-    final nextStatus =
-        incoming.status == AcpToolStatus.pending &&
-            status != AcpToolStatus.pending
-        ? status
-        : incoming.status;
+    final AcpToolStatus nextStatus;
+    if (status.isTerminal) {
+      nextStatus = status;
+    } else if (incoming.status == AcpToolStatus.pending &&
+        status != AcpToolStatus.pending) {
+      nextStatus = status;
+    } else {
+      nextStatus = incoming.status;
+    }
     return AcpToolCall(
       toolCallId: toolCallId,
       title: nextTitle,

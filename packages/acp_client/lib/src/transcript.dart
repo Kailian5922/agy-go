@@ -638,7 +638,12 @@ class ChatTranscript {
         );
 
       case ConfigOptionUpdate(:final configOptions):
-        return copyWith(configOptions: configOptions);
+        return copyWith(
+          configOptions: mergeStickyConfigOptions(
+            this.configOptions,
+            configOptions,
+          ),
+        );
 
       case SessionInfoUpdate(:final title):
         return copyWith(title: title ?? this.title);

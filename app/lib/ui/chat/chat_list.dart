@@ -2190,21 +2190,129 @@ class _ThinkingRow extends StatelessWidget {
               ),
               child: Padding(
                 padding: const EdgeInsets.only(left: 14),
-                child: Text(
-                  bodyText,
-                  maxLines: expanded ? null : 3,
-                  overflow: expanded ? null : TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: dsh.textTertiary,
-                    height: 1.55,
-                  ),
-                ),
+                child: expanded
+                    ? Text(
+                        bodyText,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: dsh.textTertiary,
+                          height: 1.55,
+                        ),
+                      )
+                    : _ThinkingTicker(
+                        text: reasoning,
+                        style:
+                            theme.textTheme.bodySmall?.copyWith(
+                              color: dsh.textTertiary,
+                              height: 1.55,
+                            ) ??
+                            TextStyle(
+                              fontSize: 12,
+                              color: dsh.textTertiary,
+                              height: 1.55,
+                            ),
+                      ),
               ),
             ),
           ),
         ),
         ],
       ),
+    );
+  }
+}
+
+/// Normalizes live reasoning text for the fixed-height 3-line ticker:
+/// keeps the trailing [maxChars] window, strips Markdown bold markers (`**`),
+/// and collapses consecutive blank lines so height transitions stay smooth.
+String sanitizeThinkingTickerText(String raw, {int maxChars = 2000}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final tail = trimmed.length > maxChars
+      ? trimmed.substring(trimmed.length - maxChars)
+      : trimmed;
+  return tail
+      .replaceAll('**', '')
+      .replaceAll(RegExp(r'\r\n?'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+/// Fixed-height 3-row live thinking viewport with top-edge fade and smooth
+/// linear upward scrolling, preventing vertical layout jitter during streaming.
+class _ThinkingTicker extends StatelessWidget {
+  const _ThinkingTicker({
+    required this.text,
+    required this.style,
+  });
+
+  static const _visibleLines = 3;
+
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final cleaned = sanitizeThinkingTickerText(text);
+    if (cleaned.isEmpty) return const SizedBox.shrink();
+
+    final fontSize = style.fontSize ?? 12.0;
+    final lineHeight = fontSize * (style.height ?? 1.55);
+    final viewportHeight = lineHeight * _visibleLines;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 320.0;
+        final painter = TextPainter(
+          text: TextSpan(text: cleaned, style: style),
+          textDirection: textDirection,
+          textScaler: textScaler,
+        )..layout(maxWidth: maxWidth);
+
+        final totalHeight = painter.height;
+        final overflow = totalHeight > viewportHeight + 0.5;
+        final shift = overflow ? (totalHeight - viewportHeight) : 0.0;
+        final effectiveHeight = overflow ? viewportHeight : totalHeight;
+
+        Widget content = SizedBox(
+          height: effectiveHeight,
+          width: double.infinity,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minHeight: 0,
+              maxHeight: double.infinity,
+              child: AnimatedContainer(
+                duration: AppMotion.of(
+                  context,
+                  const Duration(milliseconds: 180),
+                ),
+                curve: Curves.linear,
+                transform: Matrix4.translationValues(0, -shift, 0),
+                child: Text(cleaned, style: style),
+              ),
+            ),
+          ),
+        );
+
+        if (overflow) {
+          content = ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Colors.white, Colors.white],
+              stops: [0.0, 0.28, 1.0],
+            ).createShader(bounds),
+            child: content,
+          );
+        }
+
+        return content;
+      },
     );
   }
 }

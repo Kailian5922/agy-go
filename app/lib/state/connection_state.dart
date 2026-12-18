@@ -231,6 +231,34 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
     }
   }
 
+  /// Verifies a newly built candidate connection BEFORE tearing down the live
+  /// connection. If authentication or `initialize()` fails, the existing active
+  /// connection stays alive and untouched (returning `false`).
+  Future<bool> verifyAndHotSwap(
+    Future<HostConnection?> Function() buildCandidate,
+  ) async {
+    final previous = state.value;
+    HostConnection? candidate;
+    try {
+      candidate = await buildCandidate();
+      if (candidate == null) return false;
+      if (!ref.mounted) {
+        unawaited(candidate.close());
+        return false;
+      }
+      state = AsyncData(candidate);
+      if (previous != null && !identical(previous, candidate)) {
+        unawaited(previous.close());
+      }
+      return true;
+    } catch (_) {
+      if (candidate != null && !identical(candidate, previous)) {
+        unawaited(candidate.close());
+      }
+      return false;
+    }
+  }
+
   void reconnect() {
     ref.invalidateSelf();
   }

@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/chat_state.dart';
 import '../../state/phone_state.dart';
+import '../../state/run_activity.dart';
+import '../../state/run_pulse.dart';
 import '../../state/runtime_state.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
@@ -33,192 +35,119 @@ class ActivityStrip extends ConsumerStatefulWidget {
 }
 
 class _ActivityStripState extends ConsumerState<ActivityStrip> {
-  Timer? _ticker;
-  DateTime _now = DateTime.now();
-
-  void _syncTicker(bool active) {
-    if (active && _ticker == null) {
-      _now = DateTime.now();
-      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _now = DateTime.now());
-      });
-    } else if (!active && _ticker != null) {
-      _ticker?.cancel();
-      _ticker = null;
-    }
-  }
+  Timer? _statsTimer;
 
   @override
   void dispose() {
-    _ticker?.cancel();
+    _statsTimer?.cancel();
     super.dispose();
   }
 
-  String _formatElapsed(DateTime started) {
-    final secs = _now.difference(started).inSeconds.clamp(0, 35999);
-    final m = secs ~/ 60;
-    final s = secs % 60;
-    return '$m:${s.toString().padLeft(2, '0')}';
+  void _showTransientStats() {
+    _statsTimer?.cancel();
+    _statsTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _statsTimer = null);
+    });
+    setState(() {});
+  }
+
+  String _formatTransientStats() {
+    final pulse = ref.read(runPulseProvider);
+    final chat = ref.read(chatProvider);
+    final tps = pulse.tokensPerSecond > 0
+        ? pulse.tokensPerSecond
+        : (chat.liveTokensPerSecond ?? 0.0);
+    final speed = tps >= 1.0 ? formatTokensPerSecond(tps, compact: true) : '暂无出字';
+    final chars = chat.turnChars > 0 ? formatCharCount(chat.turnChars) : null;
+    return [speed, if (chars != null) '已生成 $chars'].join(' · ');
   }
 
   @override
   Widget build(BuildContext context) {
-    final chat = ref.watch(
-      chatProvider.select(
-        (c) => (
-          isBusy: c.isBusy,
-          isStopping: c.isStopping,
-          pendingPermissions: c.pendingPermissions,
-          startedAt: c.turnStartedAt,
-          lastActivityAt: c.lastActivityAt,
-          livePhase: c.livePhase,
-          liveStatusLabel: c.liveStatusLabel,
-          activeRetry: c.activeRetry,
-          chars: c.turnChars,
-          thoughtChars: c.thoughtChars,
-          answerChars: c.answerChars,
-          liveTokensPerSecond: c.liveTokensPerSecond,
-          sessionCwd: c.sessionCwd,
-          plan: c.transcript.plan,
-          lastItem: c.transcript.items.isNotEmpty
-              ? c.transcript.items.last
-              : null,
-        ),
-      ),
-    );
-    final phoneApprovals = ref.watch(
-      phoneControlProvider.select((p) => p.pendingApprovals),
-    );
-    final hasPendingApproval =
-        chat.pendingPermissions.isNotEmpty || phoneApprovals.isNotEmpty;
-
-    final show = chat.isBusy || chat.plan.isNotEmpty || hasPendingApproval;
-    _syncTicker((chat.isBusy || hasPendingApproval) && chat.startedAt != null);
-
-    if (!show) return const SizedBox.shrink();
+    final activity = ref.watch(runActivityProvider(widget.inline));
+    if (activity == null) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
 
-    final lastAssistant = chat.lastItem is AssistantTranscriptItem
-        ? chat.lastItem as AssistantTranscriptItem
-        : null;
-    final activeTools = lastAssistant != null
-        ? lastAssistant.toolCalls.where((t) => t.status.isActive).toList()
-        : const <AcpToolCall>[];
-
-    final donePlan = chat.plan.where((p) => p.isCompleted).length;
-    final totalPlan = chat.plan.length;
-    final currentPlan = chat.plan.where((p) => p.isInProgress).firstOrNull;
-
-    final activeToolLabel = activeTools.isNotEmpty
-        ? formatNativeToolLiveStatus(
-            activeTools.last,
-            workspaceCwd: chat.sessionCwd,
-          )
-        : null;
-    final pendingApprovalLabel = chat.pendingPermissions.isNotEmpty
-        ? formatNativeToolLiveStatus(
-            chat.pendingPermissions.first.request.toolCall,
-            workspaceCwd: chat.sessionCwd,
-          )
-        : (phoneApprovals.isNotEmpty ? phoneApprovals.first.summary : null);
-    final liveThoughtHeadline = chat.livePhase == TurnLivePhase.thinking
-        ? latestAssistantThoughtHeadline(lastAssistant)
-        : null;
-
-    final health = (chat.isBusy || hasPendingApproval)
-        ? deriveTurnHealth(
-            startedAt: chat.startedAt,
-            lastActivityAt: chat.lastActivityAt,
-            phase: chat.livePhase,
-            activeRetry: chat.activeRetry,
-            thoughtChars: chat.thoughtChars,
-            answerChars: chat.answerChars,
-            hasActiveTool: activeTools.isNotEmpty,
-            activeToolLabel: activeToolLabel,
-            liveStatusLabel: chat.liveStatusLabel,
-            liveThoughtHeadline: liveThoughtHeadline,
-            activePlanLabel: currentPlan?.content,
-            now: _now,
-            liveTokensPerSecond: chat.liveTokensPerSecond,
-            inline: widget.inline,
-            isStopping: chat.isStopping,
-            hasPendingApproval: hasPendingApproval,
-            pendingApprovalLabel: pendingApprovalLabel,
-            activeToolCount: activeTools.length,
-            includeSpeedInPill: false,
-          )
-        : null;
-
-    final allPlanDone = totalPlan > 0 && donePlan >= totalPlan;
-    final primaryText = health != null
-        ? health.pillText
-        : (allPlanDone ? '计划完成' : '计划进度');
-    final isWarnTone =
-        health != null &&
-        (health.tone == TurnHealthTone.waitingApproval ||
-            health.tone == TurnHealthTone.retrying ||
-            health.tone == TurnHealthTone.suspectedStall);
-    final dotTone = (!chat.isBusy && !hasPendingApproval)
+    final isWarnTone = activity.isWarnTone;
+    final dotTone = (!activity.isBusy && !activity.hasPendingApproval)
         ? StatusTone.ok
         : (isWarnTone ? StatusTone.warn : StatusTone.busy);
-
-    final speedLabel = health?.liveSpeedLabel;
-    final elapsed =
-        (chat.isBusy || hasPendingApproval) && chat.startedAt != null
-        ? _formatElapsed(chat.startedAt!)
-        : null;
-    final planProgress = totalPlan > 0
-        ? (donePlan / totalPlan).clamp(0.0, 1.0)
-        : 0.0;
     final progressTint = isWarnTone
         ? dsh.warning
-        : (allPlanDone && !chat.isBusy ? dsh.success : scheme.primary);
+        : (activity.allPlanDone && !activity.isBusy
+              ? dsh.success
+              : scheme.primary);
+
+    final showingStats = _statsTimer != null && activity.isBusy;
+    final primaryStyle = theme.textTheme.labelMedium?.copyWith(
+      color: isWarnTone ? dsh.warning : scheme.onSurface,
+      fontWeight: FontWeight.w600,
+    );
+    final detailStyle = activity.detailIsCode
+        ? AppType.monoLabel(color: scheme.onSurfaceVariant).copyWith(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+          )
+        : theme.textTheme.labelMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+            fontWeight: FontWeight.w500,
+          );
+
+    final Widget titleContent = showingStats
+        ? Text(
+            _formatTransientStats(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: detailStyle,
+          )
+        : activity.detail.isEmpty
+        ? Text(
+            activity.verb,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: primaryStyle,
+          )
+        : Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: activity.verb, style: primaryStyle),
+                TextSpan(
+                  text: activity.detailIsCode
+                      ? '  ${activity.detail}'
+                      : ' · ${activity.detail}',
+                  style: detailStyle,
+                ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
 
     final headerRow = Row(
       children: [
         StatusDot(tone: dotTone, size: 7),
         const SizedBox(width: 7),
-        Expanded(
-          child: Text(
-            primaryText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: isWarnTone ? dsh.warning : scheme.onSurface,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        if (speedLabel != null) ...[
+        Expanded(child: titleContent),
+        if (activity.planTotal > 0) ...[
           const SizedBox(width: 6),
           Text(
-            speedLabel,
+            '${activity.planDone}/${activity.planTotal}',
             style: AppType.monoLabel(
-              color: scheme.primary,
-            ).copyWith(fontSize: 10.5),
-          ),
-        ],
-        if (totalPlan > 0) ...[
-          const SizedBox(width: 6),
-          Text(
-            '$donePlan/$totalPlan',
-            style: AppType.monoLabel(
-              color: allPlanDone && !chat.isBusy
+              color: activity.allPlanDone && !activity.isBusy
                   ? dsh.success
                   : scheme.primary,
             ),
           ),
         ],
-        if (elapsed != null) ...[
+        if ((activity.isBusy || activity.hasPendingApproval) &&
+            activity.startedAt != null) ...[
           const SizedBox(width: 6),
-          Text(
-            elapsed,
-            style: AppType.monoLabel(
-              color: isWarnTone ? dsh.warning : dsh.textTertiary,
-            ),
+          _LiveElapsedBadge(
+            startedAt: activity.startedAt!,
+            color: isWarnTone ? dsh.warning : dsh.textTertiary,
           ),
         ],
         const SizedBox(width: 3),
@@ -236,22 +165,25 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
             child: Stack(
               alignment: Alignment.centerLeft,
               children: [
-                if (totalPlan > 0)
+                if (activity.planTotal > 0)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: FractionallySizedBox(
                         alignment: Alignment.centerLeft,
-                        widthFactor: planProgress,
+                        widthFactor: activity.planProgress,
                         heightFactor: 1.0,
                         child: ColoredBox(
                           color: progressTint.withValues(
-                            alpha: allPlanDone && !chat.isBusy ? 0.07 : 0.11,
+                            alpha: activity.allPlanDone && !activity.isBusy
+                                ? 0.07
+                                : 0.11,
                           ),
                         ),
                       ),
                     ),
                   ),
-                if (totalPlan > 0 && (!allPlanDone || chat.isBusy))
+                if (activity.planTotal > 0 &&
+                    (!activity.allPlanDone || activity.isBusy))
                   Positioned(
                     left: 0,
                     right: 0,
@@ -260,7 +192,7 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
                     child: IgnorePointer(
                       child: FractionallySizedBox(
                         alignment: Alignment.centerLeft,
-                        widthFactor: planProgress,
+                        widthFactor: activity.planProgress,
                         heightFactor: 1.0,
                         child: ColoredBox(
                           color: progressTint.withValues(alpha: 0.72),
@@ -288,12 +220,12 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 headerRow,
-                if (totalPlan > 0) ...[
+                if (activity.planTotal > 0) ...[
                   const SizedBox(height: 5),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(999),
                     child: LinearProgressIndicator(
-                      value: planProgress,
+                      value: activity.planProgress,
                       minHeight: 3,
                       backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
                       color: progressTint,
@@ -308,11 +240,12 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
       duration: AppMotion.of(context, AppMotion.quick),
       child: GlassSurface(
         tier: GlassTier.chrome,
-        stadium: widget.inline || totalPlan == 0,
-        borderRadius: widget.inline || totalPlan == 0
+        stadium: widget.inline || activity.planTotal == 0,
+        borderRadius: widget.inline || activity.planTotal == 0
             ? null
             : AppShape.radiusLg,
         onTap: () => unawaited(showPlanAndActivitySheet(context, ref)),
+        onLongPress: activity.isBusy ? _showTransientStats : null,
         child: stripBody,
       ),
     );
@@ -332,6 +265,51 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
           child: capsule,
         ),
       ),
+    );
+  }
+}
+
+/// Isolated 1-second elapsed timer so ticking the clock never rebuilds the
+/// surrounding [ActivityStrip] glass surface or status icon.
+class _LiveElapsedBadge extends StatefulWidget {
+  const _LiveElapsedBadge({
+    required this.startedAt,
+    required this.color,
+  });
+
+  final DateTime startedAt;
+  final Color color;
+
+  @override
+  State<_LiveElapsedBadge> createState() => _LiveElapsedBadgeState();
+}
+
+class _LiveElapsedBadgeState extends State<_LiveElapsedBadge> {
+  Timer? _ticker;
+  DateTime _now = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secs = _now.difference(widget.startedAt).inSeconds.clamp(0, 35999);
+    final m = secs ~/ 60;
+    final s = secs % 60;
+    return Text(
+      '$m:${s.toString().padLeft(2, '0')}',
+      style: AppType.monoLabel(color: widget.color),
     );
   }
 }
@@ -398,7 +376,7 @@ class _TurnAlertBannerState extends ConsumerState<TurnAlertBanner> {
     final hasPendingApproval =
         chat.pendingPermissions.isNotEmpty || phoneApprovals.isNotEmpty;
 
-    _syncTicker(chat.isBusy && chat.startedAt != null);
+    _syncTicker(chat.isBusy && !hasPendingApproval && chat.startedAt != null);
     if (!chat.isBusy) return const SizedBox.shrink();
 
     final lastAssistant = chat.lastItem is AssistantTranscriptItem

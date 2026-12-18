@@ -8,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../share/conversation_export.dart';
 import '../ui/chat/tool_format.dart';
 import 'agy_config_state.dart';
 import 'connection_state.dart';
@@ -19,6 +18,8 @@ import 'runtime_state.dart';
 import 'sessions_state.dart';
 import 'settings_state.dart';
 import 'system_state.dart';
+import 'run_pulse.dart';
+import 'session_controls.dart';
 import 'turn_telemetry.dart';
 import 'workspaces_state.dart';
 
@@ -408,6 +409,193 @@ class ChatController extends Notifier<ChatState> {
   final Set<String> _allowAllSessions = {};
   final Map<String, AgyAgentMode> _sessionModes = {};
   final Map<String, AgyToolPermission> _sessionPermissions = {};
+  final SessionConfigMemory _sessionConfigMemory = SessionConfigMemory();
+  bool _sessionConfigMemoryLoaded = false;
+
+  /// Returns the remembered `{mode, model, thoughtLevel}` record for [sessionId].
+  SessionConfigRecord? savedSessionConfigFor(String sessionId) =>
+      _sessionConfigMemory.get(sessionId);
+
+  Future<void> _ensureSessionConfigMemoryLoaded() async {
+    if (_sessionConfigMemoryLoaded) return;
+    _sessionConfigMemoryLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _sessionConfigMemory.restoreFromJson(
+        prefs.getString(SessionConfigMemory.prefsKey),
+      );
+    } catch (_) {
+      // Non-fatal: continue with in-memory LRU cache.
+    }
+  }
+
+  void _rememberSessionConfig(
+    String? sid, {
+    String? modeId,
+    String? modelId,
+    String? thoughtLevel,
+  }) {
+    if (sid == null || sid.isEmpty) return;
+    final rec = _sessionConfigMemory.remember(
+      sid,
+      modeId: modeId,
+      modelId: modelId,
+      thoughtLevel: thoughtLevel,
+    );
+    if (rec == null) return;
+    final serialized = _sessionConfigMemory.serialize();
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((prefs) => prefs.setString(SessionConfigMemory.prefsKey, serialized))
+          .catchError((_) => false),
+    );
+  }
+
+  /// Restores remembered per-session `{mode, model, thoughtLevel}` in strict
+  /// `mode -> model -> thought_level` order after `loadSession`/`resumeSession`.
+  ///
+  /// Any individual step failure is recorded as a non-fatal warning in
+  /// `turnEvents` without failing the session open.
+  Future<void> _restoreSavedSessionConfig(
+    HostConnection conn,
+    String sid,
+    int gen,
+  ) async {
+    await _ensureSessionConfigMemoryLoaded();
+    if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) return;
+    if (state.sessionId != sid) return;
+
+    final saved = _sessionConfigMemory.get(sid);
+    if (saved == null || saved.isEmpty) return;
+
+    final steps = SessionConfigMemory.planOrderedRestore(
+      saved: saved,
+      modes: state.transcript.modes,
+      configOptions: state.transcript.configOptions,
+    );
+    if (steps.isEmpty) return;
+
+    var currentConfigs = state.transcript.configOptions;
+    for (final step in steps) {
+      if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) return;
+      if (state.sessionId != sid) return;
+      try {
+        switch (step.kind) {
+          case SessionRestoreKind.mode:
+            await conn.client.setMode(sid, step.value);
+            if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) {
+              return;
+            }
+            _updateSessionOrDraftState(sid, (cur) {
+              final nextTranscript = cur.transcript.applyUpdate(
+                CurrentModeUpdate(step.value),
+              );
+              if (nextTranscript.modes != null) {
+                _cachedModes = nextTranscript.modes;
+              }
+              return cur.copyWith(transcript: nextTranscript);
+            });
+          case SessionRestoreKind.model:
+            final configId = step.configId ?? 'model';
+            List<AcpConfigOption> updated = const [];
+            try {
+              updated = await conn.client.setConfigOption(
+                sid,
+                configId: configId,
+                value: step.value,
+              );
+            } on AcpRpcException catch (e) {
+              if (e.code == -32601) {
+                await conn.client.setModel(sid, step.value);
+              } else {
+                rethrow;
+              }
+            }
+            if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) {
+              return;
+            }
+            if (updated.isNotEmpty) {
+              currentConfigs = mergeStickyConfigOptions(currentConfigs, updated);
+            } else {
+              currentConfigs = [
+                for (final opt in currentConfigs)
+                  if (opt.id == configId)
+                    opt.copyWith(currentValue: step.value)
+                  else
+                    opt,
+              ];
+            }
+            _updateSessionOrDraftState(
+              sid,
+              (cur) => cur.copyWith(
+                transcript: cur.transcript.copyWith(configOptions: currentConfigs),
+              ),
+            );
+            _recordAndPersistCatalog(conn, currentConfigs);
+          case SessionRestoreKind.thoughtLevel:
+            // Re-validate against the latest configOptions (model switch may
+            // have changed the advertised thought_level options).
+            final thoughtOpt = currentConfigs
+                .where((o) => o.isThoughtLevelOption)
+                .firstOrNull;
+            if (thoughtOpt == null) continue;
+            final supported =
+                thoughtOpt.options.isEmpty ||
+                thoughtOpt.options.any((v) => v.value == step.value);
+            if (!supported || thoughtOpt.currentValue?.toString() == step.value) {
+              continue;
+            }
+            final updated = await conn.client.setConfigOption(
+              sid,
+              configId: thoughtOpt.id,
+              value: step.value,
+            );
+            if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) {
+              return;
+            }
+            if (updated.isNotEmpty) {
+              currentConfigs = mergeStickyConfigOptions(currentConfigs, updated);
+            } else {
+              currentConfigs = [
+                for (final opt in currentConfigs)
+                  if (opt.id == thoughtOpt.id)
+                    opt.copyWith(currentValue: step.value)
+                  else
+                    opt,
+              ];
+            }
+            _updateSessionOrDraftState(
+              sid,
+              (cur) => cur.copyWith(
+                transcript: cur.transcript.copyWith(configOptions: currentConfigs),
+              ),
+            );
+            _recordAndPersistCatalog(conn, currentConfigs);
+        }
+      } catch (e) {
+        if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) return;
+        final kindLabel = switch (step.kind) {
+          SessionRestoreKind.mode => '模式',
+          SessionRestoreKind.model => '模型',
+          SessionRestoreKind.thoughtLevel => '思考深度',
+        };
+        _updateSessionOrDraftState(
+          sid,
+          (cur) => cur.copyWith(
+            turnEvents: _appendTurnEvent(
+              cur.turnEvents,
+              TurnActivityLogEntry(
+                timestamp: DateTime.now(),
+                label: '恢复会话$kindLabel失败（已忽略）',
+                detail: redactSensitiveStderrLine(e.toString()),
+                isWarning: true,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+  }
 
   bool get _isAppBackgrounded {
     final life = WidgetsBinding.instance.lifecycleState;
@@ -429,9 +617,12 @@ class ChatController extends Notifier<ChatState> {
   TurnSpeedTracker _speedTrackerOf(String sid) =>
       _speedTrackers.putIfAbsent(sid, TurnSpeedTracker.new);
 
-  void _stopSpeedDecayTimer() {
+  void _stopSpeedDecayTimer({bool resetPulse = true}) {
     _speedDecayTimer?.cancel();
     _speedDecayTimer = null;
+    if (resetPulse && ref.mounted) {
+      ref.read(runPulseProvider).reset();
+    }
   }
 
   void _ensureSpeedDecayTimer() {
@@ -759,9 +950,10 @@ class ChatController extends Notifier<ChatState> {
     _cachedConfigOptions = const [];
     _cachedThoughtByModel.clear();
     _loadGeneration++;
+    unawaited(_ensureSessionConfigMemoryLoaded());
 
     ref.onDispose(() {
-      _stopSpeedDecayTimer();
+      _stopSpeedDecayTimer(resetPulse: false);
       // Do NOT read `state` inside Riverpod onDispose (forbidden by Riverpod 3).
       // Active connection teardown cancels live AcpClient pending permissions;
       // cancel any parked background sessions' pending permissions directly.
@@ -1471,6 +1663,7 @@ class ChatController extends Notifier<ChatState> {
         clearError: true,
         clearModelError: true,
       );
+      unawaited(_restoreSavedSessionConfig(conn, handle.sessionId, gen));
     } on AcpRpcException catch (e) {
       if (!ref.mounted || _loadGeneration != gen) return;
       state = state.copyWith(
@@ -1618,6 +1811,7 @@ class ChatController extends Notifier<ChatState> {
     if (permission == AgyToolPermission.alwaysProceed &&
         state.pendingPermissions.isNotEmpty) {
       for (final p in state.pendingPermissions.toList()) {
+        if (!isAutoApprovableToolCall(p.request.toolCall)) continue;
         final allow = p.request.options.where((o) => o.kind.isAllow).firstOrNull;
         if (allow != null) respondPermission(p, allow.optionId);
       }
@@ -1687,7 +1881,7 @@ class ChatController extends Notifier<ChatState> {
       List<AcpConfigOption> resolvedConfigs = updated;
       _updateSessionOrDraftState(sid, (cur) {
         final nextConfigs = updated.isNotEmpty
-            ? updated
+            ? mergeStickyConfigOptions(cur.transcript.configOptions, updated)
             : [
                 for (final opt in cur.transcript.configOptions)
                   if (opt.id == configId)
@@ -1713,6 +1907,15 @@ class ChatController extends Notifier<ChatState> {
           .where((c) => c.isThoughtLevelOption)
           .firstOrNull
           ?.currentValue;
+      if (sid == state.sessionId) {
+        _rememberSessionConfig(
+          sid,
+          modelId: modelValue,
+          thoughtLevel: newThought is String && newThought.isNotEmpty
+              ? newThought
+              : null,
+        );
+      }
       if (newThought is String && newThought.isNotEmpty) {
         unawaited(
           ref
@@ -1767,6 +1970,9 @@ class ChatController extends Notifier<ChatState> {
     final ok = await setConfigOption(activeThoughtOpt.id, levelValue);
     if (!ref.mounted || _activeConn != conn) return false;
     if (ok) {
+      if (sid == state.sessionId) {
+        _rememberSessionConfig(sid, thoughtLevel: levelValue);
+      }
       unawaited(
         ref
             .read(settingsProvider.notifier)
@@ -2645,6 +2851,9 @@ class ChatController extends Notifier<ChatState> {
         if (nextTranscript.modes != null) _cachedModes = nextTranscript.modes;
         return cur.copyWith(transcript: nextTranscript);
       });
+      if (sid == state.sessionId) {
+        _rememberSessionConfig(sid, modeId: modeId);
+      }
     } catch (e) {
       if (!ref.mounted || _activeConn != conn) return;
       _updateSessionOrDraftState(
@@ -2673,7 +2882,7 @@ class ChatController extends Notifier<ChatState> {
       List<AcpConfigOption> resolvedConfigs = updated;
       _updateSessionOrDraftState(sid, (cur) {
         final nextConfigs = updated.isNotEmpty
-            ? updated
+            ? mergeStickyConfigOptions(cur.transcript.configOptions, updated)
             : [
                 for (final opt in cur.transcript.configOptions)
                   if (opt.id == configId)
@@ -2689,7 +2898,10 @@ class ChatController extends Notifier<ChatState> {
         );
       });
       if (resolvedConfigs.isNotEmpty) {
-        _cachedConfigOptions = resolvedConfigs;
+        _cachedConfigOptions = mergeStickyConfigOptions(
+          _cachedConfigOptions,
+          resolvedConfigs,
+        );
       }
       return true;
     } catch (e) {
@@ -2714,7 +2926,10 @@ class ChatController extends Notifier<ChatState> {
     if (state.sessionId == null && state.draftSessionId == notifSid) {
       final update = notification.update;
       if (update is ConfigOptionUpdate) {
-        _cachedConfigOptions = update.configOptions;
+        _cachedConfigOptions = mergeStickyConfigOptions(
+          _cachedConfigOptions,
+          update.configOptions,
+        );
         state = state.copyWith(
           transcript: state.transcript.applyUpdate(update),
         );
@@ -2811,7 +3026,10 @@ class ChatController extends Notifier<ChatState> {
           recoveredFromRetry = current.activeRetry != null;
         }
       case ConfigOptionUpdate(:final configOptions):
-        _cachedConfigOptions = configOptions;
+        _cachedConfigOptions = mergeStickyConfigOptions(
+          _cachedConfigOptions,
+          configOptions,
+        );
       case UnknownSessionUpdate():
         retryUpdate = parseRetryFromUnknownUpdate(update, now: now);
         if (retryUpdate == null) {
@@ -2852,6 +3070,13 @@ class ChatController extends Notifier<ChatState> {
       tracker.recordChunk(streamedText, now);
       nextLiveTps = tracker.liveTokensPerSecond(now);
       nextEstTokens = tracker.totalEstimatedTokens.round();
+      if (notifSid == state.sessionId) {
+        ref.read(runPulseProvider).recordChunk(streamedText, now);
+      }
+    }
+    if (update case UsageSessionUpdate(:final usage)
+        when notifSid == state.sessionId) {
+      ref.read(runPulseProvider).calibrateWithUsage(usage.generatedTokens);
     }
 
     var nextEvents = current.turnEvents;
@@ -3041,7 +3266,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _onProcessLogLine(String rawLine) {
     if (!ref.mounted || !state.hasAnyRunningSession) return;
-    final cleaned = ConversationExport.redactSecrets(
+    final cleaned = redactSensitiveStderrLine(
       cleanEngineLogLine(rawLine),
     );
     if (cleaned.isEmpty) return;
@@ -3143,7 +3368,7 @@ class ChatController extends Notifier<ChatState> {
       final target = _sessionStateOf(sessionId);
       if (target == null || !target.isSending) return;
       _updateSessionState(sessionId, (cur) {
-        final safeRaw = ConversationExport.redactSecrets(retry.rawMessage);
+        final safeRaw = redactSensitiveStderrLine(retry.rawMessage);
         final nextEvents = _appendTurnEvent(
           cur.turnEvents,
           TurnActivityLogEntry(
@@ -3166,7 +3391,7 @@ class ChatController extends Notifier<ChatState> {
     }
 
     if (!state.isSending) return;
-    final safeRaw = ConversationExport.redactSecrets(retry.rawMessage);
+    final safeRaw = redactSensitiveStderrLine(retry.rawMessage);
     final nextEvents = _appendTurnEvent(
       state.turnEvents,
       TurnActivityLogEntry(
@@ -3221,9 +3446,12 @@ class ChatController extends Notifier<ChatState> {
     final autoChat =
         target.allowAllForSession || _allowAllSessions.contains(reqSid);
 
-    var shouldAutoAllow = perm == AgyToolPermission.alwaysProceed || autoChat;
+    final autoApprovable = isAutoApprovableToolCall(pending.request.toolCall);
+    var shouldAutoAllow =
+        autoApprovable && (perm == AgyToolPermission.alwaysProceed || autoChat);
 
-    if (!shouldAutoAllow &&
+    if (autoApprovable &&
+        !shouldAutoAllow &&
         perm != AgyToolPermission.strict &&
         (mode == AgyAgentMode.acceptEdits || mode == AgyAgentMode.auto)) {
       final kind = pending.request.toolCall.kind;

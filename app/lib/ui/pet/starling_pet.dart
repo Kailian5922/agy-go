@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/chat_state.dart';
 import '../../state/pet_state.dart';
 import '../../state/phone_state.dart';
+import '../../state/run_pulse.dart';
 import '../chat/tool_format.dart';
 import '../common/brief_notice.dart';
 import '../common/settings_widgets.dart';
@@ -28,6 +29,7 @@ class StarlingAvatar extends StatelessWidget {
     this.landSquash = 0,
     this.pokeBounce = 0,
     this.showShadow = true,
+    this.tempo = 1.0,
   });
 
   final PetMood mood;
@@ -37,6 +39,7 @@ class StarlingAvatar extends StatelessWidget {
   final double landSquash;
   final double pokeBounce;
   final bool showShadow;
+  final double tempo;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +51,7 @@ class StarlingAvatar extends StatelessWidget {
       landSquash: landSquash,
       pokeBounce: pokeBounce,
       showShadow: showShadow,
+      tempo: tempo,
     );
   }
 }
@@ -407,13 +411,26 @@ class _StarlingPetOverlayState extends ConsumerState<StarlingPetOverlay>
             onLongPress: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const PetSettingsPage()),
             ),
-            child: StarlingAvatar(
-              mood: action.effectiveMood,
-              size: _petSize,
-              isPrism: isPrism,
-              flipX: flipX,
-              landSquash: _landSquash,
-              pokeBounce: _pokeBounce,
+            child: ListenableBuilder(
+              listenable: ref.watch(runPulseProvider),
+              builder: (context, _) {
+                final pulse = ref.read(runPulseProvider);
+                final mood = action.effectiveMood;
+                final tempo = switch (mood) {
+                  PetMood.working || PetMood.thinking => pulse.petTempo,
+                  PetMood.waitingApproval => 0.85,
+                  _ => 1.0,
+                };
+                return StarlingAvatar(
+                  mood: mood,
+                  size: _petSize,
+                  isPrism: isPrism,
+                  flipX: flipX,
+                  landSquash: _landSquash,
+                  pokeBounce: _pokeBounce,
+                  tempo: tempo,
+                );
+              },
             ),
           ),
         ],
