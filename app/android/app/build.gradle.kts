@@ -82,6 +82,10 @@ android {
     lint {
         // targetSdk 28 is deliberate for sideloaded on-device CLI execution.
         disable += "ExpiredTargetSdkVersion"
+        // AGP 9.3.1 LintDriver crashes on webview_flutter_android's Pigeon-generated
+        // AndroidWebkitLibrary.g.kt during :webview_flutter_android:lintVitalAnalyzeRelease.
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     testOptions {
