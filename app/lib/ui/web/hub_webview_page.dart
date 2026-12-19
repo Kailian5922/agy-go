@@ -69,7 +69,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   static const int _maxWebDiagnostics = 80;
 
   WebViewController? _controller;
-  late final HubController _hubController;
+  ProviderContainer? _container;
   late String _currentUrl;
   int _progress = 0;
   String? _loadError;
@@ -82,11 +82,16 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   @override
   void initState() {
     super.initState();
-    _hubController = ref.read(hubProvider.notifier);
     _currentUrl = normalizeHubUrlToLocalhost(widget.initialUrl);
     if (ref.read(hubWebViewBodyBuilderProvider) == null) {
       _initWebView();
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _container = ProviderScope.containerOf(context, listen: false);
   }
 
   void _recordDiagnostic(String entry, {bool isError = false}) {
@@ -230,7 +235,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   }
 
   Future<void> _handleExternalNavigation(String url) async {
-    final opened = await _hubController.openInBrowser(
+    final opened = await ref.read(hubProvider.notifier).openInBrowser(
       url: url,
       external: false,
     );
@@ -242,10 +247,20 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   void _triggerSyncOnce({bool deferred = false}) {
     if (_syncedOnExit) return;
     _syncedOnExit = true;
+    final container = _container;
+    void runSync() {
+      try {
+        if (mounted) {
+          unawaited(ref.read(hubProvider.notifier).syncAfterWebExit());
+        } else if (container != null) {
+          unawaited(container.read(hubProvider.notifier).syncAfterWebExit());
+        }
+      } catch (_) {}
+    }
     if (deferred) {
-      scheduleMicrotask(() => unawaited(_hubController.syncAfterWebExit()));
+      scheduleMicrotask(runSync);
     } else {
-      unawaited(_hubController.syncAfterWebExit());
+      runSync();
     }
   }
 
@@ -268,27 +283,55 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
       final hostTheme = Theme.of(context).brightness == Brightness.dark
           ? 'dark'
           : 'light';
-      final fresh = await _hubController.resolveOpenUrl(
-        route: widget.route,
-        hostTheme: hostTheme,
-        workspaceUri: widget.workspaceUri,
-      );
-      if (!mounted) return;
-      if (fresh != null && fresh.isNotEmpty) {
-        final hasFreshTok = extractHubBootstrapToken(fresh) != null;
-        final target = hasFreshTok ? fresh : stripHubBootstrapFragment(fresh);
-        setState(() => _currentUrl = target);
-        if (hasFreshTok) {
+      try {
+        String? fresh;
+        if (widget.isLocal) {
+          final entry = await ref
+              .read(hubProvider.notifier)
+              .resolveFreshWebViewUrl(
+                route: widget.route,
+                hostTheme: hostTheme,
+                workspaceUri: widget.workspaceUri,
+                workingDir: _workspacePathFromUri(widget.workspaceUri),
+                onRestarting: () {
+                  if (mounted) {
+                    showBriefNotice(context, '正在重新生成应用内网页登录令牌…');
+                  }
+                  _recordDiagnostic(
+                    '[hub] restarting local Hub to re-authenticate embedded WebView',
+                  );
+                },
+              );
+          if (entry.ok) {
+            fresh = entry.url;
+          } else if (entry.error != null) {
+            _recordDiagnostic(
+              '[hub] WebView refresh URL failed: ${entry.error}',
+              isError: true,
+            );
+          }
+        } else {
+          fresh = await ref.read(hubProvider.notifier).resolveOpenUrl(
+            route: widget.route,
+            hostTheme: hostTheme,
+            workspaceUri: widget.workspaceUri,
+          );
+        }
+        if (!mounted) return;
+        if (fresh != null && fresh.isNotEmpty) {
+          final hasFreshTok = extractHubBootstrapToken(fresh) != null;
+          final target = hasFreshTok ? fresh : stripHubBootstrapFragment(fresh);
+          setState(() => _currentUrl = target);
           await _controller?.loadRequest(Uri.parse(target));
           return;
         }
-        // No new `#t=` minted: keep WebView's existing CSRF cookie and reload clean URL.
-        await _controller?.loadRequest(Uri.parse(target));
-        return;
+      } catch (e) {
+        _recordDiagnostic('[hub] refresh error: $e', isError: true);
       }
     }
+    if (!mounted) return;
     final cleanUrl = stripHubBootstrapFragment(_currentUrl);
-    if (mounted && cleanUrl != _currentUrl) {
+    if (cleanUrl != _currentUrl) {
       setState(() => _currentUrl = cleanUrl);
     }
     await _controller?.reload();
@@ -299,60 +342,64 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     final hostTheme = Theme.of(context).brightness == Brightness.dark
         ? 'dark'
         : 'light';
-    var fresh = await _hubController.resolveOpenUrl(
-      route: widget.route,
-      hostTheme: hostTheme,
-      workspaceUri: widget.workspaceUri,
-    );
-    if (!mounted) return;
-
-    // Chrome Custom Tabs has a separate cookie jar from Android WebView.
-    // Opening bare `http://localhost:<port>` without `#t=<bootstrapToken>`
-    // triggers `Missing LS CSRF token cookie` (white screen) on agy 1.5.21+.
-    // If `/auth/mint` wasn't available and the one-time stdout token was already
-    // consumed by WebView, transparently restart local Hub once to issue a fresh
-    // `#t=` token before launching Chrome.
-    if (widget.isLocal && extractHubBootstrapToken(fresh ?? '') == null) {
-      setState(() => _restartingForBrowser = true);
-      showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
-      _recordDiagnostic('[hub] no fresh #t token for Chrome; restarting local Hub');
-      try {
-        final restarted = await _hubController.restart(
-          workingDir: _workspacePathFromUri(widget.workspaceUri),
-        );
-        if (!mounted) return;
-        if (restarted.ok) {
-          fresh = await _hubController.resolveOpenUrl(
+    setState(() => _restartingForBrowser = true);
+    try {
+      final entry = await ref
+          .read(hubProvider.notifier)
+          .resolveFreshBrowserUrl(
             route: widget.route,
             hostTheme: hostTheme,
             workspaceUri: widget.workspaceUri,
+            workingDir: _workspacePathFromUri(widget.workspaceUri),
+            onRestarting: () {
+              if (mounted) {
+                showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
+              }
+              _recordDiagnostic(
+                '[hub] no fresh #t token for Chrome; restarting local Hub',
+              );
+            },
           );
-        } else {
-          showBriefNotice(context, restarted.error ?? '重启本地 Hub 失败');
-          return;
-        }
-      } finally {
-        if (mounted) setState(() => _restartingForBrowser = false);
+      if (!mounted) return;
+      if (!entry.ok) {
+        _recordDiagnostic(
+          '[hub] Chrome launch aborted: ${entry.error ?? "unknown"}',
+          isError: true,
+        );
+        showBriefNotice(context, entry.error ?? '重启本地 Hub 失败，未能打开 Chrome');
+        return;
       }
-    }
 
-    if (!mounted) return;
-    final target = fresh ?? stripHubBootstrapFragment(_currentUrl);
-    final opened = await _hubController.openInBrowser(
-      url: target,
-      external: false,
-    );
-    if (!opened && mounted) {
-      showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome');
+      _recordDiagnostic(
+        '[hub] launching Chrome Custom Tabs (port=${entry.port ?? "n/a"}, hasToken=${entry.hasBootstrapToken}, restarted=${entry.restarted})',
+      );
+      final opened = await ref.read(hubProvider.notifier).openInBrowser(
+        url: entry.url!,
+        external: false,
+      );
+      if (!opened && mounted) {
+        _recordDiagnostic(
+          '[hub] failed to launch Chrome Custom Tabs',
+          isError: true,
+        );
+        showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome');
+      }
+    } catch (e) {
+      _recordDiagnostic('[hub] Chrome launch exception: $e', isError: true);
+      if (mounted) {
+        showBriefNotice(context, '打开 Chrome 失败：$e');
+      }
+    } finally {
+      if (mounted) setState(() => _restartingForBrowser = false);
     }
   }
 
   Future<void> _restartLocalHubAndReload() async {
     if (!widget.isLocal) return;
     showBriefNotice(context, '正在重启本地官方网页版…');
-    final res = await _hubController.restart(
-      workingDir: _workspacePathFromUri(widget.workspaceUri),
-    );
+    final res = await ref
+        .read(hubProvider.notifier)
+        .restart(workingDir: _workspacePathFromUri(widget.workspaceUri));
     if (!mounted) return;
     if (!res.ok) {
       showBriefNotice(context, res.error ?? '重启本地 Hub 失败');
@@ -512,7 +559,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   }
 
   Future<void> _stopHubAndClose() async {
-    await _hubController.stop();
+    await ref.read(hubProvider.notifier).stop();
     _triggerSyncOnce();
     if (!mounted) return;
     showBriefNotice(context, '已停止本地网页版并释放内存');

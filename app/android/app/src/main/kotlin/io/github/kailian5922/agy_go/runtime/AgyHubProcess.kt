@@ -496,7 +496,7 @@ class AgyHubProcess(
     companion object {
         const val DEFAULT_HUB_PORT = 4400
         private const val STARTUP_PROBE_TIMEOUT_MS = 35_000L
-        private const val STDOUT_TOKEN_GRACE_MS = 3_500L
+        private const val STDOUT_TOKEN_GRACE_MS = 6_000L
         private const val PROBE_INTERVAL_MS = 200L
         private const val DISCOVERY_SKEW_MS = 2_000L
         private const val MAX_DISCOVERY_BYTES = 4096L

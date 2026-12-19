@@ -262,11 +262,47 @@ class HubStartResult {
   final bool needsEngineSetup;
 }
 
+/// Result of preparing a fresh browser or WebView entry URL for `agy --hub`.
+class HubEntryUrlResult {
+  const HubEntryUrlResult({
+    this.url,
+    this.port,
+    this.error,
+    this.restarted = false,
+    this.hasBootstrapToken = false,
+  });
+
+  final String? url;
+  final int? port;
+  final String? error;
+  final bool restarted;
+  final bool hasBootstrapToken;
+
+  bool get ok => url != null && url!.isNotEmpty && error == null;
+}
+
+/// Tracks which cookie jar consumed the current local `agy --hub` process's
+/// single-use `#t=` bootstrap token so switching between embedded WebView and
+/// Chrome Custom Tabs automatically restarts local Hub only when needed.
+enum HubAuthConsumer { none, webView, externalBrowser }
+
+class _HubSessionTracker {
+  HubAuthConsumer lastLocalConsumer = HubAuthConsumer.none;
+  bool pendingRefreshOnResume = false;
+
+  void resetLocalConsumer() {
+    lastLocalConsumer = HubAuthConsumer.none;
+  }
+}
+
+final _hubSessionTrackerProvider = Provider<_HubSessionTracker>(
+  (ref) => _HubSessionTracker(),
+);
+
 class HubController extends Notifier<HubState> {
   SshLocalPortTunnel? _sshTunnel;
   String? _sshInitialToken;
   bool _sshInitialTokenConsumed = false;
-  bool _pendingRefreshOnResume = false;
   int _sshOpSeq = 0;
 
   @override
@@ -299,6 +335,9 @@ class HubController extends Notifier<HubState> {
           ),
         ),
       );
+      if (hub.phase == HubPhase.stopped || hub.phase == HubPhase.error) {
+        ref.read(_hubSessionTrackerProvider).resetLocalConsumer();
+      }
       return HubState(
         phase: hub.phase,
         localPort: hub.port,
@@ -325,9 +364,11 @@ class HubController extends Notifier<HubState> {
     String? workingDir,
     Duration timeout = const Duration(seconds: 35),
   }) async {
-    final activeHost = ref.read(hostsProvider).active;
+    final container = ref.container;
+    final activeHost = container.read(hostsProvider).active;
     if (activeHost.isLocal) {
       return _ensureLocalStarted(
+        container: container,
         preferredPort: preferredPort,
         workingDir: workingDir,
         timeout: timeout,
@@ -343,26 +384,30 @@ class HubController extends Notifier<HubState> {
 
   /// Resolves a fresh `http://localhost:<localPort>/...#t=<token>` URL ready for
   /// WebView or Chrome Custom Tabs, minting a single-use bootstrap token when supported.
+  ///
+  /// Uses [ProviderContainer] directly so `hubProvider` rebuilds triggered by
+  /// `hubLogs` / `hubPhase` updates never throw `UnmountedRefException`.
   Future<String?> resolveOpenUrl({
     String? route,
     String? hostTheme,
     String? workspaceUri,
   }) async {
-    final cur = state;
-    if (cur.isLocal) {
-      final rt = ref.read(localRuntimeProvider);
+    final container = ref.container;
+    final activeHost = container.read(hostsProvider).active;
+    if (activeHost.isLocal) {
+      final rt = container.read(localRuntimeProvider);
       var rtStatus = rt.status;
       if ((!rtStatus.isHubRunning || rtStatus.hubPort == null) && !rt.hydrated) {
         try {
-          rtStatus = await ref.read(runtimeChannelProvider).getStatus();
+          rtStatus = await container.read(runtimeChannelProvider).getStatus();
         } catch (_) {}
-        if (!ref.mounted) return null;
       }
-      final running = cur.isRunning || rtStatus.isHubRunning;
-      final port = rtStatus.hubPort ?? cur.localPort;
+      final hubState = container.read(hubProvider);
+      final running = hubState.isRunning || rtStatus.isHubRunning;
+      final port = rtStatus.hubPort ?? hubState.localPort;
       if (!running || port == null) return null;
 
-      final minted = await ref
+      final minted = await container
           .read(runtimeChannelProvider)
           .mintHubUrl(
             route: route,
@@ -372,7 +417,7 @@ class HubController extends Notifier<HubState> {
       if (minted != null && minted.isNotEmpty) {
         return normalizeHubUrlToLocalhost(minted);
       }
-      final fallbackUrl = rtStatus.hubUrl ?? cur.url;
+      final fallbackUrl = rtStatus.hubUrl ?? hubState.url;
       final existingTok =
           fallbackUrl != null ? extractHubBootstrapToken(fallbackUrl) : null;
       return buildHubTargetUrl(
@@ -384,13 +429,14 @@ class HubController extends Notifier<HubState> {
       );
     }
 
+    final cur = container.read(hubProvider);
     if (!cur.isRunning || cur.localPort == null) return null;
     final port = cur.localPort!;
 
     // SSH mode: try minting a fresh token over remote loopback, else consume initial token once.
     String? freshToken;
     final remotePort = cur.remotePort;
-    final conn = ref.read(activeConnectionProvider).value;
+    final conn = container.read(activeConnectionProvider).value;
     final ssh = conn?.sshConnection;
     if (remotePort != null && ssh != null) {
       try {
@@ -413,18 +459,200 @@ class HubController extends Notifier<HubState> {
     );
   }
 
+  /// Prepares a Chrome Custom Tabs / external browser URL with a guaranteed fresh
+  /// `#t=` bootstrap token on local hosts.
+  ///
+  /// Chrome Custom Tabs uses a separate cookie jar from Android WebView. When
+  /// `/auth/mint` has no daemon discovery file (e.g. `agy 1.6.1` under Appine)
+  /// and the single-use stdout `#t=` token was already consumed, this method
+  /// transparently restarts the local Hub once and mints the brand-new `#t=`
+  /// token without ever reusing a stale/disposed `Notifier` reference.
+  Future<HubEntryUrlResult> resolveFreshBrowserUrl({
+    String? route,
+    String? hostTheme,
+    String? workspaceUri,
+    String? workingDir,
+    void Function()? onRestarting,
+  }) async {
+    final container = ref.container;
+    final started = await container
+        .read(hubProvider.notifier)
+        .ensureStarted(workingDir: workingDir);
+    if (!started.ok) {
+      return HubEntryUrlResult(error: started.error ?? '启动本地官方网页版失败');
+    }
+
+    var port = started.port ?? container.read(hubProvider).localPort;
+    var url = await container.read(hubProvider.notifier).resolveOpenUrl(
+          route: route,
+          hostTheme: hostTheme,
+          workspaceUri: workspaceUri,
+        ) ??
+        started.url;
+    final isLocal = container.read(hostsProvider).active.isLocal;
+    var hasTok = extractHubBootstrapToken(url ?? '') != null;
+    var restarted = false;
+
+    if (isLocal && !hasTok) {
+      onRestarting?.call();
+      final restartRes = await container
+          .read(hubProvider.notifier)
+          .restart(workingDir: workingDir);
+      if (!restartRes.ok) {
+        return HubEntryUrlResult(
+          error: restartRes.error ?? '重启本地 Hub 失败',
+          restarted: true,
+        );
+      }
+      restarted = true;
+      port = restartRes.port ?? container.read(hubProvider).localPort;
+      url = await container.read(hubProvider.notifier).resolveOpenUrl(
+            route: route,
+            hostTheme: hostTheme,
+            workspaceUri: workspaceUri,
+          );
+      hasTok = extractHubBootstrapToken(url ?? '') != null;
+      if (!hasTok) {
+        // Brief retry in case `agy --hub` flushed `#t=` right after port readiness.
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        final retryUrl = await container.read(hubProvider.notifier).resolveOpenUrl(
+              route: route,
+              hostTheme: hostTheme,
+              workspaceUri: workspaceUri,
+            );
+        if (retryUrl != null && retryUrl.isNotEmpty) {
+          url = retryUrl;
+          hasTok = extractHubBootstrapToken(url) != null;
+        }
+      }
+      url ??= restartRes.url;
+    }
+
+    if (url == null || url.isEmpty) {
+      return HubEntryUrlResult(
+        error: '未能获取本地官方网页版入口地址',
+        restarted: restarted,
+      );
+    }
+
+    if (isLocal && (hasTok || restarted)) {
+      container.read(_hubSessionTrackerProvider).lastLocalConsumer =
+          HubAuthConsumer.externalBrowser;
+    }
+
+    return HubEntryUrlResult(
+      url: url,
+      port: port,
+      restarted: restarted,
+      hasBootstrapToken: hasTok,
+    );
+  }
+
+  /// Prepares an entry URL for the embedded [HubWebViewPage].
+  ///
+  /// Reuses WebView's existing CSRF cookie without restarting when WebView
+  /// already authenticated against the running local Hub process, but
+  /// automatically restarts local Hub once if Chrome Custom Tabs had previously
+  /// restarted the process and consumed its single-use `#t=` token.
+  Future<HubEntryUrlResult> resolveFreshWebViewUrl({
+    String? route,
+    String? hostTheme,
+    String? workspaceUri,
+    String? workingDir,
+    void Function()? onRestarting,
+  }) async {
+    final container = ref.container;
+    final started = await container
+        .read(hubProvider.notifier)
+        .ensureStarted(workingDir: workingDir);
+    if (!started.ok) {
+      return HubEntryUrlResult(error: started.error ?? '启动本地官方网页版失败');
+    }
+
+    var port = started.port ?? container.read(hubProvider).localPort;
+    var url = await container.read(hubProvider.notifier).resolveOpenUrl(
+          route: route,
+          hostTheme: hostTheme,
+          workspaceUri: workspaceUri,
+        ) ??
+        started.url;
+    final isLocal = container.read(hostsProvider).active.isLocal;
+    var hasTok = extractHubBootstrapToken(url ?? '') != null;
+    var restarted = false;
+
+    final tracker = container.read(_hubSessionTrackerProvider);
+    if (isLocal &&
+        !hasTok &&
+        tracker.lastLocalConsumer == HubAuthConsumer.externalBrowser) {
+      onRestarting?.call();
+      final restartRes = await container
+          .read(hubProvider.notifier)
+          .restart(workingDir: workingDir);
+      if (!restartRes.ok) {
+        return HubEntryUrlResult(
+          error: restartRes.error ?? '重启本地 Hub 失败',
+          restarted: true,
+        );
+      }
+      restarted = true;
+      port = restartRes.port ?? container.read(hubProvider).localPort;
+      url = await container.read(hubProvider.notifier).resolveOpenUrl(
+            route: route,
+            hostTheme: hostTheme,
+            workspaceUri: workspaceUri,
+          );
+      hasTok = extractHubBootstrapToken(url ?? '') != null;
+      if (!hasTok) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        final retryUrl = await container.read(hubProvider.notifier).resolveOpenUrl(
+              route: route,
+              hostTheme: hostTheme,
+              workspaceUri: workspaceUri,
+            );
+        if (retryUrl != null && retryUrl.isNotEmpty) {
+          url = retryUrl;
+          hasTok = extractHubBootstrapToken(url) != null;
+        }
+      }
+      url ??= restartRes.url;
+    }
+
+    if (url == null || url.isEmpty) {
+      return HubEntryUrlResult(
+        error: '未能获取本地官方网页版入口地址',
+        restarted: restarted,
+      );
+    }
+
+    if (isLocal &&
+        (hasTok || restarted || tracker.lastLocalConsumer == HubAuthConsumer.none)) {
+      tracker.lastLocalConsumer = HubAuthConsumer.webView;
+    }
+
+    return HubEntryUrlResult(
+      url: url,
+      port: port,
+      restarted: restarted,
+      hasBootstrapToken: hasTok,
+    );
+  }
+
   Future<HubStartResult> _ensureLocalStarted({
+    required ProviderContainer container,
     required int preferredPort,
     String? workingDir,
     required Duration timeout,
+    bool forceStart = false,
   }) async {
-    final rt = ref.read(localRuntimeProvider);
+    final rt = container.read(localRuntimeProvider);
     var status = rt.status;
     if (!rt.hydrated) {
       try {
-        status = await ref.read(runtimeChannelProvider).getStatus();
+        status = await container.read(runtimeChannelProvider).getStatus();
       } catch (_) {}
-      if (!ref.mounted) return const HubStartResult.fail('已取消');
+      if (!container.read(hostsProvider).active.isLocal) {
+        return const HubStartResult.fail('已取消');
+      }
     }
     final hasInstalled =
         status.installedVersion != null ||
@@ -435,29 +663,34 @@ class HubController extends Notifier<HubState> {
         };
     if (!hasInstalled) {
       const msg = '本机 Antigravity CLI 尚未安装，请先在「本机引擎」完成安装。';
-      state = state.copyWith(phase: HubPhase.error, error: msg);
+      if (ref.mounted) {
+        state = state.copyWith(phase: HubPhase.error, error: msg);
+      }
       return const HubStartResult.fail(msg, needsEngineSetup: true);
     }
 
-    if (status.hubPhase == HubPhase.running && status.hubPort != null) {
+    if (!forceStart && status.hubPhase == HubPhase.running && status.hubPort != null) {
       final url = normalizeHubUrlToLocalhost(
         status.hubUrl ?? buildHubTargetUrl(port: status.hubPort!),
       );
       return HubStartResult.ok(port: status.hubPort!, url: url);
     }
 
-    final container = ref.container;
+    container.read(_hubSessionTrackerProvider).resetLocalConsumer();
+    var sawNonRunning = !forceStart || status.hubPhase != HubPhase.running;
     final completer = Completer<HubStartResult>();
     void handleStatus(RuntimeStatus next) {
       if (completer.isCompleted) return;
       switch (next.hubPhase) {
         case HubPhase.running:
+          if (!sawNonRunning) return;
           final p = next.hubPort ?? preferredPort;
           final u = normalizeHubUrlToLocalhost(
             next.hubUrl ?? buildHubTargetUrl(port: p),
           );
           completer.complete(HubStartResult.ok(port: p, url: u));
         case HubPhase.error:
+          sawNonRunning = true;
           completer.complete(
             HubStartResult.fail(
               next.hubError ?? '启动本地官方网页版失败',
@@ -466,6 +699,7 @@ class HubController extends Notifier<HubState> {
           );
         case HubPhase.stopped:
         case HubPhase.starting:
+          sawNonRunning = true;
           break;
       }
     }
@@ -619,9 +853,11 @@ class HubController extends Notifier<HubState> {
 
   /// Stops `agy --hub` on the active host and releases local memory / SSH port forwarder.
   Future<void> stop() async {
-    final activeHost = ref.read(hostsProvider).active;
+    final container = ref.container;
+    final activeHost = container.read(hostsProvider).active;
     if (activeHost.isLocal) {
-      await ref.read(runtimeChannelProvider).stopHub();
+      await container.read(runtimeChannelProvider).stopHub();
+      container.read(_hubSessionTrackerProvider).resetLocalConsumer();
       if (!ref.mounted) return;
       state = state.copyWith(
         phase: HubPhase.stopped,
@@ -642,7 +878,7 @@ class HubController extends Notifier<HubState> {
     if (tunnel != null) {
       await tunnel.close();
     }
-    final conn = ref.read(activeConnectionProvider).value;
+    final conn = container.read(activeConnectionProvider).value;
     final ssh = conn?.sshConnection;
     if (conn != null && conn.host == activeHost && ssh != null) {
       try {
@@ -660,38 +896,60 @@ class HubController extends Notifier<HubState> {
     );
   }
 
-  Future<HubStartResult> restart({String? workingDir}) async {
+  Future<HubStartResult> restart({
+    String? workingDir,
+    Duration timeout = const Duration(seconds: 35),
+  }) async {
     final container = ref.container;
     final isLocalHost = container.read(hostsProvider).active.isLocal;
-    Completer<void>? stoppedCompleter;
-    ProviderSubscription<HubPhase>? sub;
-    if (isLocalHost &&
-        container.read(localRuntimeProvider).status.hubPhase == HubPhase.running) {
-      stoppedCompleter = Completer<void>();
-      sub = container.listen<HubPhase>(
-        localRuntimeProvider.select((s) => s.status.hubPhase),
-        (_, next) {
-          if (next != HubPhase.running && !stoppedCompleter!.isCompleted) {
-            stoppedCompleter.complete();
-          }
-        },
-      );
-    }
-    try {
-      await stop();
-      if (stoppedCompleter != null &&
-          container.read(localRuntimeProvider).status.hubPhase ==
-              HubPhase.running) {
-        await stoppedCompleter.future.timeout(
-          const Duration(seconds: 4),
-          onTimeout: () {},
+    if (isLocalHost) {
+      final initialPhase = container.read(localRuntimeProvider).status.hubPhase;
+      final needsWaitForStop =
+          initialPhase == HubPhase.running || initialPhase == HubPhase.starting;
+      Completer<void>? stoppedCompleter;
+      ProviderSubscription<HubPhase>? sub;
+      if (needsWaitForStop) {
+        stoppedCompleter = Completer<void>();
+        sub = container.listen<HubPhase>(
+          localRuntimeProvider.select((s) => s.status.hubPhase),
+          (_, next) {
+            if ((next == HubPhase.stopped || next == HubPhase.error) &&
+                !stoppedCompleter!.isCompleted) {
+              stoppedCompleter.complete();
+            }
+          },
         );
       }
-    } finally {
-      sub?.close();
+      try {
+        await container.read(runtimeChannelProvider).stopHub();
+        container.read(_hubSessionTrackerProvider).resetLocalConsumer();
+        if (stoppedCompleter != null) {
+          final currentPhase =
+              container.read(localRuntimeProvider).status.hubPhase;
+          if (currentPhase == HubPhase.running ||
+              currentPhase == HubPhase.starting) {
+            await stoppedCompleter.future.timeout(
+              const Duration(seconds: 5),
+              onTimeout: () {},
+            );
+          }
+        }
+      } finally {
+        sub?.close();
+      }
+      return container.read(hubProvider.notifier)._ensureLocalStarted(
+        container: container,
+        preferredPort: kDefaultHubPort,
+        workingDir: workingDir,
+        timeout: timeout,
+        forceStart: true,
+      );
     }
+
+    await container.read(hubProvider.notifier).stop();
     return container.read(hubProvider.notifier).ensureStarted(
       workingDir: workingDir,
+      timeout: timeout,
     );
   }
 
@@ -701,12 +959,13 @@ class HubController extends Notifier<HubState> {
     required String url,
     bool external = false,
   }) async {
+    final container = ref.container;
     final uri = Uri.tryParse(url);
     if (uri == null) return false;
-    final launcher = ref.read(webUrlLauncherProvider);
+    final launcher = container.read(webUrlLauncherProvider);
     final opened = await launcher(uri, external: external);
     if (opened) {
-      _pendingRefreshOnResume = true;
+      container.read(_hubSessionTrackerProvider).pendingRefreshOnResume = true;
     }
     return opened;
   }
@@ -714,22 +973,24 @@ class HubController extends Notifier<HubState> {
   /// Synchronizes sessions, local MCP/plugin configs, and installed CLI plugins
   /// after closing the embedded Hub WebView or returning from Chrome Custom Tabs.
   Future<void> syncAfterWebExit() async {
-    if (!ref.mounted) return;
+    final container = ref.container;
     final futures = <Future<void>>[
-      ref.read(agyConfigProvider.notifier).refresh(),
-      ref.read(pluginMarketplaceProvider.notifier).refreshInstalledFromCli(),
+      container.read(agyConfigProvider.notifier).refresh(),
+      container.read(pluginMarketplaceProvider.notifier).refreshInstalledFromCli(),
     ];
-    if (ref.read(activeConnectionProvider).value != null) {
-      futures.add(ref.read(sessionsProvider.notifier).refresh());
+    if (container.read(activeConnectionProvider).value != null) {
+      futures.add(container.read(sessionsProvider.notifier).refresh());
     }
     await Future.wait(futures.map((f) => f.catchError((_) {})));
   }
 
   /// Called by `HomeShell` on `AppLifecycleState.resumed`.
   Future<void> onAppResumed() async {
-    if (!_pendingRefreshOnResume) return;
-    _pendingRefreshOnResume = false;
-    await syncAfterWebExit();
+    final container = ref.container;
+    final tracker = container.read(_hubSessionTrackerProvider);
+    if (!tracker.pendingRefreshOnResume) return;
+    tracker.pendingRefreshOnResume = false;
+    await container.read(hubProvider.notifier).syncAfterWebExit();
   }
 }
 

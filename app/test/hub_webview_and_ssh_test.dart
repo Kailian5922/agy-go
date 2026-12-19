@@ -39,8 +39,28 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   int stopHubCalls = 0;
   int mintCalls = 0;
   bool omitTokenUntilRestart = false;
+  bool asyncRebuildMode = false;
+  bool singleUsePerGeneration = false;
+  int _generation = 0;
+  int _lastConsumedGeneration = -1;
   String? nextHubError;
   int nextPort = 4400;
+
+  void emitHubLog(String line) {
+    _emitStatus(
+      RuntimeStatus(
+        phase: _status.phase,
+        nativeInstalled: _status.nativeInstalled,
+        installedVersion: _status.installedVersion,
+        hubPhase: _status.hubPhase,
+        hubPort: _status.hubPort,
+        hubUrl: _status.hubUrl,
+        hubError: _status.hubError,
+        hubWarning: _status.hubWarning,
+        hubLogs: [..._status.hubLogs, line],
+      ),
+    );
+  }
 
   @override
   Future<RuntimeStatus> getStatus() async => _status;
@@ -87,42 +107,75 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   @override
   Future<void> startHub({int port = 4400, String? workingDir}) async {
     startHubCalls++;
-    if (nextHubError != null) {
+    _generation++;
+    final gen = _generation;
+    void finishStart() {
+      if (_events.isClosed) return;
+      if (nextHubError != null) {
+        _emitStatus(
+          RuntimeStatus(
+            phase: _status.phase,
+            nativeInstalled: _status.nativeInstalled,
+            installedVersion: _status.installedVersion,
+            hubPhase: HubPhase.error,
+            hubError: nextHubError,
+          ),
+        );
+        return;
+      }
       _emitStatus(
         RuntimeStatus(
           phase: _status.phase,
           nativeInstalled: _status.nativeInstalled,
           installedVersion: _status.installedVersion,
-          hubPhase: HubPhase.error,
-          hubError: nextHubError,
+          hubPhase: HubPhase.running,
+          hubPort: nextPort,
+          hubUrl: 'http://localhost:$nextPort/',
+          hubLogs: [
+            '[system] [hub] launching (appine, port=$nextPort)',
+            '[hub-stdout] Serving embedded Web UI on http://localhost:$nextPort/#t=[REDACTED_TOKEN]',
+          ],
         ),
       );
+    }
+
+    if (asyncRebuildMode) {
+      _emitStatus(
+        RuntimeStatus(
+          phase: _status.phase,
+          nativeInstalled: _status.nativeInstalled,
+          installedVersion: _status.installedVersion,
+          hubPhase: HubPhase.starting,
+          hubLogs: ['[system] [hub] launching gen=$gen'],
+        ),
+      );
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 15), finishStart));
       return;
     }
-    _emitStatus(
-      RuntimeStatus(
-        phase: _status.phase,
-        nativeInstalled: _status.nativeInstalled,
-        installedVersion: _status.installedVersion,
-        hubPhase: HubPhase.running,
-        hubPort: nextPort,
-        hubUrl: 'http://localhost:$nextPort/#t=initial-boot-token',
-        hubLogs: const ['[hub-stdout] Serving embedded Web UI on http://localhost:4400/#t=[REDACTED_TOKEN]'],
-      ),
-    );
+    finishStart();
   }
 
   @override
   Future<void> stopHub() async {
     stopHubCalls++;
-    _emitStatus(
-      RuntimeStatus(
-        phase: _status.phase,
-        nativeInstalled: _status.nativeInstalled,
-        installedVersion: _status.installedVersion,
-        hubPhase: HubPhase.stopped,
-      ),
-    );
+    void finishStop() {
+      if (_events.isClosed) return;
+      _emitStatus(
+        RuntimeStatus(
+          phase: _status.phase,
+          nativeInstalled: _status.nativeInstalled,
+          installedVersion: _status.installedVersion,
+          hubPhase: HubPhase.stopped,
+          hubLogs: _status.hubLogs,
+        ),
+      );
+    }
+
+    if (asyncRebuildMode) {
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 15), finishStop));
+      return;
+    }
+    finishStop();
   }
 
   @override
@@ -135,9 +188,25 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
     if (_status.hubPhase != HubPhase.running || _status.hubPort == null) {
       return null;
     }
-    final tok = (omitTokenUntilRestart && startHubCalls == 0)
-        ? null
-        : 'minted-tok-$mintCalls';
+    String? tok;
+    if (singleUsePerGeneration) {
+      final initialAlreadySpent = omitTokenUntilRestart && _generation == 0;
+      if (!initialAlreadySpent && _lastConsumedGeneration != _generation) {
+        _lastConsumedGeneration = _generation;
+        tok = 'boot-gen-$_generation';
+      }
+    } else {
+      tok = (omitTokenUntilRestart && startHubCalls == 0)
+          ? null
+          : 'minted-tok-$mintCalls';
+    }
+    if (asyncRebuildMode) {
+      emitHubLog(
+        tok != null
+            ? '[system] [hub] issuing initial stdout #t bootstrap token'
+            : '[system] [hub] opening without fresh #t token (no fresh daemon discovery file)',
+      );
+    }
     return buildHubTargetUrl(
       port: _status.hubPort!,
       route: route,
@@ -571,6 +640,278 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'HubWebViewPage Chrome launch survives async Riverpod hubProvider rebuilds (hubLogs + stopped->starting->running)',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            nativeInstalled: true,
+            installedVersion: '1.6.1',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/',
+            hubLogs: [
+              '[system] [hub] issuing initial stdout #t bootstrap token (mint: no fresh daemon discovery file)',
+            ],
+          ),
+        )
+          ..omitTokenUntilRestart = true
+          ..asyncRebuildMode = true
+          ..singleUsePerGeneration = true;
+        addTearDown(fake.dispose);
+
+        final launched = <(Uri, bool)>[];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              webUrlLauncherProvider.overrideWithValue((
+                uri, {
+                external = false,
+              }) async {
+                launched.add((uri, external));
+                return true;
+              }),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) => Center(child: Text('WEBVIEW:$currentUrl')),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: const HubWebViewPage(
+                initialUrl: 'http://localhost:4400/',
+                title: '官方本地网页版',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Force hubProvider to rebuild & dispose its initial Notifier instance
+        // BEFORE tapping Chrome (exactly what happens when agy --hub emits logs).
+        fake.emitHubLog('[hub-stdout] late log triggering hubProvider rebuild');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('hub-webview-browser-btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 1);
+        expect(launched.length, 1);
+        expect(launched.single.$1.host, 'localhost');
+        expect(launched.single.$1.fragment, 't=boot-gen-1');
+        expect(launched.single.$2, isFalse);
+
+        // Diagnostics records both the restart trigger and the Chrome launch with hasToken=true.
+        await tester.tap(find.byKey(const ValueKey('hub-webview-logs-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('restarting local Hub'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('hasToken=true, restarted=true'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'RemoteControlPage Chrome Custom Tabs row restarts local Hub when single-use #t= token was already consumed',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            nativeInstalled: true,
+            installedVersion: '1.6.1',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/',
+          ),
+        )
+          ..omitTokenUntilRestart = true
+          ..asyncRebuildMode = true
+          ..singleUsePerGeneration = true;
+        addTearDown(fake.dispose);
+
+        final launched = <(Uri, bool)>[];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              webUrlLauncherProvider.overrideWithValue((
+                uri, {
+                external = false,
+              }) async {
+                launched.add((uri, external));
+                return true;
+              }),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: const RemoteControlPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('hub-open-browser-row')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 1);
+        expect(launched.length, 1);
+        expect(launched.single.$1.host, 'localhost');
+        expect(launched.single.$1.fragment, 't=boot-gen-1');
+        expect(launched.single.$2, isFalse);
+      },
+    );
+
+    test(
+      'HubController tracks local cookie consumer across rebuilds (WebView->WebView reuses cookie, Chrome<->WebView restarts cleanly)',
+      () async {
+        final fake = _FakeHubRuntimeChannel()
+          ..asyncRebuildMode = true
+          ..singleUsePerGeneration = true;
+        addTearDown(fake.dispose);
+
+        final container = ProviderContainer(
+          overrides: [runtimeChannelProvider.overrideWithValue(fake)],
+        );
+        addTearDown(container.dispose);
+
+        container.read(localRuntimeProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // 1. First WebView launch starts Hub gen-1 and consumes its #t= token.
+        final wv1 = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(wv1.ok, isTrue);
+        expect(wv1.restarted, isFalse);
+        expect(wv1.hasBootstrapToken, isTrue);
+        expect(extractHubBootstrapToken(wv1.url!), 'boot-gen-1');
+        expect(fake.startHubCalls, 1);
+        expect(fake.stopHubCalls, 0);
+
+        // 2. Second WebView launch on same Hub reuses WebView cookie without restarting!
+        final wv2 = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(wv2.ok, isTrue);
+        expect(wv2.restarted, isFalse);
+        expect(wv2.hasBootstrapToken, isFalse);
+        expect(fake.startHubCalls, 1);
+        expect(fake.stopHubCalls, 0);
+
+        // 3. Switching to Chrome restarts Hub -> gen-2 and hands Chrome a fresh #t= token!
+        final chrome = await container
+            .read(hubProvider.notifier)
+            .resolveFreshBrowserUrl(hostTheme: 'light');
+        expect(chrome.ok, isTrue);
+        expect(chrome.restarted, isTrue);
+        expect(chrome.hasBootstrapToken, isTrue);
+        expect(extractHubBootstrapToken(chrome.url!), 'boot-gen-2');
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 2);
+
+        // 4. Returning to embedded WebView after Chrome restarted Hub automatically restarts
+        //    local Hub -> gen-3 so WebView gets a valid CSRF cookie instead of white-screening!
+        final wv3 = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(wv3.ok, isTrue);
+        expect(wv3.restarted, isTrue);
+        expect(wv3.hasBootstrapToken, isTrue);
+        expect(extractHubBootstrapToken(wv3.url!), 'boot-gen-3');
+        expect(fake.stopHubCalls, 2);
+        expect(fake.startHubCalls, 3);
+      },
+    );
+
+    testWidgets(
+      'HubWebViewPage aborts Chrome launch cleanly if local Hub restart fails instead of opening a white screen',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            nativeInstalled: true,
+            installedVersion: '1.6.1',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/',
+          ),
+        )
+          ..omitTokenUntilRestart = true
+          ..asyncRebuildMode = true
+          ..singleUsePerGeneration = true
+          ..nextHubError = 'restart failed: port busy';
+        addTearDown(fake.dispose);
+
+        final launched = <(Uri, bool)>[];
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              webUrlLauncherProvider.overrideWithValue((
+                uri, {
+                external = false,
+              }) async {
+                launched.add((uri, external));
+                return true;
+              }),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) => Center(child: Text('WEBVIEW:$currentUrl')),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: const HubWebViewPage(
+                initialUrl: 'http://localhost:4400/',
+                title: '官方本地网页版',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('hub-webview-browser-btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.pumpAndSettle();
+
+        expect(launched, isEmpty);
+        await tester.tap(find.byKey(const ValueKey('hub-webview-logs-btn')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Chrome launch aborted'), findsOneWidget);
+      },
+    );
   });
 
   group('Plugin official local Hub OAuth handoff', () {

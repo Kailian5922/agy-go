@@ -63,29 +63,36 @@ Future<bool> openLocalHubWebUiFlow(
     );
   }
 
-  final started = await ref
-      .read(hubProvider.notifier)
-      .ensureStarted(workingDir: workspaceCwd);
+  final entry = preferBrowser
+      ? await ref.read(hubProvider.notifier).resolveFreshBrowserUrl(
+            route: route,
+            hostTheme: hostTheme,
+            workspaceUri: workspaceUri,
+            workingDir: workspaceCwd,
+            onRestarting: () {
+              if (context.mounted) {
+                showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
+              }
+            },
+          )
+      : await ref.read(hubProvider.notifier).resolveFreshWebViewUrl(
+            route: route,
+            hostTheme: hostTheme,
+            workspaceUri: workspaceUri,
+            workingDir: workspaceCwd,
+            onRestarting: () {
+              if (context.mounted) {
+                showBriefNotice(context, '正在重新生成应用内网页登录令牌…');
+              }
+            },
+          );
   if (!context.mounted) return false;
-  if (!started.ok) {
-    showBriefNotice(context, started.error ?? '启动本地官方网页版失败');
+  if (!entry.ok) {
+    showBriefNotice(context, entry.error ?? '启动本地官方网页版失败');
     return false;
   }
 
-  final freshUrl = await ref
-      .read(hubProvider.notifier)
-      .resolveOpenUrl(
-        route: route,
-        hostTheme: hostTheme,
-        workspaceUri: workspaceUri,
-      );
-  if (!context.mounted) return false;
-  final targetUrl = freshUrl ?? started.url;
-  if (targetUrl == null || targetUrl.isEmpty) {
-    showBriefNotice(context, '未能获取本地官方网页版入口地址');
-    return false;
-  }
-
+  final targetUrl = entry.url!;
   onBeforeOpen?.call();
   if (preferBrowser) {
     final opened = await ref
@@ -331,32 +338,42 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
           : 'light';
       final workspaceCwd = ref.read(chatProvider).sessionCwd;
       final workspaceUri = _activeWorkspaceUri(ref);
-      final hubCtrl = ref.read(hubProvider.notifier);
 
-      final started = await hubCtrl.ensureStarted(workingDir: workspaceCwd);
+      final entry = preferBrowser
+          ? await ref.read(hubProvider.notifier).resolveFreshBrowserUrl(
+                route: route,
+                hostTheme: hostTheme,
+                workspaceUri: workspaceUri,
+                workingDir: workspaceCwd,
+                onRestarting: () {
+                  if (mounted) {
+                    showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
+                  }
+                },
+              )
+          : await ref.read(hubProvider.notifier).resolveFreshWebViewUrl(
+                route: route,
+                hostTheme: hostTheme,
+                workspaceUri: workspaceUri,
+                workingDir: workspaceCwd,
+                onRestarting: () {
+                  if (mounted) {
+                    showBriefNotice(context, '正在重新生成应用内网页登录令牌…');
+                  }
+                },
+              );
       if (!mounted) return;
-      if (!started.ok) {
-        showBriefNotice(context, started.error ?? '启动本地官方网页版失败');
+      if (!entry.ok) {
+        showBriefNotice(context, entry.error ?? '启动本地官方网页版失败');
         return;
       }
-
-      final freshUrl = await hubCtrl.resolveOpenUrl(
-        route: route,
-        hostTheme: hostTheme,
-        workspaceUri: workspaceUri,
-      );
-      if (!mounted) return;
-      final targetUrl = freshUrl ?? started.url;
-      if (targetUrl == null || targetUrl.isEmpty) {
-        showBriefNotice(context, '未能获取本地官方网页版地址');
-        return;
-      }
+      final targetUrl = entry.url!;
 
       if (preferBrowser) {
-        final opened = await hubCtrl.openInBrowser(
-          url: targetUrl,
-          external: false,
-        );
+        final opened = await ref.read(hubProvider.notifier).openInBrowser(
+              url: targetUrl,
+              external: false,
+            );
         if (!mounted) return;
         if (!opened) {
           showBriefNotice(context, '未能打开浏览器，请先复制下方链接手动打开');
@@ -406,8 +423,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
   }
 
   Future<void> _copyHubLink() async {
-    final hubCtrl = ref.read(hubProvider.notifier);
-    final fresh = await hubCtrl.resolveOpenUrl(
+    final fresh = await ref.read(hubProvider.notifier).resolveOpenUrl(
       route: _activeConversationRoute(ref),
       hostTheme: Theme.of(context).brightness == Brightness.dark
           ? 'dark'
