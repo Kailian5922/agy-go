@@ -246,8 +246,23 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         );
       case RuntimeOAuthUrlEvent(:final url):
         state = state.copyWith(pendingOAuthUrl: url);
-      case RuntimeOAuthDoneEvent():
+      case RuntimeOAuthDoneEvent(:final exitCode):
         state = state.copyWith(clearOAuthUrl: true);
+        if (exitCode == 0) {
+          unawaited(_restartAfterOAuthLogin());
+        }
+    }
+  }
+
+  Future<void> _restartAfterOAuthLogin() async {
+    if (!ref.mounted) return;
+    final phase = state.status.phase;
+    if (phase == RuntimePhase.running || phase == RuntimePhase.starting) {
+      await stop();
+      if (!ref.mounted) return;
+      await start();
+    } else if (phase == RuntimePhase.installed || phase == RuntimePhase.error) {
+      await start();
     }
   }
 

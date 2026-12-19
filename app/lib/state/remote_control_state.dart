@@ -8,7 +8,6 @@ import '../runtime/runtime_models.dart';
 import 'agy_config_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
-import 'plugin_marketplace_state.dart';
 import 'runtime_state.dart';
 import 'sessions_state.dart';
 import 'settings_state.dart';
@@ -608,7 +607,6 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     if (!ref.mounted) return;
     final futures = <Future<void>>[
       ref.read(agyConfigProvider.notifier).refresh(),
-      ref.read(pluginMarketplaceProvider.notifier).refreshInstalledFromCli(),
     ];
     if (ref.read(activeConnectionProvider).value != null) {
       futures.add(ref.read(sessionsProvider.notifier).refresh());

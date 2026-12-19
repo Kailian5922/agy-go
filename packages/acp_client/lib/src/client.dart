@@ -135,7 +135,7 @@ class AcpClient {
   Future<AcpSessionListPage> listSessions({
     String? cwd,
     String? cursor,
-    Duration timeout = const Duration(seconds: 15),
+    Duration timeout = const Duration(seconds: 30),
   }) async {
     final result = await _peer.sendRequest(
       'session/list',

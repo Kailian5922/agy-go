@@ -616,20 +616,24 @@ class AgyInstaller(private val context: Context) {
             )
             listener.onLog("[appine-installer] synced $certCount Android CA certs into Debian 13 store")
         }
-        runCatching { File(appineDir, ".dns-v3").writeText("ok\n", Charsets.UTF_8) }
+        runCatching { File(appineDir, ".dns-v4").writeText("ok\n", Charsets.UTF_8) }
     }
 
     /**
-     * One-time idempotent migration ensuring existing Appine / PRoot installations use
-     * Go-compatible DNS options (`options timeout:2 attempts:2`, strictly without `no-aaaa`
-     * which forces Go off its pure-Go resolver onto CGo glibc `getaddrinfo`) and `ip6-localhost`
-     * hosts mapping without requiring a full environment reinstall.
+     * One-time idempotent migration restoring devices that received earlier `.dns-v2`/`.dns-v3`
+     * writes back to the clean `v2.0.0` `/etc/resolv.conf` and `/etc/hosts` configuration.
      */
     fun ensureFastDnsConfig(backend: RuntimeBackend) {
         when (backend) {
             RuntimeBackend.APPINE -> {
-                val marker = File(appineDir, ".dns-v3")
+                val marker = File(appineDir, ".dns-v4")
                 if (marker.isFile) return
+                val hadLegacyMigration =
+                    File(appineDir, ".dns-v2").isFile || File(appineDir, ".dns-v3").isFile
+                if (!hadLegacyMigration) {
+                    runCatching { marker.writeText("ok\n", Charsets.UTF_8) }
+                    return
+                }
                 val runner = resolveAppineExecutable() ?: return
                 if (!appineStoreDir.isDirectory) return
                 val files = listOf(
@@ -648,6 +652,7 @@ class AgyInstaller(private val context: Context) {
                     )
                 }
                 runCatching { File(appineDir, ".dns-v2").delete() }
+                runCatching { File(appineDir, ".dns-v3").delete() }
                 runCatching { marker.writeText("ok\n", Charsets.UTF_8) }
             }
             RuntimeBackend.PROOT -> {
@@ -656,28 +661,9 @@ class AgyInstaller(private val context: Context) {
                 val resolv = File(etcDir, "resolv.conf")
                 if (resolv.isFile) {
                     val cur = runCatching { resolv.readText(Charsets.UTF_8) }.getOrDefault("")
-                    val cleaned = cur
-                        .replace(Regex("""\bno-aaaa\b"""), "")
-                        .replace(Regex("""[ \t]+\n"""), "\n")
-                        .trimEnd()
-                    val next = if (cleaned.contains("options ")) {
-                        "$cleaned\n"
-                    } else {
-                        "$cleaned\noptions timeout:2 attempts:2\n"
-                    }
-                    if (next != cur) {
-                        runCatching { resolv.writeText(next, Charsets.UTF_8) }
-                    }
-                }
-                val hosts = File(etcDir, "hosts")
-                if (hosts.isFile) {
-                    val cur = runCatching { hosts.readText(Charsets.UTF_8) }.getOrDefault("")
-                    if (!cur.contains("ip6-localhost")) {
+                    if (cur.contains("no-aaaa") || cur.contains("options timeout:2 attempts:2")) {
                         runCatching {
-                            hosts.writeText(
-                                "${cur.trimEnd()}\n::1 localhost ip6-localhost\n",
-                                Charsets.UTF_8,
-                            )
+                            resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n", Charsets.UTF_8)
                         }
                     }
                 }
@@ -983,14 +969,11 @@ class AgyInstaller(private val context: Context) {
         val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
         val resolv = File(etcDir, "resolv.conf")
         deletePathForce(resolv)
-        resolv.writeText(
-            "nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions timeout:2 attempts:2\n",
-            Charsets.UTF_8,
-        )
+        resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n", Charsets.UTF_8)
 
         val hosts = File(etcDir, "hosts")
         if (!hosts.isFile) {
-            hosts.writeText("127.0.0.1 localhost\n::1 localhost ip6-localhost\n", Charsets.UTF_8)
+            hosts.writeText("127.0.0.1 localhost\n::1 localhost\n", Charsets.UTF_8)
         }
 
         // Prevent apt `_apt` sandbox privilege-drop errors inside unprivileged PRoot.

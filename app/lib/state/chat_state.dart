@@ -1321,14 +1321,9 @@ class ChatController extends Notifier<ChatState> {
     await prepareDraftSession();
   }
 
-  /// Refreshes available models and thinking levels from the live ACP server.
-  ///
-  /// - On a new chat (`sessionId == null`), refreshes the pre-warmed draft session
-  ///   (disposing any previous draft so empty `Untitled Conversation` rows never leak).
-  /// - Inside an active session (`sessionId != null`), opens a lightweight no-MCP
-  ///   probe `session/new`, merges newly available models into the current session
-  ///   without overriding its active selection, and immediately deletes/closes the
-  ///   temporary probe session.
+  /// Refreshes available models and thinking levels from the live ACP server
+  /// using a lightweight no-MCP probe `session/new` that is immediately deleted
+  /// or closed afterwards (never preloading MCP servers or leaking empty chats).
   Future<bool> refreshModelCatalog({bool silent = false}) {
     final inFlight = _catalogRefreshFuture;
     if (inFlight != null) return inFlight;
@@ -1346,19 +1341,33 @@ class ChatController extends Notifier<ChatState> {
     final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
     if (conn == null || state.isSending) return false;
 
-    if (state.sessionId == null) {
-      final prevConfigs = state.transcript.configOptions;
-      final sid = await prepareDraftSession(forceRefresh: true);
-      if (!ref.mounted || _activeConn != conn) return false;
-      if (sid == null && silent && prevConfigs.isNotEmpty) {
-        // Keep previously cached models visible without surfacing background errors.
-        state = state.copyWith(clearModelError: true);
+    // During silent startup refreshes, yield while the drawer's initial
+    // `session/list` is in flight so `session/list` never contends with a probe.
+    if (silent && ref.read(sessionsProvider).loading) {
+      final container = ref.container;
+      final done = Completer<void>();
+      final sub = container.listen<bool>(
+        sessionsProvider.select((s) => s.loading),
+        (_, loading) {
+          if (!loading && !done.isCompleted) done.complete();
+        },
+      );
+      try {
+        if (container.read(sessionsProvider).loading) {
+          await done.future.timeout(
+            const Duration(seconds: 4),
+            onTimeout: () {},
+          );
+        }
+      } finally {
+        sub.close();
       }
-      return sid != null;
+      if (!ref.mounted || _activeConn != conn || state.isSending) return false;
     }
 
-    final activeSid = state.sessionId!;
-    final cwd = state.sessionCwd?.trim().isNotEmpty == true
+    final activeSid = state.sessionId;
+    final prevConfigs = state.transcript.configOptions;
+    final cwd = activeSid != null && state.sessionCwd?.trim().isNotEmpty == true
         ? state.sessionCwd!.trim()
         : ref.read(effectiveWorkingDirProvider);
     state = state.copyWith(
@@ -1377,6 +1386,24 @@ class ChatController extends Notifier<ChatState> {
       if (handle.modes != null) _cachedModes = handle.modes;
       final freshConfigs = handle.configOptions;
       if (freshConfigs.isNotEmpty) {
+        if (activeSid == null) {
+          final adjusted = _applyLocalPreferencesToCatalog(freshConfigs);
+          _recordAndPersistCatalog(conn, adjusted);
+          if (state.sessionId == null) {
+            if (state.draftSessionId != null || _reusableDraft != null) {
+              _discardDraftSession(conn);
+            }
+            state = state.copyWith(
+              transcript: state.transcript.copyWith(
+                modes: handle.modes ?? state.transcript.modes,
+                configOptions: adjusted,
+              ),
+              isPreparingModels: false,
+              clearModelError: true,
+            );
+          }
+          return true;
+        }
         _recordAndPersistCatalog(conn, freshConfigs);
         _updateSessionState(activeSid, (cur) {
           final merged = mergeRefreshedModelCatalog(
@@ -1391,20 +1418,33 @@ class ChatController extends Notifier<ChatState> {
         });
         return true;
       }
-      _updateSessionState(
-        activeSid,
-        (cur) => cur.copyWith(isPreparingModels: false),
-      );
+      if (activeSid == null) {
+        state = state.copyWith(isPreparingModels: false);
+      } else {
+        _updateSessionState(
+          activeSid,
+          (cur) => cur.copyWith(isPreparingModels: false),
+        );
+      }
       return false;
     } catch (e) {
       if (ref.mounted && _activeConn == conn) {
-        _updateSessionState(
-          activeSid,
-          (cur) => cur.copyWith(
+        if (activeSid == null) {
+          state = state.copyWith(
             isPreparingModels: false,
-            modelError: silent ? cur.modelError : '刷新模型列表失败：$e',
-          ),
-        );
+            modelError: (silent && prevConfigs.isNotEmpty)
+                ? state.modelError
+                : '刷新模型列表失败：$e',
+          );
+        } else {
+          _updateSessionState(
+            activeSid,
+            (cur) => cur.copyWith(
+              isPreparingModels: false,
+              modelError: silent ? cur.modelError : '刷新模型列表失败：$e',
+            ),
+          );
+        }
       }
       return false;
     } finally {

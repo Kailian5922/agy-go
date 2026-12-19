@@ -38,13 +38,9 @@ object AppineRuntime {
      * Appine's userspace kernel runs an in-process DNS stub at `127.0.0.53` forwarding to
      * Android's native `android_res_nsend` resolver (preserving VPN and Private DNS).
      * Docker's `debian:trixie` tarball ships an empty `/etc/resolv.conf`, so we overwrite it.
-     *
-     * IMPORTANT: Keep only Go-recognized resolv.conf options (`timeout`, `attempts`).
-     * Unknown options such as `no-aaaa` set `dnsConfig.unknownOpt = true` in Go's `net`
-     * package and force CGo glibc `getaddrinfo()` fallback inside Appine, causing stalls.
      */
-    const val DEBIAN13_RESOLV_CONF = "nameserver 127.0.0.53\noptions timeout:2 attempts:2\n"
-    const val DEBIAN13_HOSTS = "127.0.0.1 localhost\n::1 localhost ip6-localhost\n"
+    const val DEBIAN13_RESOLV_CONF = "nameserver 127.0.0.53\n"
+    const val DEBIAN13_HOSTS = "127.0.0.1 localhost\n::1 localhost\n"
     const val DEBIAN13_APT_CONF = "APT::Sandbox::User \"root\";\n"
 
     val DEBIAN13_APT_SOURCES: String =

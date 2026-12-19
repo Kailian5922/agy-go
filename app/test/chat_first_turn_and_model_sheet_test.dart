@@ -823,6 +823,8 @@ void main() {
       final client = AcpClient(clientTransport);
       final agent = AcpJsonRpcPeer(agentTransport);
       var newSessionCalls = 0;
+      final probeMcpCounts = <int>[];
+      final deletedIds = <String>[];
 
       agent.onRequest('initialize', (_) async => {
             'protocolVersion': 1,
@@ -833,8 +835,10 @@ void main() {
             },
           });
       agent.onRequest('session/list', (_) async => {'sessions': const <Object?>[]});
-      agent.onRequest('session/new', (_) async {
+      agent.onRequest('session/new', (p) async {
         newSessionCalls++;
+        final mcpList = p['mcpServers'] as List?;
+        probeMcpCounts.add(mcpList?.length ?? 0);
         return {
           'sessionId': 'draft-upgraded-$newSessionCalls',
           'configOptions': [
@@ -852,7 +856,10 @@ void main() {
           ],
         };
       });
-      agent.onRequest('session/delete', (_) async => <String, Object?>{});
+      agent.onRequest('session/delete', (p) async {
+        deletedIds.add('${p['sessionId']}');
+        return <String, Object?>{};
+      });
 
       final init = await client.initialize();
       final conn = HostConnection(
@@ -881,8 +888,11 @@ void main() {
       await container.read(activeConnectionProvider.future);
       await Future<void>.delayed(const Duration(milliseconds: 80));
 
-      // Version mismatch (1.5.32 -> 1.6.1) triggered an automatic background refresh!
+      // Version mismatch (1.5.32 -> 1.6.1) triggered a lightweight zero-MCP probe
+      // and deleted the temporary probe session immediately afterwards!
       expect(newSessionCalls, 1);
+      expect(probeMcpCounts, [0]);
+      expect(deletedIds, contains('draft-upgraded-1'));
       final models = container
           .read(chatProvider)
           .modelConfigOption!
@@ -1067,4 +1077,80 @@ void main() {
       expect(deletedIds, contains('probe-session-$probeCount'));
     },
   );
+
+  test(
+    'LocalRuntimeController auto-restarts running engine after OAuth login succeeds (code=0) and ignores cancelled login',
+    () async {
+      final events = StreamController<RuntimeEvent>.broadcast();
+      final lifecycleCalls = <String>[];
+      final channel = _OAuthLifecycleRuntimeChannel(
+        eventStream: events.stream,
+        lifecycleCalls: lifecycleCalls,
+      );
+
+      final container = ProviderContainer(
+        overrides: [runtimeChannelProvider.overrideWithValue(channel)],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await events.close();
+      });
+
+      container.listen(localRuntimeProvider, (_, _) {});
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(container.read(localRuntimeProvider).status.phase, RuntimePhase.running);
+
+      // Cancelled OAuth login (code=101) clears pending URL without restarting.
+      events.add(const RuntimeOAuthUrlEvent('https://accounts.google.com/o/oauth2/auth'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(localRuntimeProvider).pendingOAuthUrl, isNotNull);
+
+      events.add(const RuntimeOAuthDoneEvent(101));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(container.read(localRuntimeProvider).pendingOAuthUrl, isNull);
+      expect(lifecycleCalls, isEmpty);
+
+      // Successful OAuth login (code=0) stops and restarts local `agy acp` so
+      // newly persisted Google credentials take effect immediately.
+      events.add(const RuntimeOAuthDoneEvent(0));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(lifecycleCalls, ['stop', 'start']);
+    },
+  );
 }
+
+class _OAuthLifecycleRuntimeChannel extends _FakeRuntimeChannel {
+  const _OAuthLifecycleRuntimeChannel({
+    required this.eventStream,
+    required this.lifecycleCalls,
+  });
+
+  final Stream<RuntimeEvent> eventStream;
+  final List<String> lifecycleCalls;
+
+  @override
+  Stream<RuntimeEvent> events() => eventStream;
+
+  @override
+  Future<RuntimeUpdateCheck> checkUpdate() async => const RuntimeUpdateCheck(
+    installedVersion: '1.6.1',
+    latestVersion: '1.6.1',
+    platform: 'linux-arm64',
+    updateAvailable: false,
+  );
+
+  @override
+  Future<void> stop() async {
+    lifecycleCalls.add('stop');
+  }
+
+  @override
+  Future<void> start({
+    bool? phoneStorage,
+    List<String>? extraBinds,
+    String? workingDir,
+  }) async {
+    lifecycleCalls.add('start');
+  }
+}
+

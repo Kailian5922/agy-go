@@ -115,6 +115,12 @@ void main() {
         ),
         isNull,
       );
+      expect(
+        parseRetryFromLogLine(
+          "W1219 11:58:17.753374 754 session_handlers.go:689] Failed to preload the session's MCP servers: context deadline exceeded",
+        ),
+        isNull,
+      );
       // Genuine HTTP / RPC 429 & 5xx status codes still parse accurately.
       final status429 = parseRetryFromLogLine(
         '[acp] request failed with status_code=429, backoff 3s',
