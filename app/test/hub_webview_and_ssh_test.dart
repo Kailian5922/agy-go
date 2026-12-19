@@ -38,6 +38,7 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   int startHubCalls = 0;
   int stopHubCalls = 0;
   int mintCalls = 0;
+  int runPluginCommandCalls = 0;
   bool omitTokenUntilRestart = false;
   bool asyncRebuildMode = false;
   bool singleUsePerGeneration = false;
@@ -45,6 +46,15 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   int _lastConsumedGeneration = -1;
   String? nextHubError;
   int nextPort = 4400;
+
+  @override
+  Future<Map<String, Object?>> runPluginCommand(
+    List<String> args, {
+    int timeoutSeconds = 120,
+  }) async {
+    runPluginCommandCalls++;
+    return const {'exitCode': 0, 'stdout': '[]', 'stderr': ''};
+  }
 
   void emitHubLog(String line) {
     _emitStatus(
@@ -844,6 +854,11 @@ void main() {
         expect(extractHubBootstrapToken(wv3.url!), 'boot-gen-3');
         expect(fake.stopHubCalls, 2);
         expect(fake.startHubCalls, 3);
+
+        // 5. Returning from WebView/Chrome must NOT spawn an extra CLI plugin process
+        //    that would contend with live `agy acp` + `agy --hub` Appine instances.
+        await container.read(hubProvider.notifier).syncAfterWebExit();
+        expect(fake.runPluginCommandCalls, 0);
       },
     );
 

@@ -116,7 +116,7 @@ class AcpClient {
     required String cwd,
     List<AcpMcpServerConfig> mcpServers = const [],
     List<String> additionalDirectories = const [],
-    Duration timeout = const Duration(seconds: 30),
+    Duration timeout = const Duration(seconds: 60),
   }) async {
     final result = await _peer.sendRequest(
       'session/new',

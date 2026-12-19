@@ -704,10 +704,13 @@ TurnRetryInfo? parseRetryFromLogLine(String rawLine, {DateTime? now}) {
   if (cleaned.isEmpty) return null;
   final lower = cleaned.toLowerCase();
 
-  // Ignore routine AGY Go runtime lifecycle lines.
+  // Ignore routine AGY Go runtime lifecycle lines and non-fatal MCP/plugin
+  // name-reservation warnings during `session/new` (not a network retry).
   if (lower.startsWith('[runtime]') ||
       lower.startsWith('[bridge]') ||
-      lower.startsWith('[installer]')) {
+      lower.startsWith('[installer]') ||
+      lower.contains('not reserving their names') ||
+      lower.contains('listing the mcp servers of config files and plugins')) {
     return null;
   }
 

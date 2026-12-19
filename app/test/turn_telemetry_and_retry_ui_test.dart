@@ -109,6 +109,12 @@ void main() {
         ),
         isNull,
       );
+      expect(
+        parseRetryFromLogLine(
+          'W1219 11:12:07.839132 1111 session_handlers.go:116] Listing the MCP servers of config files and plugins: context deadline exceeded; not reserving their names',
+        ),
+        isNull,
+      );
       // Genuine HTTP / RPC 429 & 5xx status codes still parse accurately.
       final status429 = parseRetryFromLogLine(
         '[acp] request failed with status_code=429, backoff 3s',

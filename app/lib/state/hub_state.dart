@@ -7,7 +7,6 @@ import '../runtime/runtime_models.dart';
 import 'agy_config_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
-import 'plugin_marketplace_state.dart';
 import 'remote_control_state.dart';
 import 'runtime_state.dart';
 import 'sessions_state.dart';
@@ -970,13 +969,16 @@ class HubController extends Notifier<HubState> {
     return opened;
   }
 
-  /// Synchronizes sessions, local MCP/plugin configs, and installed CLI plugins
+  /// Synchronizes local MCP/plugin configs from disk and refreshes sessions
   /// after closing the embedded Hub WebView or returning from Chrome Custom Tabs.
+  ///
+  /// Deliberately avoids spawning an extra `agy plugin list --json` Appine/PRoot
+  /// process on resume so it never contends with live `agy acp` + `agy --hub`
+  /// processes for the Appine inode store or `~/.gemini/antigravity-cli`.
   Future<void> syncAfterWebExit() async {
     final container = ref.container;
     final futures = <Future<void>>[
       container.read(agyConfigProvider.notifier).refresh(),
-      container.read(pluginMarketplaceProvider.notifier).refreshInstalledFromCli(),
     ];
     if (container.read(activeConnectionProvider).value != null) {
       futures.add(container.read(sessionsProvider.notifier).refresh());

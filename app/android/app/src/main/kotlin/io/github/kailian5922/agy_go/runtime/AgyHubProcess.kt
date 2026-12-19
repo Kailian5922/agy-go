@@ -89,7 +89,6 @@ class AgyHubProcess(
     fun start() {
         val activeBackend = resolveActiveBackend()
         installer.ensureDirectories()
-        runCatching { installer.ensureFastDnsConfig(activeBackend) }
         runCatching { AgyAuthHelper.applySettings(installer.homeDir, authConfig) }
 
         val port = allocateAvailablePort(preferredPort)

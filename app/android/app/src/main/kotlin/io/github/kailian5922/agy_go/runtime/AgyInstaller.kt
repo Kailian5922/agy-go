@@ -616,18 +616,19 @@ class AgyInstaller(private val context: Context) {
             )
             listener.onLog("[appine-installer] synced $certCount Android CA certs into Debian 13 store")
         }
-        runCatching { File(appineDir, ".dns-v2").writeText("ok\n", Charsets.UTF_8) }
+        runCatching { File(appineDir, ".dns-v3").writeText("ok\n", Charsets.UTF_8) }
     }
 
     /**
-     * One-time idempotent migration ensuring existing Appine / PRoot installations receive
-     * fast IPv4-first DNS (`options timeout:2 attempts:2 no-aaaa`) and `ip6-localhost` hosts
-     * mapping without requiring a full environment reinstall.
+     * One-time idempotent migration ensuring existing Appine / PRoot installations use
+     * Go-compatible DNS options (`options timeout:2 attempts:2`, strictly without `no-aaaa`
+     * which forces Go off its pure-Go resolver onto CGo glibc `getaddrinfo`) and `ip6-localhost`
+     * hosts mapping without requiring a full environment reinstall.
      */
     fun ensureFastDnsConfig(backend: RuntimeBackend) {
         when (backend) {
             RuntimeBackend.APPINE -> {
-                val marker = File(appineDir, ".dns-v2")
+                val marker = File(appineDir, ".dns-v3")
                 if (marker.isFile) return
                 val runner = resolveAppineExecutable() ?: return
                 if (!appineStoreDir.isDirectory) return
@@ -646,6 +647,7 @@ class AgyInstaller(private val context: Context) {
                         timeoutSec = 20L,
                     )
                 }
+                runCatching { File(appineDir, ".dns-v2").delete() }
                 runCatching { marker.writeText("ok\n", Charsets.UTF_8) }
             }
             RuntimeBackend.PROOT -> {
@@ -654,13 +656,17 @@ class AgyInstaller(private val context: Context) {
                 val resolv = File(etcDir, "resolv.conf")
                 if (resolv.isFile) {
                     val cur = runCatching { resolv.readText(Charsets.UTF_8) }.getOrDefault("")
-                    if (!cur.contains("no-aaaa")) {
-                        runCatching {
-                            resolv.writeText(
-                                "${cur.trimEnd()}\noptions timeout:2 attempts:2 no-aaaa\n",
-                                Charsets.UTF_8,
-                            )
-                        }
+                    val cleaned = cur
+                        .replace(Regex("""\bno-aaaa\b"""), "")
+                        .replace(Regex("""[ \t]+\n"""), "\n")
+                        .trimEnd()
+                    val next = if (cleaned.contains("options ")) {
+                        "$cleaned\n"
+                    } else {
+                        "$cleaned\noptions timeout:2 attempts:2\n"
+                    }
+                    if (next != cur) {
+                        runCatching { resolv.writeText(next, Charsets.UTF_8) }
                     }
                 }
                 val hosts = File(etcDir, "hosts")
@@ -978,7 +984,7 @@ class AgyInstaller(private val context: Context) {
         val resolv = File(etcDir, "resolv.conf")
         deletePathForce(resolv)
         resolv.writeText(
-            "nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions timeout:2 attempts:2 no-aaaa\n",
+            "nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions timeout:2 attempts:2\n",
             Charsets.UTF_8,
         )
 
