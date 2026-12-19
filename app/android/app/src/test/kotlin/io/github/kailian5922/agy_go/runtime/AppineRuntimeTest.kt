@@ -167,7 +167,11 @@ class AppineRuntimeTest {
 
     @Test
     fun debian13ConfigIncludesDnsStubAndTrixieSources() {
-        assertEquals("nameserver 127.0.0.53\n", AppineRuntime.DEBIAN13_RESOLV_CONF)
+        assertEquals(
+            "nameserver 127.0.0.53\noptions timeout:2 attempts:2 no-aaaa\n",
+            AppineRuntime.DEBIAN13_RESOLV_CONF,
+        )
+        assertTrue(AppineRuntime.DEBIAN13_HOSTS.contains("ip6-localhost"))
         assertTrue(AppineRuntime.DEBIAN13_APT_SOURCES.contains("Suites: trixie trixie-updates"))
         assertTrue(AppineRuntime.DEBIAN13_APT_SOURCES.contains("Suites: trixie-security"))
         assertEquals(64, AppineRuntime.DEBIAN13_ROOTFS_SHA256.length)

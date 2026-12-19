@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:acp_client/acp_client.dart';
 import 'package:agy_go/app.dart';
 import 'package:agy_go/runtime/runtime_channel.dart';
+import 'package:agy_go/runtime/runtime_models.dart';
 import 'package:agy_go/state/chat_state.dart';
 import 'package:agy_go/state/connection_state.dart';
 import 'package:agy_go/state/runtime_state.dart';
@@ -12,6 +14,7 @@ import 'package:agy_go/ui/chat/activity_strip.dart';
 import 'package:agy_go/ui/chat/model_sheet.dart';
 import 'package:agy_go/ui/chat/permission_controls.dart';
 import 'package:agy_remote/agy_remote.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +31,47 @@ class _StubConnectionController extends ActiveConnectionController {
 
 class _FakeRuntimeChannel extends RuntimeChannel {
   const _FakeRuntimeChannel();
+
+  @override
+  Future<RuntimeStatus> getStatus() async => const RuntimeStatus(
+    phase: RuntimePhase.running,
+    nativeInstalled: true,
+    installedVersion: '1.6.1',
+  );
+
+  @override
+  Future<List<String>> getLogs() async => const [];
+
+  @override
+  Future<PhoneStorageStatus> storageStatus() async =>
+      const PhoneStorageStatus();
+
+  @override
+  Future<void> setAuthConfig({
+    required String mode,
+    required String apiKey,
+    required String baseUrl,
+  }) async {}
+
+  @override
+  Future<void> setExecutionPolicy({
+    required String agentMode,
+    required String toolPermission,
+    required String artifactReviewPolicy,
+    required bool allowNonWorkspaceAccess,
+    required String queuedMessages,
+    String activeMainAgent = '',
+  }) async {}
+
+  @override
+  Future<PhoneStorageStatus> setPhoneStorage(bool enabled) async =>
+      const PhoneStorageStatus();
+
+  @override
+  Future<void> setRuntimeMode(String mode) async {}
+
+  @override
+  Stream<RuntimeEvent> events() => const Stream.empty();
 
   @override
   Future<Map<String, Object?>> fetchQuota() async => const {
@@ -748,6 +792,279 @@ void main() {
       expect((doneActRect.center.dy - donePermRect.center.dy).abs(), lessThan(2));
       expect((doneActRect.height - donePermRect.height).abs(), lessThan(1.5));
       expect(donePermRect.height, lessThanOrEqualTo(36));
+    },
+  );
+
+  test(
+    'Stale or CLI-upgraded model catalog auto-refreshes to show new models while fresh cache stays silent',
+    () async {
+      // Seed a legacy/outdated catalog (old CLI 1.5.32 without Gemini Helium).
+      SharedPreferences.setMockInitialValues({
+        'agy.modelCatalog.local.local': jsonEncode({
+          'agentVersion': '1.5.32',
+          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+          'configOptions': [
+            {
+              'id': 'model',
+              'name': 'Model',
+              'type': 'select',
+              'category': 'model',
+              'currentValue': 'gemini-4-argon',
+              'options': [
+                {'value': 'gemini-4-argon', 'name': 'Gemini 4 Argon'},
+              ],
+            },
+          ],
+          'thoughtByModel': <String, Object?>{},
+        }),
+      });
+
+      final (clientTransport, agentTransport) = MemoryAcpTransport.pair();
+      final client = AcpClient(clientTransport);
+      final agent = AcpJsonRpcPeer(agentTransport);
+      var newSessionCalls = 0;
+
+      agent.onRequest('initialize', (_) async => {
+            'protocolVersion': 1,
+            'agentInfo': {'name': 'antigravity-cli', 'version': '1.6.1'},
+            'agentCapabilities': {
+              'loadSession': true,
+              'sessionCapabilities': {'delete': {}},
+            },
+          });
+      agent.onRequest('session/list', (_) async => {'sessions': const <Object?>[]});
+      agent.onRequest('session/new', (_) async {
+        newSessionCalls++;
+        return {
+          'sessionId': 'draft-upgraded-$newSessionCalls',
+          'configOptions': [
+            {
+              'id': 'model',
+              'name': 'Model',
+              'type': 'select',
+              'category': 'model',
+              'currentValue': 'gemini-4-argon',
+              'options': [
+                {'value': 'gemini-4-argon', 'name': 'Gemini 4 Argon'},
+                {'value': 'gemini-helium', 'name': 'Gemini Helium'},
+              ],
+            },
+          ],
+        };
+      });
+      agent.onRequest('session/delete', (_) async => <String, Object?>{});
+
+      final init = await client.initialize();
+      final conn = HostConnection(
+        host: const HostRef.local(),
+        label: '本机 Android',
+        client: client,
+        initResult: init,
+        defaultCwd: '/tmp/ws',
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          runtimeChannelProvider.overrideWithValue(const _FakeRuntimeChannel()),
+          activeConnectionProvider.overrideWith(
+            () => _StubConnectionController(conn),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await client.close();
+        await agent.close();
+      });
+
+      container.listen(chatProvider, (_, _) {});
+      await container.read(activeConnectionProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      // Version mismatch (1.5.32 -> 1.6.1) triggered an automatic background refresh!
+      expect(newSessionCalls, 1);
+      final models = container
+          .read(chatProvider)
+          .modelConfigOption!
+          .options
+          .map((o) => o.value)
+          .toList();
+      expect(models, containsAll(['gemini-4-argon', 'gemini-helium']));
+      expect(container.read(chatProvider.notifier).isModelCatalogStale, isFalse);
+
+      // Re-hydrating with a fresh same-version cache performs ZERO extra session/new calls.
+      final container2 = ProviderContainer(
+        overrides: [
+          runtimeChannelProvider.overrideWithValue(const _FakeRuntimeChannel()),
+          activeConnectionProvider.overrideWith(
+            () => _StubConnectionController(conn),
+          ),
+        ],
+      );
+      addTearDown(container2.dispose);
+      container2.listen(chatProvider, (_, _) {});
+      await container2.read(activeConnectionProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(newSessionCalls, 1);
+      expect(
+        container2
+            .read(chatProvider)
+            .modelConfigOption!
+            .options
+            .map((o) => o.value),
+        contains('gemini-helium'),
+      );
+    },
+  );
+
+  testWidgets(
+    'Active session supports ModelSheet refresh button, merges new models while keeping selection, and deletes probe session',
+    (tester) async {
+      final (clientTransport, agentTransport) = MemoryAcpTransport.pair();
+      final client = AcpClient(clientTransport);
+      final agent = AcpJsonRpcPeer(agentTransport);
+      final deletedIds = <String>[];
+      var probeCount = 0;
+
+      agent.onRequest('initialize', (_) async => {
+            'protocolVersion': 1,
+            'agentInfo': {'name': 'antigravity-cli', 'version': '1.6.1'},
+            'agentCapabilities': {
+              'loadSession': true,
+              'sessionCapabilities': {'list': {}, 'delete': {}},
+            },
+          });
+      agent.onRequest('session/list', (_) async => {
+            'sessions': [
+              {'sessionId': 'active-chat-1', 'cwd': '/tmp/ws', 'title': '已有对话'},
+            ],
+          });
+      agent.onRequest('session/load', (p) async => {
+            'sessionId': p['sessionId'],
+            'configOptions': [
+              {
+                'id': 'model',
+                'name': 'Model',
+                'type': 'select',
+                'category': 'model',
+                'currentValue': 'claude-sonnet-5-5',
+                'options': [
+                  {'value': 'claude-sonnet-5-5', 'name': 'Claude Sonnet 5.5'},
+                ],
+              },
+            ],
+          });
+      agent.onRequest('session/new', (_) async {
+        probeCount++;
+        return {
+          'sessionId': 'probe-session-$probeCount',
+          'configOptions': [
+            {
+              'id': 'model',
+              'name': 'Model',
+              'type': 'select',
+              'category': 'model',
+              'currentValue': 'gemini-helium',
+              'options': [
+                {'value': 'claude-sonnet-5-5', 'name': 'Claude Sonnet 5.5'},
+                {'value': 'gemini-helium', 'name': 'Gemini Helium'},
+              ],
+            },
+          ],
+        };
+      });
+      agent.onRequest('session/delete', (p) async {
+        deletedIds.add('${p['sessionId']}');
+        return <String, Object?>{};
+      });
+
+      final init = await client.initialize();
+      final conn = HostConnection(
+        host: const HostRef.local(),
+        label: '本机 Android',
+        client: client,
+        initResult: init,
+        defaultCwd: '/tmp/ws',
+      );
+
+      const phoneEventsChannel = MethodChannel('agy/phone/events');
+      const phoneMethodChannel = MethodChannel('agy/phone');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(phoneEventsChannel, (_) async => null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(phoneMethodChannel, (_) async => null);
+
+      final container = ProviderContainer(
+        overrides: [
+          runtimeChannelProvider.overrideWithValue(const _FakeRuntimeChannel()),
+          activeConnectionProvider.overrideWith(
+            () => _StubConnectionController(conn),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(phoneEventsChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(phoneMethodChannel, null);
+        container.dispose();
+        await client.close();
+        await agent.close();
+      });
+
+      container.listen(sessionsProvider, (_, _) {});
+      container.listen(chatProvider, (_, _) {});
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: AgyGoApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => unawaited(showModelModeSheet(context)),
+                    child: const Text('OPEN_MODELS'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Enter existing active session and let session/load finish cleanly.
+      container.read(sessionsProvider.notifier).selectSession('active-chat-1');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(container.read(chatProvider).sessionId, 'active-chat-1');
+      expect(container.read(chatProvider).isLoadingSession, isFalse);
+
+      // Open ModelSheet inside the active session and verify refresh button is visible!
+      await tester.tap(find.text('OPEN_MODELS'));
+      await tester.pumpAndSettle();
+      final refreshBtn = find.byKey(const ValueKey('model-sheet-refresh-btn'));
+      expect(refreshBtn, findsOneWidget);
+
+      final probesBefore = probeCount;
+      await tester.tap(refreshBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      // Active session kept its current model selection (`claude-sonnet-5-5`)
+      // while gaining the newly discovered `gemini-helium`, and cleaned up the probe!
+      expect(probeCount, probesBefore + 1);
+      final refreshedOpt = container.read(chatProvider).modelConfigOption!;
+      expect(refreshedOpt.currentValue, 'claude-sonnet-5-5');
+      expect(
+        refreshedOpt.options.map((o) => o.value),
+        containsAll(['claude-sonnet-5-5', 'gemini-helium']),
+      );
+      expect(deletedIds, contains('probe-session-$probeCount'));
     },
   );
 }

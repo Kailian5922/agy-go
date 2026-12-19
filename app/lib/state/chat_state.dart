@@ -402,9 +402,14 @@ class ChatController extends Notifier<ChatState> {
     String mcpSignature,
   })? _reusableDraft;
 
+  static const Duration _modelCatalogStaleAfter = Duration(minutes: 15);
+
   AcpSessionModeState? _cachedModes;
   List<AcpConfigOption> _cachedConfigOptions = const [];
   final Map<String, AcpConfigOption> _cachedThoughtByModel = {};
+  int? _cachedCatalogUpdatedAtMs;
+  String _cachedCatalogVersion = '';
+  Future<bool>? _catalogRefreshFuture;
 
   final Set<String> _allowAllSessions = {};
   final Map<String, AgyAgentMode> _sessionModes = {};
@@ -949,6 +954,9 @@ class ChatController extends Notifier<ChatState> {
     _cachedModes = null;
     _cachedConfigOptions = const [];
     _cachedThoughtByModel.clear();
+    _cachedCatalogUpdatedAtMs = null;
+    _cachedCatalogVersion = '';
+    _catalogRefreshFuture = null;
     _loadGeneration++;
     unawaited(_ensureSessionConfigMemoryLoaded());
 
@@ -1092,12 +1100,93 @@ class ChatController extends Notifier<ChatState> {
     ],
   };
 
+  String _catalogVersionFingerprint(HostConnection conn) {
+    final infoVer = conn.initResult.agentInfo?.version.trim() ?? '';
+    final cliVer = conn.isLocal
+        ? (ref.read(localRuntimeProvider).status.installedVersion?.trim() ?? '')
+        : '';
+    if (infoVer.isNotEmpty && cliVer.isNotEmpty && infoVer != cliVer) {
+      return '$infoVer|$cliVer';
+    }
+    return infoVer.isNotEmpty ? infoVer : cliVer;
+  }
+
+  /// Returns true when the cached model catalog is absent, older than 15 minutes,
+  /// missing a freshness timestamp (legacy cache), or belongs to a different
+  /// agent/CLI version (e.g. after upgrading `agy` CLI to pick up new models).
+  bool isModelCatalogStaleFor(HostConnection conn) {
+    if (_cachedConfigOptions.isEmpty) return true;
+    final updatedAt = _cachedCatalogUpdatedAtMs;
+    if (updatedAt == null || updatedAt <= 0) return true;
+    final ageMs = DateTime.now().millisecondsSinceEpoch - updatedAt;
+    if (ageMs >= _modelCatalogStaleAfter.inMilliseconds) return true;
+    final currentVer = _catalogVersionFingerprint(conn);
+    if (currentVer.isNotEmpty && currentVer != _cachedCatalogVersion) {
+      return true;
+    }
+    return false;
+  }
+
+  bool get isModelCatalogStale {
+    final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
+    if (conn == null) return false;
+    return isModelCatalogStaleFor(conn);
+  }
+
+  /// Merges freshly discovered model/config options into an active session's
+  /// `configOptions`, exposing newly launched models while preserving the
+  /// session's currently selected value whenever it remains valid.
+  static List<AcpConfigOption> mergeRefreshedModelCatalog(
+    List<AcpConfigOption> current,
+    List<AcpConfigOption> refreshed,
+  ) {
+    if (refreshed.isEmpty) return current;
+    if (current.isEmpty) return refreshed;
+    final merged = <AcpConfigOption>[];
+    final matchedCurrentIds = <String>{};
+
+    for (final freshOpt in refreshed) {
+      final existing = current.where((c) {
+        if (c.id == freshOpt.id) return true;
+        if (freshOpt.isModelOption && c.isModelOption) return true;
+        if (freshOpt.isThoughtLevelOption && c.isThoughtLevelOption) return true;
+        return false;
+      }).firstOrNull;
+      if (existing != null) {
+        matchedCurrentIds.add(existing.id);
+        final existingVal = existing.currentValue;
+        final keepExisting =
+            existingVal != null &&
+            freshOpt.options.any((o) => o.value == '$existingVal');
+        merged.add(
+          freshOpt.copyWith(
+            currentValue: keepExisting ? existingVal : freshOpt.currentValue,
+          ),
+        );
+      } else {
+        merged.add(freshOpt);
+      }
+    }
+
+    for (final oldOpt in current) {
+      if (!matchedCurrentIds.contains(oldOpt.id)) {
+        merged.add(oldOpt);
+      }
+    }
+    return merged;
+  }
+
   void _recordAndPersistCatalog(
     HostConnection conn,
-    List<AcpConfigOption> configs,
-  ) {
+    List<AcpConfigOption> configs, {
+    bool markFresh = true,
+  }) {
     if (configs.isEmpty) return;
     _cachedConfigOptions = configs;
+    if (markFresh) {
+      _cachedCatalogUpdatedAtMs = DateTime.now().millisecondsSinceEpoch;
+      _cachedCatalogVersion = _catalogVersionFingerprint(conn);
+    }
     final modelVal = configs
         .where((c) => c.isModelOption)
         .firstOrNull
@@ -1115,6 +1204,10 @@ class ChatController extends Notifier<ChatState> {
         for (final e in _cachedThoughtByModel.entries)
           e.key: _encodeConfigOption(e.value),
       },
+      if (_cachedCatalogUpdatedAtMs != null)
+        'updatedAtMs': _cachedCatalogUpdatedAtMs,
+      if (_cachedCatalogVersion.isNotEmpty)
+        'agentVersion': _cachedCatalogVersion,
     });
     unawaited(
       SharedPreferences.getInstance()
@@ -1188,15 +1281,30 @@ class ChatController extends Notifier<ChatState> {
               }
             }
           }
+          final rawUpdatedAt = map['updatedAtMs'];
+          final parsedUpdatedAt = rawUpdatedAt is num ? rawUpdatedAt.toInt() : null;
+          final rawAgentVersion = map['agentVersion'];
+          final parsedVersion = rawAgentVersion is String
+              ? rawAgentVersion.trim()
+              : '';
           if (parsed.isNotEmpty) {
             final adjusted = _applyLocalPreferencesToCatalog(parsed);
             _cachedConfigOptions = adjusted;
+            _cachedCatalogUpdatedAtMs = parsedUpdatedAt;
+            _cachedCatalogVersion = parsedVersion;
             if (state.sessionId == null && !state.isSending) {
               state = state.copyWith(
                 transcript: state.transcript.copyWith(configOptions: adjusted),
                 isPreparingModels: false,
                 clearModelError: true,
               );
+            }
+            // Show cached models immediately for zero latency, then quietly
+            // re-query ACP whenever the cache is stale or the CLI upgraded.
+            if (isModelCatalogStaleFor(conn) &&
+                state.sessionId == null &&
+                !state.isSending) {
+              unawaited(refreshModelCatalog(silent: true));
             }
             return;
           }
@@ -1211,6 +1319,103 @@ class ChatController extends Notifier<ChatState> {
       return;
     }
     await prepareDraftSession();
+  }
+
+  /// Refreshes available models and thinking levels from the live ACP server.
+  ///
+  /// - On a new chat (`sessionId == null`), refreshes the pre-warmed draft session
+  ///   (disposing any previous draft so empty `Untitled Conversation` rows never leak).
+  /// - Inside an active session (`sessionId != null`), opens a lightweight no-MCP
+  ///   probe `session/new`, merges newly available models into the current session
+  ///   without overriding its active selection, and immediately deletes/closes the
+  ///   temporary probe session.
+  Future<bool> refreshModelCatalog({bool silent = false}) {
+    final inFlight = _catalogRefreshFuture;
+    if (inFlight != null) return inFlight;
+    final future = _runRefreshModelCatalog(silent: silent);
+    _catalogRefreshFuture = future;
+    future.whenComplete(() {
+      if (identical(_catalogRefreshFuture, future)) {
+        _catalogRefreshFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<bool> _runRefreshModelCatalog({required bool silent}) async {
+    final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
+    if (conn == null || state.isSending) return false;
+
+    if (state.sessionId == null) {
+      final prevConfigs = state.transcript.configOptions;
+      final sid = await prepareDraftSession(forceRefresh: true);
+      if (!ref.mounted || _activeConn != conn) return false;
+      if (sid == null && silent && prevConfigs.isNotEmpty) {
+        // Keep previously cached models visible without surfacing background errors.
+        state = state.copyWith(clearModelError: true);
+      }
+      return sid != null;
+    }
+
+    final activeSid = state.sessionId!;
+    final cwd = state.sessionCwd?.trim().isNotEmpty == true
+        ? state.sessionCwd!.trim()
+        : ref.read(effectiveWorkingDirProvider);
+    state = state.copyWith(
+      isPreparingModels: true,
+      clearModelError: !silent,
+    );
+    String? probeSid;
+    try {
+      final handle = await conn.client.newSession(
+        cwd: cwd,
+        mcpServers: const [],
+        additionalDirectories: const [],
+      );
+      probeSid = handle.sessionId;
+      if (!ref.mounted || _activeConn != conn) return false;
+      if (handle.modes != null) _cachedModes = handle.modes;
+      final freshConfigs = handle.configOptions;
+      if (freshConfigs.isNotEmpty) {
+        _recordAndPersistCatalog(conn, freshConfigs);
+        _updateSessionState(activeSid, (cur) {
+          final merged = mergeRefreshedModelCatalog(
+            cur.transcript.configOptions,
+            freshConfigs,
+          );
+          return cur.copyWith(
+            transcript: cur.transcript.copyWith(configOptions: merged),
+            isPreparingModels: false,
+            clearModelError: true,
+          );
+        });
+        return true;
+      }
+      _updateSessionState(
+        activeSid,
+        (cur) => cur.copyWith(isPreparingModels: false),
+      );
+      return false;
+    } catch (e) {
+      if (ref.mounted && _activeConn == conn) {
+        _updateSessionState(
+          activeSid,
+          (cur) => cur.copyWith(
+            isPreparingModels: false,
+            modelError: silent ? cur.modelError : '刷新模型列表失败：$e',
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (probeSid != null && probeSid.isNotEmpty) {
+        if (conn.initResult.capabilities.canDeleteSession) {
+          unawaited(conn.client.deleteSession(probeSid).catchError((_) {}));
+        } else if (conn.initResult.capabilities.canCloseSession) {
+          unawaited(conn.client.closeSession(probeSid).catchError((_) {}));
+        }
+      }
+    }
   }
 
   void _parkDraftForReuse() {
@@ -1832,7 +2037,7 @@ class ChatController extends Notifier<ChatState> {
       await ref.read(settingsProvider.notifier).setPreferredModelId(modelValue);
       if (!ref.mounted || _activeConn != conn) return false;
       final nextConfigs = _applyLocalPreferencesToCatalog(_cachedConfigOptions);
-      _recordAndPersistCatalog(conn, nextConfigs);
+      _recordAndPersistCatalog(conn, nextConfigs, markFresh: false);
       state = state.copyWith(
         transcript: state.transcript.copyWith(configOptions: nextConfigs),
         clearModelError: true,
@@ -1953,7 +2158,7 @@ class ChatController extends Notifier<ChatState> {
             ? state.transcript.configOptions
             : _cachedConfigOptions,
       );
-      _recordAndPersistCatalog(conn, nextConfigs);
+      _recordAndPersistCatalog(conn, nextConfigs, markFresh: false);
       state = state.copyWith(
         transcript: state.transcript.copyWith(configOptions: nextConfigs),
         clearModelError: true,

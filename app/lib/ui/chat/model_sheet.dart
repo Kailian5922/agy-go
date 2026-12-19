@@ -287,11 +287,16 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
       final chat = ref.read(chatProvider);
       if (conn != null) {
         unawaited(ref.read(quotaProvider.notifier).ensureLoaded());
-        if (chat.modelConfigOption == null && !chat.isPreparingModels) {
+        final chatNotifier = ref.read(chatProvider.notifier);
+        if (!chat.isPreparingModels &&
+            !chat.isSending &&
+            !chat.isLoadingSession &&
+            (chat.modelConfigOption == null ||
+                chatNotifier.isModelCatalogStale)) {
           unawaited(
-            ref
-                .read(chatProvider.notifier)
-                .prepareDraftSession(forceRefresh: true),
+            chatNotifier.refreshModelCatalog(
+              silent: chat.modelConfigOption != null,
+            ),
           );
         }
       }
@@ -411,16 +416,17 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
               SheetHeader(
                 widget.focusEffort ? '模型与思考深度' : '选择模型',
                 actions: [
-                  if (conn != null && chat.sessionId == null)
+                  if (conn != null)
                     SheetIconButton(
+                      key: const ValueKey('model-sheet-refresh-btn'),
                       icon: AppIcons.refresh,
                       tooltip: '刷新可用模型',
-                      onPressed: chat.isPreparingModels
+                      onPressed: (chat.isPreparingModels || chat.isSending)
                           ? null
                           : () => unawaited(
                               ref
                                   .read(chatProvider.notifier)
-                                  .prepareDraftSession(forceRefresh: true),
+                                  .refreshModelCatalog(),
                             ),
                     ),
                 ],
@@ -476,9 +482,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                       chat.modelError ?? '当前连接的 ACP 服务暂未返回可选模型列表，点击下方重试。',
                   actionLabel: '重新获取',
                   onAction: () => unawaited(
-                    ref
-                        .read(chatProvider.notifier)
-                        .prepareDraftSession(forceRefresh: true),
+                    ref.read(chatProvider.notifier).refreshModelCatalog(),
                   ),
                 )
               else ...[

@@ -53,6 +53,16 @@ Future<bool> openLocalHubWebUiFlow(
   final workspaceCwd = ref.read(chatProvider).sessionCwd;
   final workspaceUri = _activeWorkspaceUri(ref);
 
+  final hubBefore = ref.read(hubProvider);
+  if (!hubBefore.isRunning && context.mounted) {
+    showBriefNotice(
+      context,
+      hubBefore.isLocal
+          ? '正在启动本地官方网页版（首次启动需数秒）…'
+          : '正在建立 SSH 官方网页版转发…',
+    );
+  }
+
   final started = await ref
       .read(hubProvider.notifier)
       .ensureStarted(workingDir: workspaceCwd);

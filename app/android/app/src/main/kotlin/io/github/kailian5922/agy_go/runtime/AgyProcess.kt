@@ -109,6 +109,7 @@ class AgyProcess(
     fun start() {
         val activeBackend = resolveActiveBackend()
         installer.ensureDirectories()
+        runCatching { installer.ensureFastDnsConfig(activeBackend) }
         AgyAuthHelper.applySettings(installer.homeDir, authConfig, executionPolicy)
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageMounted)
         GuestWorkspaceSetup.syncCliPluginBinaries(installer.homeDir)

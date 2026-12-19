@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../state/hub_state.dart';
+import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../theme/theme.dart';
 
@@ -30,8 +33,13 @@ final hubWebViewBodyBuilderProvider = Provider<HubWebViewBodyBuilder?>(
 /// - External non-loopback OAuth/login links (e.g. `accounts.google.com`, GitHub,
 ///   partner OAuth) are intercepted in `NavigationDelegate` and handed off to
 ///   Chrome Custom Tabs so Google never rejects them with `disallowed_useragent`.
+/// - Enables Android WebView mixed-content compatibility and third-party cookies
+///   so loopback WebSocket / CSRF cookie handshakes succeed reliably.
 /// - Provides one-tap fallback to Chrome Custom Tabs (with a freshly minted
-///   `#t=` token) for full browser OAuth cookies / file upload / PWA support.
+///   `#t=` token — or automatic local Hub restart if the one-time token was
+///   already consumed and `/auth/mint` is unavailable, preventing white screens).
+/// - Captures WebView console, HTTP, and subresource errors alongside `agy --hub`
+///   process logs in an in-page redacted diagnostics sheet.
 /// - Provides one-tap "停止 Hub" to immediately reclaim phone RAM.
 /// - Automatically refreshes `sessionsProvider`, `agyConfigProvider`, and
 ///   installed plugins when returning to native AGY Go chat.
@@ -58,6 +66,8 @@ class HubWebViewPage extends ConsumerStatefulWidget {
 }
 
 class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
+  static const int _maxWebDiagnostics = 80;
+
   WebViewController? _controller;
   late final HubController _hubController;
   late String _currentUrl;
@@ -65,6 +75,9 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   String? _loadError;
   bool _bannerDismissed = false;
   bool _syncedOnExit = false;
+  bool _restartingForBrowser = false;
+  final List<String> _webDiagnostics = <String>[];
+  int _diagnosticErrorCount = 0;
 
   @override
   void initState() {
@@ -76,9 +89,43 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     }
   }
 
+  void _recordDiagnostic(String entry, {bool isError = false}) {
+    final clean = redactHubSecrets(entry).trim();
+    if (clean.isEmpty) return;
+    final now = DateTime.now();
+    final ts =
+        '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}:'
+        '${now.second.toString().padLeft(2, '0')}';
+    if (!mounted) {
+      _webDiagnostics.add('[$ts] $clean');
+      if (_webDiagnostics.length > _maxWebDiagnostics) {
+        _webDiagnostics.removeAt(0);
+      }
+      if (isError) _diagnosticErrorCount++;
+      return;
+    }
+    setState(() {
+      _webDiagnostics.add('[$ts] $clean');
+      if (_webDiagnostics.length > _maxWebDiagnostics) {
+        _webDiagnostics.removeAt(0);
+      }
+      if (isError) _diagnosticErrorCount++;
+    });
+  }
+
   void _initWebView() {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setOnConsoleMessage((msg) {
+        final isErr = msg.level == JavaScriptLogLevel.error;
+        if (isErr || msg.level == JavaScriptLogLevel.warning) {
+          _recordDiagnostic(
+            '[console:${msg.level.name}] ${msg.message}',
+            isError: isErr,
+          );
+        }
+      })
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) {
@@ -89,11 +136,45 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
               setState(() => _loadError = null);
             }
           },
-          onPageFinished: (_) {
-            if (mounted) setState(() => _progress = 100);
+          onPageFinished: (finishedUrl) {
+            if (!mounted) return;
+            setState(() {
+              _progress = 100;
+              // Once loaded, strip any consumed single-use `#t=` from `_currentUrl`
+              // so later refreshes reuse the CSRF cookie instead of a stale token.
+              if (finishedUrl.isNotEmpty) {
+                final uri = Uri.tryParse(finishedUrl);
+                if (uri != null && isLoopbackNavigationUri(uri)) {
+                  _currentUrl = stripHubBootstrapFragment(
+                    normalizeHubUrlToLocalhost(finishedUrl),
+                  );
+                }
+              }
+            });
+          },
+          onHttpError: (error) {
+            final status = error.response?.statusCode ?? 0;
+            final reqUrl = error.request?.uri.toString() ?? '';
+            _recordDiagnostic(
+              '[http $status] $reqUrl',
+              isError: status >= 400,
+            );
           },
           onWebResourceError: (error) {
-            if (error.isForMainFrame == false) return;
+            final desc = error.description.isNotEmpty
+                ? error.description
+                : 'code ${error.errorCode}';
+            if (error.isForMainFrame == false) {
+              _recordDiagnostic(
+                '[subresource ${error.errorCode}] ${error.url ?? ''}: $desc',
+                isError: true,
+              );
+              return;
+            }
+            _recordDiagnostic(
+              '[mainframe ${error.errorCode}] ${error.url ?? ''}: $desc',
+              isError: true,
+            );
             if (mounted) {
               setState(() {
                 _loadError = error.description.isNotEmpty
@@ -112,6 +193,24 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
           },
         ),
       );
+
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(
+        platform
+            .setMixedContentMode(MixedContentMode.compatibilityMode)
+            .catchError((_) {}),
+      );
+      final cookiePlatform = WebViewCookieManager().platform;
+      if (cookiePlatform is AndroidWebViewCookieManager) {
+        unawaited(
+          cookiePlatform
+              .setAcceptThirdPartyCookies(platform, true)
+              .catchError((_) {}),
+        );
+      }
+    }
+
     _controller = controller;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -119,6 +218,15 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
       unawaited(controller.setBackgroundColor(bg));
       unawaited(controller.loadRequest(Uri.parse(_currentUrl)));
     });
+  }
+
+  String? _workspacePathFromUri(String? uriStr) {
+    if (uriStr == null || uriStr.trim().isEmpty) return null;
+    final parsed = Uri.tryParse(uriStr.trim());
+    if (parsed != null && parsed.scheme == 'file') {
+      return parsed.toFilePath();
+    }
+    return uriStr.trim().startsWith('/') ? uriStr.trim() : null;
   }
 
   Future<void> _handleExternalNavigation(String url) async {
@@ -141,14 +249,22 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     }
   }
 
-  Future<void> _reloadFresh({bool remint = false}) async {
+  Future<void> _reloadFresh({
+    bool remint = true,
+    bool clearCache = false,
+  }) async {
     if (mounted) {
       setState(() {
         _loadError = null;
         _progress = 10;
       });
     }
-    if (remint) {
+    if (clearCache) {
+      try {
+        await _controller?.clearCache();
+      } catch (_) {}
+    }
+    if (remint && mounted) {
       final hostTheme = Theme.of(context).brightness == Brightness.dark
           ? 'dark'
           : 'light';
@@ -157,25 +273,71 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
         hostTheme: hostTheme,
         workspaceUri: widget.workspaceUri,
       );
+      if (!mounted) return;
       if (fresh != null && fresh.isNotEmpty) {
-        if (mounted) setState(() => _currentUrl = fresh);
-        await _controller?.loadRequest(Uri.parse(fresh));
+        final hasFreshTok = extractHubBootstrapToken(fresh) != null;
+        final target = hasFreshTok ? fresh : stripHubBootstrapFragment(fresh);
+        setState(() => _currentUrl = target);
+        if (hasFreshTok) {
+          await _controller?.loadRequest(Uri.parse(target));
+          return;
+        }
+        // No new `#t=` minted: keep WebView's existing CSRF cookie and reload clean URL.
+        await _controller?.loadRequest(Uri.parse(target));
         return;
       }
+    }
+    final cleanUrl = stripHubBootstrapFragment(_currentUrl);
+    if (mounted && cleanUrl != _currentUrl) {
+      setState(() => _currentUrl = cleanUrl);
     }
     await _controller?.reload();
   }
 
   Future<void> _openInCustomTabs() async {
+    if (_restartingForBrowser) return;
     final hostTheme = Theme.of(context).brightness == Brightness.dark
         ? 'dark'
         : 'light';
-    final fresh = await _hubController.resolveOpenUrl(
+    var fresh = await _hubController.resolveOpenUrl(
       route: widget.route,
       hostTheme: hostTheme,
       workspaceUri: widget.workspaceUri,
     );
-    final target = fresh ?? _currentUrl;
+    if (!mounted) return;
+
+    // Chrome Custom Tabs has a separate cookie jar from Android WebView.
+    // Opening bare `http://localhost:<port>` without `#t=<bootstrapToken>`
+    // triggers `Missing LS CSRF token cookie` (white screen) on agy 1.5.21+.
+    // If `/auth/mint` wasn't available and the one-time stdout token was already
+    // consumed by WebView, transparently restart local Hub once to issue a fresh
+    // `#t=` token before launching Chrome.
+    if (widget.isLocal && extractHubBootstrapToken(fresh ?? '') == null) {
+      setState(() => _restartingForBrowser = true);
+      showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
+      _recordDiagnostic('[hub] no fresh #t token for Chrome; restarting local Hub');
+      try {
+        final restarted = await _hubController.restart(
+          workingDir: _workspacePathFromUri(widget.workspaceUri),
+        );
+        if (!mounted) return;
+        if (restarted.ok) {
+          fresh = await _hubController.resolveOpenUrl(
+            route: widget.route,
+            hostTheme: hostTheme,
+            workspaceUri: widget.workspaceUri,
+          );
+        } else {
+          showBriefNotice(context, restarted.error ?? '重启本地 Hub 失败');
+          return;
+        }
+      } finally {
+        if (mounted) setState(() => _restartingForBrowser = false);
+      }
+    }
+
+    if (!mounted) return;
+    final target = fresh ?? stripHubBootstrapFragment(_currentUrl);
     final opened = await _hubController.openInBrowser(
       url: target,
       external: false,
@@ -183,6 +345,170 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     if (!opened && mounted) {
       showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome');
     }
+  }
+
+  Future<void> _restartLocalHubAndReload() async {
+    if (!widget.isLocal) return;
+    showBriefNotice(context, '正在重启本地官方网页版…');
+    final res = await _hubController.restart(
+      workingDir: _workspacePathFromUri(widget.workspaceUri),
+    );
+    if (!mounted) return;
+    if (!res.ok) {
+      showBriefNotice(context, res.error ?? '重启本地 Hub 失败');
+      return;
+    }
+    await _reloadFresh(remint: true, clearCache: true);
+  }
+
+  Future<void> _showDiagnosticsSheet() async {
+    final hub = ref.read(hubProvider);
+    final webLines = List<String>.from(_webDiagnostics);
+    final hubLines = List<String>.from(hub.logs);
+    final combinedForCopy = [
+      '=== AGY Go Hub Diagnostics ===',
+      'Mode: ${widget.isLocal ? "local" : "ssh"} | Port: ${hub.localPort ?? "n/a"} | Phase: ${hub.phase.name}',
+      'URL: ${redactHubSecrets(_currentUrl)}',
+      if (hub.warning != null) 'Warning: ${hub.warning}',
+      if (hub.error != null) 'Error: ${hub.error}',
+      if (_loadError != null) 'WebView Error: $_loadError',
+      '',
+      '--- WebView Console / HTTP / Resource (${webLines.length}) ---',
+      if (webLines.isEmpty) '(无异常记录)' else ...webLines,
+      '',
+      '--- agy --hub Process Logs (${hubLines.length}) ---',
+      if (hubLines.isEmpty) '(暂无进程日志)' else ...hubLines.map(redactHubSecrets),
+    ].join('\n');
+
+    await showAppSheet<void>(
+      context,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        final theme = Theme.of(sheetCtx);
+        final scheme = theme.colorScheme;
+        final dsh = DshColors.of(sheetCtx);
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.78,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SheetHeader(
+                  '网页版诊断日志',
+                  actions: [
+                    SheetIconButton(
+                      key: const ValueKey('hub-diagnostics-copy-btn'),
+                      icon: AppIcons.copy,
+                      tooltip: '复制全部诊断日志',
+                      onPressed: () {
+                        unawaited(
+                          Clipboard.setData(
+                            ClipboardData(text: combinedForCopy),
+                          ),
+                        );
+                        showBriefNotice(sheetCtx, '已复制脱敏后的诊断日志');
+                      },
+                    ),
+                    if (widget.isLocal)
+                      SheetIconButton(
+                        key: const ValueKey('hub-diagnostics-restart-btn'),
+                        icon: AppIcons.restart,
+                        tooltip: '重启本地 Hub',
+                        onPressed: () {
+                          Navigator.of(sheetCtx).pop();
+                          unawaited(_restartLocalHubAndReload());
+                        },
+                      ),
+                  ],
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (hub.warning != null && hub.warning!.isNotEmpty)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: dsh.warning.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              hub.warning!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        Text(
+                          'WebView 网络与控制台（${webLines.length}）',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: dsh.textTertiary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          key: const ValueKey('hub-diagnostics-web-box'),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHighest.withValues(
+                              alpha: 0.45,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: SelectableText(
+                            webLines.isEmpty
+                                ? '暂无 WebView HTTP/控制台报错。若页面仍卡在加载，请先点击刷新或重启本地 Hub。'
+                                : webLines.join('\n'),
+                            style: AppType.monoLabel(
+                              color: scheme.onSurface,
+                            ).copyWith(fontSize: 11, height: 1.45),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          'agy --hub 进程输出（${hubLines.length}）',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: dsh.textTertiary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          key: const ValueKey('hub-diagnostics-proc-box'),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHighest.withValues(
+                              alpha: 0.45,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: SelectableText(
+                            hubLines.isEmpty
+                                ? '暂无进程日志输出。'
+                                : hubLines.map(redactHubSecrets).join('\n'),
+                            style: AppType.monoLabel(
+                              color: scheme.onSurface,
+                            ).copyWith(fontSize: 11, height: 1.45),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _stopHubAndClose() async {
@@ -215,6 +541,9 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
         (!widget.isLocal
             ? 'SSH 端口转发已开启：长对话建议在 Wi-Fi 下使用，移动网络日常对话推荐回到原生界面省流量'
             : null);
+    final hasDiagnosticsAlert =
+        _diagnosticErrorCount > 0 ||
+        (hub.warning != null && hub.warning!.isNotEmpty);
 
     return PopScope(
       onPopInvokedWithResult: (_, _) => _triggerSyncOnce(),
@@ -273,14 +602,50 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                     IconButton(
                       key: const ValueKey('hub-webview-refresh-btn'),
                       icon: const Icon(AppIcons.refresh, size: 19),
-                      tooltip: '刷新页面',
-                      onPressed: () => unawaited(_reloadFresh(remint: false)),
+                      tooltip: '清缓存并刷新页面',
+                      onPressed: () => unawaited(
+                        _reloadFresh(remint: true, clearCache: true),
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('hub-webview-logs-btn'),
+                      tooltip: '查看网页与 Hub 诊断日志',
+                      onPressed: () => unawaited(_showDiagnosticsSheet()),
+                      icon: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          const Icon(AppIcons.diagnostics, size: 19),
+                          if (hasDiagnosticsAlert)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: dsh.warning,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     IconButton(
                       key: const ValueKey('hub-webview-browser-btn'),
-                      icon: const Icon(AppIcons.openExternal, size: 19),
+                      icon: _restartingForBrowser
+                          ? SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: scheme.primary,
+                              ),
+                            )
+                          : const Icon(AppIcons.openExternal, size: 19),
                       tooltip: '在 Chrome 应用内标签页打开',
-                      onPressed: () => unawaited(_openInCustomTabs()),
+                      onPressed: _restartingForBrowser
+                          ? null
+                          : () => unawaited(_openInCustomTabs()),
                     ),
                     IconButton(
                       key: const ValueKey('hub-webview-stop-btn'),
@@ -379,8 +744,12 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                               alignment: WrapAlignment.center,
                               children: [
                                 FilledButton.icon(
-                                  onPressed: () =>
-                                      unawaited(_reloadFresh(remint: true)),
+                                  onPressed: () => unawaited(
+                                    _reloadFresh(
+                                      remint: true,
+                                      clearCache: true,
+                                    ),
+                                  ),
                                   icon: const Icon(AppIcons.refresh, size: 16),
                                   label: const Text('刷新令牌重试'),
                                 ),
@@ -392,6 +761,15 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                                     size: 16,
                                   ),
                                   label: const Text('改用浏览器打开'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      unawaited(_showDiagnosticsSheet()),
+                                  icon: const Icon(
+                                    AppIcons.diagnostics,
+                                    size: 16,
+                                  ),
+                                  label: const Text('查看诊断日志'),
                                 ),
                               ],
                             ),

@@ -8,6 +8,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
@@ -28,9 +29,9 @@ import kotlin.concurrent.thread
  *    without low-port remapping.
  *  - Always emits browser-facing URLs with host `localhost` (not `127.0.0.1`) so Google OAuth
  *    loopback checks and web fetch origins succeed cleanly on Android.
- *  - Supports fresh single-use `#t=<bootstrapToken>` minting via `POST /auth/mint` when a fresh
- *    `daemon/hub_<port>.json` discovery file is present, with graceful fallback when absent or
- *    unsupported.
+ *  - Supports fresh single-use `#t=<bootstrapToken>` minting via `POST /auth/mint` (always
+ *    bypassing system HTTP proxies via [Proxy.NO_PROXY]) when a fresh `daemon/hub_<port>.json`
+ *    or `daemon/ls_<hash>.json` discovery file is present, with single-consume stdout fallback.
  *  - Redacts `#t=...`, `csrfToken`, `bootstrapToken`, and API keys before emitting any log line.
  *  - Reaps the entire process tree via [ProcessReaper] on stop/destroy to prevent orphan leaks.
  */
@@ -60,6 +61,7 @@ class AgyHubProcess(
         val httpsPort: Int?,
         val lsVersion: String?,
         val csrfToken: String,
+        val sourceName: String = "",
     )
 
     @Volatile private var process: Process? = null
@@ -87,6 +89,7 @@ class AgyHubProcess(
     fun start() {
         val activeBackend = resolveActiveBackend()
         installer.ensureDirectories()
+        runCatching { installer.ensureFastDnsConfig(activeBackend) }
         runCatching { AgyAuthHelper.applySettings(installer.homeDir, authConfig) }
 
         val port = allocateAvailablePort(preferredPort)
@@ -121,7 +124,11 @@ class AgyHubProcess(
             env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
             env["TERM"] = "xterm-256color"
             env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+            env["AGY_ENABLE_HUB"] = "1"
             env["NO_BROWSER"] = "1"
+            if (env["GOMEMLIMIT"].isNullOrBlank()) {
+                env["GOMEMLIMIT"] = "1536MiB"
+            }
             // Never force Go's pure-Go DNS resolver on Android; native netd is required for OAuth.
             env.remove("GODEBUG")
             val loopbackBypass = AgyProcess.mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
@@ -201,19 +208,41 @@ class AgyHubProcess(
     ): String {
         val port = boundPort
         var freshToken: String? = null
+        var lastMintFailure: String? = null
 
         if (!mintUnsupported) {
-            val discovery = findFreshDiscoveryRecord(
+            val candidates = findFreshDiscoveryRecords(
                 homeDir = installer.homeDir,
                 port = port,
                 minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
             )
-            if (discovery != null) {
-                val minted = requestMintedBootstrapToken(port, discovery.csrfToken)
-                when (minted) {
-                    is MintOutcome.Token -> freshToken = minted.token
-                    MintOutcome.Unsupported -> mintUnsupported = true
-                    MintOutcome.Failed -> Unit
+            if (candidates.isEmpty()) {
+                lastMintFailure = "no fresh daemon discovery file"
+            } else {
+                for (discovery in candidates.take(MAX_MINT_ATTEMPTS)) {
+                    val minted = requestMintedBootstrapToken(port, discovery.csrfToken)
+                    when (minted) {
+                        is MintOutcome.Token -> {
+                            freshToken = minted.token
+                            listener.onLog(
+                                "[hub] minted fresh #t bootstrap token via /auth/mint (${discovery.sourceName.ifEmpty { "discovery" }})",
+                                "system",
+                            )
+                            break
+                        }
+                        is MintOutcome.Unsupported -> {
+                            mintUnsupported = true
+                            lastMintFailure = "HTTP ${minted.statusCode}"
+                            listener.onLog(
+                                "[hub] /auth/mint unsupported (HTTP ${minted.statusCode}); falling back to stdout token",
+                                "system",
+                            )
+                            break
+                        }
+                        is MintOutcome.Failed -> {
+                            lastMintFailure = minted.reason
+                        }
+                    }
                 }
             }
         }
@@ -223,6 +252,15 @@ class AgyHubProcess(
             if (!fallbackToken.isNullOrBlank() && !initialTokenConsumed) {
                 initialTokenConsumed = true
                 freshToken = fallbackToken
+                listener.onLog(
+                    "[hub] issuing initial stdout #t bootstrap token${lastMintFailure?.let { " (mint: $it)" } ?: ""}",
+                    "system",
+                )
+            } else {
+                listener.onLog(
+                    "[hub] opening without fresh #t token (${lastMintFailure ?: if (initialTokenConsumed) "initial token already consumed" else "no stdout token captured"})",
+                    "system",
+                )
             }
         }
 
@@ -239,6 +277,8 @@ class AgyHubProcess(
         executionMode = activeBackend.wireValue
         val extraGuestEnv = buildList {
             add("NO_BROWSER=1")
+            add("AGY_ENABLE_HUB=1")
+            add("GOMEMLIMIT=1536MiB")
             for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
                 add("$k=$v")
             }
@@ -350,28 +390,44 @@ class AgyHubProcess(
             if (!tok.isNullOrBlank()) {
                 initialBootstrapToken = tok
             }
-            emitReadyOnce(boundPort, normalized)
+            // Emit bare localhost URL on readiness — never leak or consume `#t=`
+            // here so the caller's `mintFreshUrl()` is the single token issuer.
+            emitReadyOnce(boundPort, buildHubEntryUrl(port = boundPort))
         }
     }
 
     private fun probeUntilReady(proc: Process, port: Int) {
         val deadline = System.currentTimeMillis() + STARTUP_PROBE_TIMEOUT_MS
+        var firstReachableAtMs = 0L
         while (!stopping && proc.isAlive && !readyEmitted.get() && System.currentTimeMillis() < deadline) {
-            val discovery = findFreshDiscoveryRecord(
-                homeDir = installer.homeDir,
-                port = port,
-                minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
-            )
-            if (discovery != null && isLoopbackPortReachable(port)) {
-                val url = mintFreshUrl()
-                emitReadyOnce(port, url)
-                return
-            }
-            if (isLoopbackPortReachable(port)) {
-                // Give stdout a brief window to print `#t=<token>` before falling back to bare localhost URL.
-                if (System.currentTimeMillis() - spawnStartedAtMs >= STDOUT_TOKEN_GRACE_MS) {
-                    val url = mintFreshUrl()
-                    emitReadyOnce(port, url)
+            val now = System.currentTimeMillis()
+            val reachable = isLoopbackPortReachable(port)
+            if (reachable) {
+                if (firstReachableAtMs == 0L) {
+                    firstReachableAtMs = now
+                    listener.onLog(
+                        "[hub] localhost:$port reachable; waiting for bootstrap token or daemon discovery",
+                        "system",
+                    )
+                }
+                val discovery = findFreshDiscoveryRecords(
+                    homeDir = installer.homeDir,
+                    port = port,
+                    minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
+                )
+                if (discovery.isNotEmpty() || !initialBootstrapToken.isNullOrBlank()) {
+                    emitReadyOnce(port, buildHubEntryUrl(port = port))
+                    return
+                }
+                // Wait a grace window measured AFTER port becomes reachable (not from
+                // process spawn, because Appine DBT startup exceeds 2s) so stdout has
+                // time to flush `http://localhost:<port>/#t=<token>` or write discovery JSON.
+                if (now - firstReachableAtMs >= STDOUT_TOKEN_GRACE_MS) {
+                    listener.onLog(
+                        "[hub] port $port ready after ${STDOUT_TOKEN_GRACE_MS}ms grace (no discovery/stdout token yet)",
+                        "system",
+                    )
+                    emitReadyOnce(port, buildHubEntryUrl(port = port))
                     return
                 }
             }
@@ -402,35 +458,36 @@ class AgyHubProcess(
 
     private sealed class MintOutcome {
         data class Token(val token: String) : MintOutcome()
-        data object Unsupported : MintOutcome()
-        data object Failed : MintOutcome()
+        data class Unsupported(val statusCode: Int) : MintOutcome()
+        data class Failed(val reason: String) : MintOutcome()
     }
 
     private fun requestMintedBootstrapToken(port: Int, csrfToken: String): MintOutcome {
         var conn: HttpURLConnection? = null
         return try {
             val url = URL("http://127.0.0.1:$port/auth/mint")
-            conn = (url.openConnection() as HttpURLConnection).apply {
+            // Always bypass Android system HTTP proxies (e.g. Clash/FlClash) for loopback RPC.
+            conn = (url.openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 1500
-                readTimeout = 2000
+                readTimeout = 2500
                 doOutput = false
                 setRequestProperty("x-codeium-csrf-token", csrfToken)
                 setRequestProperty("Content-Length", "0")
             }
             val code = conn.responseCode
             if (code == 404 || code == 405) {
-                return MintOutcome.Unsupported
+                return MintOutcome.Unsupported(code)
             }
             if (code !in 200..299) {
-                return MintOutcome.Failed
+                return MintOutcome.Failed("HTTP $code")
             }
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(body)
             val tok = json.optString("bootstrapToken", "").trim()
-            if (tok.isNotEmpty()) MintOutcome.Token(tok) else MintOutcome.Failed
-        } catch (_: Exception) {
-            MintOutcome.Failed
+            if (tok.isNotEmpty()) MintOutcome.Token(tok) else MintOutcome.Failed("empty bootstrapToken")
+        } catch (e: Exception) {
+            MintOutcome.Failed(e.javaClass.simpleName)
         } finally {
             conn?.disconnect()
         }
@@ -438,10 +495,12 @@ class AgyHubProcess(
 
     companion object {
         const val DEFAULT_HUB_PORT = 4400
-        private const val STARTUP_PROBE_TIMEOUT_MS = 22_000L
-        private const val STDOUT_TOKEN_GRACE_MS = 2_000L
-        private const val PROBE_INTERVAL_MS = 250L
+        private const val STARTUP_PROBE_TIMEOUT_MS = 35_000L
+        private const val STDOUT_TOKEN_GRACE_MS = 3_500L
+        private const val PROBE_INTERVAL_MS = 200L
         private const val DISCOVERY_SKEW_MS = 2_000L
+        private const val MAX_DISCOVERY_BYTES = 4096L
+        private const val MAX_MINT_ATTEMPTS = 3
 
         private val ANSI_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
         private val LOCAL_HUB_URL_REGEX = Regex(
@@ -455,6 +514,8 @@ class AgyHubProcess(
         private val HEADER_CSRF_REGEX = Regex(
             """(?i)(x-codeium-csrf-token\s*[:=]\s*)[^\s"',}]+""",
         )
+        private val LS_DISCOVERY_NAME_REGEX = Regex("""^ls_[A-Za-z0-9_-]+\.json$""")
+        private val HUB_DISCOVERY_NAME_REGEX = Regex("""^hub_(\d+)\.json$""")
 
         fun allocateAvailablePort(preferredPort: Int = DEFAULT_HUB_PORT): Int {
             if (preferredPort in 1024..65535) {
@@ -554,30 +615,116 @@ class AgyHubProcess(
                 .replace(HEADER_CSRF_REGEX, "$1[REDACTED_TOKEN]")
         }
 
-        fun candidateDiscoveryFiles(homeDir: File, port: Int): List<File> = listOf(
-            File(homeDir, ".gemini/antigravity-cli/daemon/hub_$port.json"),
-            File(homeDir, ".gemini/antigravity/daemon/hub_$port.json"),
+        fun candidateDaemonDirs(homeDir: File): List<File> = listOf(
+            File(homeDir, ".gemini/antigravity-cli/daemon"),
+            File(homeDir, ".gemini/antigravity/daemon"),
+            File(homeDir, ".gemini/daemon"),
         )
 
-        fun parseDiscoveryFile(file: File, expectedPort: Int, minModifiedMs: Long = 0L): DiscoveryRecord? {
+        /**
+         * Lists candidate `hub_<port>.json` and `ls_<hash>.json` discovery files across
+         * CLI and legacy daemon directories (strictly excluding `.keeper`/`.host` sidecars),
+         * prioritizing exact `hub_<port>.json` matches and then newest `ls_*.json` files.
+         */
+        fun candidateDiscoveryFiles(homeDir: File, port: Int): List<File> {
+            val dirs = candidateDaemonDirs(homeDir)
+            val exactHubs = dirs.map { File(it, "hub_$port.json") }
+            val lsFiles = dirs
+                .filter { it.isDirectory }
+                .flatMap { dir ->
+                    dir.listFiles()?.filter { f ->
+                        f.isFile && LS_DISCOVERY_NAME_REGEX.matches(f.name)
+                    }.orEmpty()
+                }
+                .sortedByDescending { it.lastModified() }
+            return exactHubs + lsFiles
+        }
+
+        fun parseDiscoveryFile(
+            file: File,
+            expectedPort: Int,
+            minModifiedMs: Long = 0L,
+        ): DiscoveryRecord? {
             if (!file.isFile) return null
+            val size = file.length()
+            if (size <= 0L || size > MAX_DISCOVERY_BYTES) return null
             if (minModifiedMs > 0L && file.lastModified() < minModifiedMs) return null
             return try {
                 val json = JSONObject(file.readText(Charsets.UTF_8))
                 val httpPort = json.optInt("httpPort", -1)
-                if (httpPort != expectedPort) return null
+                if (expectedPort > 0) {
+                    if (httpPort != expectedPort) return null
+                } else if (httpPort !in 1..65535) {
+                    return null
+                }
+                val pid = json.optInt("pid", -1)
+                if (pid <= 0) return null
                 val csrf = json.optString("csrfToken", "").trim()
                 if (csrf.isEmpty()) return null
                 DiscoveryRecord(
-                    pid = json.optInt("pid", -1),
+                    pid = pid,
                     httpPort = httpPort,
                     httpsPort = json.optInt("httpsPort", -1).takeIf { it > 0 },
                     lsVersion = json.optString("lsVersion", "").takeIf { it.isNotBlank() },
                     csrfToken = csrf,
+                    sourceName = file.name,
                 )
             } catch (_: Exception) {
                 null
             }
+        }
+
+        /**
+         * Returns ordered fresh discovery records for `/auth/mint`: exact `httpPort == port`
+         * matches (`hub_<port>.json` and `ls_<hash>.json`) first, followed by any fresh
+         * `ls_<hash>.json` / `hub_*.json` written after [minModifiedMs] whose CSRF token may
+         * still back the Hub proxy even when `httpPort` holds an internal LS port.
+         */
+        fun findFreshDiscoveryRecords(
+            homeDir: File,
+            port: Int,
+            minModifiedMs: Long,
+        ): List<DiscoveryRecord> {
+            val out = mutableListOf<DiscoveryRecord>()
+            val seenCsrf = LinkedHashSet<String>()
+
+            for (file in candidateDiscoveryFiles(homeDir, port)) {
+                val parsed = parseDiscoveryFile(
+                    file = file,
+                    expectedPort = port,
+                    minModifiedMs = minModifiedMs,
+                )
+                if (parsed != null && seenCsrf.add(parsed.csrfToken)) {
+                    out.add(parsed)
+                }
+            }
+
+            // Secondary fallback: fresh `ls_<hash>.json` / `hub_*.json` written by this spawn
+            // whose `httpPort` is the sidecar LS port while sharing the Hub's CSRF token.
+            if (minModifiedMs > 0L) {
+                val extraFiles = candidateDaemonDirs(homeDir)
+                    .filter { it.isDirectory }
+                    .flatMap { dir ->
+                        dir.listFiles()?.filter { f ->
+                            f.isFile &&
+                                (LS_DISCOVERY_NAME_REGEX.matches(f.name) ||
+                                    HUB_DISCOVERY_NAME_REGEX.matches(f.name))
+                        }.orEmpty()
+                    }
+                    .sortedByDescending { it.lastModified() }
+                for (file in extraFiles) {
+                    val parsed = parseDiscoveryFile(
+                        file = file,
+                        expectedPort = 0,
+                        minModifiedMs = minModifiedMs,
+                    )
+                    if (parsed != null && seenCsrf.add(parsed.csrfToken)) {
+                        out.add(parsed)
+                        if (out.size >= MAX_MINT_ATTEMPTS) break
+                    }
+                }
+            }
+            return out
         }
 
         fun findFreshDiscoveryRecord(homeDir: File, port: Int, minModifiedMs: Long): DiscoveryRecord? {

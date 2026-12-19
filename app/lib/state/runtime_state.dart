@@ -68,8 +68,11 @@ class LocalRuntimeState {
 
 class LocalRuntimeController extends Notifier<LocalRuntimeState> {
   static const _maxLogs = 400;
+  static const _autoUpdateCheckPrefsKey = 'agy.cli.lastAutoUpdateCheckMs';
+  static const _autoUpdateCheckInterval = Duration(hours: 6);
   StreamSubscription<RuntimeEvent>? _sub;
   bool _autoStartTried = false;
+  bool _autoUpdateCheckScheduled = false;
 
   @override
   LocalRuntimeState build() {
@@ -174,6 +177,33 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     state = state.copyWith(hydrated: true, status: syncedStatus);
 
     await _maybeAutoStart();
+    unawaited(_maybeBackgroundCheckUpdate());
+  }
+
+  Future<void> _maybeBackgroundCheckUpdate() async {
+    if (_autoUpdateCheckScheduled || !ref.mounted || !state.hydrated) return;
+    final st = state.status;
+    final hasInstalled =
+        st.installedVersion != null ||
+        st.appineInstalled ||
+        st.prootInstalled ||
+        st.nativeInstalled;
+    if (!hasInstalled || st.phase == RuntimePhase.installing) return;
+    _autoUpdateCheckScheduled = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final lastMs = prefs.getInt(_autoUpdateCheckPrefsKey) ?? 0;
+      if (lastMs > 0 && nowMs - lastMs < _autoUpdateCheckInterval.inMilliseconds) {
+        return;
+      }
+      await prefs.setInt(_autoUpdateCheckPrefsKey, nowMs);
+    } catch (_) {
+      return;
+    }
+    if (!ref.mounted) return;
+    await checkUpdate(silent: true);
   }
 
   Future<void> _maybeAutoStart() async {
@@ -426,15 +456,22 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     await ref.read(runtimeChannelProvider).submitOAuthCode(code);
   }
 
-  Future<void> checkUpdate() async {
-    state = state.copyWith(checkingUpdate: true);
+  Future<void> checkUpdate({bool silent = false}) async {
+    if (!silent) {
+      state = state.copyWith(checkingUpdate: true);
+    }
     try {
       final result = await ref.read(runtimeChannelProvider).checkUpdate();
       if (!ref.mounted) return;
-      state = state.copyWith(updateCheck: result, checkingUpdate: false);
+      state = state.copyWith(
+        updateCheck: result,
+        checkingUpdate: silent ? state.checkingUpdate : false,
+      );
     } catch (_) {
       if (!ref.mounted) return;
-      state = state.copyWith(checkingUpdate: false);
+      if (!silent) {
+        state = state.copyWith(checkingUpdate: false);
+      }
     }
   }
 }

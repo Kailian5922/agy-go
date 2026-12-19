@@ -572,7 +572,7 @@ class SshAcpConnection {
         'fi; '
         ': > "\$LOG_FILE"; '
         'unset GODEBUG; '
-        'nohup env AGY_CLI_DISABLE_AUTO_UPDATE=true NO_BROWSER=1 "\$AGY_BIN" --hub --hub-port "\$PORT" $addDirExpr </dev/null >>"\$LOG_FILE" 2>&1 & '
+        'nohup env AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_ENABLE_HUB=1 NO_BROWSER=1 "\$AGY_BIN" --hub --hub-port "\$PORT" $addDirExpr </dev/null >>"\$LOG_FILE" 2>&1 & '
         'PID=\$!; '
         'echo "\$PID" > "\$PID_FILE"; '
         'echo "\$PORT" > "\$PORT_FILE"; '
@@ -600,11 +600,11 @@ class SshAcpConnection {
   }
 
   static String _mintShellSnippet(String portExpr) {
-    return 'for DISC in "\$HOME/.gemini/antigravity-cli/daemon/hub_$portExpr.json" "\$HOME/.gemini/antigravity/daemon/hub_$portExpr.json"; do '
+    return 'for DISC in "\$HOME/.gemini/antigravity-cli/daemon/hub_$portExpr.json" "\$HOME/.gemini/antigravity/daemon/hub_$portExpr.json" "\$HOME/.gemini/antigravity-cli/daemon"/ls_*.json "\$HOME/.gemini/antigravity/daemon"/ls_*.json; do '
         'if [ -f "\$DISC" ] && command -v curl >/dev/null 2>&1; then '
         'CSRF="\$(sed -n \'s/.*"csrfToken"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "\$DISC" 2>/dev/null | head -n 1)"; '
         'if [ -n "\$CSRF" ]; then '
-        'MINT="\$(curl -fsS --max-time 2 -X POST -H "x-codeium-csrf-token: \$CSRF" -H "Content-Length: 0" "http://127.0.0.1:$portExpr/auth/mint" 2>/dev/null || true)"; '
+        'MINT="\$(curl -fsS --noproxy \'*\' --max-time 2 -X POST -H "x-codeium-csrf-token: \$CSRF" -H "Content-Length: 0" "http://127.0.0.1:$portExpr/auth/mint" 2>/dev/null || true)"; '
         'TOK="\$(printf "%s" "\$MINT" | sed -n \'s/.*"bootstrapToken"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' | head -n 1)"; '
         'if [ -n "\$TOK" ]; then echo "AGY_GO_HUB_MINT_TOKEN=\$TOK"; break; fi; '
         'fi; '

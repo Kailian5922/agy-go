@@ -38,6 +38,7 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   int startHubCalls = 0;
   int stopHubCalls = 0;
   int mintCalls = 0;
+  bool omitTokenUntilRestart = false;
   String? nextHubError;
   int nextPort = 4400;
 
@@ -134,12 +135,15 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
     if (_status.hubPhase != HubPhase.running || _status.hubPort == null) {
       return null;
     }
+    final tok = (omitTokenUntilRestart && startHubCalls == 0)
+        ? null
+        : 'minted-tok-$mintCalls';
     return buildHubTargetUrl(
       port: _status.hubPort!,
       route: route,
       hostTheme: hostTheme,
       workspaceUri: workspaceUri,
-      bootstrapToken: 'minted-tok-$mintCalls',
+      bootstrapToken: tok,
     );
   }
 
@@ -227,6 +231,21 @@ void main() {
       expect(redacted, isNot(contains('"abc"')));
       expect(redacted, isNot(contains('"xyz"')));
       expect(redacted, contains('#t=[REDACTED_TOKEN]'));
+    });
+
+    test('stripHubBootstrapFragment removes consumed #t= without dropping query params', () {
+      expect(
+        stripHubBootstrapFragment('http://localhost:4400/?hostTheme=light#t=used-once'),
+        'http://localhost:4400/?hostTheme=light',
+      );
+      expect(
+        stripHubBootstrapFragment('http://localhost:4400/c/1?hostTheme=dark#foo=1&t=used-once&bar=2'),
+        'http://localhost:4400/c/1?hostTheme=dark#foo=1&bar=2',
+      );
+      expect(
+        stripHubBootstrapFragment('http://localhost:4400/?hostTheme=light'),
+        'http://localhost:4400/?hostTheme=light',
+      );
     });
 
     test('SSH Hub command builders use official --hub/--hub-port flags without --app_data_dir override', () {
@@ -376,6 +395,92 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.stopHubCalls, 1);
     });
+
+    testWidgets(
+      'HubWebViewPage refresh remints token, diagnostics sheet shows redacted logs, and Chrome fallback restarts local Hub when token is absent',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            nativeInstalled: true,
+            installedVersion: '1.6.1',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/',
+            hubLogs: [
+              '[hub] localhost:4400 reachable',
+              '[hub-stdout] Serving http://localhost:4400/#t=super-secret-leak',
+            ],
+          ),
+        )..omitTokenUntilRestart = true;
+        addTearDown(fake.dispose);
+
+        final launched = <(Uri, bool)>[];
+        String? lastRenderedUrl;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              webUrlLauncherProvider.overrideWithValue((
+                uri, {
+                external = false,
+              }) async {
+                launched.add((uri, external));
+                return true;
+              }),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) {
+                  lastRenderedUrl = currentUrl;
+                  return Center(child: Text('WEBVIEW:$currentUrl'));
+                },
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: const HubWebViewPage(
+                initialUrl: 'http://localhost:4400/#t=consumed-once',
+                title: '官方本地网页版',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tapping Refresh attempts to remint and strips stale consumed #t= when unavailable.
+        await tester.tap(find.byKey(const ValueKey('hub-webview-refresh-btn')));
+        await tester.pumpAndSettle();
+        expect(fake.mintCalls, 1);
+        expect(lastRenderedUrl, 'http://localhost:4400/?hostTheme=light');
+
+        // Tapping Diagnostics opens sheet showing redacted process logs.
+        await tester.tap(find.byKey(const ValueKey('hub-webview-logs-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('网页版诊断日志'), findsOneWidget);
+        expect(find.byKey(const ValueKey('hub-diagnostics-proc-box')), findsOneWidget);
+        expect(find.textContaining('super-secret-leak'), findsNothing);
+        expect(find.textContaining('[REDACTED_TOKEN]'), findsOneWidget);
+        Navigator.of(tester.element(find.text('网页版诊断日志'))).pop();
+        await tester.pumpAndSettle();
+
+        // Tapping Chrome Custom Tabs when mint returned NO #t= token restarts local Hub
+        // to obtain a brand-new #t= token and avoids Chrome white screen!
+        await tester.tap(find.byKey(const ValueKey('hub-webview-browser-btn')));
+        await tester.pumpAndSettle();
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 1);
+        expect(launched.length, 1);
+        expect(launched.single.$1.host, 'localhost');
+        expect(launched.single.$1.fragment, startsWith('t=minted-tok-'));
+        expect(launched.single.$2, isFalse);
+      },
+    );
 
     testWidgets('RemoteControlSheet leads with local agy --hub and folds cross-device Cloud Remote Control by default', (tester) async {
       final fake = _FakeHubRuntimeChannel();

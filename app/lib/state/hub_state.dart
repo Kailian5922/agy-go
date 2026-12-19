@@ -123,6 +123,21 @@ String buildHubTargetUrl({
   return uri.toString();
 }
 
+/// Removes the `#t=<bootstrapToken>` fragment from a Hub URL once consumed so
+/// subsequent WebView reloads reuse the established CSRF session cookie instead
+/// of re-submitting an expired single-use bootstrap token.
+String stripHubBootstrapFragment(String raw) {
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null || !uri.hasFragment) return raw;
+  final nextFragment = uri.fragment
+      .replaceFirst(RegExp(r'(?:^|&)t=[^&]*', caseSensitive: false), '')
+      .replaceFirst(RegExp(r'^&+'), '');
+  if (nextFragment.isEmpty) {
+    return uri.removeFragment().toString();
+  }
+  return uri.replace(fragment: nextFragment).toString();
+}
+
 /// Returns true iff [uri] should load inside the embedded Hub WebView.
 ///
 /// Any non-loopback `http`/`https` destination (e.g. `accounts.google.com`,
@@ -308,7 +323,7 @@ class HubController extends Notifier<HubState> {
   Future<HubStartResult> ensureStarted({
     int preferredPort = kDefaultHubPort,
     String? workingDir,
-    Duration timeout = const Duration(seconds: 22),
+    Duration timeout = const Duration(seconds: 35),
   }) async {
     final activeHost = ref.read(hostsProvider).active;
     if (activeHost.isLocal) {
@@ -431,40 +446,48 @@ class HubController extends Notifier<HubState> {
       return HubStartResult.ok(port: status.hubPort!, url: url);
     }
 
+    final container = ref.container;
     final completer = Completer<HubStartResult>();
-    final sub = ref.listen<RuntimeStatus>(
+    void handleStatus(RuntimeStatus next) {
+      if (completer.isCompleted) return;
+      switch (next.hubPhase) {
+        case HubPhase.running:
+          final p = next.hubPort ?? preferredPort;
+          final u = normalizeHubUrlToLocalhost(
+            next.hubUrl ?? buildHubTargetUrl(port: p),
+          );
+          completer.complete(HubStartResult.ok(port: p, url: u));
+        case HubPhase.error:
+          completer.complete(
+            HubStartResult.fail(
+              next.hubError ?? '启动本地官方网页版失败',
+              needsEngineSetup: true,
+            ),
+          );
+        case HubPhase.stopped:
+        case HubPhase.starting:
+          break;
+      }
+    }
+
+    // Use ProviderContainer.listen (not `ref.listen`) because `HubController.build`
+    // watches `hubPhase` and rebuilds on `stopped -> starting -> running`, which
+    // would otherwise cancel a `ref.listen` subscription mid-boot and stall until timeout.
+    final sub = container.listen<RuntimeStatus>(
       localRuntimeProvider.select((s) => s.status),
-      (_, next) {
-        if (completer.isCompleted) return;
-        switch (next.hubPhase) {
-          case HubPhase.running:
-            final p = next.hubPort ?? preferredPort;
-            final u = normalizeHubUrlToLocalhost(
-              next.hubUrl ?? buildHubTargetUrl(port: p),
-            );
-            completer.complete(HubStartResult.ok(port: p, url: u));
-          case HubPhase.error:
-            completer.complete(
-              HubStartResult.fail(
-                next.hubError ?? '启动本地官方网页版失败',
-                needsEngineSetup: true,
-              ),
-            );
-          case HubPhase.stopped:
-          case HubPhase.starting:
-            break;
-        }
-      },
+      (_, next) => handleStatus(next),
     );
 
     try {
-      await ref
+      await container
           .read(runtimeChannelProvider)
           .startHub(port: preferredPort, workingDir: workingDir);
+      // In case startHub transitioned synchronously before awaiting completer.
+      handleStatus(container.read(localRuntimeProvider).status);
       return await completer.future.timeout(
         timeout,
         onTimeout: () {
-          final latest = ref.read(localRuntimeProvider).status;
+          final latest = container.read(localRuntimeProvider).status;
           if (latest.hubPhase == HubPhase.running && latest.hubPort != null) {
             return HubStartResult.ok(
               port: latest.hubPort!,
@@ -638,9 +661,38 @@ class HubController extends Notifier<HubState> {
   }
 
   Future<HubStartResult> restart({String? workingDir}) async {
-    await stop();
-    if (!ref.mounted) return const HubStartResult.fail('已取消');
-    return ensureStarted(workingDir: workingDir);
+    final container = ref.container;
+    final isLocalHost = container.read(hostsProvider).active.isLocal;
+    Completer<void>? stoppedCompleter;
+    ProviderSubscription<HubPhase>? sub;
+    if (isLocalHost &&
+        container.read(localRuntimeProvider).status.hubPhase == HubPhase.running) {
+      stoppedCompleter = Completer<void>();
+      sub = container.listen<HubPhase>(
+        localRuntimeProvider.select((s) => s.status.hubPhase),
+        (_, next) {
+          if (next != HubPhase.running && !stoppedCompleter!.isCompleted) {
+            stoppedCompleter.complete();
+          }
+        },
+      );
+    }
+    try {
+      await stop();
+      if (stoppedCompleter != null &&
+          container.read(localRuntimeProvider).status.hubPhase ==
+              HubPhase.running) {
+        await stoppedCompleter.future.timeout(
+          const Duration(seconds: 4),
+          onTimeout: () {},
+        );
+      }
+    } finally {
+      sub?.close();
+    }
+    return container.read(hubProvider.notifier).ensureStarted(
+      workingDir: workingDir,
+    );
   }
 
   /// Opens [url] in Chrome Custom Tabs (`external: false`) or external browser,

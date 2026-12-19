@@ -616,6 +616,68 @@ class AgyInstaller(private val context: Context) {
             )
             listener.onLog("[appine-installer] synced $certCount Android CA certs into Debian 13 store")
         }
+        runCatching { File(appineDir, ".dns-v2").writeText("ok\n", Charsets.UTF_8) }
+    }
+
+    /**
+     * One-time idempotent migration ensuring existing Appine / PRoot installations receive
+     * fast IPv4-first DNS (`options timeout:2 attempts:2 no-aaaa`) and `ip6-localhost` hosts
+     * mapping without requiring a full environment reinstall.
+     */
+    fun ensureFastDnsConfig(backend: RuntimeBackend) {
+        when (backend) {
+            RuntimeBackend.APPINE -> {
+                val marker = File(appineDir, ".dns-v2")
+                if (marker.isFile) return
+                val runner = resolveAppineExecutable() ?: return
+                if (!appineStoreDir.isDirectory) return
+                val files = listOf(
+                    "/etc/resolv.conf:0644" to AppineRuntime.DEBIAN13_RESOLV_CONF,
+                    "/etc/hosts:0644" to AppineRuntime.DEBIAN13_HOSTS,
+                )
+                for ((spec, content) in files) {
+                    AppineRuntime.runRunnerTool(
+                        runnerExe = runner,
+                        args = listOf(
+                            "--rootfs", appineStoreDir.absolutePath,
+                            "--write-file", spec,
+                        ),
+                        stdinBytes = content.toByteArray(Charsets.UTF_8),
+                        timeoutSec = 20L,
+                    )
+                }
+                runCatching { marker.writeText("ok\n", Charsets.UTF_8) }
+            }
+            RuntimeBackend.PROOT -> {
+                val etcDir = File(prootRootfsDir, "etc")
+                if (!etcDir.isDirectory) return
+                val resolv = File(etcDir, "resolv.conf")
+                if (resolv.isFile) {
+                    val cur = runCatching { resolv.readText(Charsets.UTF_8) }.getOrDefault("")
+                    if (!cur.contains("no-aaaa")) {
+                        runCatching {
+                            resolv.writeText(
+                                "${cur.trimEnd()}\noptions timeout:2 attempts:2 no-aaaa\n",
+                                Charsets.UTF_8,
+                            )
+                        }
+                    }
+                }
+                val hosts = File(etcDir, "hosts")
+                if (hosts.isFile) {
+                    val cur = runCatching { hosts.readText(Charsets.UTF_8) }.getOrDefault("")
+                    if (!cur.contains("ip6-localhost")) {
+                        runCatching {
+                            hosts.writeText(
+                                "${cur.trimEnd()}\n::1 localhost ip6-localhost\n",
+                                Charsets.UTF_8,
+                            )
+                        }
+                    }
+                }
+            }
+            RuntimeBackend.NATIVE_BIONIC -> Unit
+        }
     }
 
     private fun ensureProotBinaries(
@@ -915,11 +977,14 @@ class AgyInstaller(private val context: Context) {
         val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
         val resolv = File(etcDir, "resolv.conf")
         deletePathForce(resolv)
-        resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n", Charsets.UTF_8)
+        resolv.writeText(
+            "nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions timeout:2 attempts:2 no-aaaa\n",
+            Charsets.UTF_8,
+        )
 
         val hosts = File(etcDir, "hosts")
         if (!hosts.isFile) {
-            hosts.writeText("127.0.0.1 localhost\n::1 localhost\n", Charsets.UTF_8)
+            hosts.writeText("127.0.0.1 localhost\n::1 localhost ip6-localhost\n", Charsets.UTF_8)
         }
 
         // Prevent apt `_apt` sandbox privilege-drop errors inside unprivileged PRoot.

@@ -115,4 +115,49 @@ class AgyHubProcessTest {
         )
         assertNull(AgyHubProcess.detectHubError("Serving embedded Web UI on http://localhost:4400"))
     }
+
+    @Test
+    fun discoveryScan_supportsLsHashJsonIgnoresSidecarsAndPrioritizesExactPort() {
+        val home = tempFolder.newFolder("home-ls")
+        val cliDaemon = File(home, ".gemini/antigravity-cli/daemon").apply { mkdirs() }
+
+        // Sidecar files must NEVER be treated as discovery descriptors.
+        File(cliDaemon, "ls_deadbeef.json.keeper").writeText(
+            """{"pid": 11, "httpPort": 4400, "csrfToken": "sidecar-csrf"}""",
+        )
+        File(cliDaemon, "ls_deadbeef.json.host").writeText(
+            """{"pid": 12, "httpPort": 4400, "csrfToken": "host-sidecar-csrf"}""",
+        )
+        // Oversized (> 4 KiB) files must be rejected.
+        val oversized = File(cliDaemon, "ls_oversized.json")
+        oversized.writeText(
+            """{"pid": 13, "httpPort": 4400, "csrfToken": "${"x".repeat(5000)}"}""",
+        )
+
+        // Fresh ls_<hash>.json matching Hub port 4400.
+        val lsMatch = File(cliDaemon, "ls_a1b2c3d4.json")
+        lsMatch.writeText(
+            """{"pid": 77, "httpPort": 4400, "httpsPort": 4401, "lsVersion": "2.50.0", "csrfToken": "ls-csrf-4400"}""",
+        )
+        // Secondary fresh ls_<hash>.json on an internal LS port.
+        val lsInternal = File(cliDaemon, "ls_99887766.json")
+        lsInternal.writeText(
+            """{"pid": 78, "httpPort": 49123, "csrfToken": "ls-csrf-internal"}""",
+        )
+        val baseTime = lsMatch.lastModified() - 5_000L
+
+        val exact = AgyHubProcess.findFreshDiscoveryRecord(home, port = 4400, minModifiedMs = baseTime)
+        assertNotNull(exact)
+        assertEquals("ls-csrf-4400", exact!!.csrfToken)
+        assertEquals("ls_a1b2c3d4.json", exact.sourceName)
+
+        val ordered = AgyHubProcess.findFreshDiscoveryRecords(home, port = 4400, minModifiedMs = baseTime)
+        assertEquals(listOf("ls-csrf-4400", "ls-csrf-internal"), ordered.map { it.csrfToken })
+
+        // Verify exact-port match is absent when only internal port exists, yet fallback list still finds it.
+        assertTrue(lsMatch.delete())
+        assertNull(AgyHubProcess.findFreshDiscoveryRecord(home, port = 4400, minModifiedMs = baseTime))
+        val fallbackOnly = AgyHubProcess.findFreshDiscoveryRecords(home, port = 4400, minModifiedMs = baseTime)
+        assertEquals(listOf("ls-csrf-internal"), fallbackOnly.map { it.csrfToken })
+    }
 }
