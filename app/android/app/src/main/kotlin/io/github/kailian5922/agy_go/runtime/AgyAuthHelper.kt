@@ -190,12 +190,19 @@ object AgyAuthHelper {
         return null
     }
 
-    /** Detects live `agy acp` stderr warnings indicating missing or expired Google OAuth credentials. */
+    /**
+     * Detects genuine OAuth token-expiry errors while ignoring benign `agy acp`
+     * startup background-cache noise (`cache.go`, `errorreport.go`, `rpcs_plugin_auth.go`).
+     */
     fun isAuthExpiredLogLine(line: String): Boolean {
         val lower = line.lowercase()
-        return lower.contains("you are not logged into antigravity") ||
-            lower.contains("error getting token source:") ||
-            lower.contains("oauth2: token expired") ||
+        if (lower.contains("cache.go:") ||
+            lower.contains("errorreport.go:") ||
+            lower.contains("rpcs_plugin_auth.go:")
+        ) {
+            return false
+        }
+        return lower.contains("oauth2: token expired") ||
             lower.contains("invalid_grant")
     }
 

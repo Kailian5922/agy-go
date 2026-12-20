@@ -71,17 +71,10 @@ AcpDiagnosticHint? detectAcpDiagnostic(
   final launchMarker = recent.isNotEmpty ? recent.first : 'init';
 
   String? mcpTimeoutLine;
-  String? authExpiredLine;
   String? lastStderrLine;
-  var sawLoginSuccessAfterError = false;
 
   for (final raw in recent) {
     final lower = raw.toLowerCase();
-    if (lower.contains('logged in as ')) {
-      sawLoginSuccessAfterError = true;
-      authExpiredLine = null;
-      continue;
-    }
     if (lower.contains('listing the mcp servers of config files and plugins') &&
             lower.contains('context deadline exceeded') ||
         lower.contains('failed to preload the session\'s mcp servers') &&
@@ -89,13 +82,12 @@ AcpDiagnosticHint? detectAcpDiagnostic(
       mcpTimeoutLine = raw;
       continue;
     }
-    if (!isApiKeyMode &&
-        (lower.contains('you are not logged into antigravity') ||
-            lower.contains('error getting token source:') ||
-            lower.contains('oauth2: token expired') ||
-            lower.contains('invalid_grant'))) {
-      authExpiredLine = raw;
-      sawLoginSuccessAfterError = false;
+    // `agy acp` routinely emits benign startup-race warnings from `cache.go`,
+    // `errorreport.go`, and `rpcs_plugin_auth.go` ("You are not logged into Antigravity")
+    // even when the CLI OAuth session is completely valid and serving turns.
+    // Real auth failures are surfaced authoritatively via ACP JSON-RPC `-32000`
+    // (`chat.authRequired`), so never raise a false-positive banner from stderr.
+    if (_isBenignAcpStartupAuthNoise(lower)) {
       continue;
     }
     if (raw.startsWith('[acp] E') ||
@@ -119,19 +111,7 @@ AcpDiagnosticHint? detectAcpDiagnostic(
     );
   }
 
-  // Priority 2: Missing/expired Google OAuth credentials while in OAuth mode.
-  if (authExpiredLine != null && !sawLoginSuccessAfterError) {
-    final clean = _cleanExcerpt(authExpiredLine, apiKey: apiKey);
-    return AcpDiagnosticHint(
-      kind: AcpDiagnosticKind.oauthExpired,
-      title: 'Antigravity 登录态未就绪或已失效',
-      detail: '引擎未能获取 Google 登录令牌，请前往本机引擎页重新登录或改用 Gemini API Key。',
-      signature: 'oauth_expired:${launchMarker.hashCode}',
-      excerpt: clean,
-    );
-  }
-
-  // Priority 3: Engine exited unexpectedly with an informative stderr excerpt.
+  // Priority 2: Engine exited unexpectedly with an informative stderr excerpt.
   if (!isRunning && runtimeError != null && runtimeError.trim().isNotEmpty) {
     final raw = lastStderrLine ?? runtimeError;
     final clean = _cleanExcerpt(raw, apiKey: apiKey);
@@ -146,6 +126,13 @@ AcpDiagnosticHint? detectAcpDiagnostic(
 
   return null;
 }
+
+bool _isBenignAcpStartupAuthNoise(String lower) =>
+    lower.contains('cache.go:') ||
+    lower.contains('errorreport.go:') ||
+    lower.contains('rpcs_plugin_auth.go:') ||
+    lower.contains('you are not logged into antigravity') ||
+    lower.contains('error getting token source:');
 
 String _cleanExcerpt(String raw, {String apiKey = ''}) {
   final stripped = raw

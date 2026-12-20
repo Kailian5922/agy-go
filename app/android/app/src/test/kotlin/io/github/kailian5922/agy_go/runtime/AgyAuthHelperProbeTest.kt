@@ -57,10 +57,21 @@ class AgyAuthHelperProbeTest {
     }
 
     @Test
-    fun detectsLiveAuthExpiredLogLines() {
-        assertTrue(
+    fun detectsLiveAuthExpiredLogLinesAndIgnoresBenignStartupNoise() {
+        assertFalse(
+            "Benign startup errorreport.go noise must NOT trigger false-positive logout",
             AgyAuthHelper.isAuthExpiredLogLine(
-                "E1219 11:36:05 errorreport.go:271] error getting token source: You are not logged into Antigravity.",
+                "E1220 05:02:34 errorreport.go:271] error getting token source: You are not logged into Antigravity.",
+            ),
+        )
+        assertFalse(
+            AgyAuthHelper.isAuthExpiredLogLine(
+                "W1220 05:02:33 cache.go:303] Cache(userInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.",
+            ),
+        )
+        assertFalse(
+            AgyAuthHelper.isAuthExpiredLogLine(
+                "W1220 05:02:34 rpcs_plugin_auth.go:133] Not reloading plugin MCP servers: cannot get the signed-in user: error getting token source: You are not logged into Antigravity.",
             ),
         )
         assertTrue(AgyAuthHelper.isAuthExpiredLogLine("oauth2: token expired (invalid_grant)"))

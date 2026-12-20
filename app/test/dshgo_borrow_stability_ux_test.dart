@@ -416,25 +416,17 @@ void main() {
       );
       expect(mcpHint?.kind, AcpDiagnosticKind.pluginOrMcpTimeout);
 
-      // Active launch with missing Google OAuth in OAuth mode -> oauthExpired; ignored in API-key mode or after login success.
-      const authLogs = [
+      // Benign startup noise emitted on every `agy acp` boot (even when logged in and
+      // replying at 400+ tok/s) must NEVER trigger a false-positive login banner.
+      const benignStartupLogs = [
         '[system] [runtime] launching (appine, cwd=/root/workspace)',
-        '[acp] E1219 11:47:19 errorreport.go:271] error getting token source: You are not logged into Antigravity.',
+        '[acp] W1220 05:02:33 cache.go:303] Cache(userInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.',
+        '[acp] W1220 05:02:34 cache.go:303] Cache(peopleInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.',
+        '[acp] E1220 05:02:34 errorreport.go:271] error getting token source: You are not logged into Antigravity.',
+        '[acp] W1220 05:02:34 rpcs_plugin_auth.go:133] Not reloading plugin MCP servers: cannot get the signed-in user: error getting token source: You are not logged into Antigravity.',
       ];
       expect(
-        detectAcpDiagnostic(authLogs, isRunning: true, isApiKeyMode: false)?.kind,
-        AcpDiagnosticKind.oauthExpired,
-      );
-      expect(
-        detectAcpDiagnostic(authLogs, isRunning: true, isApiKeyMode: true),
-        isNull,
-      );
-      expect(
-        detectAcpDiagnostic(
-          [...authLogs, '[auth] Logged in as user@gmail.com.'],
-          isRunning: true,
-          isApiKeyMode: false,
-        ),
+        detectAcpDiagnostic(benignStartupLogs, isRunning: true, isApiKeyMode: false),
         isNull,
       );
 

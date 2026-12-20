@@ -1635,6 +1635,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                    env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
                     env["SSH_CONNECTION"] = "127.0.0.1 0 127.0.0.1 22"
                     env["NO_BROWSER"] = "1"
@@ -1745,6 +1746,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                    env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
                     if (activeBackend == RuntimeBackend.PROOT) {
                         AgyProcess.applyProotHostEnvironment(context, installer, env)
@@ -2411,12 +2413,21 @@ class RuntimeController private constructor(private val context: Context) {
         }
         for (i in snapshot.lastIndex downTo startIdx) {
             val raw = snapshot[i]
+            val lower = raw.lowercase()
+            // Skip benign agy acp startup goroutine warnings (`cache.go`, `errorreport.go`,
+            // `rpcs_plugin_auth.go`) so real crash errors are never masked.
+            if (lower.contains("cache.go:") ||
+                lower.contains("errorreport.go:") ||
+                lower.contains("rpcs_plugin_auth.go:") ||
+                lower.contains("you are not logged into antigravity")
+            ) {
+                continue
+            }
             if (raw.startsWith("[acp] E") ||
                 raw.startsWith("[error]") ||
-                raw.contains("You are not logged into Antigravity", ignoreCase = true) ||
-                raw.contains("context deadline exceeded", ignoreCase = true) ||
-                raw.contains("fatal", ignoreCase = true) ||
-                raw.contains("panic:", ignoreCase = true)
+                lower.contains("context deadline exceeded") ||
+                lower.contains("fatal") ||
+                lower.contains("panic:")
             ) {
                 val clean = raw.replaceFirst(Regex("^\\[(acp|error|system|auth)\\]\\s*"), "").trim()
                 val redacted = AgyAuthHelper.redactLine(clean, authConfig.apiKey)
@@ -2433,14 +2444,6 @@ class RuntimeController private constructor(private val context: Context) {
             logRing.addLast(formatted)
         }
         emit(mapOf("type" to "log", "line" to formatted, "stream" to stream))
-        if (stream == "acp" &&
-            authConfig.mode == AgyAuthHelper.MODE_OAUTH &&
-            AgyAuthHelper.isAuthExpiredLogLine(line) &&
-            probedOAuthLoggedIn != false
-        ) {
-            probedOAuthLoggedIn = false
-            emitStatus()
-        }
     }
 
     private fun emitStatus() {
