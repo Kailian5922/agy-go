@@ -140,6 +140,8 @@ class PetOverlayMoodMachine(
         private set
     var sizeDp: Int = DEFAULT_SIZE_DP
         private set
+    var idleDimEnabled: Boolean = true
+        private set
 
     private var poutUntilMs: Long? = null
     private var lastActivityMs: Long = clockMs()
@@ -163,8 +165,8 @@ class PetOverlayMoodMachine(
         if (baseMood.isUrgentAgentMood) {
             poutUntilMs = null
         }
-        // Any active mood or transition wakes the overlay from 10s idle dimming;
-        // repeated identical idle pushes do NOT reset the dim timer.
+        // Any active mood or transition wakes the overlay from idle dimming/peeking;
+        // repeated identical idle pushes do NOT reset the dim/peek timer.
         if (changed || (baseMood != OverlayMood.IDLE && baseMood != OverlayMood.SLEEPING)) {
             lastActivityMs = now
         }
@@ -177,16 +179,31 @@ class PetOverlayMoodMachine(
 
     /**
      * Returns `true` after [IDLE_DIM_DELAY_MS] (10s) of calm resting in IDLE or
-     * SLEEPING with no active drag, glide, or user/agent event.
+     * SLEEPING with no active drag, glide, or user/agent event (when [idleDimEnabled]).
      */
     fun shouldDimIdle(hasActiveNotice: Boolean = false): Boolean {
-        if (hasActiveNotice || isDragging || isGlidingToEdge) return false
+        if (!idleDimEnabled || hasActiveNotice || isDragging || isGlidingToEdge) return false
         val eff = effectiveMood()
         if (eff != OverlayMood.IDLE && eff != OverlayMood.SLEEPING) return false
         return (clockMs() - lastActivityMs) >= IDLE_DIM_DELAY_MS
     }
 
-    fun updateAppearance(isPrism: Boolean? = null, sizeDp: Int? = null): Boolean {
+    /**
+     * Returns `true` after [IDLE_PEEK_DELAY_MS] (30s) of calm idle resting so the
+     * floating pet gently tucks halfway into the screen edge and peeks out.
+     */
+    fun shouldPeekEdge(hasActiveNotice: Boolean = false): Boolean {
+        if (!idleDimEnabled || hasActiveNotice || isDragging || isGlidingToEdge) return false
+        val eff = effectiveMood()
+        if (eff != OverlayMood.IDLE && eff != OverlayMood.SLEEPING) return false
+        return (clockMs() - lastActivityMs) >= IDLE_PEEK_DELAY_MS
+    }
+
+    fun updateAppearance(
+        isPrism: Boolean? = null,
+        sizeDp: Int? = null,
+        idleDimEnabled: Boolean? = null,
+    ): Boolean {
         var changed = false
         if (isPrism != null && this.isPrism != isPrism) {
             this.isPrism = isPrism
@@ -198,6 +215,10 @@ class PetOverlayMoodMachine(
                 this.sizeDp = clamped
                 changed = true
             }
+        }
+        if (idleDimEnabled != null && this.idleDimEnabled != idleDimEnabled) {
+            this.idleDimEnabled = idleDimEnabled
+            changed = true
         }
         if (changed) lastActivityMs = clockMs()
         return changed
@@ -278,7 +299,32 @@ class PetOverlayMoodMachine(
 
         /** Calm idle duration before gently dimming to [IDLE_DIM_ALPHA]. */
         const val IDLE_DIM_DELAY_MS = 10_000L
+        /** Calm idle duration before tucking halfway into the docked edge to peek out. */
+        const val IDLE_PEEK_DELAY_MS = 30_000L
         const val IDLE_DIM_ALPHA = 0.60f
+        /** Gentle low-power frame cadence while dimmed so idle animation stays alive. */
+        const val DIMMED_IDLE_FRAME_MS = 360L
+        /** Minimum dwell time for completion/error reply bubbles over other apps. */
+        const val RESULT_BUBBLE_DISMISS_MS = 15_000L
+
+        /**
+         * Computes the docked X coordinate for the floating pet window:
+         * - Normal: inset by [marginPx] from the docked edge.
+         * - Peeking ([peeking] == true): tucked halfway off the docked edge so the pet peeks out.
+         */
+        fun dockedX(
+            screenWidth: Int,
+            petSizePx: Int,
+            marginPx: Int,
+            dockedRight: Boolean,
+            peeking: Boolean = false,
+        ): Int {
+            if (peeking) {
+                val half = petSizePx / 2
+                return if (dockedRight) screenWidth - half else -half
+            }
+            return if (dockedRight) screenWidth - petSizePx - marginPx else marginPx
+        }
 
         /**
          * Resolves which screen edge the pet docks to (`true` = right, `false` = left):

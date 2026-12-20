@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../ui/common/app_haptics.dart';
+
 class PickedMediaItem {
   const PickedMediaItem({
     required this.name,
@@ -45,6 +47,7 @@ class DeviceSystemInfo {
     this.wifiLockHeld = false,
     this.silentAudioActive = false,
     this.lastForegroundError,
+    this.hapticMotorTier = HapticMotorTier.linear,
   });
 
   factory DeviceSystemInfo.fromMap(Map<Object?, Object?> raw) =>
@@ -62,6 +65,9 @@ class DeviceSystemInfo {
         wifiLockHeld: raw['wifiLockHeld'] == true,
         silentAudioActive: raw['silentAudioActive'] == true,
         lastForegroundError: raw['lastForegroundError'] as String?,
+        hapticMotorTier: HapticMotorTier.parse(
+          raw['hapticMotorTier'] as String?,
+        ),
       );
 
   final String manufacturer;
@@ -76,6 +82,7 @@ class DeviceSystemInfo {
   final bool wifiLockHeld;
   final bool silentAudioActive;
   final String? lastForegroundError;
+  final HapticMotorTier hapticMotorTier;
 }
 
 class AppReleaseInfo {
@@ -212,7 +219,9 @@ class SystemToolsController extends Notifier<SystemToolsState> {
         'getDeviceInfo',
       );
       if (raw != null && ref.mounted) {
-        state = state.copyWith(device: DeviceSystemInfo.fromMap(raw));
+        final info = DeviceSystemInfo.fromMap(raw);
+        AppHaptics.configure(detectedTier: info.hapticMotorTier);
+        state = state.copyWith(device: info);
       }
     } on MissingPluginException {
       // Non-Android environment.

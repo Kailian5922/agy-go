@@ -6,7 +6,6 @@
 import 'dart:async';
 
 import 'package:acp_client/acp_client.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +15,7 @@ import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/quota_state.dart';
 import '../../state/settings_state.dart';
+import '../common/app_haptics.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
@@ -310,13 +310,13 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
   }
 
   Future<void> _pickModel(AcpConfigOptionValue choice) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.tap();
     _autoCloseTimer?.cancel();
     await ref.read(chatProvider.notifier).selectModel(choice.value);
   }
 
   Future<void> _pickEffort(String level) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.tap();
     final ok = await ref.read(chatProvider.notifier).selectThoughtLevel(level);
     if (!mounted || !ok) return;
     _autoCloseTimer?.cancel();

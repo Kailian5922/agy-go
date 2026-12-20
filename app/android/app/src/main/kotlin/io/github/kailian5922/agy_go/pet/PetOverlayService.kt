@@ -29,10 +29,12 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.phone.AgyAccessibilityService
 import io.github.kailian5922.agy_go.phone.PhoneController
+import io.github.kailian5922.agy_go.system.HapticMotorPolicy
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.cos
@@ -85,6 +87,7 @@ class PetOverlayService : Service() {
 
     private var dockedRight: Boolean = PetOverlayMoodMachine.DEFAULT_DOCK_RIGHT
     private var dockYFraction: Float = PetOverlayMoodMachine.DEFAULT_DOCK_Y_FRACTION
+    private var isPeekingEdge: Boolean = false
     private var askDraft: String = ""
     private var longPressRunnable: Runnable? = null
     private var glideRunnable: Runnable? = null
@@ -133,33 +136,62 @@ class PetOverlayService : Service() {
         askView != null || menuView != null || bubbleView != null || pendingApprovalCount > 0
 
     private fun syncIdleDimAlpha(view: StarlingOverlayView?): Boolean {
-        val dimmed = moodMachine.shouldDimIdle(hasActiveNotice = hasActiveNoticeWindow())
+        val activeNotice = hasActiveNoticeWindow()
+        val dimmed = moodMachine.shouldDimIdle(hasActiveNotice = activeNotice)
         val targetAlpha = if (dimmed) PetOverlayMoodMachine.IDLE_DIM_ALPHA else 1.0f
         if (view != null && view.alpha != targetAlpha) {
             view.alpha = targetAlpha
         }
+        val wantPeek = moodMachine.shouldPeekEdge(hasActiveNotice = activeNotice)
+        if (wantPeek != isPeekingEdge) {
+            isPeekingEdge = wantPeek
+            applyPeekPositionIfDocked(wantPeek)
+        }
         return dimmed
+    }
+
+    private fun applyPeekPositionIfDocked(peeking: Boolean) {
+        val ctx = hostContext ?: return
+        val view = petView ?: return
+        val lp = petParams ?: return
+        if (moodMachine.isDragging || moodMachine.isGlidingToEdge) return
+        val density = ctx.resources.displayMetrics.density
+        val sizePx = lp.width.coerceAtLeast((48 * density).roundToInt())
+        val margin = (8 * density).toInt()
+        val (screenW, _) = screenSize(ctx)
+        val targetX = PetOverlayMoodMachine.dockedX(
+            screenWidth = screenW,
+            petSizePx = sizePx,
+            marginPx = margin,
+            dockedRight = dockedRight,
+            peeking = peeking,
+        )
+        if (lp.x != targetX) {
+            lp.x = targetX
+            safeUpdateView(view, lp)
+        }
     }
 
     private val ticker = object : Runnable {
         override fun run() {
             if (!shouldTickAnimation()) return
             val now = SystemClock.uptimeMillis()
-            val dtMs = if (lastFrameTickMs == 0L) 32L else (now - lastFrameTickMs).coerceIn(1L, 260L)
+            val dtMs = if (lastFrameTickMs == 0L) 32L else (now - lastFrameTickMs).coerceIn(1L, 400L)
             lastFrameTickMs = now
             val effective = moodMachine.effectiveMood()
             val view = petView
             val dimmed = syncIdleDimAlpha(view)
             if (view != null) {
                 view.applyMoodState(effective, moodMachine.isPrism)
-                if (!dimmed) {
-                    view.advanceClock(dtMs)
-                }
+                // Keep subtle idle motion alive while dimmed instead of freezing stiff (DSH Go v2.0.0).
+                view.advanceClock(dtMs)
             }
-            if (!dimmed) {
-                val nextDelay = computeNextFrameDelayMs(effective, view)
-                mainHandler.postDelayed(this, nextDelay)
+            val nextDelay = if (dimmed) {
+                PetOverlayMoodMachine.DIMMED_IDLE_FRAME_MS
+            } else {
+                computeNextFrameDelayMs(effective, view)
             }
+            mainHandler.postDelayed(this, nextDelay)
         }
     }
 
@@ -179,8 +211,8 @@ class PetOverlayService : Service() {
         val effective = moodMachine.effectiveMood()
         val view = petView
         view?.applyMoodState(effective, moodMachine.isPrism)
-        val dimmed = syncIdleDimAlpha(view)
-        if (shouldTickAnimation() && !dimmed) {
+        syncIdleDimAlpha(view)
+        if (shouldTickAnimation()) {
             lastFrameTickMs = SystemClock.uptimeMillis()
             mainHandler.post(ticker)
         } else {
@@ -994,17 +1026,26 @@ class PetOverlayService : Service() {
         if (approval != null) {
             val key = "approval:${approval.id}"
             if (activeBubbleKey == key && bubbleView != null) return
+            moodMachine.recordUserInteraction()
+            syncIdleDimAlpha(petView)
             showApprovalBubble(approval)
             return
         }
         val notice = pendingReplyBubble
         if (notice != null && notice.id != lastShownReplyBubbleId) {
             lastShownReplyBubbleId = notice.id
+            moodMachine.recordUserInteraction()
+            syncIdleDimAlpha(petView)
+            val isError = moodMachine.baseMood == OverlayMood.ERROR ||
+                notice.title.contains("出错") ||
+                notice.title.contains("失败") ||
+                notice.title.contains("异常")
             showStatusBubble(
                 key = "reply:${notice.id}",
                 title = notice.title,
                 body = notice.body,
-                autoDismissMs = 7_500L,
+                autoDismissMs = PetOverlayMoodMachine.RESULT_BUBBLE_DISMISS_MS,
+                isError = isError,
             )
         }
     }
@@ -1041,6 +1082,7 @@ class PetOverlayService : Service() {
             },
         )
         attachBubbleView(ctx, wm, orb, view, key = "approval:${approval.id}", autoDismissMs = null)
+        HapticMotorPolicy.playOutcomeFeedback(ctx, if (approval.highRisk) "error" else "success")
     }
 
     private fun showStatusBubble(
@@ -1048,6 +1090,7 @@ class PetOverlayService : Service() {
         title: String,
         body: String,
         autoDismissMs: Long,
+        isError: Boolean = false,
     ) {
         val ctx = hostContext ?: return
         val wm = windowManager ?: return
@@ -1059,7 +1102,7 @@ class PetOverlayService : Service() {
             title = title,
             body = body,
             isApproval = false,
-            isHighRisk = false,
+            isHighRisk = isError,
             onTapBody = {
                 dismissBubble()
                 openAskBar(fresh = false)
@@ -1067,6 +1110,7 @@ class PetOverlayService : Service() {
             onDismiss = { dismissBubble() },
         )
         attachBubbleView(ctx, wm, orb, view, key = key, autoDismissMs = autoDismissMs)
+        HapticMotorPolicy.playOutcomeFeedback(ctx, if (isError) "error" else "success")
     }
 
     private fun attachBubbleView(
@@ -1117,7 +1161,17 @@ class PetOverlayService : Service() {
             y = pos.y
         }
         try {
+            view.alpha = 0f
+            view.scaleX = 0.90f
+            view.scaleY = 0.90f
             wm.addView(view, lp)
+            view.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260L)
+                .setInterpolator(OvershootInterpolator(1.35f))
+                .start()
             bubbleView = view
             activeBubbleKey = key
             if (autoDismissMs != null) {

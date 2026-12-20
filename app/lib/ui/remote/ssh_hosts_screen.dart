@@ -1,5 +1,7 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import 'dart:async';
+
 import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -140,6 +142,10 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
   final _privateKeyCtrl = TextEditingController();
   final _passphraseCtrl = TextEditingController();
   SshAuthMethod _authMethod = SshAuthMethod.password;
+  SshHostSecretPresence _savedSecrets = const SshHostSecretPresence();
+  bool _clearPassword = false;
+  bool _clearPrivateKey = false;
+  bool _clearPassphrase = false;
 
   @override
   void initState() {
@@ -153,7 +159,16 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
       _cwdCtrl.text = e.workingDirectory ?? '';
       _agyCmdCtrl.text = e.agyCommand;
       _authMethod = e.authMethod;
+      unawaited(_loadSecretPresence(e.id));
     }
+  }
+
+  Future<void> _loadSecretPresence(String hostId) async {
+    final presence = await ref
+        .read(hostsProvider.notifier)
+        .inspectSecretPresence(hostId);
+    if (!mounted) return;
+    setState(() => _savedSecrets = presence);
   }
 
   @override
@@ -168,6 +183,44 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
     _privateKeyCtrl.dispose();
     _passphraseCtrl.dispose();
     super.dispose();
+  }
+
+  Widget _secretStatusRow({
+    required bool hasSaved,
+    required bool markedClear,
+    required VoidCallback onToggleClear,
+  }) {
+    if (!hasSaved) return const SizedBox.shrink();
+    final dsh = DshColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, left: 4),
+      child: Row(
+        children: [
+          Icon(
+            markedClear ? AppIcons.warning : AppIcons.done,
+            size: 14,
+            color: markedClear ? dsh.danger : dsh.textTertiary,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              markedClear ? '保存后将清除已存凭据' : '已安全保存（留空保留不变，不回显明文）',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: markedClear ? dsh.danger : dsh.textTertiary,
+              ),
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: onToggleClear,
+            child: Text(markedClear ? '撤销清除' : '清除'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -231,28 +284,83 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
                 onChanged: (m) => setState(() => _authMethod = m),
               ),
               const SizedBox(height: 10),
-              if (_authMethod == SshAuthMethod.password)
+              if (_authMethod == SshAuthMethod.password) ...[
                 TextField(
                   controller: _passwordCtrl,
                   obscureText: true,
+                  onChanged: (v) {
+                    if (v.isNotEmpty && _clearPassword) {
+                      setState(() => _clearPassword = false);
+                    }
+                  },
                   decoration: InputDecoration(
-                    labelText: widget.existing == null ? '密码' : '密码（留空保持不变）',
+                    labelText: _savedSecrets.hasPassword
+                        ? '密码（留空保持不变）'
+                        : '密码',
+                    hintText: _savedSecrets.hasPassword
+                        ? '输入新密码以覆盖'
+                        : null,
                   ),
-                )
-              else ...[
+                ),
+                _secretStatusRow(
+                  hasSaved: _savedSecrets.hasPassword,
+                  markedClear: _clearPassword,
+                  onToggleClear: () => setState(() {
+                    _clearPassword = !_clearPassword;
+                    if (_clearPassword) _passwordCtrl.clear();
+                  }),
+                ),
+              ] else ...[
                 TextField(
                   controller: _privateKeyCtrl,
                   maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'SSH 私钥 (OpenSSH / PEM)',
-                    hintText: '-----BEGIN OPENSSH PRIVATE KEY-----',
+                  onChanged: (v) {
+                    if (v.trim().isNotEmpty && _clearPrivateKey) {
+                      setState(() => _clearPrivateKey = false);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: _savedSecrets.hasPrivateKey
+                        ? 'SSH 私钥（留空保持不变）'
+                        : 'SSH 私钥 (OpenSSH / PEM)',
+                    hintText: _savedSecrets.hasPrivateKey
+                        ? '粘贴新私钥以替换已存私钥'
+                        : '-----BEGIN OPENSSH PRIVATE KEY-----',
                   ),
+                ),
+                _secretStatusRow(
+                  hasSaved: _savedSecrets.hasPrivateKey,
+                  markedClear: _clearPrivateKey,
+                  onToggleClear: () => setState(() {
+                    _clearPrivateKey = !_clearPrivateKey;
+                    if (_clearPrivateKey) _privateKeyCtrl.clear();
+                  }),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _passphraseCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: '私钥口令（可选）'),
+                  onChanged: (v) {
+                    if (v.isNotEmpty && _clearPassphrase) {
+                      setState(() => _clearPassphrase = false);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: _savedSecrets.hasPassphrase
+                        ? '私钥口令（留空保持不变）'
+                        : '私钥口令（可选）',
+                    hintText: _savedSecrets.hasPassphrase
+                        ? '输入新口令以覆盖'
+                        : null,
+                  ),
+                ),
+                _secretStatusRow(
+                  hasSaved: _savedSecrets.hasPassphrase,
+                  markedClear: _clearPassphrase,
+                  onToggleClear: () => setState(() {
+                    _clearPassphrase = !_clearPassphrase;
+                    if (_clearPassphrase) _passphraseCtrl.clear();
+                  }),
                 ),
               ],
               const SizedBox(height: 10),
@@ -321,7 +429,13 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
       passphrase: _passphraseCtrl.text.isEmpty ? null : _passphraseCtrl.text,
     );
 
-    await ref.read(hostsProvider.notifier).saveSshHost(config, secrets: secrets);
+    await ref.read(hostsProvider.notifier).saveSshHost(
+      config,
+      secrets: secrets,
+      clearPassword: _clearPassword,
+      clearPrivateKey: _clearPrivateKey,
+      clearPassphrase: _clearPassphrase,
+    );
     if (mounted) Navigator.of(context).pop();
   }
 }

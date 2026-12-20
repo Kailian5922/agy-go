@@ -27,16 +27,23 @@ class SafAndDocumentsProviderTest {
     fun documentsProviderParsesAndValidatesIds() {
         assertEquals("workspace" to "", AgyDocumentsProvider.parseDocumentId("workspace:"))
         assertEquals("home" to "a/b.txt", AgyDocumentsProvider.parseDocumentId("home:a/b.txt"))
+        assertEquals(
+            "maintenance" to "home/.gemini/settings.json",
+            AgyDocumentsProvider.parseDocumentId("maintenance:home/.gemini/settings.json"),
+        )
         assertEquals("workspace:src/main.kt", AgyDocumentsProvider.buildDocumentId("workspace", "/src/main.kt/"))
         assertNull(AgyDocumentsProvider.parseDocumentId("unknown:foo"))
         assertNull(AgyDocumentsProvider.parseDocumentId("workspace:../secret"))
+        assertNull(AgyDocumentsProvider.parseDocumentId("maintenance:../secret"))
         assertNull(AgyDocumentsProvider.parseDocumentId("workspace:a\\b"))
         assertNull(AgyDocumentsProvider.parseDocumentId("no-colon"))
 
         assertTrue(AgyDocumentsProvider.isChildDocumentId("workspace:", "workspace:sub/file.txt"))
         assertTrue(AgyDocumentsProvider.isChildDocumentId("workspace:sub", "workspace:sub/file.txt"))
+        assertTrue(AgyDocumentsProvider.isChildDocumentId("maintenance:", "maintenance:home/workspace"))
         assertFalse(AgyDocumentsProvider.isChildDocumentId("workspace:sub", "workspace:sub2/file.txt"))
         assertFalse(AgyDocumentsProvider.isChildDocumentId("workspace:", "home:workspace"))
+        assertFalse(AgyDocumentsProvider.isChildDocumentId("maintenance:", "home:workspace"))
     }
 
     @Test

@@ -2,17 +2,25 @@ package io.github.kailian5922.agy_go.runtime
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import io.github.kailian5922.agy_go.storage.AgyDocumentsProvider
 import io.github.kailian5922.agy_go.storage.AndroidSafFsBackend
 import io.github.kailian5922.agy_go.storage.SafBridgeServer
 import io.github.kailian5922.agy_go.storage.SafMountStore
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.text.SimpleDateFormat
 import java.util.ArrayDeque
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,6 +40,9 @@ class RuntimeController private constructor(private val context: Context) {
     val safBridgeServer = SafBridgeServer(safBackend)
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-runtime-ctrl") }
+    private val restartScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "agy-auto-restart").apply { isDaemon = true }
+    }
     private val quotaWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-quota-worker") }
     private val pluginWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-plugin-worker") }
     private val listeners = CopyOnWriteArraySet<EventListener>()
@@ -55,10 +66,16 @@ class RuntimeController private constructor(private val context: Context) {
         activeMainAgent = AgyAuthHelper.sanitizeMainAgentName(prefs.getString(K_ACTIVE_MAIN_AGENT, "")),
     )
     @Volatile private var phoneStorageEnabled: Boolean = prefs.getBoolean(K_PHONE_STORAGE, false)
+    @Volatile private var maintenanceModeEnabled: Boolean = prefs.getBoolean(K_MAINTENANCE_MODE, false)
     @Volatile private var phoneControlEnabled: Boolean = false
     @Volatile private var extraWorkspaceBinds: List<String> = emptyList()
     @Volatile private var preferredWorkingDir: String? = null
     @Volatile private var process: AgyProcess? = null
+    private var runGen: Long = 0L
+    private var stopGen: Long = 0L
+    private var readyAtElapsedMs: Long? = null
+    private val autoRestarts = ArrayList<Long>(4)
+    private var pendingAutoRestart: ScheduledFuture<*>? = null
 
     // On-device headless Remote Control daemon (`agy remote-control serve`), if active.
     @Volatile private var remoteControlPhase: String = "stopped"
@@ -276,6 +293,7 @@ class RuntimeController private constructor(private val context: Context) {
             "prootLibPath" to installer.prootLibDir.absolutePath,
             "prootRootfsPath" to installer.prootRootfsDir.absolutePath,
             "phoneStorageEnabled" to phoneStorageEnabled,
+            "maintenanceModeEnabled" to maintenanceModeEnabled,
             "phoneStorageGranted" to storageGranted,
             "phoneStorageMounted" to (phoneStorageEnabled && storageGranted),
             "phoneStoragePath" to PhoneStorage.hostRoot(),
@@ -613,6 +631,20 @@ class RuntimeController private constructor(private val context: Context) {
         extraBinds: List<String>? = null,
         workingDir: String? = null,
     ) {
+        startInternal(
+            phoneStorage = phoneStorage,
+            extraBinds = extraBinds,
+            workingDir = workingDir,
+            autoRestartGen = null,
+        )
+    }
+
+    private fun startInternal(
+        phoneStorage: Boolean? = null,
+        extraBinds: List<String>? = null,
+        workingDir: String? = null,
+        autoRestartGen: Long? = null,
+    ) {
         worker.execute {
             val targetBackend: RuntimeBackend
             val currentAuth: AgyAuthHelper.AuthConfig
@@ -620,22 +652,41 @@ class RuntimeController private constructor(private val context: Context) {
             val mountStorage: Boolean
             val binds: List<String>
             val startDir: String?
+            val currentGen: Long
             synchronized(lock) {
-                if (phoneStorage != null) {
-                    phoneStorageEnabled = phoneStorage
-                    prefs.edit().putBoolean(K_PHONE_STORAGE, phoneStorage).apply()
+                if (autoRestartGen != null) {
+                    if (runGen != autoRestartGen ||
+                        stopGen >= autoRestartGen ||
+                        phase != "starting" ||
+                        process != null ||
+                        maintenanceModeEnabled
+                    ) {
+                        return@execute
+                    }
+                } else {
+                    if (phoneStorage != null) {
+                        phoneStorageEnabled = phoneStorage
+                        prefs.edit().putBoolean(K_PHONE_STORAGE, phoneStorage).apply()
+                    }
+                    if (extraBinds != null) {
+                        extraWorkspaceBinds = extraBinds.filter { it.startsWith("/") && !it.contains(':') }.distinct()
+                    }
+                    if (!workingDir.isNullOrBlank()) {
+                        preferredWorkingDir = workingDir.trim()
+                    }
+                    if (maintenanceModeEnabled) {
+                        lastError = "维护模式已开启，请先关闭维护模式后再启动本机引擎。"
+                        emitStatus()
+                        return@execute
+                    }
+                    if (phase == "running" && process?.isAlive() == true) {
+                        emitStatus()
+                        return@execute
+                    }
+                    if (phase == "installing" || phase == "starting") return@execute
                 }
-                if (extraBinds != null) {
-                    extraWorkspaceBinds = extraBinds.filter { it.startsWith("/") && !it.contains(':') }.distinct()
-                }
-                if (!workingDir.isNullOrBlank()) {
-                    preferredWorkingDir = workingDir.trim()
-                }
-                if (phase == "running" && process?.isAlive() == true) {
-                    emitStatus()
-                    return@execute
-                }
-                if (phase == "installing" || phase == "starting") return@execute
+                pendingAutoRestart?.cancel(false)
+                pendingAutoRestart = null
                 refreshInstalledStateLocked()
                 if (installedVersion == null) {
                     lastError = when (preferredBackend) {
@@ -647,6 +698,8 @@ class RuntimeController private constructor(private val context: Context) {
                     emitStatus()
                     return@execute
                 }
+                currentGen = ++runGen
+                readyAtElapsedMs = null
                 phase = "starting"
                 lastError = null
                 port = null
@@ -662,7 +715,11 @@ class RuntimeController private constructor(private val context: Context) {
             val phoneCtrl = io.github.kailian5922.agy_go.phone.PhoneController.get(context).prepareForEngineLaunch()
             val stillStarting = synchronized(lock) {
                 phoneControlEnabled = phoneCtrl
-                phase == "starting" && targetBackend == activeBackendLocked()
+                runGen == currentGen &&
+                    stopGen < currentGen &&
+                    !maintenanceModeEnabled &&
+                    phase == "starting" &&
+                    targetBackend == activeBackendLocked()
             }
             if (!stillStarting) {
                 emitStatus()
@@ -701,6 +758,7 @@ class RuntimeController private constructor(private val context: Context) {
                                 this@RuntimeController.port = port
                                 this@RuntimeController.token = token
                                 this@RuntimeController.executionMode = executionMode
+                                readyAtElapsedMs = SystemClock.elapsedRealtime()
                                 phase = "running"
                                 lastError = null
                                 true
@@ -719,28 +777,78 @@ class RuntimeController private constructor(private val context: Context) {
 
                         override fun onExit(code: Int, expected: Boolean) {
                             appendLog("[runtime] agy exited (code=$code, expected=$expected)", "system")
-                            val wasActive = synchronized(lock) {
+                            var scheduledDelayMs: Long? = null
+                            var lastUptimeMs = 0L
+                            var stopService = false
+                            val handled = synchronized(lock) {
                                 if (this@RuntimeController.process !== proc) return@synchronized false
                                 process = null
                                 port = null
                                 token = null
-                                if (expected) {
+                                val now = SystemClock.elapsedRealtime()
+                                val isExpectedStop = expected || stopGen >= currentGen
+                                val upMs = readyAtElapsedMs?.let { now - it }
+                                readyAtElapsedMs = null
+                                val delayMs = RuntimeAutoRestartPolicy.autoRestartDelay(
+                                    exitCode = code,
+                                    uptimeMs = upMs,
+                                    recentRestarts = autoRestarts,
+                                    nowMs = now,
+                                    expected = isExpectedStop,
+                                    maintenanceMode = maintenanceModeEnabled,
+                                )
+                                if (delayMs != null) {
+                                    RuntimeAutoRestartPolicy.pruneWindow(autoRestarts, now)
+                                    autoRestarts.add(now)
+                                    phase = "starting"
+                                    lastError = null
+                                    scheduledDelayMs = delayMs
+                                    lastUptimeMs = upMs ?: 0L
+                                    pendingAutoRestart?.cancel(false)
+                                    pendingAutoRestart = restartScheduler.schedule(
+                                        { startInternal(autoRestartGen = currentGen) },
+                                        delayMs,
+                                        TimeUnit.MILLISECONDS,
+                                    )
+                                } else if (isExpectedStop) {
                                     refreshInstalledStateLocked()
+                                    stopService = true
                                 } else {
                                     phase = "error"
                                     lastError = "agy exited unexpectedly with code $code"
+                                    stopService = true
                                 }
                                 true
                             }
-                            if (!wasActive) return
-                            AgyService.stopService(context)
+                            if (!handled) return
+                            val delayMs = scheduledDelayMs
+                            if (delayMs != null) {
+                                appendLog(
+                                    "[runtime] killed externally (code=$code, uptime=${lastUptimeMs / 1000}s); auto-restarting in ${delayMs / 1000}s",
+                                    "system",
+                                )
+                                AgyService.startForegroundService(
+                                    context,
+                                    "本机引擎意外退出，${delayMs / 1000}s 后自动恢复…",
+                                )
+                                emitStatus()
+                                return
+                            }
+                            if (stopService) {
+                                AgyService.stopService(context)
+                            }
                             emitStatus()
                         }
                     },
                 )
                 launchedProc = proc
                 val committed = synchronized(lock) {
-                    if (phase != "starting" || targetBackend != activeBackendLocked()) {
+                    if (runGen != currentGen ||
+                        stopGen >= currentGen ||
+                        maintenanceModeEnabled ||
+                        phase != "starting" ||
+                        targetBackend != activeBackendLocked()
+                    ) {
                         false
                     } else {
                         process = proc
@@ -760,6 +868,7 @@ class RuntimeController private constructor(private val context: Context) {
                     process = null
                     port = null
                     token = null
+                    readyAtElapsedMs = null
                     phase = "error"
                     lastError = msg
                     true
@@ -1970,7 +2079,170 @@ class RuntimeController private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Toggles high-risk DocumentsProvider maintenance mode:
+     * - Turning ON stops all running local engine/Hub/RemoteControl processes and exposes
+     *   AGY Go's full internal `files/` directory (configs, plugins, container rootfs) via
+     *   [AgyDocumentsProvider] while locking engine start until turned OFF.
+     * - Turning OFF immediately revokes the maintenance root and unlocks engine start.
+     */
+    fun setMaintenanceMode(enabled: Boolean, callback: ((Result<Map<String, Any?>>) -> Unit)? = null) {
+        worker.execute {
+            try {
+                if (enabled) {
+                    stopLoginProcess()
+                }
+                val (prevProc, prevRcProc, prevHubProc) = synchronized(lock) {
+                    maintenanceModeEnabled = enabled
+                    prefs.edit().putBoolean(K_MAINTENANCE_MODE, enabled).apply()
+                    if (enabled) {
+                        val p = detachProcessLocked()
+                        val rc = detachRemoteControlLocked()
+                        val hub = detachHubLocked()
+                        refreshInstalledStateLocked()
+                        lastError = null
+                        Triple(p, rc, hub)
+                    } else {
+                        if (lastError?.contains("维护模式") == true) {
+                            lastError = null
+                        }
+                        Triple(null, null, null)
+                    }
+                }
+                if (enabled) {
+                    prevHubProc?.stop()
+                    AgyService.setHubActive(context, false)
+                    prevRcProc?.stop()
+                    AgyService.setRemoteControlActive(context, false)
+                    prevProc?.stop()
+                    AgyService.stopService(context)
+                }
+                runCatching {
+                    val rootsUri = DocumentsContract.buildRootsUri(AgyDocumentsProvider.authorityFor(context))
+                    context.contentResolver.notifyChange(rootsUri, null)
+                }
+                appendLog(
+                    if (enabled) "[maintenance] maintenance mode ENABLED (engine locked, DocumentsProvider repair root exposed)"
+                    else "[maintenance] maintenance mode DISABLED (repair root revoked)",
+                    "system",
+                )
+                val snap = statusSnapshot()
+                emitStatus()
+                callback?.invoke(Result.success(snap))
+            } catch (t: Throwable) {
+                callback?.invoke(Result.failure(t))
+            }
+        }
+    }
+
+    /**
+     * Backs up and resets broken plugin and/or MCP server configs without touching Google OAuth
+     * login state, conversation history, workspace files, or installed container rootfs.
+     */
+    fun repairExtensionsConfig(
+        clearPlugins: Boolean = true,
+        clearMcp: Boolean = false,
+        callback: (Result<Map<String, Any?>>) -> Unit,
+    ) {
+        worker.execute {
+            try {
+                val wasRunning = synchronized(lock) {
+                    phase == "running" || phase == "starting"
+                }
+                val (prevProc, prevRcProc, prevHubProc) = synchronized(lock) {
+                    val p = detachProcessLocked()
+                    val rc = detachRemoteControlLocked()
+                    val hub = detachHubLocked()
+                    refreshInstalledStateLocked()
+                    Triple(p, rc, hub)
+                }
+                prevHubProc?.stop()
+                AgyService.setHubActive(context, false)
+                prevRcProc?.stop()
+                AgyService.setRemoteControlActive(context, false)
+                prevProc?.stop()
+                AgyService.stopService(context)
+
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                val backupDir = File(installer.homeDir, "backups/extensions-$stamp").apply { mkdirs() }
+                val cleared = ArrayList<String>()
+
+                fun backupAndRemove(relPath: String) {
+                    val src = File(installer.homeDir, relPath)
+                    if (!src.exists()) return
+                    val dst = File(backupDir, relPath)
+                    dst.parentFile?.mkdirs()
+                    runCatching {
+                        if (src.isDirectory) {
+                            src.copyRecursively(dst, overwrite = true)
+                            src.deleteRecursively()
+                        } else {
+                            src.copyTo(dst, overwrite = true)
+                            src.delete()
+                        }
+                        cleared.add(relPath)
+                    }
+                }
+
+                if (clearPlugins) {
+                    backupAndRemove(".gemini/config/plugins")
+                    backupAndRemove(".gemini/config/plugins.json")
+                    backupAndRemove(".gemini/antigravity-cli/plugins")
+                    backupAndRemove(".gemini/antigravity-cli/plugins.json")
+                    val configJson = File(installer.homeDir, ".gemini/config/config.json")
+                    if (configJson.isFile) {
+                        runCatching {
+                            val raw = configJson.readText(Charsets.UTF_8)
+                            val obj = JSONObject(raw)
+                            if (obj.has("plugins")) {
+                                val dst = File(backupDir, ".gemini/config/config.json")
+                                dst.parentFile?.mkdirs()
+                                configJson.copyTo(dst, overwrite = true)
+                                obj.remove("plugins")
+                                configJson.writeText(obj.toString(2) + "\n", Charsets.UTF_8)
+                                cleared.add(".gemini/config/config.json#plugins")
+                            }
+                        }
+                    }
+                }
+
+                if (clearMcp) {
+                    backupAndRemove(".gemini/config/mcp_config.json")
+                    backupAndRemove(".gemini/antigravity-cli/mcp_config.json")
+                    val freshMcp = File(installer.homeDir, ".gemini/config/mcp_config.json")
+                    freshMcp.parentFile?.mkdirs()
+                    runCatching { freshMcp.writeText("{\n  \"mcpServers\": {}\n}\n", Charsets.UTF_8) }
+                }
+
+                appendLog(
+                    "[repair] cleared ${cleared.size} extension config entries (backup=${backupDir.absolutePath})",
+                    "system",
+                )
+                emitStatus()
+                if (wasRunning && !maintenanceModeEnabled) {
+                    start()
+                }
+                callback(
+                    Result.success(
+                        mapOf(
+                            "backupPath" to backupDir.absolutePath,
+                            "clearedItems" to cleared,
+                            "restarted" to (wasRunning && !maintenanceModeEnabled),
+                        ),
+                    ),
+                )
+            } catch (t: Throwable) {
+                appendLog("[repair] failed: ${t.message}", "error")
+                callback(Result.failure(t))
+            }
+        }
+    }
+
     private fun detachProcessLocked(): AgyProcess? {
+        stopGen = maxOf(stopGen, runGen)
+        readyAtElapsedMs = null
+        pendingAutoRestart?.cancel(false)
+        pendingAutoRestart = null
         val current = process
         if (current != null) {
             phase = "stopping"
@@ -2049,10 +2321,11 @@ class RuntimeController private constructor(private val context: Context) {
         private const val RC_LOG_STATUS_THROTTLE_MS = 400L
         private const val FAST_REAP_GRACE_MS = 350L
         private const val FAST_REAP_JOIN_MS = 1200L
-        private const val PREFS_NAME = "agy_runtime_prefs"
+        internal const val PREFS_NAME = "agy_runtime_prefs"
         private const val K_RUNTIME_BACKEND = "runtime_backend"
         private const val K_PREFER_PROOT = "prefer_proot"
         private const val K_PHONE_STORAGE = "phone_storage"
+        internal const val K_MAINTENANCE_MODE = "maintenance_root_enabled"
         private const val K_AGENT_MODE = "agent_mode"
         private const val K_TOOL_PERMISSION = "tool_permission"
         private const val K_ARTIFACT_REVIEW = "artifact_review_policy"

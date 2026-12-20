@@ -171,8 +171,19 @@ class SystemPlugin(
                         "wifiLockHeld" to (diag["wifiLockHeld"] == true),
                         "silentAudioActive" to (diag["silentAudioActive"] == true),
                         "lastForegroundError" to diag["lastForegroundError"],
+                        "hapticMotorTier" to HapticMotorPolicy.detectMotorTier(context),
                     ),
                 )
+            }
+            "playHapticOutcome" -> {
+                val kind = call.argument<String>("kind") ?: "success"
+                val tier = call.argument<String>("tier")
+                val played = HapticMotorPolicy.playOutcomeFeedback(
+                    context = context,
+                    kind = kind,
+                    preferredTier = tier,
+                )
+                result.success(played)
             }
             "requestIgnoreBatteryOptimization" -> {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager

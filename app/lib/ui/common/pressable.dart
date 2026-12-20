@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart';
 
 import '../theme/motion.dart';
+import 'app_haptics.dart';
 
 /// Press feedback for anything tappable: settles to [AppMotion.pressScale]
 /// (0.97) while held and back to 1 on release, never past it, on a spring that
@@ -165,7 +165,7 @@ class _PressableState extends State<Pressable> with SingleTickerProviderStateMix
   }
 
   void _tap() {
-    if (widget.haptic) HapticFeedback.selectionClick();
+    if (widget.haptic) AppHaptics.tick();
     widget.onTap?.call();
   }
 

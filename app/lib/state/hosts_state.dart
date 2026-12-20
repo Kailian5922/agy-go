@@ -7,6 +7,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'settings_state.dart';
 
+/// Redacted presence flags for saved SSH host secrets (never carries plaintext).
+class SshHostSecretPresence {
+  const SshHostSecretPresence({
+    this.hasPassword = false,
+    this.hasPrivateKey = false,
+    this.hasPassphrase = false,
+  });
+
+  final bool hasPassword;
+  final bool hasPrivateKey;
+  final bool hasPassphrase;
+}
+
 class HostsState {
   const HostsState({
     this.loaded = false,
@@ -108,6 +121,9 @@ class HostsController extends Notifier<HostsState> {
   Future<void> saveSshHost(
     SshHostConfig config, {
     SshHostSecrets? secrets,
+    bool clearPassword = false,
+    bool clearPrivateKey = false,
+    bool clearPassphrase = false,
   }) async {
     await _loadFuture;
     if (!ref.mounted) return;
@@ -121,30 +137,36 @@ class HostsController extends Notifier<HostsState> {
     state = state.copyWith(sshHosts: next);
     await _persistList(next);
 
-    if (secrets != null) {
+    if (secrets != null || clearPassword || clearPrivateKey || clearPassphrase) {
       final storage = ref.read(secureStorageProvider);
       if (config.authMethod == SshAuthMethod.password) {
-        if (secrets.password != null) {
+        if (secrets?.password != null) {
           await storage.write(
             key: _secretKey(config.id, 'password'),
-            value: secrets.password,
+            value: secrets!.password,
           );
+        } else if (clearPassword) {
+          await storage.delete(key: _secretKey(config.id, 'password'));
         }
         // Clear unused private-key credentials when switching to password auth.
         await storage.delete(key: _secretKey(config.id, 'key'));
         await storage.delete(key: _secretKey(config.id, 'passphrase'));
       } else {
-        if (secrets.privateKeyPem != null) {
+        if (secrets?.privateKeyPem != null) {
           await storage.write(
             key: _secretKey(config.id, 'key'),
-            value: secrets.privateKeyPem,
+            value: secrets!.privateKeyPem,
           );
+        } else if (clearPrivateKey) {
+          await storage.delete(key: _secretKey(config.id, 'key'));
         }
-        if (secrets.passphrase != null) {
+        if (secrets?.passphrase != null) {
           await storage.write(
             key: _secretKey(config.id, 'passphrase'),
-            value: secrets.passphrase,
+            value: secrets!.passphrase,
           );
+        } else if (clearPassphrase) {
+          await storage.delete(key: _secretKey(config.id, 'passphrase'));
         }
         // Clear unused password when switching to private-key auth.
         await storage.delete(key: _secretKey(config.id, 'password'));
@@ -184,6 +206,20 @@ class HostsController extends Notifier<HostsState> {
       password: await storage.read(key: _secretKey(hostId, 'password')),
       privateKeyPem: await storage.read(key: _secretKey(hostId, 'key')),
       passphrase: await storage.read(key: _secretKey(hostId, 'passphrase')),
+    );
+  }
+
+  /// Checks which SSH credentials are stored for [hostId] without exposing
+  /// plaintext secret values to UI editors (DSH Go v2.1.1 secret redaction).
+  Future<SshHostSecretPresence> inspectSecretPresence(String hostId) async {
+    final storage = ref.read(secureStorageProvider);
+    final pw = await storage.read(key: _secretKey(hostId, 'password'));
+    final key = await storage.read(key: _secretKey(hostId, 'key'));
+    final pass = await storage.read(key: _secretKey(hostId, 'passphrase'));
+    return SshHostSecretPresence(
+      hasPassword: pw != null && pw.isNotEmpty,
+      hasPrivateKey: key != null && key.trim().isNotEmpty,
+      hasPassphrase: pass != null && pass.isNotEmpty,
     );
   }
 

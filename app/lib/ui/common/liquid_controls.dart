@@ -7,10 +7,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'app_haptics.dart';
 
 /// Single-ticker multi-spring physics engine ported from Kyant0/AndroidLiquidGlass
 /// (`DampedDragAnimation.kt`):
@@ -686,7 +686,7 @@ class _LiquidToggleState extends State<LiquidToggle>
     if (cb == null) return;
     if (next != widget.value) {
       if (!AppMotion.reduced(context)) {
-        HapticFeedback.selectionClick();
+        AppHaptics.tick();
       }
       cb(next);
       _scheduleControlledReconcile();
@@ -736,7 +736,7 @@ class _LiquidToggleState extends State<LiquidToggle>
     if (half != _lastHalf) {
       _lastHalf = half;
       if (!AppMotion.reduced(context)) {
-        HapticFeedback.selectionClick();
+        AppHaptics.tick();
       }
     }
     _physics.dragTo(_dragFraction);
@@ -1000,7 +1000,7 @@ class _LiquidSliderState extends State<LiquidSlider>
       if (idx != _lastDivisionIndex) {
         _lastDivisionIndex = idx;
         if (!AppMotion.reduced(context)) {
-          HapticFeedback.selectionClick();
+          AppHaptics.tick();
         }
       }
     }

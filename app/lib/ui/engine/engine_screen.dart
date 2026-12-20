@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../runtime/runtime_models.dart';
+import '../../state/agy_config_state.dart';
 import '../../state/chat_state.dart';
 import '../../state/plugin_preflight.dart';
 import '../../state/runtime_state.dart';
 import '../../state/settings_state.dart';
+import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
 import '../common/overview_card.dart';
 import '../common/settings_widgets.dart';
@@ -38,6 +40,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
   final _oauthCodeCtrl = TextEditingController();
   LocalAuthMode _draftAuthMode = LocalAuthMode.oauth;
   bool _initialized = false;
+  bool _repairing = false;
 
   @override
   void dispose() {
@@ -45,6 +48,117 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
     _baseUrlCtrl.dispose();
     _oauthCodeCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _confirmRepairExtensions() async {
+    if (_repairing) return;
+    bool clearPlugins = true;
+    bool clearMcp = false;
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('安全清理损坏插件 / MCP'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '如果安装某个插件或 MCP 后导致引擎启动卡死/超时，可单独备份并重置扩展配置，不会清除 Google 登录态、聊天记录、工作区文件或容器环境。',
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: clearPlugins,
+                onChanged: (v) =>
+                    setDialogState(() => clearPlugins = v ?? true),
+                title: const Text('清理已安装插件配置（推荐）'),
+                subtitle: const Text('备份并重置 plugins 目录与 config.json 插件项'),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: clearMcp,
+                onChanged: (v) => setDialogState(() => clearMcp = v ?? false),
+                title: const Text('同时重置自定义 MCP 配置'),
+                subtitle: const Text('备份并清空 mcp_config.json'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: (!clearPlugins && !clearMcp)
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: const Text('备份并清理'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _repairing = true);
+    try {
+      final res = await ref
+          .read(localRuntimeProvider.notifier)
+          .repairExtensionsConfig(
+            clearPlugins: clearPlugins,
+            clearMcp: clearMcp,
+          );
+      unawaited(ref.read(agyConfigProvider.notifier).refresh());
+      if (!mounted) return;
+      final cleared = (res['clearedItems'] as List?)?.length ?? 0;
+      showBriefNotice(
+        context,
+        cleared > 0
+            ? '已备份并清理 $cleared 项扩展配置（备份存放在 ~/backups/）'
+            : '未发现需要清理的扩展配置',
+      );
+    } catch (e) {
+      if (mounted) showBriefNotice(context, '清理失败：$e');
+    } finally {
+      if (mounted) setState(() => _repairing = false);
+    }
+  }
+
+  Future<void> _toggleMaintenanceMode(bool enable) async {
+    if (enable) {
+      final confirmed = await showAppDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('开启根目录维护模式？'),
+          content: const Text(
+            '开启后将立即停止本机引擎并锁定启动入口，同时通过 Android 系统文件框架（DocumentsProvider）临时向 MT 管理器 / Material Files 等外部文件管理器开放完整配置与容器目录（files/），用于抢修坏掉的配置或文件。\n\n抢修完成后请务必关闭开关以收回外部访问授权。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('停机并开启'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    try {
+      await ref.read(localRuntimeProvider.notifier).setMaintenanceMode(enable);
+      if (!mounted) return;
+      showBriefNotice(
+        context,
+        enable
+            ? '已开启维护模式，可在外部文件管理器中抢修 AGY Go 目录'
+            : '已关闭维护模式并收回外部授权',
+      );
+    } catch (e) {
+      if (mounted) showBriefNotice(context, '切换维护模式失败：$e');
+    }
   }
 
   void _syncFromSettings(AppSettings settings) {
@@ -77,18 +191,20 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
       RuntimePhase.installing || RuntimePhase.starting => StatusTone.busy,
       RuntimePhase.error => StatusTone.error,
       RuntimePhase.notInstalled => StatusTone.warn,
-      _ => StatusTone.idle,
+      _ => st.maintenanceModeEnabled ? StatusTone.warn : StatusTone.idle,
     };
 
-    final phaseText = switch (st.phase) {
-      RuntimePhase.notInstalled => '未安装官方 agy',
-      RuntimePhase.installing => '正在安装本机引擎…',
-      RuntimePhase.installed => '已安装（未运行）',
-      RuntimePhase.starting => '正在启动本机引擎…',
-      RuntimePhase.running => '运行中 (127.0.0.1:${st.port ?? '-'})',
-      RuntimePhase.stopping => '正在停止…',
-      RuntimePhase.error => st.error ?? '引擎启动异常',
-    };
+    final phaseText = st.maintenanceModeEnabled
+        ? '维护模式已开启（引擎已锁定停机）'
+        : switch (st.phase) {
+            RuntimePhase.notInstalled => '未安装官方 agy',
+            RuntimePhase.installing => '正在安装本机引擎…',
+            RuntimePhase.installed => '已安装（未运行）',
+            RuntimePhase.starting => '正在启动本机引擎…',
+            RuntimePhase.running => '运行中 (127.0.0.1:${st.port ?? '-'})',
+            RuntimePhase.stopping => '正在停止…',
+            RuntimePhase.error => st.error ?? '引擎启动异常',
+          };
 
     Widget singleLineLabel(String text) => FittedBox(
       fit: BoxFit.scaleDown,
@@ -178,7 +294,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                       )
                     : FilledButton.icon(
                         style: compactFilled,
-                        onPressed: st.phase.isBusy
+                        onPressed: (st.phase.isBusy || st.maintenanceModeEnabled)
                             ? null
                             : () {
                                 if (st.installedVersion == null) {
@@ -198,7 +314,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                           size: 16,
                         ),
                         label: singleLineLabel(
-                          st.installedVersion == null
+                          st.maintenanceModeEnabled
+                              ? '维护锁定'
+                              : st.installedVersion == null
                               ? switch (settings.localRuntimeMode) {
                                   LocalRuntimeMode.appine => '安装 Appine',
                                   LocalRuntimeMode.proot => '安装 PRoot',
@@ -572,6 +690,30 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             InfoRow(label: '设备架构', value: st.abi, mono: true),
             if (st.workspacePath != null)
               InfoRow(label: '默认工作区', value: st.workspacePath!, mono: true),
+          ],
+        ),
+
+        // Recovery & Maintenance section (borrowed from DSH Go v1.8.0+)
+        SettingsSection(
+          title: '故障抢修与维护',
+          children: [
+            SettingsTile(
+              icon: AppIcons.restart,
+              tint: 2,
+              title: _repairing ? '正在备份并清理扩展配置…' : '安全清理损坏插件 / MCP',
+              subtitle: '保留登录态、对话与工作区，仅备份并重置损坏的插件或 MCP 配置，无需清空 App 数据',
+              onTap: _repairing ? null : _confirmRepairExtensions,
+            ),
+            SettingsSwitchTile(
+              icon: AppIcons.folder,
+              tint: 5,
+              title: '根目录维护模式（高危）',
+              subtitle: st.maintenanceModeEnabled
+                  ? '已停机锁定引擎，外部文件管理器可读写 AGY Go 完整配置与容器目录；抢修完请立即关闭'
+                  : '停机并临时通过系统文件框架开放完整 files/ 目录给 MT 管理器等外部工具抢修',
+              value: st.maintenanceModeEnabled,
+              onChanged: (v) => unawaited(_toggleMaintenanceMode(v)),
+            ),
           ],
         ),
 

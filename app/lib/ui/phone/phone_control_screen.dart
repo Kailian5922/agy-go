@@ -2,7 +2,6 @@
 
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +10,7 @@ import '../../state/pet_state.dart';
 import '../../state/phone_scripts_state.dart';
 import '../../state/phone_state.dart';
 import '../../state/runtime_state.dart';
+import '../common/app_haptics.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/overview_card.dart';
@@ -101,7 +101,7 @@ class PhoneApprovalCard extends StatelessWidget {
                       side: BorderSide(color: dsh.danger.withValues(alpha: 0.5)),
                     ),
                     onPressed: () {
-                      HapticFeedback.selectionClick();
+                      AppHaptics.tap();
                       onDeny();
                     },
                     child: const Text('拒绝'),
@@ -114,7 +114,7 @@ class PhoneApprovalCard extends StatelessWidget {
                       minimumSize: const Size(0, 44),
                     ),
                     onPressed: () {
-                      HapticFeedback.selectionClick();
+                      AppHaptics.confirm();
                       onApprove();
                     },
                     child: const Text('允许执行'),

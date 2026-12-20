@@ -210,4 +210,48 @@ class PetOverlayMoodMachineTest {
         now += 30_000L
         assertFalse(machine.shouldDimIdle())
     }
+
+    @Test
+    fun edgePeekAndIdleDimPreferenceAndResultBubbleDwell() {
+        var now = 2_000L
+        val machine = PetOverlayMoodMachine(clockMs = { now })
+
+        // At 10s: dimmed, not yet peeking.
+        now += PetOverlayMoodMachine.IDLE_DIM_DELAY_MS
+        assertTrue(machine.shouldDimIdle())
+        assertFalse(machine.shouldPeekEdge())
+
+        // At 30s: tucks halfway into the docked edge to peek out.
+        now += (PetOverlayMoodMachine.IDLE_PEEK_DELAY_MS - PetOverlayMoodMachine.IDLE_DIM_DELAY_MS)
+        assertTrue(machine.shouldPeekEdge())
+        assertFalse(machine.shouldPeekEdge(hasActiveNotice = true))
+
+        // Verify normal vs peeking docked X coordinates for right & left edges.
+        assertEquals(
+            1080 - 140 - 16,
+            PetOverlayMoodMachine.dockedX(1080, 140, 16, dockedRight = true, peeking = false),
+        )
+        assertEquals(
+            1080 - 70,
+            PetOverlayMoodMachine.dockedX(1080, 140, 16, dockedRight = true, peeking = true),
+        )
+        assertEquals(
+            16,
+            PetOverlayMoodMachine.dockedX(1080, 140, 16, dockedRight = false, peeking = false),
+        )
+        assertEquals(
+            -70,
+            PetOverlayMoodMachine.dockedX(1080, 140, 16, dockedRight = false, peeking = true),
+        )
+
+        // Disabling idle dimming disables both dimming and edge peeking.
+        machine.updateAppearance(idleDimEnabled = false)
+        now += 60_000L
+        assertFalse(machine.shouldDimIdle())
+        assertFalse(machine.shouldPeekEdge())
+
+        // Verify dimmed low-power animation cadence and 15s result bubble dwell constants.
+        assertEquals(360L, PetOverlayMoodMachine.DIMMED_IDLE_FRAME_MS)
+        assertEquals(15_000L, PetOverlayMoodMachine.RESULT_BUBBLE_DISMISS_MS)
+    }
 }

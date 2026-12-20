@@ -322,6 +322,17 @@ class _DirectoryLocationsSheetState
       await _browse(mount.guestPath);
     } on PlatformException catch (e) {
       if (!mounted) return;
+      final unavailable =
+          e.code == 'SAF_PICKER_UNAVAILABLE' ||
+          (e.message?.toLowerCase().contains('activitynotfound') ?? false) ||
+          (e.message?.toLowerCase().contains('no activity found') ?? false);
+      if (unavailable) {
+        showBriefNotice(context, '当前系统未提供目录选择器，已切换为手动输入路径');
+        final fallbackDir =
+            ref.read(localRuntimeProvider).status.phoneStoragePath;
+        await _enterPath(fallbackDir);
+        return;
+      }
       showBriefNotice(context, e.message ?? '添加外部应用目录失败');
     } catch (e) {
       if (!mounted) return;

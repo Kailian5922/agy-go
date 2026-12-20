@@ -3,9 +3,9 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
 import 'package:acp_client/acp_client.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../common/app_haptics.dart';
 import '../theme/theme.dart';
 import 'tool_format.dart';
 
@@ -117,7 +117,7 @@ class PermissionCard extends StatelessWidget {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () {
-                      HapticFeedback.selectionClick();
+                      AppHaptics.tap();
                       if (rejectOpt != null) {
                         onSelect(rejectOpt.optionId);
                       } else {
@@ -139,7 +139,7 @@ class PermissionCard extends StatelessWidget {
                   Expanded(
                     child: FilledButton(
                       onPressed: () {
-                        HapticFeedback.selectionClick();
+                        AppHaptics.confirm();
                         onSelect(allowOpt.optionId);
                       },
                       style: FilledButton.styleFrom(
@@ -157,7 +157,7 @@ class PermissionCard extends StatelessWidget {
               Center(
                 child: TextButton(
                   onPressed: () {
-                    HapticFeedback.selectionClick();
+                    AppHaptics.confirm();
                     onAllowAllForChat!(allowOpt.optionId);
                   },
                   style: TextButton.styleFrom(

@@ -14,6 +14,7 @@ import 'package:xterm/xterm.dart';
 import '../../state/connection_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/workspaces_state.dart';
+import '../common/app_haptics.dart';
 import '../common/brief_notice.dart';
 import '../common/segmented_pill.dart';
 import '../shell/page_frame.dart';
@@ -639,7 +640,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
   }
 
   void _sendRaw(String seq) {
-    HapticFeedback.selectionClick();
+    AppHaptics.tick();
     if (seq == '\x03' || seq == '\x1b') {
       _activeTab.imeController.discardComposing();
     } else {
@@ -690,7 +691,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       if (mounted) showBriefNotice(context, '剪贴板为空');
       return;
     }
-    HapticFeedback.selectionClick();
+    AppHaptics.tick();
     _activeTab.imeController.commitComposing();
     _activeTab.terminal.paste(text);
   }
@@ -798,7 +799,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                         label: '⌨',
                         active: keyboard > 0,
                         onTap: () {
-                          HapticFeedback.selectionClick();
+                          AppHaptics.tick();
                           _activeTab.imeController.toggleKeyboard(context);
                         },
                       ),
@@ -810,7 +811,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                         label: 'Ctrl',
                         active: _ctrlActive,
                         onTap: () {
-                          HapticFeedback.selectionClick();
+                          AppHaptics.tick();
                           setState(() => _ctrlActive = !_ctrlActive);
                         },
                       ),
@@ -822,7 +823,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                         label: 'Alt',
                         active: _altActive,
                         onTap: () {
-                          HapticFeedback.selectionClick();
+                          AppHaptics.tick();
                           setState(() => _altActive = !_altActive);
                         },
                       ),

@@ -170,6 +170,36 @@ class RuntimeChannel {
     }
   }
 
+  Future<RuntimeStatus?> setMaintenanceMode(bool enabled) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'setMaintenanceMode',
+        {'enabled': enabled},
+      );
+      return raw == null ? null : RuntimeStatus.fromMap(raw);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<Map<String, Object?>> repairExtensionsConfig({
+    bool clearPlugins = true,
+    bool clearMcp = false,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
+        'repairExtensionsConfig',
+        {'clearPlugins': clearPlugins, 'clearMcp': clearMcp},
+      );
+      if (raw == null) return const {};
+      return {
+        for (final entry in raw.entries) entry.key.toString(): entry.value,
+      };
+    } on MissingPluginException {
+      return const {};
+    }
+  }
+
   Future<SafMountInfo?> pickSafDirectory() async {
     try {
       final raw = await _methods.invokeMethod<Map<Object?, Object?>>(

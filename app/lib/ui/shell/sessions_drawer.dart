@@ -6,7 +6,6 @@ import 'dart:async';
 
 import 'package:acp_client/acp_client.dart';
 import 'package:agy_remote/agy_remote.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,6 +19,7 @@ import '../../state/remote_control_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/workspaces_state.dart';
+import '../common/app_haptics.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/list_page_row.dart';
@@ -1165,7 +1165,7 @@ class _RoundButton extends StatelessWidget {
     if (hold != null) {
       button = GestureDetector(
         onLongPress: () {
-          unawaited(HapticFeedback.mediumImpact());
+          AppHaptics.confirm();
           hold();
         },
         child: button,

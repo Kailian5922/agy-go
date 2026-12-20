@@ -59,6 +59,15 @@ class AgyDocumentsProvider : DocumentsProvider() {
             summary = "~",
             dir = homeDir,
         )
+        if (isMaintenanceModeEnabled(ctx)) {
+            addRootRow(
+                cursor = result,
+                rootId = ROOT_MAINTENANCE,
+                title = "AGY Go 维护模式（配置与容器）",
+                summary = "files/ · 仅停机抢修",
+                dir = ctx.filesDir,
+            )
+        }
         return result
     }
 
@@ -293,6 +302,7 @@ class AgyDocumentsProvider : DocumentsProvider() {
         val displayName = when {
             isRoot && rootId == ROOT_WORKSPACE -> "AGY Go 工作区"
             isRoot && rootId == ROOT_HOME -> "AGY Go 主目录"
+            isRoot && rootId == ROOT_MAINTENANCE -> "AGY Go 维护模式（配置与容器）"
             else -> file.name
         }
         cursor.newRow().apply {
@@ -330,6 +340,7 @@ class AgyDocumentsProvider : DocumentsProvider() {
         return when (rootId) {
             ROOT_WORKSPACE -> File(home, "workspace").apply { mkdirs() }
             ROOT_HOME -> home
+            ROOT_MAINTENANCE -> if (isMaintenanceModeEnabled(ctx)) ctx.filesDir else null
             else -> null
         }
     }
@@ -338,7 +349,7 @@ class AgyDocumentsProvider : DocumentsProvider() {
         val (rootId, rel) = parseDocumentId(documentId)
             ?: throw FileNotFoundException("Malformed documentId: $documentId")
         val rootDir = rootDirFor(rootId)
-            ?: throw FileNotFoundException("Unknown root: $rootId")
+            ?: throw FileNotFoundException("Unknown or disabled root: $rootId")
         val rootCanonical = rootDir.canonicalFile
         val target = resolveContainedFile(rootCanonical, rel)
             ?: throw FileNotFoundException("Path outside root or invalid: $documentId")
@@ -365,6 +376,7 @@ class AgyDocumentsProvider : DocumentsProvider() {
     companion object {
         const val ROOT_WORKSPACE = "workspace"
         const val ROOT_HOME = "home"
+        const val ROOT_MAINTENANCE = "maintenance"
 
         private val SEARCH_SKIP_DIRS = setOf(".git", "node_modules", ".dart_tool", ".gradle", "build")
 
@@ -389,6 +401,16 @@ class AgyDocumentsProvider : DocumentsProvider() {
             Document.COLUMN_ICON,
         )
 
+        fun isMaintenanceModeEnabled(context: Context): Boolean = runCatching {
+            context.getSharedPreferences(
+                io.github.kailian5922.agy_go.runtime.RuntimeController.PREFS_NAME,
+                Context.MODE_PRIVATE,
+            ).getBoolean(
+                io.github.kailian5922.agy_go.runtime.RuntimeController.K_MAINTENANCE_MODE,
+                false,
+            )
+        }.getOrDefault(false)
+
         fun authorityFor(context: Context): String = "${context.packageName}.documents"
 
         fun buildDocumentId(rootId: String, relativePath: String): String {
@@ -400,7 +422,7 @@ class AgyDocumentsProvider : DocumentsProvider() {
             val colon = documentId.indexOf(':')
             if (colon <= 0) return null
             val rootId = documentId.substring(0, colon)
-            if (rootId != ROOT_WORKSPACE && rootId != ROOT_HOME) return null
+            if (rootId != ROOT_WORKSPACE && rootId != ROOT_HOME && rootId != ROOT_MAINTENANCE) return null
             val rel = documentId.substring(colon + 1).trim('/')
             if (rel.contains('\u0000') || rel.contains('\\')) return null
             if (rel.isNotEmpty() && rel.split('/').any { it.isEmpty() || it == "." || it == ".." }) {

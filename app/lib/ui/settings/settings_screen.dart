@@ -24,6 +24,7 @@ import '../../state/system_state.dart';
 import '../../state/voice_state.dart';
 import '../../state/workspaces_state.dart';
 import '../chat/permission_controls.dart';
+import '../common/app_haptics.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
@@ -1039,6 +1040,34 @@ class AppearancePage extends ConsumerWidget {
               subtitle: '抽屉视差、按压弹簧与页面跟随手势',
               value: settings.fluidMotion,
               onChanged: (v) => unawaited(notifier.setFluidMotion(v)),
+            ),
+            Builder(
+              builder: (context) {
+                final detectedTier = ref.watch(
+                  systemToolsProvider.select((s) => s.device.hapticMotorTier),
+                );
+                final detectedLabel = switch (detectedTier) {
+                  HapticMotorTier.linear => '线性马达',
+                  HapticMotorTier.rotor => '转子马达',
+                  HapticMotorTier.none => '无振动硬件',
+                };
+                return SettingsSegmentTile<HapticPreference>(
+                  icon: AppIcons.configure,
+                  tint: SettingsHues.appearance,
+                  title: '马达分级触感',
+                  subtitle:
+                      '当前识别：$detectedLabel · ${settings.hapticPreference.description}',
+                  segments: const [
+                    PillSegment(HapticPreference.auto, '自动'),
+                    PillSegment(HapticPreference.linear, '线性'),
+                    PillSegment(HapticPreference.rotor, '转子'),
+                    PillSegment(HapticPreference.off, '关闭'),
+                  ],
+                  selected: settings.hapticPreference,
+                  onChanged: (pref) =>
+                      unawaited(notifier.setHapticPreference(pref)),
+                );
+              },
             ),
           ],
         ),

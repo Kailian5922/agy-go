@@ -439,6 +439,9 @@ class RutoShizukuUserService : IRutoControlService.Stub {
         } catch (_: Throwable) {}
         for (entry in managedDisplays.values) {
             try {
+                drainVirtualDisplayTasks(entry.displayId)
+            } catch (_: Throwable) {}
+            try {
                 entry.virtualDisplay.release()
             } catch (_: Throwable) {}
             try {
@@ -662,6 +665,9 @@ class RutoShizukuUserService : IRutoControlService.Stub {
             val prevSurface = managed.activeSurface
             val prevWasExternal = managed.hasExternalSurface
             try {
+                drainVirtualDisplayTasks(displayId)
+            } catch (_: Throwable) {}
+            try {
                 managed.virtualDisplay.release()
             } catch (_: Throwable) {}
             if (prevWasExternal && prevSurface !== managed.imageReader.surface) {
@@ -677,6 +683,83 @@ class RutoShizukuUserService : IRutoControlService.Stub {
     }
 
     override fun isManagedDisplay(displayId: Int): Boolean = managedDisplays.containsKey(displayId)
+
+    private val activityTaskManager: Any? by lazy {
+        try {
+            val sm = Class.forName("android.os.ServiceManager")
+            val binder = sm.getMethod("getService", String::class.java)
+                .invoke(null, "activity_task") as? IBinder ?: return@lazy null
+            val stub = Class.forName("android.app.IActivityTaskManager\$Stub")
+            stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun drainVirtualDisplayTasks(displayId: Int) {
+        if (displayId <= Display.DEFAULT_DISPLAY) return
+        val atms = activityTaskManager
+        BackgroundDisplayRelease.drainDisplayTasks(
+            displayId = displayId,
+            readTasks = { readRootTasksOnDisplay(atms, displayId) },
+            removeTask = { taskId -> removeTaskSafe(atms, taskId) },
+        )
+    }
+
+    private fun readRootTasksOnDisplay(atms: Any?, displayId: Int): List<BackgroundDisplayRelease.RootTask> {
+        if (atms != null) {
+            val rawList = try {
+                atms.javaClass
+                    .getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
+                    .invoke(atms, displayId) as? List<*>
+            } catch (_: Throwable) {
+                try {
+                    atms.javaClass.getMethod("getAllRootTaskInfos").invoke(atms) as? List<*>
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            if (rawList != null) {
+                val out = ArrayList<BackgroundDisplayRelease.RootTask>(rawList.size)
+                for (item in rawList) {
+                    if (item == null) continue
+                    val cls = item.javaClass
+                    val itemDisplayId = runCatching { cls.getField("displayId").getInt(item) }.getOrDefault(-1)
+                    if (itemDisplayId != displayId) continue
+                    val taskId = runCatching { cls.getField("taskId").getInt(item) }.getOrDefault(-1)
+                    val childIds = runCatching {
+                        cls.getField("childTaskIds").get(item) as? IntArray
+                    }.getOrNull() ?: IntArray(0)
+                    out.add(
+                        BackgroundDisplayRelease.RootTask(
+                            displayId = itemDisplayId,
+                            taskId = taskId,
+                            childTaskIds = childIds,
+                        ),
+                    )
+                }
+                return out
+            }
+        }
+        // Fallback for older APIs or OEM ROMs blocking ATMS binder reflection.
+        val shellOut = runCatching {
+            execDetailed(listOf("am", "stack", "list"), timeoutSec = 1).stdout
+        }.getOrDefault("")
+        return BackgroundDisplayRelease.parseRootTasksFromAmStackList(shellOut)
+    }
+
+    private fun removeTaskSafe(atms: Any?, taskId: Int): Boolean {
+        if (taskId < 0) return false
+        if (atms != null) {
+            val ok = runCatching {
+                atms.javaClass
+                    .getMethod("removeTask", Int::class.javaPrimitiveType)
+                    .invoke(atms, taskId) as? Boolean ?: true
+            }.getOrNull()
+            if (ok == true) return true
+        }
+        return execExitZero(listOf("am", "stack", "remove", taskId.toString()), timeoutSec = 1)
+    }
 
     // ── Screen observation ───────────────────────────────────────────────────────────
 

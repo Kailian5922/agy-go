@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
+import '../common/app_haptics.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
@@ -488,7 +489,7 @@ class _VirtualDisplayPreviewPageState
                         icon: AppIcons.mediaUpscale,
                         tooltip: '全屏沉浸接管',
                         onPressed: () {
-                          HapticFeedback.selectionClick();
+                          AppHaptics.tap();
                           setState(() => _immersive = true);
                         },
                       ),
@@ -583,7 +584,7 @@ class _VirtualDisplayPreviewPageState
                           icon: AppIcons.close,
                           tooltip: '退出全屏',
                           onTap: () {
-                            HapticFeedback.selectionClick();
+                            AppHaptics.tap();
                             setState(() => _immersive = false);
                           },
                         ),
@@ -647,7 +648,7 @@ class _DockAction extends StatelessWidget {
     return InkWell(
       borderRadius: AppShape.radiusLg,
       onTap: () {
-        HapticFeedback.selectionClick();
+        AppHaptics.tap();
         onTap();
       },
       child: Padding(

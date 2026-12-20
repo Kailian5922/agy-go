@@ -185,6 +185,7 @@ class RuntimeStatus {
     this.prootLibPath,
     this.prootRootfsPath,
     this.phoneStorageEnabled = false,
+    this.maintenanceModeEnabled = false,
     this.phoneStorageGranted = false,
     this.phoneStorageMounted = false,
     this.phoneStoragePath = '/storage/emulated/0',
@@ -271,6 +272,7 @@ class RuntimeStatus {
       prootLibPath: raw['prootLibPath'] as String?,
       prootRootfsPath: raw['prootRootfsPath'] as String?,
       phoneStorageEnabled: raw['phoneStorageEnabled'] == true,
+      maintenanceModeEnabled: raw['maintenanceModeEnabled'] == true,
       phoneStorageGranted: raw['phoneStorageGranted'] == true,
       phoneStorageMounted: raw['phoneStorageMounted'] == true,
       phoneStoragePath:
@@ -331,6 +333,7 @@ class RuntimeStatus {
   final String? prootLibPath;
   final String? prootRootfsPath;
   final bool phoneStorageEnabled;
+  final bool maintenanceModeEnabled;
   final bool phoneStorageGranted;
   final bool phoneStorageMounted;
   final String phoneStoragePath;

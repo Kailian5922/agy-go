@@ -3,10 +3,10 @@
 
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'app_haptics.dart';
 import 'liquid_controls.dart';
 
 class PillSegment<T> {
@@ -157,7 +157,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
       withDroplet: animateDroplet && allowMotion && liquid,
     );
     if (value != widget.selected) {
-      if (tick && allowMotion) HapticFeedback.selectionClick();
+      if (tick && allowMotion) AppHaptics.tick();
       onChanged(value);
       _scheduleControlledReconcile();
     }
@@ -240,7 +240,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>>
                   final under = _dragIndex.round().clamp(0, n - 1);
                   if (allowMotion && under != _lastTickIndex) {
                     _lastTickIndex = under;
-                    HapticFeedback.selectionClick();
+                    AppHaptics.tick();
                   }
                   _physics.dragTo(_dragIndex);
                 }

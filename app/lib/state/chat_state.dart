@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart' show AppLifecycleState, WidgetsBin
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ui/chat/tool_format.dart';
+import '../ui/common/app_haptics.dart';
 import 'agy_config_state.dart';
 import 'connection_state.dart';
 import 'drawer_view_state.dart';
@@ -2690,6 +2691,14 @@ class ChatController extends Notifier<ChatState> {
         ),
       );
 
+      if (!_isAppBackgrounded && state.sessionId == sid) {
+        if (result.stopReason == AcpStopReason.endTurn) {
+          unawaited(AppHaptics.outcomeSuccess());
+        } else if (result.stopReason == AcpStopReason.refusal) {
+          unawaited(AppHaptics.outcomeError());
+        }
+      }
+
       if (_isAppBackgrounded &&
           ref.read(settingsProvider).notifyOnTurnComplete) {
         final snap = _sessionStateOf(sid);
@@ -2761,6 +2770,9 @@ class ChatController extends Notifier<ChatState> {
       }
       _speedTrackers.remove(sid);
       if (state.sessionId == sid) _stopSpeedDecayTimer();
+      if (!_isAppBackgrounded && state.sessionId == sid) {
+        unawaited(AppHaptics.outcomeError());
+      }
       _updateSessionState(
         sid,
         (cur) => cur.copyWith(
@@ -2785,6 +2797,9 @@ class ChatController extends Notifier<ChatState> {
       }
       _speedTrackers.remove(sid);
       if (state.sessionId == sid) _stopSpeedDecayTimer();
+      if (!_isAppBackgrounded && state.sessionId == sid) {
+        unawaited(AppHaptics.outcomeError());
+      }
       _updateSessionState(
         sid,
         (cur) => cur.copyWith(

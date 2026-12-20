@@ -454,6 +454,31 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     await ref.read(runtimeChannelProvider).reset(keepHome: keepHome);
   }
 
+  Future<void> setMaintenanceMode(bool enabled) async {
+    final channel = ref.read(runtimeChannelProvider);
+    final updated = await channel.setMaintenanceMode(enabled);
+    final status = updated ?? await channel.getStatus();
+    if (ref.mounted) {
+      state = state.copyWith(status: status);
+    }
+  }
+
+  Future<Map<String, Object?>> repairExtensionsConfig({
+    bool clearPlugins = true,
+    bool clearMcp = false,
+  }) async {
+    final channel = ref.read(runtimeChannelProvider);
+    final res = await channel.repairExtensionsConfig(
+      clearPlugins: clearPlugins,
+      clearMcp: clearMcp,
+    );
+    final status = await channel.getStatus();
+    if (ref.mounted) {
+      state = state.copyWith(status: status);
+    }
+    return res;
+  }
+
   Future<void> setPreferProot(bool enabled) async {
     await switchRuntimeMode(
       enabled ? LocalRuntimeMode.proot : LocalRuntimeMode.nativeBionic,

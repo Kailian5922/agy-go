@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import 'app_haptics.dart';
 import 'app_sheet.dart';
 import 'list_page_row.dart' show ListPageRow;
 import 'liquid_controls.dart';
@@ -222,7 +222,7 @@ class SettingsSwitchTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final fluid = AppMotion.fluid(context);
     void rowTap() {
-      if (fluid) HapticFeedback.selectionClick();
+      if (fluid) AppHaptics.tick();
       onChanged!(!value);
     }
 

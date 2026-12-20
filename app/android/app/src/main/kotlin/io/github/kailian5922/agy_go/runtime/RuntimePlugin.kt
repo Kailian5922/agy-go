@@ -348,6 +348,28 @@ class RuntimePlugin(
                 result.success(null)
             }
             "takeScheduleRunLogs" -> result.success(controller.takeScheduleRunLogs())
+            "setMaintenanceMode" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                controller.setMaintenanceMode(enabled) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("MAINTENANCE_MODE_FAILED", it.message, null) }
+                    }
+                }
+            }
+            "repairExtensionsConfig" -> {
+                val clearPlugins = call.argument<Boolean>("clearPlugins") ?: true
+                val clearMcp = call.argument<Boolean>("clearMcp") ?: false
+                controller.repairExtensionsConfig(
+                    clearPlugins = clearPlugins,
+                    clearMcp = clearMcp,
+                ) { outcome ->
+                    mainHandler.post {
+                        outcome.onSuccess { result.success(it) }
+                            .onFailure { result.error("REPAIR_EXTENSIONS_FAILED", it.message, null) }
+                    }
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -372,6 +394,9 @@ class RuntimePlugin(
             }
             @Suppress("DEPRECATION")
             activity.startActivityForResult(intent, SAF_TREE_REQUEST_CODE)
+        } catch (e: android.content.ActivityNotFoundException) {
+            pendingSafPickResult = null
+            result.error("SAF_PICKER_UNAVAILABLE", e.message ?: "当前系统未提供目录选择器", null)
         } catch (t: Throwable) {
             pendingSafPickResult = null
             result.error("SAF_PICKER_FAILED", t.message ?: "无法打开系统目录选择器", null)

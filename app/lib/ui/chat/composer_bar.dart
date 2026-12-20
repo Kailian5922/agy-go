@@ -20,6 +20,7 @@ import '../../state/system_state.dart';
 import '../../state/voice_state.dart';
 import '../../state/workspace_state.dart';
 import '../../state/workspaces_state.dart';
+import '../common/app_haptics.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
@@ -220,7 +221,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
       showBriefNotice(context, '引擎未连接，请先启动本机引擎或选择 SSH 主机');
       return;
     }
-    HapticFeedback.lightImpact();
+    AppHaptics.tap();
     _ctrl.clear();
     final outgoing = text.startsWith('／') ? '/${text.substring(1)}' : text;
     unawaited(widget.onSend(outgoing));
@@ -878,7 +879,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                     ),
                                     GestureDetector(
                                       onTap: () {
-                                        HapticFeedback.lightImpact();
+                                        AppHaptics.tap();
                                         unawaited(
                                           ref
                                               .read(chatProvider.notifier)
@@ -1062,7 +1063,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                 message: '点击切换「排队」或「立即发送」',
                                 child: GestureDetector(
                                   onTap: () {
-                                    HapticFeedback.selectionClick();
+                                    AppHaptics.tick();
                                     final next =
                                         queuedBehavior ==
                                             AgyQueuedMessageBehavior.queue
@@ -1149,7 +1150,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                             .toggleListening()
                                       : showStop
                                       ? () {
-                                          HapticFeedback.mediumImpact();
+                                          AppHaptics.confirm();
                                           widget.onCancel();
                                         }
                                       : showMic
