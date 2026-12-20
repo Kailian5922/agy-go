@@ -383,7 +383,7 @@ class _TurnAlertBannerState extends ConsumerState<TurnAlertBanner> {
         ? chat.lastItem as AssistantTranscriptItem
         : null;
     final activeTools = lastAssistant != null
-        ? lastAssistant.toolCalls.where((t) => t.status.isActive).toList()
+        ? lastAssistant.toolCalls.where((t) => t.isRunning).toList()
         : const <AcpToolCall>[];
 
     final activeToolLabel = activeTools.isNotEmpty
@@ -618,7 +618,7 @@ class _PlanActivitySheetBodyState
         : null;
     final lastAssistant = lastItem is AssistantTranscriptItem ? lastItem : null;
     final activeTools = lastAssistant != null
-        ? lastAssistant.toolCalls.where((t) => t.status.isActive).toList()
+        ? lastAssistant.toolCalls.where((t) => t.isRunning).toList()
         : const <AcpToolCall>[];
     final activeToolLabel = activeTools.isNotEmpty
         ? formatNativeToolLiveStatus(

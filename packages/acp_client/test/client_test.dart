@@ -896,6 +896,96 @@ void main() {
       await transport.close();
       await input.close();
     });
+
+    test(
+      'deferred terminal tool_call_update holds empty completed until trailing output or turn progression settles it',
+      () {
+        var t = const ChatTranscript().appendUserPrompt('Run checks');
+        t = t.applyUpdate(
+          const ToolCallCreatedUpdate(
+            AcpToolCall(
+              toolCallId: 'tc-run',
+              title: 'Run command',
+              kind: AcpToolKind.execute,
+              status: AcpToolStatus.inProgress,
+            ),
+          ),
+        );
+
+        // 1. Empty `completed` patch during live streaming is deferred until output arrives.
+        t = t.applyUpdate(
+          const ToolCallPatchedUpdate(
+            toolCallId: 'tc-run',
+            patch: {'status': 'completed'},
+          ),
+        );
+        var tc = (t.items.last as AssistantTranscriptItem).toolCalls.single;
+        expect(tc.status, AcpToolStatus.inProgress);
+        expect(tc.deferredTerminalStatus, AcpToolStatus.completed);
+
+        // 2. Trailing output patch immediately promotes the deferred terminal status.
+        t = t.applyUpdate(
+          const ToolCallPatchedUpdate(
+            toolCallId: 'tc-run',
+            patch: {'rawOutput': 'ALL OK'},
+          ),
+        );
+        tc = (t.items.last as AssistantTranscriptItem).toolCalls.single;
+        expect(tc.status, AcpToolStatus.completed);
+        expect(tc.deferredTerminalStatus, isNull);
+        expect(tc.rawOutput, 'ALL OK');
+
+        // 3. Empty `completed` followed by assistant text chunk settles cleanly.
+        t = t.applyUpdate(
+          const ToolCallCreatedUpdate(
+            AcpToolCall(
+              toolCallId: 'tc-2',
+              title: 'Read file',
+              kind: AcpToolKind.read,
+              status: AcpToolStatus.inProgress,
+            ),
+          ),
+        );
+        t = t.applyUpdate(
+          const ToolCallPatchedUpdate(
+            toolCallId: 'tc-2',
+            patch: {'status': 'completed'},
+          ),
+        );
+        expect(
+          (t.items.last as AssistantTranscriptItem).toolCalls[1].status,
+          AcpToolStatus.inProgress,
+        );
+        t = t.applyUpdate(
+          const AgentMessageChunkUpdate(AcpTextBlock('Done reading.')),
+        );
+        final tc2 = (t.items.last as AssistantTranscriptItem).toolCalls[1];
+        expect(tc2.status, AcpToolStatus.completed);
+        expect(tc2.deferredTerminalStatus, isNull);
+
+        // 4. Deferred `failed` status is preserved (not overwritten as completed) on finishTurn.
+        t = t.applyUpdate(
+          const ToolCallCreatedUpdate(
+            AcpToolCall(
+              toolCallId: 'tc-3',
+              title: 'Failing check',
+              kind: AcpToolKind.execute,
+              status: AcpToolStatus.inProgress,
+            ),
+          ),
+        );
+        t = t.applyUpdate(
+          const ToolCallPatchedUpdate(
+            toolCallId: 'tc-3',
+            patch: {'status': 'failed'},
+          ),
+        );
+        t = t.finishTurn(AcpStopReason.endTurn);
+        final tc3 = (t.items.last as AssistantTranscriptItem).toolCalls[2];
+        expect(tc3.status, AcpToolStatus.failed);
+        expect(tc3.deferredTerminalStatus, isNull);
+      },
+    );
   });
 }
 

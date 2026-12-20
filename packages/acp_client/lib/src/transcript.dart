@@ -300,7 +300,9 @@ class ChatTranscript {
             changed = true;
             final nextTools = [
               for (final tc in item.toolCalls)
-                if (!tc.status.isTerminal)
+                if (tc.deferredTerminalStatus != null)
+                  tc.settleDeferredStatus()
+                else if (!tc.status.isTerminal)
                   tc.withStatus(terminalToolStatus)
                 else
                   tc,
@@ -323,6 +325,38 @@ class ChatTranscript {
     );
   }
 
+  /// Promotes any tool calls holding a deferred terminal status (`completed` /
+  /// `failed` received before trailing output) to their terminal state,
+  /// optionally excluding [exceptToolCallId].
+  ChatTranscript settlePendingToolCalls({String? exceptToolCallId}) {
+    var changed = false;
+    final nextItems = <TranscriptItem>[
+      for (final item in items)
+        if (item is AssistantTranscriptItem &&
+            item.toolCalls.any(
+              (tc) =>
+                  tc.deferredTerminalStatus != null &&
+                  tc.toolCallId != exceptToolCallId,
+            ))
+          () {
+            changed = true;
+            return item.copyWith(
+              toolCalls: [
+                for (final tc in item.toolCalls)
+                  if (tc.deferredTerminalStatus != null &&
+                      tc.toolCallId != exceptToolCallId)
+                    tc.settleDeferredStatus()
+                  else
+                    tc,
+              ],
+            );
+          }()
+        else
+          item,
+    ];
+    return changed ? copyWith(items: nextItems) : this;
+  }
+
   /// Clears streaming flags on all replayed history items after `session/load` or `session/resume`.
   ChatTranscript finishAllStreaming() {
     var changed = false;
@@ -330,14 +364,20 @@ class ChatTranscript {
       for (final item in items)
         if (item is AssistantTranscriptItem &&
             (item.isStreaming ||
-                item.toolCalls.any((tc) => !tc.status.isTerminal)))
+                item.toolCalls.any(
+                  (tc) =>
+                      !tc.status.isTerminal ||
+                      tc.deferredTerminalStatus != null,
+                )))
           () {
             changed = true;
             return item.copyWith(
               isStreaming: false,
               toolCalls: [
                 for (final tc in item.toolCalls)
-                  if (!tc.status.isTerminal)
+                  if (tc.deferredTerminalStatus != null)
+                    tc.settleDeferredStatus()
+                  else if (!tc.status.isTerminal)
                     tc.withStatus(AcpToolStatus.completed)
                   else
                     tc,
@@ -407,14 +447,16 @@ class ChatTranscript {
     final ts = now ?? DateTime.now();
     switch (update) {
       case UserMessageChunkUpdate(:final content):
+        final settledBase = settlePendingToolCalls();
         final isAttachment =
             content is AcpImageBlock || content is AcpResourceLinkBlock;
         final chunkText = isAttachment ? '' : _blockText(content);
-        if (!isAttachment && chunkText.isEmpty) return this;
-        if (items.isNotEmpty && items.last is UserTranscriptItem) {
-          final last = items.last as UserTranscriptItem;
-          final next = List<TranscriptItem>.from(items)
-            ..[items.length - 1] = UserTranscriptItem(
+        if (!isAttachment && chunkText.isEmpty) return settledBase;
+        if (settledBase.items.isNotEmpty &&
+            settledBase.items.last is UserTranscriptItem) {
+          final last = settledBase.items.last as UserTranscriptItem;
+          final next = List<TranscriptItem>.from(settledBase.items)
+            ..[settledBase.items.length - 1] = UserTranscriptItem(
               id: last.id,
               timestamp: last.timestamp,
               text: '${last.text}$chunkText',
@@ -425,20 +467,20 @@ class ChatTranscript {
                     ])
                   : last.attachments,
             );
-          return copyWith(items: next);
+          return settledBase.copyWith(items: next);
         }
         final settled = [
-          for (final item in items)
+          for (final item in settledBase.items)
             if (item is AssistantTranscriptItem && item.isStreaming)
               item.copyWith(isStreaming: false)
             else
               item,
         ];
-        return copyWith(
+        return settledBase.copyWith(
           items: [
             ...settled,
             UserTranscriptItem(
-              id: 'u_${items.length}_${ts.microsecondsSinceEpoch}',
+              id: 'u_${settledBase.items.length}_${ts.microsecondsSinceEpoch}',
               timestamp: ts,
               text: chunkText,
               attachments: isAttachment
@@ -451,7 +493,7 @@ class ChatTranscript {
       case AgentMessageChunkUpdate(:final content):
         final chunkText = _blockText(content);
         if (chunkText.isEmpty) return this;
-        return _updateLastAssistant(
+        return settlePendingToolCalls()._updateLastAssistant(
           ts,
           (a) {
             final nextTimeline = List<AssistantTimelineEntry>.from(a.timeline);
@@ -487,7 +529,7 @@ class ChatTranscript {
       case AgentThoughtChunkUpdate(:final content):
         final chunkText = _blockText(content);
         if (chunkText.isEmpty) return this;
-        return _updateLastAssistant(
+        return settlePendingToolCalls()._updateLastAssistant(
           ts,
           (a) {
             final nextTimeline = List<AssistantTimelineEntry>.from(a.timeline);
@@ -522,11 +564,14 @@ class ChatTranscript {
 
       case ToolCallCreatedUpdate(:final toolCall):
         if (toolCall.toolCallId.isEmpty) return this;
+        final base = settlePendingToolCalls(
+          exceptToolCallId: toolCall.toolCallId,
+        );
         final extractedPlan = toolCall.extractedPlanEntries;
         // If this toolCallId already belongs to an existing assistant turn,
         // merge in place without wiping accumulated diffs/content or moving turns.
-        for (var i = items.length - 1; i >= 0; i--) {
-          final item = items[i];
+        for (var i = base.items.length - 1; i >= 0; i--) {
+          final item = base.items[i];
           if (item is! AssistantTranscriptItem) continue;
           final existingIdx = item.toolCalls.indexWhere(
             (t) => t.toolCallId == toolCall.toolCallId,
@@ -535,14 +580,14 @@ class ChatTranscript {
           final merged = item.toolCalls[existingIdx].mergeWith(toolCall);
           final nextTools = List<AcpToolCall>.from(item.toolCalls)
             ..[existingIdx] = merged;
-          final nextItems = List<TranscriptItem>.from(items)
+          final nextItems = List<TranscriptItem>.from(base.items)
             ..[i] = item.copyWith(toolCalls: nextTools);
-          return copyWith(
+          return base.copyWith(
             items: nextItems,
-            plan: merged.extractedPlanEntries ?? extractedPlan ?? plan,
+            plan: merged.extractedPlanEntries ?? extractedPlan ?? base.plan,
           );
         }
-        final updated = _updateLastAssistant(
+        final updated = base._updateLastAssistant(
           ts,
           (a) {
             final nextTools = [...a.toolCalls, toolCall];
@@ -570,25 +615,29 @@ class ChatTranscript {
 
       case ToolCallPatchedUpdate(:final toolCallId, :final patch):
         if (toolCallId.isEmpty) return this;
+        final base = settlePendingToolCalls(exceptToolCallId: toolCallId);
         // Route patches to the exact assistant turn owning [toolCallId] (even if
         // a background command finishes after a newer turn began) without flipping
         // `isStreaming` or corrupting `items.last`.
-        for (var i = items.length - 1; i >= 0; i--) {
-          final item = items[i];
+        for (var i = base.items.length - 1; i >= 0; i--) {
+          final item = base.items[i];
           if (item is! AssistantTranscriptItem) continue;
           final existingIdx = item.toolCalls.indexWhere(
             (t) => t.toolCallId == toolCallId,
           );
           if (existingIdx < 0) continue;
-          final patched = item.toolCalls[existingIdx].mergePatch(patch);
+          final patched = item.toolCalls[existingIdx].mergePatch(
+            patch,
+            deferEmptyTerminal: markStreaming && item.isStreaming,
+          );
           final nextTools = List<AcpToolCall>.from(item.toolCalls)
             ..[existingIdx] = patched;
-          final nextItems = List<TranscriptItem>.from(items)
+          final nextItems = List<TranscriptItem>.from(base.items)
             ..[i] = item.copyWith(toolCalls: nextTools);
           final extractedPlan = patched.extractedPlanEntries;
-          return copyWith(
+          return base.copyWith(
             items: nextItems,
-            plan: extractedPlan ?? plan,
+            plan: extractedPlan ?? base.plan,
           );
         }
         final created = AcpToolCall.fromJson(
@@ -596,7 +645,7 @@ class ChatTranscript {
               ? patch
               : <String, Object?>{...patch, 'toolCallId': toolCallId},
         );
-        final updated = _updateLastAssistant(
+        final updated = base._updateLastAssistant(
           ts,
           (a) {
             final nextTools = [...a.toolCalls, created];

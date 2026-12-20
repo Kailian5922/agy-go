@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:acp_client/acp_client.dart';
 import 'package:agy_go/runtime/runtime_channel.dart';
 import 'package:agy_go/runtime/runtime_models.dart';
+import 'package:agy_go/state/acp_diagnostics.dart';
+import 'package:agy_go/state/chat_state.dart';
+import 'package:agy_go/state/connection_state.dart';
 import 'package:agy_go/state/hosts_state.dart';
 import 'package:agy_go/state/runtime_state.dart';
 import 'package:agy_go/state/settings_state.dart';
@@ -365,4 +369,191 @@ void main() {
       expect(repair['restarted'], isTrue);
     });
   });
+
+  group('Antigravity (agy) ACP integration hardening', () {
+    test('selectApiKeyAuthMethodId prefers gemini-api-key and ignores OAuth-only methods', () {
+      expect(
+        selectApiKeyAuthMethodId(const [
+          AcpAuthMethod(id: 'google-oauth', name: 'Google'),
+          AcpAuthMethod(id: 'gemini-api-key', name: 'Gemini API Key'),
+        ]),
+        'gemini-api-key',
+      );
+      expect(
+        selectApiKeyAuthMethodId(const [
+          AcpAuthMethod(id: 'custom_api_key', name: 'API Key'),
+        ]),
+        'custom_api_key',
+      );
+      expect(
+        selectApiKeyAuthMethodId(const [
+          AcpAuthMethod(id: 'google-oauth', name: 'Google'),
+        ]),
+        isNull,
+      );
+    });
+
+    test('detectAcpDiagnostic classifies plugin/MCP timeout, OAuth expiry, and redacted crashes scoped to latest launch', () {
+      // Old launch had an MCP timeout, latest launch is clean -> must NOT trigger stale banner.
+      final cleanAfterRestart = detectAcpDiagnostic(
+        const [
+          '[system] [runtime] launching (appine, cwd=/root/workspace)',
+          '[acp] W1219 11:36:19 session_handlers.go:116] Listing the MCP servers of config files and plugins: context deadline exceeded; not reserving their names',
+          '[system] [runtime] launching (appine, cwd=/root/workspace)',
+          '[system] [bridge] Flutter client attached on 127.0.0.1:40469',
+        ],
+        isRunning: true,
+      );
+      expect(cleanAfterRestart, isNull);
+
+      // Active launch with plugin/MCP preload timeout -> pluginOrMcpTimeout.
+      final mcpHint = detectAcpDiagnostic(
+        const [
+          '[system] [runtime] launching (appine, cwd=/root/workspace)',
+          '[acp] W1219 11:58:17 session_handlers.go:689] Failed to preload the session\'s MCP servers: context deadline exceeded',
+        ],
+        isRunning: true,
+      );
+      expect(mcpHint?.kind, AcpDiagnosticKind.pluginOrMcpTimeout);
+
+      // Active launch with missing Google OAuth in OAuth mode -> oauthExpired; ignored in API-key mode or after login success.
+      const authLogs = [
+        '[system] [runtime] launching (appine, cwd=/root/workspace)',
+        '[acp] E1219 11:47:19 errorreport.go:271] error getting token source: You are not logged into Antigravity.',
+      ];
+      expect(
+        detectAcpDiagnostic(authLogs, isRunning: true, isApiKeyMode: false)?.kind,
+        AcpDiagnosticKind.oauthExpired,
+      );
+      expect(
+        detectAcpDiagnostic(authLogs, isRunning: true, isApiKeyMode: true),
+        isNull,
+      );
+      expect(
+        detectAcpDiagnostic(
+          [...authLogs, '[auth] Logged in as user@gmail.com.'],
+          isRunning: true,
+          isApiKeyMode: false,
+        ),
+        isNull,
+      );
+
+      // Crash with secret literal in stderr -> processCrash with GEMINI_API_KEY redacted.
+      const secretKey = 'AIzaSyTestSecretKey9876543210abcdef';
+      final crashHint = detectAcpDiagnostic(
+        const [
+          '[system] [runtime] launching (appine, cwd=/root/workspace)',
+          '[error] fatal handshake failed with key AIzaSyTestSecretKey9876543210abcdef',
+        ],
+        isRunning: false,
+        runtimeError: 'agy exited unexpectedly with code 1',
+        apiKey: secretKey,
+      );
+      expect(crashHint?.kind, AcpDiagnosticKind.processCrash);
+      expect(crashHint?.detail, isNot(contains(secretKey)));
+    });
+
+    test('ChatController.cancel() force-settles wedged session/prompt after cancelForceSettleDuration', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = _InMemorySecureStorage();
+      final fakeChannel = _FakeMaintenanceRuntimeChannel();
+      addTearDown(fakeChannel.dispose);
+
+      final transport = _HangingPromptAcpTransport();
+      final client = AcpClient(transport);
+      addTearDown(() async {
+        await client.close();
+        await transport.close();
+      });
+      final init = await client.initialize();
+      final conn = HostConnection(
+        host: const HostRef.local(),
+        label: '本机引擎',
+        client: client,
+        initResult: init,
+        defaultCwd: '/tmp',
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          secureStorageProvider.overrideWithValue(storage),
+          runtimeChannelProvider.overrideWithValue(fakeChannel),
+          activeConnectionProvider.overrideWith(() => _StubConnController(conn)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(activeConnectionProvider.future);
+      final chatCtrl = container.read(chatProvider.notifier);
+      chatCtrl.cancelForceSettleDuration = const Duration(milliseconds: 60);
+
+      // Start a prompt whose RPC response is deliberately dropped by the server.
+      unawaited(chatCtrl.send('hello hanging turn'));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(container.read(chatProvider).isSending, isTrue);
+
+      // Cancel unlocks UI immediately and arms the force-settle timer.
+      await chatCtrl.cancel();
+      expect(container.read(chatProvider).isSending, isFalse);
+
+      // Wait past the 60ms force-settle window and verify the lock was force-released.
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      final events = container.read(chatProvider).turnEvents;
+      expect(
+        events.any((e) => e.label.contains('强制释放会话锁')),
+        isTrue,
+      );
+    });
+  });
+}
+
+class _StubConnController extends ActiveConnectionController {
+  _StubConnController(this._conn);
+
+  final HostConnection _conn;
+
+  @override
+  Future<HostConnection?> build() async => _conn;
+}
+
+class _HangingPromptAcpTransport extends AcpTransport {
+  final _incoming = StreamController<Map<String, Object?>>.broadcast();
+
+  @override
+  Stream<Map<String, Object?>> get incoming => _incoming.stream;
+
+  @override
+  String get kind => 'hanging_test';
+
+  @override
+  Future<void> send(Map<String, Object?> message) async {
+    final method = message['method'];
+    final id = message['id'];
+    if (method == 'initialize' && id != null) {
+      _incoming.add({
+        'jsonrpc': '2.0',
+        'id': id,
+        'result': {
+          'protocolVersion': 1,
+          'agentCapabilities': {'loadSession': true},
+        },
+      });
+    } else if (method == 'session/new' && id != null) {
+      _incoming.add({
+        'jsonrpc': '2.0',
+        'id': id,
+        'result': {'sessionId': 'sess-hang-1'},
+      });
+    } else if (method == 'session/cancel' && id != null) {
+      _incoming.add({'jsonrpc': '2.0', 'id': id, 'result': <String, Object?>{}});
+    }
+    // Intentionally never reply to `session/prompt` to simulate a dropped cancel reply.
+  }
+
+  @override
+  Future<void> close() async {
+    if (!_incoming.isClosed) {
+      await _incoming.close();
+    }
+  }
 }

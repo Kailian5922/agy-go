@@ -522,7 +522,7 @@ class PetStatusPill extends ConsumerWidget {
           ? chat.lastItem as AssistantTranscriptItem
           : null;
       final activeTools = assistant != null
-          ? assistant.toolCalls.where((t) => t.status.isActive).toList()
+          ? assistant.toolCalls.where((t) => t.isRunning).toList()
           : const <AcpToolCall>[];
       final pendingApprovalLabel = chat.pendingPermissions.isNotEmpty
           ? formatNativeToolLiveStatus(

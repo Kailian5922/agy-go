@@ -36,6 +36,21 @@ class HostConnection {
   }
 }
 
+/// Selects the matching API-key ACP `authMethods` ID (preferring `gemini-api-key`)
+/// advertised by `agy acp` during `initialize()`, or `null` if none is advertised.
+String? selectApiKeyAuthMethodId(List<AcpAuthMethod> methods) {
+  for (final m in methods) {
+    if (m.id.trim().toLowerCase() == 'gemini-api-key') return m.id;
+  }
+  for (final m in methods) {
+    final id = m.id.trim().toLowerCase();
+    if (id.contains('api-key') || id.contains('api_key') || id == 'gemini') {
+      return m.id;
+    }
+  }
+  return null;
+}
+
 class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
   int _localAutoReconnectAttempts = 0;
   int? _lastLocalPort;
@@ -117,6 +132,29 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
       if (cancelled) {
         await client.close();
         return null;
+      }
+      // Explicitly send ACP `authenticate({ methodId: 'gemini-api-key' })` when in
+      // API-key mode (adapted from DSH Go's agy ACP adapter) so agy acp binds the
+      // injected GEMINI_API_KEY deterministically before session/new or session/load.
+      final settings = buildRef.read(settingsProvider);
+      if (settings.authMode == LocalAuthMode.geminiApiKey &&
+          settings.hasApiKey) {
+        final authMethodId = selectApiKeyAuthMethodId(init.authMethods);
+        if (authMethodId != null) {
+          try {
+            await client.authenticate(
+              authMethodId,
+              timeout: const Duration(seconds: 15),
+            );
+          } catch (_) {
+            // Older or custom agy builds may already accept GEMINI_API_KEY via env
+            // or not implement explicit `authenticate`; keep connecting gracefully.
+          }
+          if (cancelled) {
+            await client.close();
+            return null;
+          }
+        }
       }
       _localAutoReconnectAttempts = 0;
       final conn = HostConnection(

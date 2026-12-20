@@ -387,6 +387,12 @@ class ChatController extends Notifier<ChatState> {
   final Map<String, int> _turnGenBySession = {};
   final Map<String, TurnSpeedTracker> _speedTrackers = {};
   final Map<String, Completer<void>> _inFlightPromptBySession = {};
+  final Map<String, Timer> _cancelForceSettleTimers = {};
+
+  /// Bounded wait after `session/cancel` before force-releasing the per-session
+  /// prompt lock in case `agy acp` drops the cancelled `session/prompt` reply
+  /// (adapted from DSH Go's `DEFAULT_FORCE_SETTLE_MS = 15s`).
+  Duration cancelForceSettleDuration = const Duration(seconds: 15);
   int _pendingSendSeq = 0;
   String? _pendingNewSessionKey;
 
@@ -671,7 +677,7 @@ class ChatController extends Notifier<ChatState> {
         : null;
     final assistant = lastItem is AssistantTranscriptItem ? lastItem : null;
     final activeTools = assistant != null
-        ? assistant.toolCalls.where((t) => t.status.isActive).toList()
+        ? assistant.toolCalls.where((t) => t.isRunning).toList()
         : const <AcpToolCall>[];
     final activeToolLabel = activeTools.isNotEmpty
         ? formatNativeToolLiveStatus(
@@ -815,6 +821,10 @@ class ChatController extends Notifier<ChatState> {
         p.cancel();
       }
     }
+    for (final timer in _cancelForceSettleTimers.values) {
+      timer.cancel();
+    }
+    _cancelForceSettleTimers.clear();
     _parkedSessions.clear();
     _turnGenBySession.clear();
     _speedTrackers.clear();
@@ -832,6 +842,7 @@ class ChatController extends Notifier<ChatState> {
       changed = true;
       _bumpTurnGen(sid);
       _speedTrackers.remove(sid);
+      _cancelForceSettleTimers.remove(sid)?.cancel();
       _inFlightPromptBySession.remove(sid);
       for (final p in parked.snapshot.pendingPermissions) {
         p.cancel();
@@ -2864,12 +2875,14 @@ class ChatController extends Notifier<ChatState> {
 
       try {
         final res = await conn.client.prompt(sid, blocks);
+        _cancelForceSettleTimers.remove(sid)?.cancel();
         if (!myDone.isCompleted) myDone.complete();
         if (identical(_inFlightPromptBySession[sid], myDone)) {
           _inFlightPromptBySession.remove(sid);
         }
         return res;
       } on AcpRpcException catch (e) {
+        _cancelForceSettleTimers.remove(sid)?.cancel();
         if (!myDone.isCompleted) myDone.complete();
         if (_isPromptCancellingError(e) && attempt < cancelWaitMs.length) {
           // Restore priorDone so subsequent loops still wake up the instant it settles.
@@ -2929,6 +2942,7 @@ class ChatController extends Notifier<ChatState> {
         }
         rethrow;
       } catch (_) {
+        _cancelForceSettleTimers.remove(sid)?.cancel();
         if (!myDone.isCompleted) myDone.complete();
         if (identical(_inFlightPromptBySession[sid], myDone)) {
           _inFlightPromptBySession.remove(sid);
@@ -2976,6 +2990,7 @@ class ChatController extends Notifier<ChatState> {
     if (sid != null && sid.isNotEmpty) {
       _bumpTurnGen(sid);
       _speedTrackers.remove(sid);
+      _armCancelForceSettle(sid);
     } else if (_pendingNewSessionKey != null) {
       _bumpTurnGen(_pendingNewSessionKey!);
       _pendingNewSessionKey = null;
@@ -3001,6 +3016,36 @@ class ChatController extends Notifier<ChatState> {
         .cancel(sid)
         .timeout(const Duration(seconds: 2), onTimeout: () {})
         .catchError((_) {});
+  }
+
+  /// Arms a bounded timer (default 15s) to force-complete any wedged in-flight
+  /// `session/prompt` Completer if `agy acp` drops the cancel response.
+  void _armCancelForceSettle(String sid) {
+    _cancelForceSettleTimers.remove(sid)?.cancel();
+    final inFlight = _inFlightPromptBySession[sid];
+    if (inFlight == null || inFlight.isCompleted) return;
+    _cancelForceSettleTimers[sid] = Timer(cancelForceSettleDuration, () {
+      _cancelForceSettleTimers.remove(sid);
+      if (!inFlight.isCompleted) {
+        inFlight.complete();
+      }
+      if (identical(_inFlightPromptBySession[sid], inFlight)) {
+        _inFlightPromptBySession.remove(sid);
+      }
+      if (!ref.mounted) return;
+      _updateSessionState(
+        sid,
+        (cur) => cur.copyWith(
+          turnEvents: _appendTurnEvent(
+            cur.turnEvents,
+            TurnActivityLogEntry(
+              timestamp: DateTime.now(),
+              label: '上一轮取消回包超时，已强制释放会话锁',
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   Future<bool> logoutAgent() async {
@@ -3345,7 +3390,7 @@ class ChatController extends Notifier<ChatState> {
           ? nextTranscript.items.last
           : null;
       final activeTools = last is AssistantTranscriptItem
-          ? last.toolCalls.where((t) => t.status.isActive).toList()
+          ? last.toolCalls.where((t) => t.isRunning).toList()
           : const <AcpToolCall>[];
       if (activeTools.isNotEmpty) {
         nextPhase = TurnLivePhase.working;

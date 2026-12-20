@@ -369,7 +369,7 @@ class PetController extends Notifier<PetSettingsState> {
           : null;
       final assistant = lastItem is AssistantTranscriptItem ? lastItem : null;
       final activeTools = assistant != null
-          ? assistant.toolCalls.where((t) => t.status.isActive).toList()
+          ? assistant.toolCalls.where((t) => t.isRunning).toList()
           : const <AcpToolCall>[];
       final activePlan = chat.transcript.plan
           .where((p) => p.isInProgress)
@@ -819,7 +819,7 @@ PetMood resolveBasePetMood({
     final last =
         chat.transcript.items.isNotEmpty ? chat.transcript.items.last : null;
     final activeTools = last is AssistantTranscriptItem
-        ? last.toolCalls.where((t) => t.status.isActive).toList()
+        ? last.toolCalls.where((t) => t.isRunning).toList()
         : const <AcpToolCall>[];
 
     if (_textContainsCompacting(chat.liveStatusLabel) ||

@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../runtime/runtime_models.dart';
+import '../../state/acp_diagnostics.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
@@ -19,6 +20,7 @@ import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/workspaces_state.dart';
+import '../common/brief_notice.dart';
 import '../common/status_dot.dart';
 import '../engine/engine_screen.dart';
 import '../pet/pet_perch.dart';
@@ -69,6 +71,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final Map<String, GlobalKey> _itemKeys = {};
   String? _highlightedItemId;
   Timer? _highlightTimer;
+  String? _dismissedDiagnosticSignature;
+  bool _repairingExtensions = false;
 
   GlobalKey _keyForItem(String itemId) =>
       _itemKeys.putIfAbsent(itemId, () => GlobalKey(debugLabel: 'turn_$itemId'));
@@ -328,6 +332,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return future;
   }
 
+  Future<void> _confirmRepairExtensionsFromBanner(String signature) async {
+    if (_repairingExtensions) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('一键安全清理损坏插件 / MCP'),
+        content: const Text(
+          '检测到插件或 MCP 预加载超时，将先备份到 ~/backups/extensions-...，然后重置插件与 MCP 配置。\n\n'
+          '不会影响 Google 登录态、对话历史、工作区文件或容器系统，清理后自动恢复引擎。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('备份并清理'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _repairingExtensions = true);
+    try {
+      await ref
+          .read(localRuntimeProvider.notifier)
+          .repairExtensionsConfig(clearPlugins: true, clearMcp: true);
+      if (!mounted) return;
+      setState(() => _dismissedDiagnosticSignature = signature);
+      showBriefNotice(context, '已备份并清理插件 / MCP 配置，正在恢复引擎');
+    } catch (e) {
+      if (mounted) {
+        showBriefNotice(context, '清理失败：$e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _repairingExtensions = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<String?>(
@@ -368,6 +414,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final phoneApprovals = ref.watch(
       phoneControlProvider.select((p) => p.pendingApprovals),
     );
+    final isLocalHost = ref.watch(hostsProvider.select((h) => h.active.isLocal));
+    final authInfo = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          isApiKey: s.authMode == LocalAuthMode.geminiApiKey,
+          apiKey: s.apiKey,
+        ),
+      ),
+    );
+    final rawDiagnostic = isLocalHost
+        ? ref.watch(
+            localRuntimeProvider.select(
+              (r) => detectAcpDiagnostic(
+                r.logs,
+                isRunning: r.status.isRunning,
+                runtimeError: r.status.error,
+                isApiKeyMode: authInfo.isApiKey,
+                apiKey: authInfo.apiKey,
+              ),
+            ),
+          )
+        : null;
+    final diagnostic =
+        rawDiagnostic != null &&
+            rawDiagnostic.signature != _dismissedDiagnosticSignature
+        ? rawDiagnostic
+        : null;
     final chat = ref.watch(
       chatProvider.select(
         (s) => (
@@ -559,6 +632,52 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (diagnostic != null)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  6,
+                                ),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: AppSpace.floatingWidth,
+                                    ),
+                                    child: PetPerch(
+                                      kind: PerchKind.banner,
+                                      child: _AcpDiagnosticBanner(
+                                        hint: diagnostic,
+                                        busy: _repairingExtensions,
+                                        onDismiss: () => setState(
+                                          () => _dismissedDiagnosticSignature =
+                                              diagnostic.signature,
+                                        ),
+                                        onPrimaryAction: () {
+                                          switch (diagnostic.kind) {
+                                            case AcpDiagnosticKind
+                                                .pluginOrMcpTimeout:
+                                              unawaited(
+                                                _confirmRepairExtensionsFromBanner(
+                                                  diagnostic.signature,
+                                                ),
+                                              );
+                                            case AcpDiagnosticKind.oauthExpired:
+                                            case AcpDiagnosticKind.processCrash:
+                                              Navigator.of(context).push(
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      const EngineScreen(),
+                                                ),
+                                              );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             if (chat.error != null)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
@@ -792,7 +911,7 @@ class _LiveChatHeaderState extends ConsumerState<_LiveChatHeader> {
             : null;
         final assistant = lastItem is AssistantTranscriptItem ? lastItem : null;
         final activeTools = assistant != null
-            ? assistant.toolCalls.where((t) => t.status.isActive).toList()
+            ? assistant.toolCalls.where((t) => t.isRunning).toList()
             : const <AcpToolCall>[];
         final activePlan = s.transcript.plan
             .where((p) => p.isInProgress)
@@ -1222,6 +1341,109 @@ class _ActiveVirtualDisplayStrip extends ConsumerWidget {
                     ),
                   ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Actionable Liquid Glass banner surfacing high-signal `agy acp` stderr
+/// diagnostics (plugin/MCP timeout, OAuth expiry, or crash excerpt) with
+/// direct one-tap recovery actions.
+class _AcpDiagnosticBanner extends StatelessWidget {
+  const _AcpDiagnosticBanner({
+    required this.hint,
+    required this.busy,
+    required this.onDismiss,
+    required this.onPrimaryAction,
+  });
+
+  final AcpDiagnosticHint hint;
+  final bool busy;
+  final VoidCallback onDismiss;
+  final VoidCallback onPrimaryAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    final isDanger = hint.kind == AcpDiagnosticKind.processCrash;
+    final accent = isDanger ? dsh.danger : dsh.warning;
+    final actionLabel = switch (hint.kind) {
+      AcpDiagnosticKind.pluginOrMcpTimeout => busy ? '清理中…' : '一键安全清理',
+      AcpDiagnosticKind.oauthExpired => '去重新登录',
+      AcpDiagnosticKind.processCrash => '查看引擎日志',
+    };
+
+    return GlassSurface(
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      style: DshSurfaces.of(context).card.copyWith(
+        hairline: accent.withValues(alpha: 0.45),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(
+                isDanger ? AppIcons.error : AppIcons.warning,
+                size: 18,
+                color: accent,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    hint.title,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hint.detail,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      FilledButton.tonal(
+                        onPressed: busy ? null : onPrimaryAction,
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                        ),
+                        child: Text(actionLabel),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: const Icon(AppIcons.close, size: 16),
+              tooltip: '关闭提示',
+              visualDensity: VisualDensity.compact,
+              onPressed: onDismiss,
+            ),
+          ],
         ),
       ),
     );

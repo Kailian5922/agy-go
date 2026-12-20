@@ -846,6 +846,7 @@ class AcpToolCall {
     this.name,
     this.kind = AcpToolKind.other,
     this.status = AcpToolStatus.pending,
+    this.deferredTerminalStatus,
     this.locations = const [],
     this.content = const [],
     this.rawInput,
@@ -886,11 +887,22 @@ class AcpToolCall {
   final String? name;
   final AcpToolKind kind;
   final AcpToolStatus status;
+  /// Terminal status (`completed`/`failed`) deferred briefly while waiting for
+  /// `agy acp` to stream trailing tool output/diff chunks (`settleFinished` semantics).
+  final AcpToolStatus? deferredTerminalStatus;
   final List<AcpToolLocation> locations;
   final List<AcpToolContent> content;
   final Object? rawInput;
   final Object? rawOutput;
   final Map<String, Object?>? meta;
+
+  /// Whether this tool call already carries displayable output or diff payload.
+  bool get hasOutputPayload =>
+      content.isNotEmpty || rawOutput != null || effectiveDiffs.isNotEmpty;
+
+  /// Whether this tool call is actively executing (excludes tools that already
+  /// received a terminal status and are only waiting briefly for trailing output).
+  bool get isRunning => status.isActive && deferredTerminalStatus == null;
 
   static String? _cleanStringField(Object? raw) {
     if (raw is! String) return null;
@@ -1085,7 +1097,10 @@ class AcpToolCall {
     return const [];
   }
 
-  AcpToolCall mergePatch(Map<String, Object?> patch) {
+  AcpToolCall mergePatch(
+    Map<String, Object?> patch, {
+    bool deferEmptyTerminal = false,
+  }) {
     final parsedPatchContent = patch['content'] is List
         ? [
             for (final raw in _asList(patch['content']))
@@ -1140,11 +1155,50 @@ class AcpToolCall {
     final mergedMeta = patchMeta == null
         ? meta
         : <String, Object?>{...?meta, ...patchMeta};
+    final mergedRawInput = patch['rawInput'] ?? patch['args'] ?? rawInput;
+    final mergedRawOutput = patch['rawOutput'] ?? rawOutput;
 
-    // Anti-resurrection guard (settledTools semantics): once a tool call reaches
-    // a terminal state (completed/failed/cancelled), late out-of-order patches
-    // may still attach content/diffs/output, but must never reopen its status.
-    final nextStatus = status.isTerminal ? status : (parsedStatus ?? status);
+    // Candidate tool call to inspect whether output/diffs are now present.
+    final probe = AcpToolCall(
+      toolCallId: toolCallId,
+      title: nextTitle,
+      name: nextName,
+      kind: nextKind,
+      status: status,
+      locations: (patchLocations != null && patchLocations.isNotEmpty)
+          ? patchLocations
+          : locations,
+      content: mergedContent,
+      rawInput: mergedRawInput,
+      rawOutput: mergedRawOutput,
+      meta: mergedMeta,
+    );
+
+    // Anti-resurrection guard (settledTools semantics) + DSH Go `settleFinished`
+    // deferred terminal settlement: if `agy acp` sends `completed`/`failed` before
+    // trailing output/diff patches arrive, hold the terminal status briefly until
+    // output arrives or the next turn event settles it.
+    AcpToolStatus nextStatus;
+    AcpToolStatus? nextDeferred = deferredTerminalStatus;
+    if (status.isTerminal) {
+      nextStatus = status;
+      nextDeferred = null;
+    } else if (deferEmptyTerminal &&
+        parsedStatus != null &&
+        (parsedStatus == AcpToolStatus.completed ||
+            parsedStatus == AcpToolStatus.failed) &&
+        !probe.hasOutputPayload) {
+      nextStatus = status == AcpToolStatus.pending
+          ? AcpToolStatus.inProgress
+          : status;
+      nextDeferred = parsedStatus;
+    } else if (nextDeferred != null && probe.hasOutputPayload) {
+      nextStatus = parsedStatus ?? nextDeferred;
+      nextDeferred = null;
+    } else {
+      nextStatus = parsedStatus ?? status;
+      if (nextStatus.isTerminal) nextDeferred = null;
+    }
 
     return AcpToolCall(
       toolCallId: toolCallId,
@@ -1152,12 +1206,11 @@ class AcpToolCall {
       name: nextName,
       kind: nextKind,
       status: nextStatus,
-      locations: (patchLocations != null && patchLocations.isNotEmpty)
-          ? patchLocations
-          : locations,
+      deferredTerminalStatus: nextDeferred,
+      locations: probe.locations,
       content: mergedContent,
-      rawInput: patch['rawInput'] ?? patch['args'] ?? rawInput,
-      rawOutput: patch['rawOutput'] ?? rawOutput,
+      rawInput: mergedRawInput,
+      rawOutput: mergedRawOutput,
       meta: mergedMeta,
     );
   }
@@ -1194,14 +1247,34 @@ class AcpToolCall {
     final mergedMeta = incoming.meta == null
         ? meta
         : <String, Object?>{...?meta, ...incoming.meta!};
+    final mergedRawInput = incoming.rawInput ?? rawInput;
+    final mergedRawOutput = incoming.rawOutput ?? rawOutput;
+    final probe = AcpToolCall(
+      toolCallId: toolCallId,
+      title: nextTitle,
+      name: nextName,
+      kind: nextKind,
+      status: status,
+      locations: incoming.locations.isNotEmpty ? incoming.locations : locations,
+      content: mergedContent,
+      rawInput: mergedRawInput,
+      rawOutput: mergedRawOutput,
+      meta: mergedMeta,
+    );
     final AcpToolStatus nextStatus;
+    AcpToolStatus? nextDeferred = deferredTerminalStatus;
     if (status.isTerminal) {
       nextStatus = status;
+      nextDeferred = null;
+    } else if (nextDeferred != null && probe.hasOutputPayload) {
+      nextStatus = incoming.status.isTerminal ? incoming.status : nextDeferred;
+      nextDeferred = null;
     } else if (incoming.status == AcpToolStatus.pending &&
         status != AcpToolStatus.pending) {
       nextStatus = status;
     } else {
       nextStatus = incoming.status;
+      if (nextStatus.isTerminal) nextDeferred = null;
     }
     return AcpToolCall(
       toolCallId: toolCallId,
@@ -1209,16 +1282,37 @@ class AcpToolCall {
       name: nextName,
       kind: nextKind,
       status: nextStatus,
-      locations: incoming.locations.isNotEmpty ? incoming.locations : locations,
+      deferredTerminalStatus: nextDeferred,
+      locations: probe.locations,
       content: mergedContent,
-      rawInput: incoming.rawInput ?? rawInput,
-      rawOutput: incoming.rawOutput ?? rawOutput,
+      rawInput: mergedRawInput,
+      rawOutput: mergedRawOutput,
       meta: mergedMeta,
     );
   }
 
+  /// Promotes any deferred terminal status into [status] immediately.
+  AcpToolCall settleDeferredStatus() {
+    final deferred = deferredTerminalStatus;
+    if (deferred == null) return this;
+    return AcpToolCall(
+      toolCallId: toolCallId,
+      title: title,
+      name: name,
+      kind: kind,
+      status: status.isTerminal ? status : deferred,
+      deferredTerminalStatus: null,
+      locations: locations,
+      content: content,
+      rawInput: rawInput,
+      rawOutput: rawOutput,
+      meta: meta,
+    );
+  }
+
   /// Returns a copy with [status] updated while preserving all other fields.
-  AcpToolCall withStatus(AcpToolStatus nextStatus) => nextStatus == status
+  AcpToolCall withStatus(AcpToolStatus nextStatus) =>
+      nextStatus == status && deferredTerminalStatus == null
       ? this
       : AcpToolCall(
           toolCallId: toolCallId,
@@ -1226,6 +1320,9 @@ class AcpToolCall {
           name: name,
           kind: kind,
           status: nextStatus,
+          deferredTerminalStatus: nextStatus.isTerminal
+              ? null
+              : deferredTerminalStatus,
           locations: locations,
           content: content,
           rawInput: rawInput,

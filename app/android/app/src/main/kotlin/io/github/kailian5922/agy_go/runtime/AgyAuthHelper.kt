@@ -99,6 +99,7 @@ object AgyAuthHelper {
             json.put("modelProvider", "gemini")
         } else {
             json.remove("modelProvider")
+            cleanupApiKeyResidue(homeDir)
         }
 
         if (policy != null) {
@@ -106,6 +107,22 @@ object AgyAuthHelper {
         }
 
         writeJsonAtomic(file, json)
+    }
+
+    /**
+     * Removes stale API-key auth residue files written by external or previous
+     * `agy` sessions when switching back to Google OAuth mode (adapted from DSH Go).
+     */
+    fun cleanupApiKeyResidue(homeDir: File) {
+        val residueFiles = listOf(
+            File(homeDir, ".gemini/antigravity-cli/agy-auth.json"),
+            File(homeDir, ".config/antigravity/agy-auth.json"),
+        )
+        for (file in residueFiles) {
+            if (file.isFile) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     fun applyExecutionPolicy(homeDir: File, policy: ExecutionPolicy) {
@@ -151,6 +168,35 @@ object AgyAuthHelper {
             File(homeDir, ".config/antigravity/antigravity-oauth-token"),
         )
         return candidates.any { file -> file.isFile && file.length() >= 16L }
+    }
+
+    /**
+     * Interprets the exit code and combined output of `agy login --status` (adapted from DSH Go):
+     * - `0` => confirmed logged in (`true`)
+     * - `1` (without CLI usage/unknown-command errors) => confirmed logged out / expired (`false`)
+     * - anything else (unsupported older binary, timeout, spawn failure) => `null` (caller falls back to disk check)
+     */
+    fun parseLoginStatusProbe(exitCode: Int, output: String): Boolean? {
+        if (exitCode == 0) return true
+        val lower = output.lowercase()
+        val unsupported = lower.contains("unknown command") ||
+            lower.contains("unrecognized") ||
+            lower.contains("unknown flag") ||
+            lower.contains("flag provided but not defined") ||
+            lower.contains("not a valid subcommand") ||
+            lower.contains("usage:")
+        if (unsupported) return null
+        if (exitCode == 1) return false
+        return null
+    }
+
+    /** Detects live `agy acp` stderr warnings indicating missing or expired Google OAuth credentials. */
+    fun isAuthExpiredLogLine(line: String): Boolean {
+        val lower = line.lowercase()
+        return lower.contains("you are not logged into antigravity") ||
+            lower.contains("error getting token source:") ||
+            lower.contains("oauth2: token expired") ||
+            lower.contains("invalid_grant")
     }
 
     /** Redacts API keys or bearer tokens before logging to UI / storage. */

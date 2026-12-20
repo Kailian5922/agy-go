@@ -373,7 +373,7 @@ LiveActivityPayload? deriveLiveActivity({
         : null;
     final assistant = lastItem is AssistantTranscriptItem ? lastItem : null;
     final activeTools = assistant != null
-        ? assistant.toolCalls.where((t) => t.status.isActive).toList()
+        ? assistant.toolCalls.where((t) => t.isRunning).toList()
         : const <AcpToolCall>[];
     final activeTool = activeTools.lastOrNull;
     final activePlan = chat.transcript.plan

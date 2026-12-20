@@ -237,7 +237,7 @@ RunActivity? resolveRunActivity({
 
   final lastAssistant = lastItem is AssistantTranscriptItem ? lastItem : null;
   final activeTools = lastAssistant != null
-      ? lastAssistant.toolCalls.where((t) => t.status.isActive).toList()
+      ? lastAssistant.toolCalls.where((t) => t.isRunning).toList()
       : const <AcpToolCall>[];
   final currentPlan = plan.where((p) => p.isInProgress).firstOrNull;
 
@@ -419,14 +419,15 @@ RunActivity? resolveRunActivity({
 /// Returns an empty string if [lastTool] is still active or has no recognizable
 /// post-tool context.
 String derivePostToolGapHint(AcpToolCall lastTool, {String? workspaceCwd}) {
-  if (!lastTool.status.isTerminal) return '';
+  final effectiveStatus = lastTool.deferredTerminalStatus ?? lastTool.status;
+  if (!effectiveStatus.isTerminal) return '';
 
   final rawCmd = _extractCommandHint(lastTool).toLowerCase();
   final isTestCmd = RegExp(
     r'\b(?:flutter\s+test|dart\s+test|pytest|jest|vitest|npm\s+test|pnpm\s+test|yarn\s+test|cargo\s+test|go\s+test|unittest|ctest|mvn\s+test|gradle\s+test)\b',
   ).hasMatch(rawCmd);
 
-  if (lastTool.status == AcpToolStatus.failed) {
+  if (effectiveStatus == AcpToolStatus.failed) {
     if (isTestCmd) return '测试失败，正在排查';
     return '上一步工具失败，正在分析原因';
   }

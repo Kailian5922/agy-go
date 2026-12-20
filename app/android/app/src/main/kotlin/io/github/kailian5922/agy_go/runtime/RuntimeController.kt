@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single source of truth for the on-device Antigravity CLI lifecycle on Android.
@@ -103,6 +104,11 @@ class RuntimeController private constructor(private val context: Context) {
     @Volatile private var loginProcess: Process? = null
     @Volatile private var loginStdin: BufferedWriter? = null
 
+    // Authoritative live OAuth status from `agy login --status` (null => fall back to disk files).
+    @Volatile private var probedOAuthLoggedIn: Boolean? = null
+    @Volatile private var lastOAuthProbeAtMs: Long = 0L
+    private val oauthProbeInFlight = AtomicBoolean(false)
+
     private fun loadInitialBackend(): RuntimeBackend {
         RuntimeBackend.fromWireOrNull(prefs.getString(K_RUNTIME_BACKEND, null))?.let { return it }
         if (prefs.contains(K_PREFER_PROOT)) {
@@ -138,6 +144,9 @@ class RuntimeController private constructor(private val context: Context) {
         refreshInstalledStateLocked()
         remoteControlDeviceName = AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
         val granted = PhoneStorage.isGranted(context)
+        if (installer.isInstalled(activeBackendLocked())) {
+            probeOAuthStatusAsync(force = false)
+        }
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageEnabled && granted)
         val initialBackend = activeBackendLocked()
         val initialStorageOn = phoneStorageEnabled
@@ -304,7 +313,7 @@ class RuntimeController private constructor(private val context: Context) {
             "token" to token,
             "error" to lastError,
             "authMode" to authConfig.mode,
-            "oauthLoggedIn" to AgyAuthHelper.hasOAuthCredentials(installer.homeDir),
+            "oauthLoggedIn" to (probedOAuthLoggedIn ?: AgyAuthHelper.hasOAuthCredentials(installer.homeDir)),
             "activeMainAgent" to executionPolicy.sanitizedMainAgent,
             "remoteControlPhase" to remoteControlPhase,
             "remoteControlConfirmed" to remoteControlConfirmed,
@@ -335,6 +344,9 @@ class RuntimeController private constructor(private val context: Context) {
         worker.execute {
             runCatching { AgyAuthHelper.applySettings(installer.homeDir, cfg, pol) }
             emitStatus()
+            if (cfg.mode == AgyAuthHelper.MODE_OAUTH) {
+                probeOAuthStatusAsync(force = true)
+            }
         }
         emitStatus()
     }
@@ -769,6 +781,7 @@ class RuntimeController private constructor(private val context: Context) {
                                 "Antigravity CLI running ($executionMode · :$port)",
                             )
                             emitStatus()
+                            probeOAuthStatusAsync(force = false)
                         }
 
                         override fun onOAuthUrl(url: String) {
@@ -780,6 +793,7 @@ class RuntimeController private constructor(private val context: Context) {
                             var scheduledDelayMs: Long? = null
                             var lastUptimeMs = 0L
                             var stopService = false
+                            val excerpt = recentFailureExcerpt()
                             val handled = synchronized(lock) {
                                 if (this@RuntimeController.process !== proc) return@synchronized false
                                 process = null
@@ -815,7 +829,11 @@ class RuntimeController private constructor(private val context: Context) {
                                     stopService = true
                                 } else {
                                     phase = "error"
-                                    lastError = "agy exited unexpectedly with code $code"
+                                    lastError = if (excerpt.isNullOrBlank()) {
+                                        "agy exited unexpectedly with code $code"
+                                    } else {
+                                        "agy exited unexpectedly with code $code: $excerpt"
+                                    }
                                     stopService = true
                                 }
                                 true
@@ -1657,6 +1675,7 @@ class RuntimeController private constructor(private val context: Context) {
                         emit(mapOf("type" to "oauthDone", "exitCode" to code))
                         stopLoginProcess(expected = proc)
                         emitStatus()
+                        probeOAuthStatusAsync(force = true)
                     }
                 }, "agy-oauth-reader").apply { isDaemon = true }.start()
             } catch (e: Throwable) {
@@ -1677,6 +1696,91 @@ class RuntimeController private constructor(private val context: Context) {
                 appendLog("[auth] submitted authorization code", "system")
             } catch (e: Throwable) {
                 appendLog("[auth] failed to submit code: ${e.message}", "error")
+            }
+        }
+    }
+
+    /**
+     * Probes live Google OAuth liveness via `agy login --status` (adapted from DSH Go):
+     * - exit 0 => confirmed logged in (`true`)
+     * - exit 1 (excluding unknown-command errors) => confirmed logged out / expired (`false`)
+     * - unsupported/timeout => leaves `probedOAuthLoggedIn` null so disk check remains fallback
+     */
+    fun probeOAuthStatusAsync(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastOAuthProbeAtMs > 0L && (now - lastOAuthProbeAtMs) < OAUTH_PROBE_DEBOUNCE_MS) {
+            return
+        }
+        if (!oauthProbeInFlight.compareAndSet(false, true)) return
+        quotaWorker.execute {
+            try {
+                val activeBackend = synchronized(lock) { activeBackendLocked() }
+                if (!installer.isInstalled(activeBackend)) return@execute
+                val cmd = when (activeBackend) {
+                    RuntimeBackend.APPINE -> AgyProcess.buildAppineCommand(
+                        installer = installer,
+                        guestWorkDir = "/root/workspace",
+                        guestEnv = listOf("AGY_CLI_DISABLE_AUTO_UPDATE=true"),
+                        guestArgs = listOf(AppineRuntime.GUEST_AGY_PATH, "login", "--status"),
+                    )
+                    RuntimeBackend.PROOT -> AgyProcess.buildProotCommand(
+                        installer = installer,
+                        guestWorkDir = "/root/workspace",
+                        guestEnv = listOf("AGY_CLI_DISABLE_AUTO_UPDATE=true"),
+                        guestArgs = listOf(installer.resolveProotAgyGuestPath(), "login", "--status"),
+                    )
+                    RuntimeBackend.NATIVE_BIONIC -> listOf(
+                        installer.agyBinary.absolutePath,
+                        "login",
+                        "--status",
+                    )
+                }
+                val pb = ProcessBuilder(cmd).apply {
+                    directory(installer.workspaceDir)
+                    redirectErrorStream(true)
+                    val env = environment()
+                    env["HOME"] = installer.homeDir.absolutePath
+                    env["SHELL"] = if (activeBackend.isLinuxContainer) "/bin/sh" else "/system/bin/sh"
+                    env["TMPDIR"] = File(context.cacheDir, "tmp").apply { mkdirs() }.absolutePath
+                    env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
+                    env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
+                    env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    if (activeBackend == RuntimeBackend.PROOT) {
+                        AgyProcess.applyProotHostEnvironment(context, installer, env)
+                    }
+                }
+                val proc = pb.start()
+                runCatching { proc.outputStream.close() }
+                val outBuf = StringBuilder()
+                val readerThread = Thread({
+                    runCatching {
+                        BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { r ->
+                            val buf = CharArray(1024)
+                            while (outBuf.length < 4096) {
+                                val n = r.read(buf)
+                                if (n < 0) break
+                                outBuf.append(buf, 0, minOf(n, 4096 - outBuf.length))
+                            }
+                        }
+                    }
+                }, "agy-oauth-probe-reader").apply { isDaemon = true; start() }
+                val finished = proc.waitFor(8, TimeUnit.SECONDS)
+                if (!finished) {
+                    proc.destroyForcibly()
+                    return@execute
+                }
+                runCatching { readerThread.join(500) }
+                val parsed = AgyAuthHelper.parseLoginStatusProbe(proc.exitValue(), outBuf.toString())
+                lastOAuthProbeAtMs = SystemClock.elapsedRealtime()
+                if (parsed != null && probedOAuthLoggedIn != parsed) {
+                    probedOAuthLoggedIn = parsed
+                    emitStatus()
+                }
+            } catch (_: Throwable) {
+                // Keep disk fallback silently if probe cannot run.
+            } finally {
+                oauthProbeInFlight.set(false)
             }
         }
     }
@@ -2296,6 +2400,32 @@ class RuntimeController private constructor(private val context: Context) {
         phase = if (info != null) "installed" else "notInstalled"
     }
 
+    private fun recentFailureExcerpt(): String? {
+        val snapshot = synchronized(logRing) { logRing.toList() }
+        var startIdx = 0
+        for (i in snapshot.lastIndex downTo 0) {
+            if (snapshot[i].contains("[runtime] launching")) {
+                startIdx = i
+                break
+            }
+        }
+        for (i in snapshot.lastIndex downTo startIdx) {
+            val raw = snapshot[i]
+            if (raw.startsWith("[acp] E") ||
+                raw.startsWith("[error]") ||
+                raw.contains("You are not logged into Antigravity", ignoreCase = true) ||
+                raw.contains("context deadline exceeded", ignoreCase = true) ||
+                raw.contains("fatal", ignoreCase = true) ||
+                raw.contains("panic:", ignoreCase = true)
+            ) {
+                val clean = raw.replaceFirst(Regex("^\\[(acp|error|system|auth)\\]\\s*"), "").trim()
+                val redacted = AgyAuthHelper.redactLine(clean, authConfig.apiKey)
+                return if (redacted.length <= 160) redacted else "${redacted.take(157)}…"
+            }
+        }
+        return null
+    }
+
     private fun appendLog(line: String, stream: String) {
         val formatted = "[$stream] $line"
         synchronized(logRing) {
@@ -2303,6 +2433,14 @@ class RuntimeController private constructor(private val context: Context) {
             logRing.addLast(formatted)
         }
         emit(mapOf("type" to "log", "line" to formatted, "stream" to stream))
+        if (stream == "acp" &&
+            authConfig.mode == AgyAuthHelper.MODE_OAUTH &&
+            AgyAuthHelper.isAuthExpiredLogLine(line) &&
+            probedOAuthLoggedIn != false
+        ) {
+            probedOAuthLoggedIn = false
+            emitStatus()
+        }
     }
 
     private fun emitStatus() {
@@ -2319,6 +2457,7 @@ class RuntimeController private constructor(private val context: Context) {
         private const val MAX_LOG_LINES = 400
         private const val MAX_RC_LOG_LINES = 60
         private const val RC_LOG_STATUS_THROTTLE_MS = 400L
+        private const val OAUTH_PROBE_DEBOUNCE_MS = 15_000L
         private const val FAST_REAP_GRACE_MS = 350L
         private const val FAST_REAP_JOIN_MS = 1200L
         internal const val PREFS_NAME = "agy_runtime_prefs"
