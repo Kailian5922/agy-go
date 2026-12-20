@@ -358,7 +358,7 @@ Future<McpOAuthMetadata> discoverMcpOAuthMetadata(
           'params': {
             'protocolVersion': '2025-03-26',
             'capabilities': <String, Object?>{},
-            'clientInfo': {'name': 'agy-go', 'version': '2.1.0-beta.1'},
+            'clientInfo': {'name': 'agy-go', 'version': '2.1.0-beta.2'},
           },
         }),
       );

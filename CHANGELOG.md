@@ -2,6 +2,38 @@
 
 All notable changes to **AGY Go** are documented in this file.
 
+## [v2.1.0-beta.2] - 2026-12-20 (Experimental Pre-Release)
+
+> **Experimental preview build (`Pre-release`)** — 8 commits since `v2.1.0-beta.1`.
+> Same package ID (`io.github.kailian5922.agy_go`) and release signing key (`versionCode: 5`) — upgrades cleanly in-place over `v2.1.0-beta.1` (`versionCode: 4`) and `v2.0.0` (`versionCode: 3`), while keeping `v2.0.0` as the stable `Latest` release.
+
+### Highlights & New Features
+
+1. **Live Plugin Install Progress, Real-Time CLI Logs & One-Tap Stop**
+   - Upgraded native `RuntimeController.runPluginCommand` to stream redacted `agy plugin` output lines in real time (`pluginCmdLog`), split read-only `list`/`validate` calls onto a dedicated executor so UI queries never stall behind slow installs, and added `cancelPluginCommand(opId)` to terminate active or queued installs immediately.
+   - Added `PluginInstallProgressCard` across the Plugin Marketplace header & plugin rows, `PluginDetailPage`, and custom GitHub/ID install card with step indicators (`1/4`–`4/4`), live elapsed timer, expandable CLI output console, and a red-tinted **Stop Install** button.
+
+2. **Two-Tier Runtime Toolchain Installer (Core 5 + 8 On-Demand Optional Tools)**
+   - Split the Appine/PRoot runtime dependencies sheet cleanly into **Core 5** (`curl`, `git`, `jq`, `python3`, `node` — all installed by the one-tap full core bundle) and **8 On-Demand Optional Tools** (`pip3`, `uv`/`uvx`, `rg`, `sqlite3`, `ffmpeg`, `gcc`/`cmake`, `go`, `gh`) with individual tap-to-install buttons, live elapsed progress bar, and a **Stop Install** cancellation control.
+
+3. **Antigravity (`agy`) ACP Protocol & Auth Hardening**
+   - Added live `agy login --status` OAuth probing (with safe disk fallback) and automatic cleanup of stale `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` residue in `settings.json` when switching back to Google OAuth mode.
+   - Added explicit ACP `authenticate('gemini-api-key')` handshake on initialize, a 15s `session/cancel` force-settle timer so wedged turns can never lock the input bar, and deferred empty-terminal `tool_call_update` settlement with `AcpToolCall.isRunning`.
+   - Added high-signal inline `[acp]` diagnostic banners in `ChatScreen` (one-tap safe plugin/MCP repair on `context deadline exceeded` preload hangs and redacted crash excerpts) while explicitly ignoring benign `agy acp` startup auth noise (`cache.go`, `errorreport.go`, `rpcs_plugin_auth.go`).
+
+4. **DSH Go Stability, Maintenance, Security & Tactile Polish**
+   - **LMK Exit-Code-0 Auto-Restart**: Added `RuntimeAutoRestartPolicy` exponential backoff (`1s → 2s → 4s`, 5-attempt / 3-minute circuit breaker) to auto-recover `agy acp` after Android OEM background kills.
+   - **Shizuku Virtual Display Draining**: Added `BackgroundDisplayRelease` pre-release task evacuation so virtual-display apps never get stranded or crash when releasing the display.
+   - **Safe Plugin/MCP Repair & Maintenance Mode**: Added one-tap backup & reset of broken plugin/MCP configs (preserving Google login and conversation history) plus gated Android `DocumentsProvider` maintenance root access.
+   - **SSH Secret Redaction & SAF Picker Fallback**: SSH host editor never pre-fills plaintext secrets, supports explicit clear toggles, and gracefully guides users when OEMs strip `ACTION_OPEN_DOCUMENT_TREE`.
+   - **Motor-Tier Adaptive Haptics & Pet Edge-Peek**: Added `HapticMotorPolicy` (`linear` / `rotor` / `basic` / `off`) and enhanced `PetOverlayService` with 15s edge-peek dwell & tap-to-wake.
+
+5. **Local Hub, DNS Parity & Model List Auto-Refresh Fixes**
+   - Fixed local `agy --hub` cold-start stall, `#t=` bootstrap token minting across all Chrome Custom Tabs entry points, and Riverpod stale-notifier bugs; eliminated redundant 3rd Appine spawn on Hub resume.
+   - Restored `v2.0.0` DNS parity (dropping Go-breaking `no-aaaa` option), added automatic `agy acp` restart after OAuth login, and switched model refresh to zero-MCP probing so newly released models appear automatically after CLI updates.
+
+---
+
 ## [v2.1.0-beta.1] - 2026-12-18 (Experimental Pre-Release)
 
 > **Experimental preview build (`Pre-release`)** from `feat/local-hub-and-state-upgrade`.

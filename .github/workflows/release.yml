@@ -324,7 +324,7 @@ jobs:
 
           if [ "${REL_PRERELEASE:-false}" = "true" ]; then
             cat <<'EOF' >> release-notes.md
-          > ⚠️ **实验性预览版（Pre-Release）**：包含最新主用 Agent 切换、本机 `agy --hub` WebView 集成、插件官方 Hub 兜底及运行态升级，适合提前体验与真机测试；稳定版渠道仍保留 `v2.0.0` 为 `Latest`。
+          > ⚠️ **实验性预览版（Pre-Release）**：包含插件安装实时进度/停止控制、按需扩展运行库（`pip3`/`uv`/`rg`/`ffmpeg`/`gcc`/`go` 等）、`agy` ACP 稳定性与诊断加固、本机 Hub 修复及 DSH Go 借鉴体验升级，适合提前体验与真机测试；稳定版渠道仍保留 `v2.0.0` 为 `Latest`。
 
           EOF
           fi
@@ -332,7 +332,7 @@ jobs:
           cat <<EOF >> release-notes.md
           ### 📦 安装包选择（Android 8+ / \`arm64-v8a\`）
 
-          两个安装包使用相同包名（\`io.github.kailian5922.agy_go\`）与固定发布签名，可从 \`v2.0.0\` / \`v1.0.0\` 及旧测试包直接覆盖升级，并支持应用内「设置 › 检查应用更新」一键校验更新：
+          两个安装包使用相同包名（\`io.github.kailian5922.agy_go\`）与固定发布签名，可从 \`v2.1.0-beta.1\` / \`v2.0.0\` / \`v1.0.0\` 及旧测试包直接覆盖升级，并支持应用内「设置 › 检查应用更新」一键校验更新：
 
           1. **标准版（推荐）— \`agy-go-arm64.apk\`（$STD_SIZE）**
              - 内置 **Appine Linux 无头引擎（\`libappine_run.so\`）** 与 136 套官方插件图标，Android 11+ 默认使用 **Appine Debian 13**（应用内按需拉取校验镜像），同时支持一键切换 **原生 Android Bionic** 及按需下载 **PRoot Ubuntu 24.04**。
@@ -347,23 +347,29 @@ jobs:
             cat "$NOTES_FILE" >> release-notes.md
           else
             cat <<'EOF' >> release-notes.md
-          ### 🚀 主要更新（自 v2.0.0 以来）
+          ### 🚀 主要更新（自 v2.1.0-beta.1 以来）
 
-          #### 1. 支持主用 Agent（Main Agent）选择与一键切换（#13）
-          - **多源 Agent 发现**：除扫描工作区 `.agents/agents/` 与全局 `~/.gemini/config/agents/` 外，同步扫描所有已启用插件的 `<pluginDir>/agents/`，按 `工作区 > 全局 > 插件` 优先级自动去重，并清晰区分 `mainAgent: true` 主用角色与 `仅子智能体`。
-          - **双入口交互 + 顶栏状态显示**：在 `/agents`（「自定义 Agents」）页面顶部新增当前主用 Agent 卡片与逐条「设为主用」按钮，同时在聊天页模型/配置弹窗（`/plan` 下方）新增主用 Agent 快速切换芯片、一键「恢复官方默认」与「指定名称」（适配 SSH 远端独有 Agent）；启用自定义/插件主用 Agent 时，聊天顶栏自动前缀展示 `Agent: <name>`，且在回复进行中切换时会弹窗二次确认。
-          - **本机 + SSH 全链路透传 `--agent`**：本地 Android `AgyProcess` 与远程 SSH `SshAcpConnection` 均自动拼接经过安全校验的 `--agent <name>` 参数，本地运行时自动平滑热重启 `agy acp`、SSH 自动重连生效（不修改官方 `settings.json`）。
+          #### 1. 插件安装实时进度、实时日志与一键「停止安装」
+          - 原生 `RuntimeController` 新增插件命令实时流式脱敏日志推送（`pluginCmdLog`）与进程级取消（`cancelPluginCommand`），并将只读 `list`/`validate` 拆至独立线程避免与慢安装互相阻塞。
+          - 插件商店顶部及插件行内、插件详情页、自定义链接安装卡片全面支持 **分阶段进度（`1/4`–`4/4`）+ 耗时计时 + 可展开实时 CLI 输出 + 红色「停止安装」按钮**，随时可中止卡住的下载。
 
-          #### 2. 本机官方 `agy --hub` WebView 集成与 SSH 端口转发
-          - 新增本机 `AgyHubProcess` 与 `HubWebViewPage`，可在应用内直接拉起并操作官方 `agy --hub` 完整 Web UI（仅监听回环地址、自动脱敏 bootstrap token、外部 OAuth 自动转交系统 Custom Tabs）。
-          - 新增基于 `dartssh2` 的 SSH 本地端口转发（`SshLocalPortTunnel`），可直接打开远端主机的 `agy --hub`，并将跨设备云端远程控制折叠收拢于本机 Hub 之下。
+          #### 2. 运行库升级：核心 5 项一键齐备 + 8 个按需单项扩展 + 停止按钮
+          - 将运行库面板清晰拆分为 **核心插件运行库（`curl` / `git` / `jq` / `python3` / `node` 一键 5/5 全齐）** 与 **按需扩展运行库（点击单项按需安装）**。
+          - 新增 8 个常用开发与插件工具按需一键装：`pip3`（`python3-pip` / `venv`）、`uv / uvx`、`rg`（`ripgrep`）、`sqlite3`、`ffmpeg`、`gcc / cmake`、`go` 及可选 `gh`（GitHub CLI），并同步配备耗时进度条与「停止安装」按钮。
 
-          #### 3. 全插件通用官方 Hub 授权与配置兜底
-          - 在插件商店、插件详情页、凭据配置面板及聊天内 `<plugin-card>` 全面接入官方本地 Hub 授权/配置入口，并为非 OAuth 或未来新增格式的所有已安装插件提供通用官方 Hub 兜底，同时完整保留原生液态玻璃商店、自动 MCP 桥接与 Appine 运行库一键安装。
+          #### 3. Antigravity (`agy`) ACP 协议与认证深度加固
+          - 新增 `agy login --status` 实时登录态探测、切回 Google OAuth 时自动清理 `settings.json` 残留 `GEMINI_API_KEY`、初始化显式 `authenticate('gemini-api-key')`、`session/cancel` 15 秒强制防卡死释放，以及空输出 `tool_call_update` 延迟结算。
+          - 聊天页新增高信噪比诊断横幅（检测异常插件/MCP 预加载超时提供一键安全备份修复，同时过滤 `agy acp` 正常启动期 `cache.go` / `errorreport.go` / `rpcs_plugin_auth.go` 误报噪音）。
 
-          #### 4. 对话运行态、脉冲节奏与会话配置记忆升级
-          - 升级 `RunActivity` / `RunPulse` 驱动与极其喵动画节拍、新增 `SessionConfigMemory` LRU 模型/思考力度自动恢复，以及更紧凑的 3 行 `ThinkingTicker`。
-          - 优化应用内更新器的 SemVer 预发布版本比对，确保安装实验版后未来可直接检测并升级至正式版。
+          #### 4. 稳定性、安全与触感体验增强（借鉴 DSH Go）
+          - **后台保活自愈**：新增 `RuntimeAutoRestartPolicy` 退避自动重启（覆盖 OEM/LMK 静默查杀返回退出码 0 的场景）。
+          - **Shizuku 虚拟屏安全释放**：释放虚拟屏幕前先清空并迁移残留任务栈，避免后台 App 卡死在已销毁屏幕。
+          - **安全修复与维护模式**：引擎页新增「一键安全修复异常插件/MCP」（自动备份，保留登录态与对话历史）及受控 `DocumentsProvider` 维护模式根目录。
+          - **SSH 凭据脱敏 + SAF 兜底 + 线性/转子马达分级震动 + 桌宠贴边探头**：SSH 编辑页不再回显明文密码且支持显式清除，震动根据机型马达自动分级，桌宠新增 15 秒贴边休眠探头与轻触唤醒。
+
+          #### 5. 本机 Hub、DNS 兼容与模型列表自动刷新修复
+          - 修复本机 `agy --hub` 冷启动卡顿、Chrome Custom Tabs 打开白屏与 `#t=` token 刷新、避免恢复 Hub 时多拉起 Appine 进程。
+          - 恢复 `v2.0.0` DNS 配置兼容性、OAuth 登录完成后自动热重启 `agy acp`，并以无 MCP 轻量探测确保 CLI 升级后自动刷新最新可用模型列表。
 
           完整更新日志请查看 [CHANGELOG.md](https://github.com/Kailian5922/agy-go/blob/main/CHANGELOG.md)。
           EOF
