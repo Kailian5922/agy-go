@@ -139,9 +139,14 @@ class _PluginMarketplaceDiscoverSectionState
     final result = await notifier.installPlugin(
       entry.installTarget,
       knownId: entry.id,
+      displayName: entry.displayName,
       mobileCompatHint: entry.mobileCompat,
     );
     if (!mounted) return;
+    if (result.cancelled) {
+      showBriefNotice(context, result.message);
+      return;
+    }
     if (!result.ok) {
       await showPluginInstallErrorDialog(
         context,
@@ -203,23 +208,35 @@ class _PluginMarketplaceDiscoverSectionState
     final needsOAuthLogin = settings.authMode == LocalAuthMode.geminiApiKey;
     final cliMissing = !runtime.status.isAnyBackendInstalled;
 
-    Widget buildPluginRow(MarketplacePluginEntry entry) => _MarketplacePluginRow(
-      entry: entry,
-      installed: installedIds.contains(entry.id.toLowerCase()),
-      cliPlugin: cliById[entry.id.toLowerCase()],
-      localPlugin: localById[entry.id.toLowerCase()],
-      busy: market.busyIds.contains(entry.id.toLowerCase()),
-      onTap: () => unawaited(
-        showMarketplacePluginDetailSheet(
-          context,
-          ref,
-          entry: entry,
-          localPlugin: localById[entry.id.toLowerCase()],
-          cliPlugin: cliById[entry.id.toLowerCase()],
+    Widget buildPluginRow(MarketplacePluginEntry entry) {
+      final key = entry.id.toLowerCase();
+      final progress = market.activeInstalls[key];
+      return _MarketplacePluginRow(
+        entry: entry,
+        installed: installedIds.contains(key),
+        cliPlugin: cliById[key],
+        localPlugin: localById[key],
+        busy: market.busyIds.contains(key),
+        installProgress: progress,
+        onTap: () => unawaited(
+          showMarketplacePluginDetailSheet(
+            context,
+            ref,
+            entry: entry,
+            localPlugin: localById[key],
+            cliPlugin: cliById[key],
+          ),
         ),
-      ),
-      onInstall: () => unawaited(_installEntry(entry)),
-    );
+        onInstall: () => unawaited(_installEntry(entry)),
+        onCancelInstall: progress == null
+            ? null
+            : () => unawaited(
+                ref
+                    .read(pluginMarketplaceProvider.notifier)
+                    .cancelPluginInstall(progress.opId),
+              ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -236,6 +253,28 @@ class _PluginMarketplaceDiscoverSectionState
               body: cliMissing
                   ? '请先前往「引擎」页面安装本地 agy CLI，即可一键安装官方商店插件。'
                   : '官方商店（antigravity-plugins-official / partners）安装需先完成 Google 账号 OAuth 登录；你仍可在「自定义」页通过 GitHub 链接直接安装开源插件。',
+            ),
+          ),
+
+        if (market.activeInstalls.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final progress in market.activeInstalls.values) ...[
+                  PluginInstallProgressCard(
+                    key: ValueKey('marketplace-install-progress-${progress.pluginKey}'),
+                    progress: progress,
+                    onCancel: () => unawaited(
+                      ref
+                          .read(pluginMarketplaceProvider.notifier)
+                          .cancelPluginInstall(progress.opId),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+              ],
             ),
           ),
 
@@ -394,6 +433,8 @@ class _MarketplacePluginRow extends StatelessWidget {
     required this.busy,
     required this.onTap,
     required this.onInstall,
+    this.installProgress,
+    this.onCancelInstall,
   });
 
   final MarketplacePluginEntry entry;
@@ -401,8 +442,10 @@ class _MarketplacePluginRow extends StatelessWidget {
   final CliInstalledPlugin? cliPlugin;
   final AgyPluginItem? localPlugin;
   final bool busy;
+  final PluginInstallProgress? installProgress;
   final VoidCallback onTap;
   final VoidCallback onInstall;
+  final VoidCallback? onCancelInstall;
 
   @override
   Widget build(BuildContext context) {
@@ -462,33 +505,83 @@ class _MarketplacePluginRow extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (entry.zhSubtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                  if (installProgress != null) ...[
+                    const SizedBox(height: 5),
                     Text(
-                      entry.zhSubtitle,
+                      installProgress!.cancelling
+                          ? '正在停止安装…'
+                          : '步骤 ${installProgress!.stepIndex}/${installProgress!.totalSteps} · ${installProgress!.stage}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurface,
-                        fontWeight: FontWeight.w500,
+                        color: installProgress!.cancelling
+                            ? scheme.error
+                            : scheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        minHeight: 3,
+                        value: installProgress!.cancelling ? null : null,
+                        color: installProgress!.cancelling
+                            ? scheme.error
+                            : scheme.primary,
+                      ),
+                    ),
+                  ] else ...[
+                    if (entry.zhSubtitle.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        entry.zhSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurface,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      entry.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
                       ),
                     ),
                   ],
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.35,
-                    ),
-                  ),
                 ],
               ),
             ),
             const SizedBox(width: 10),
-            if (busy)
+            if (busy && installProgress != null && onCancelInstall != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: OutlinedButton.icon(
+                  key: ValueKey('marketplace-stop-${entry.id}'),
+                  onPressed: installProgress!.cancelling ? null : onCancelInstall,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(64, 32),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: scheme.error,
+                    side: BorderSide(
+                      color: scheme.error.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  icon: Icon(AppIcons.stop, size: 13, color: scheme.error),
+                  label: Text(
+                    installProgress!.cancelling ? '停止中' : '停止',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              )
+            else if (busy)
               const Padding(
                 padding: EdgeInsets.only(top: 8, right: 8),
                 child: SizedBox(
@@ -1905,6 +1998,223 @@ class _PluginCredentialsSheetState
   }
 }
 
+/// Live progress card for an in-flight `agy plugin install` operation,
+/// displaying staged progress, elapsed time, live redacted CLI output, and
+/// a one-tap stop button.
+class PluginInstallProgressCard extends StatefulWidget {
+  const PluginInstallProgressCard({
+    super.key,
+    required this.progress,
+    required this.onCancel,
+    this.expandedByDefault = false,
+  });
+
+  final PluginInstallProgress progress;
+  final VoidCallback onCancel;
+  final bool expandedByDefault;
+
+  @override
+  State<PluginInstallProgressCard> createState() =>
+      _PluginInstallProgressCardState();
+}
+
+class _PluginInstallProgressCardState extends State<PluginInstallProgressCard> {
+  Timer? _tickTimer;
+  late bool _showLogs = widget.expandedByDefault;
+  final _logScroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant PluginInstallProgressCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.progress.logs.length != oldWidget.progress.logs.length &&
+        _showLogs) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_logScroll.hasClients) {
+          _logScroll.jumpTo(_logScroll.position.maxScrollExtent);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    _logScroll.dispose();
+    super.dispose();
+  }
+
+  String _formatElapsed(DateTime startedAt) {
+    final secs = DateTime.now().difference(startedAt).inSeconds.clamp(0, 3599);
+    if (secs < 60) return '${secs}s';
+    final m = secs ~/ 60;
+    final s = secs % 60;
+    return '${m}m${s.toString().padLeft(2, '0')}s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final p = widget.progress;
+    final tint = p.cancelling ? scheme.error : scheme.primary;
+    final elapsed = _formatElapsed(p.startedAt);
+    final latestLog = p.latestLog;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tint.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 15,
+                height: 15,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: tint,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  p.cancelling
+                      ? '正在停止安装「${p.displayName}」…'
+                      : '正在安装「${p.displayName}」',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: tint.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${p.stepIndex}/${p.totalSteps} · $elapsed',
+                  style: AppType.mono(
+                    size: 10.5,
+                    color: tint,
+                  ).copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              minHeight: 4,
+              color: tint,
+              backgroundColor: tint.withValues(alpha: 0.16),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            p.stage,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: scheme.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          if (latestLog.isNotEmpty && !_showLogs) ...[
+            const SizedBox(height: 2),
+            Text(
+              latestLog,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppType.mono(size: 10.5, color: scheme.onSurfaceVariant),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (p.logs.isNotEmpty)
+                TextButton.icon(
+                  key: ValueKey('plugin-install-toggle-logs-${p.pluginKey}'),
+                  onPressed: () => setState(() => _showLogs = !_showLogs),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: Icon(AppIcons.terminal, size: 14),
+                  label: Text(
+                    _showLogs
+                        ? '收起日志 (${p.logs.length})'
+                        : '查看实时日志 (${p.logs.length})',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              const Spacer(),
+              OutlinedButton.icon(
+                key: ValueKey('plugin-install-stop-${p.pluginKey}'),
+                onPressed: p.cancelling ? null : widget.onCancel,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  foregroundColor: scheme.error,
+                  side: BorderSide(color: scheme.error.withValues(alpha: 0.45)),
+                ),
+                icon: Icon(AppIcons.stop, size: 14, color: scheme.error),
+                label: Text(
+                  p.cancelling ? '正在停止…' : '停止安装',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+          if (_showLogs && p.logs.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              height: 112,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: 0.45),
+                ),
+              ),
+              child: ListView.builder(
+                controller: _logScroll,
+                itemCount: p.logs.length,
+                itemBuilder: (_, i) => Text(
+                  p.logs[i],
+                  style: const TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: 10.5,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Quick installer card allowing users to install plugins directly from any
 /// GitHub repository URL, Marketplace ID (`name@marketplace`), or local folder.
 class PluginCustomInstallCard extends ConsumerStatefulWidget {
@@ -1919,6 +2229,7 @@ class _PluginCustomInstallCardState
     extends ConsumerState<PluginCustomInstallCard> {
   final _targetCtrl = TextEditingController();
   bool _installing = false;
+  String? _activeTarget;
 
   @override
   void dispose() {
@@ -1932,12 +2243,19 @@ class _PluginCustomInstallCardState
       showBriefNotice(context, '请输入 GitHub 链接、商店插件 ID 或本地目录路径');
       return;
     }
-    setState(() => _installing = true);
+    setState(() {
+      _installing = true;
+      _activeTarget = target;
+    });
     try {
       final res = await ref
           .read(pluginMarketplaceProvider.notifier)
           .installPlugin(target);
       if (!mounted) return;
+      if (res.cancelled) {
+        showBriefNotice(context, res.message);
+        return;
+      }
       if (!res.ok) {
         await showPluginInstallErrorDialog(
           context,
@@ -1970,13 +2288,31 @@ class _PluginCustomInstallCardState
         }
       }
     } finally {
-      if (mounted) setState(() => _installing = false);
+      if (mounted) {
+        setState(() {
+          _installing = false;
+          _activeTarget = null;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final activeInstalls = ref.watch(
+      pluginMarketplaceProvider.select((s) => s.activeInstalls),
+    );
+    final currentProgress = _activeTarget == null
+        ? null
+        : activeInstalls.values
+              .cast<PluginInstallProgress?>()
+              .firstWhere(
+                (p) => p?.target == _activeTarget,
+                orElse: () => activeInstalls.values.isNotEmpty
+                    ? activeInstalls.values.last
+                    : null,
+              );
     return ListPageCard(
       title: '从 GitHub 链接 / 商店 ID / 本地目录一键安装',
       children: [
@@ -1997,6 +2333,7 @@ class _PluginCustomInstallCardState
                 key: const ValueKey('custom-plugin-target-input'),
                 controller: _targetCtrl,
                 autocorrect: false,
+                enabled: !_installing,
                 decoration: const InputDecoration(
                   hintText: 'https://github.com/<owner>/<repo> 或 name@marketplace',
                   prefixIcon: Icon(AppIcons.link, size: 18),
@@ -2004,18 +2341,30 @@ class _PluginCustomInstallCardState
                 onSubmitted: (_) => unawaited(_submit()),
               ),
               const SizedBox(height: 10),
-              FilledButton.icon(
-                key: const ValueKey('custom-plugin-install-btn'),
-                onPressed: _installing ? null : () => unawaited(_submit()),
-                icon: _installing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(AppIcons.download, size: 17),
-                label: Text(_installing ? '正在调用 agy plugin install…' : '立即安装插件'),
-              ),
+              if (_installing && currentProgress != null)
+                PluginInstallProgressCard(
+                  key: const ValueKey('custom-plugin-install-progress'),
+                  progress: currentProgress,
+                  expandedByDefault: true,
+                  onCancel: () => unawaited(
+                    ref
+                        .read(pluginMarketplaceProvider.notifier)
+                        .cancelPluginInstall(currentProgress.opId),
+                  ),
+                )
+              else
+                FilledButton.icon(
+                  key: const ValueKey('custom-plugin-install-btn'),
+                  onPressed: _installing ? null : () => unawaited(_submit()),
+                  icon: _installing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(AppIcons.download, size: 17),
+                  label: Text(_installing ? '正在调用 agy plugin install…' : '立即安装插件'),
+                ),
             ],
           ),
         ),

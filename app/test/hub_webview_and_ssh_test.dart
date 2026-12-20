@@ -51,6 +51,7 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   Future<Map<String, Object?>> runPluginCommand(
     List<String> args, {
     int timeoutSeconds = 120,
+    String? opId,
   }) async {
     runPluginCommandCalls++;
     return const {'exitCode': 0, 'stdout': '[]', 'stderr': ''};

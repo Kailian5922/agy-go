@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -46,6 +47,9 @@ class RuntimeController private constructor(private val context: Context) {
     }
     private val quotaWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-quota-worker") }
     private val pluginWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-plugin-worker") }
+    private val pluginReadWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-plugin-read") }
+    private val activePluginProcesses = ConcurrentHashMap<String, Process>()
+    private val cancelledPluginOps = ConcurrentHashMap<String, Boolean>()
     private val listeners = CopyOnWriteArraySet<EventListener>()
     private val logRing = ArrayDeque<String>(MAX_LOG_LINES)
     private val lock = Any()
@@ -1950,10 +1954,15 @@ class RuntimeController private constructor(private val context: Context) {
      * Runs an allowlisted `agy plugin <args...>` subcommand (list, install,
      * uninstall, enable, disable, validate, import) through the active runtime
      * backend without blocking chat turns or quota checks.
+     *
+     * When [opId] is supplied, redacted stdout/stderr progress lines are
+     * streamed live via `pluginCmdLog` events and the command can be cancelled
+     * mid-flight via [cancelPluginCommand].
      */
     fun runPluginCommand(
         rawArgs: List<String>,
         timeoutSeconds: Long = 120L,
+        opId: String? = null,
         callback: (Result<Map<String, Any?>>) -> Unit,
     ) {
         val validated = try {
@@ -1963,7 +1972,11 @@ class RuntimeController private constructor(private val context: Context) {
             return
         }
 
-        pluginWorker.execute {
+        val cleanOpId = opId?.trim()?.takeIf { it.isNotEmpty() }
+        val isReadOnly = validated.firstOrNull() in setOf("list", "validate")
+        val targetExecutor = if (isReadOnly) pluginReadWorker else pluginWorker
+
+        targetExecutor.execute {
             val currentAuth: AgyAuthHelper.AuthConfig
             val activeBackend: RuntimeBackend
             synchronized(lock) {
@@ -1971,9 +1984,39 @@ class RuntimeController private constructor(private val context: Context) {
                 activeBackend = activeBackendLocked()
             }
 
+            if (cleanOpId != null && cancelledPluginOps.remove(cleanOpId) == true) {
+                callback(
+                    Result.success(
+                        mapOf(
+                            "exitCode" to -2,
+                            "cancelled" to true,
+                            "backend" to activeBackend.wireValue,
+                            "stdout" to "",
+                            "stderr" to "",
+                        ),
+                    ),
+                )
+                return@execute
+            }
+
             if (!installer.isInstalled(activeBackend)) {
                 callback(Result.failure(IllegalStateException("Antigravity CLI 尚未安装")))
                 return@execute
+            }
+
+            fun emitPluginLog(stream: String, rawLine: String) {
+                val id = cleanOpId ?: return
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) return
+                val redacted = AgyAuthHelper.redactLine(trimmed, currentAuth.apiKey).take(500)
+                emit(
+                    mapOf(
+                        "type" to "pluginCmdLog",
+                        "opId" to id,
+                        "stream" to stream,
+                        "line" to redacted,
+                    ),
+                )
             }
 
             var proc: Process? = null
@@ -2026,6 +2069,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                    env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
                     env["NO_BROWSER"] = "1"
                     env["NO_COLOR"] = "1"
@@ -2046,70 +2090,109 @@ class RuntimeController private constructor(private val context: Context) {
                     }
                 }
 
+                if (cleanOpId != null) {
+                    emitPluginLog("system", "\$ agy ${pluginArgs.joinToString(" ")}")
+                }
+
                 val started = pb.start()
                 proc = started
+                if (cleanOpId != null) {
+                    activePluginProcesses[cleanOpId] = started
+                    if (cancelledPluginOps[cleanOpId] == true) {
+                        terminatePluginProcess(started)
+                    }
+                }
                 try {
                     started.outputStream.close()
                 } catch (_: Exception) {}
 
                 val stdoutBuf = StringBuffer()
                 val stderrBuf = StringBuffer()
-                outReader = Thread({
+
+                fun pumpStream(
+                    stream: java.io.InputStream,
+                    targetBuf: StringBuffer,
+                    maxBufChars: Int,
+                    streamName: String,
+                    threadName: String,
+                ): Thread = Thread({
+                    val pendingLine = StringBuilder()
                     try {
-                        BufferedReader(InputStreamReader(started.inputStream, Charsets.UTF_8)).use { r ->
-                            val chunk = CharArray(4096)
-                            while (true) {
-                                val n = r.read(chunk)
-                                if (n < 0) break
-                                if (stdoutBuf.length < 512 * 1024) {
-                                    stdoutBuf.append(chunk, 0, n)
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }, "agy-plugin-stdout").apply {
-                    isDaemon = true
-                    start()
-                }
-                errReader = Thread({
-                    try {
-                        BufferedReader(InputStreamReader(started.errorStream, Charsets.UTF_8)).use { r ->
+                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { r ->
                             val chunk = CharArray(2048)
                             while (true) {
                                 val n = r.read(chunk)
                                 if (n < 0) break
-                                if (stderrBuf.length < 128 * 1024) {
-                                    stderrBuf.append(chunk, 0, n)
+                                if (targetBuf.length < maxBufChars) {
+                                    targetBuf.append(chunk, 0, n)
                                 }
+                                if (cleanOpId != null) {
+                                    for (i in 0 until n) {
+                                        val ch = chunk[i]
+                                        if (ch == '\n' || ch == '\r') {
+                                            if (pendingLine.isNotEmpty()) {
+                                                emitPluginLog(streamName, pendingLine.toString())
+                                                pendingLine.setLength(0)
+                                            }
+                                        } else if (pendingLine.length < 500) {
+                                            pendingLine.append(ch)
+                                        }
+                                    }
+                                }
+                            }
+                            if (cleanOpId != null && pendingLine.isNotEmpty()) {
+                                emitPluginLog(streamName, pendingLine.toString())
+                                pendingLine.setLength(0)
                             }
                         }
                     } catch (_: Exception) {}
-                }, "agy-plugin-stderr").apply {
+                }, threadName).apply {
                     isDaemon = true
                     start()
                 }
 
+                outReader = pumpStream(started.inputStream, stdoutBuf, 512 * 1024, "stdout", "agy-plugin-stdout")
+                errReader = pumpStream(started.errorStream, stderrBuf, 128 * 1024, "stderr", "agy-plugin-stderr")
+
                 val effectiveTimeout = timeoutSeconds.coerceIn(10L, 240L)
                 val finished = started.waitFor(effectiveTimeout, TimeUnit.SECONDS)
-                if (!finished) {
-                    started.destroyForcibly()
-                    runCatching { started.inputStream.close() }
-                    runCatching { started.errorStream.close() }
+                val wasCancelled = cleanOpId != null && cancelledPluginOps.remove(cleanOpId) == true
+                if (!finished && !wasCancelled) {
+                    terminatePluginProcess(started)
                     outReader.join(1000)
                     errReader.join(1000)
                     callback(Result.failure(IllegalStateException("插件命令执行超时（${effectiveTimeout} 秒）")))
                     return@execute
                 }
-                outReader.join(2000)
-                errReader.join(2000)
+                if (wasCancelled) {
+                    terminatePluginProcess(started)
+                }
+                outReader.join(1500)
+                errReader.join(1500)
                 if (outReader.isAlive) runCatching { started.inputStream.close() }
                 if (errReader.isAlive) runCatching { started.errorStream.close() }
+
+                if (wasCancelled) {
+                    callback(
+                        Result.success(
+                            mapOf(
+                                "exitCode" to -2,
+                                "cancelled" to true,
+                                "backend" to activeBackend.wireValue,
+                                "stdout" to AgyAuthHelper.redactLine(stdoutBuf.toString(), currentAuth.apiKey),
+                                "stderr" to AgyAuthHelper.redactLine(stderrBuf.toString(), currentAuth.apiKey),
+                            ),
+                        ),
+                    )
+                    return@execute
+                }
 
                 val code = started.exitValue()
                 callback(
                     Result.success(
                         mapOf(
                             "exitCode" to code,
+                            "cancelled" to false,
                             "backend" to activeBackend.wireValue,
                             "stdout" to AgyAuthHelper.redactLine(stdoutBuf.toString(), currentAuth.apiKey),
                             "stderr" to AgyAuthHelper.redactLine(stderrBuf.toString(), currentAuth.apiKey),
@@ -2117,11 +2200,27 @@ class RuntimeController private constructor(private val context: Context) {
                     ),
                 )
             } catch (e: Throwable) {
-                try {
-                    proc?.destroyForcibly()
-                } catch (_: Exception) {}
-                callback(Result.failure(e))
+                val wasCancelled = cleanOpId != null && cancelledPluginOps.remove(cleanOpId) == true
+                proc?.let { terminatePluginProcess(it) }
+                if (wasCancelled) {
+                    callback(
+                        Result.success(
+                            mapOf(
+                                "exitCode" to -2,
+                                "cancelled" to true,
+                                "backend" to activeBackend.wireValue,
+                                "stdout" to "",
+                                "stderr" to "",
+                            ),
+                        ),
+                    )
+                } else {
+                    callback(Result.failure(e))
+                }
             } finally {
+                if (cleanOpId != null && proc != null) {
+                    activePluginProcesses.remove(cleanOpId, proc)
+                }
                 proc?.let { p ->
                     runCatching { p.inputStream.close() }
                     runCatching { p.errorStream.close() }
@@ -2129,6 +2228,49 @@ class RuntimeController private constructor(private val context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * Cancels a running or queued `agy plugin` command identified by [opId],
+     * or all active tracked plugin commands when [opId] is null/blank.
+     */
+    fun cancelPluginCommand(opId: String? = null): Boolean {
+        val clean = opId?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean != null) {
+            cancelledPluginOps[clean] = true
+            val running = activePluginProcesses.remove(clean)
+            emit(
+                mapOf(
+                    "type" to "pluginCmdLog",
+                    "opId" to clean,
+                    "stream" to "system",
+                    "line" to "已发送停止信号，正在终止安装进程…",
+                ),
+            )
+            if (running != null) {
+                terminatePluginProcess(running)
+                return true
+            }
+            return true
+        }
+        var any = false
+        for (id in activePluginProcesses.keys.toList()) {
+            cancelledPluginOps[id] = true
+            val running = activePluginProcesses.remove(id)
+            if (running != null) {
+                terminatePluginProcess(running)
+                any = true
+            }
+        }
+        return any
+    }
+
+    private fun terminatePluginProcess(proc: Process) {
+        runCatching { proc.destroy() }
+        runCatching { proc.destroyForcibly() }
+        runCatching { proc.inputStream.close() }
+        runCatching { proc.errorStream.close() }
+        runCatching { proc.outputStream.close() }
     }
 
     fun notifyStorageChanged() {

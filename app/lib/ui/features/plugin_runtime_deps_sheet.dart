@@ -39,41 +39,151 @@ class _PluginRuntimeDepsSheet extends ConsumerStatefulWidget {
       _PluginRuntimeDepsSheetState();
 }
 
+class _RuntimeToolItem {
+  const _RuntimeToolItem({
+    required this.tool,
+    required this.label,
+    required this.desc,
+    this.badgeHint = '',
+  });
+
+  final String tool;
+  final String label;
+  final String desc;
+  final String badgeHint;
+}
+
 class _PluginRuntimeDepsSheetState
     extends ConsumerState<_PluginRuntimeDepsSheet> {
-  static const _displayTools = <(String, String)>[
-    ('curl', '网络下载与 HTTP 脚本'),
-    ('git', 'Git 仓库与克隆工具'),
-    ('jq', 'JSON 命令行解析'),
-    ('python3', 'Python 插件脚本（273 个脚本）'),
-    ('node', 'Node.js / npm（18 个 stdio MCP）'),
-    ('gh', 'GitHub 官方 CLI'),
+  static const _coreTools = <_RuntimeToolItem>[
+    _RuntimeToolItem(tool: 'curl', label: 'curl', desc: '网络下载与 HTTP 脚本'),
+    _RuntimeToolItem(tool: 'git', label: 'git', desc: 'Git 仓库与克隆工具'),
+    _RuntimeToolItem(tool: 'jq', label: 'jq', desc: 'JSON 命令行解析'),
+    _RuntimeToolItem(
+      tool: 'python3',
+      label: 'python3',
+      desc: 'Python 插件脚本运行环境',
+    ),
+    _RuntimeToolItem(
+      tool: 'node',
+      label: 'node',
+      desc: 'Node.js / npm（stdio MCP 插件）',
+    ),
+  ];
+
+  static const _optionalTools = <_RuntimeToolItem>[
+    _RuntimeToolItem(
+      tool: 'pip3',
+      label: 'pip3',
+      desc: 'Python 包管理与 venv 虚拟环境',
+      badgeHint: 'Python',
+    ),
+    _RuntimeToolItem(
+      tool: 'uv',
+      label: 'uv / uvx',
+      desc: '高速 Python 与 uvx stdio MCP 运行器',
+      badgeHint: 'MCP',
+    ),
+    _RuntimeToolItem(
+      tool: 'rg',
+      label: 'rg',
+      desc: 'ripgrep 超高速代码全文检索',
+      badgeHint: '轻量',
+    ),
+    _RuntimeToolItem(
+      tool: 'sqlite3',
+      label: 'sqlite3',
+      desc: 'SQLite 轻量数据库命令行工具',
+      badgeHint: '轻量',
+    ),
+    _RuntimeToolItem(
+      tool: 'ffmpeg',
+      label: 'ffmpeg',
+      desc: '音视频转码与媒体处理工具链',
+      badgeHint: '媒体',
+    ),
+    _RuntimeToolItem(
+      tool: 'gcc',
+      label: 'gcc / cmake',
+      desc: 'C/C++ 编译套件（build-essential / cmake）',
+      badgeHint: '编译',
+    ),
+    _RuntimeToolItem(
+      tool: 'go',
+      label: 'go',
+      desc: 'Go 语言编译器与工具链',
+      badgeHint: '编译',
+    ),
+    _RuntimeToolItem(
+      tool: 'gh',
+      label: 'gh',
+      desc: 'GitHub CLI（可选；内置 GitHub 插件不强制依赖）',
+      badgeHint: '可选',
+    ),
   ];
 
   bool _installing = false;
+  bool _cancelling = false;
   bool _installedAny = false;
   int? _lastExitCode;
+  String _installingLabel = '';
+  Set<String> _installingTools = const {};
+  DateTime? _installStartedAt;
+  Timer? _elapsedTimer;
+  RuntimeToolInstallCancelToken? _cancelToken;
   final _logs = <String>[];
   final _logScroll = ScrollController();
 
   @override
   void dispose() {
+    _elapsedTimer?.cancel();
+    _cancelToken?.cancel();
     _logScroll.dispose();
     super.dispose();
   }
 
-  Future<void> _installTools(List<String> tools) async {
+  String _formatElapsed() {
+    final started = _installStartedAt;
+    if (started == null) return '0s';
+    final secs = DateTime.now().difference(started).inSeconds.clamp(0, 3599);
+    if (secs < 60) return '${secs}s';
+    final m = secs ~/ 60;
+    final s = secs % 60;
+    return '${m}m${s.toString().padLeft(2, '0')}s';
+  }
+
+  void _stopInstall() {
+    if (!_installing || _cancelling) return;
+    setState(() {
+      _cancelling = true;
+      _logs.add('正在发送停止信号，终止安装进程…');
+    });
+    _cancelToken?.cancel();
+  }
+
+  Future<void> _installTools(List<String> tools, {String? label}) async {
     if (_installing) return;
+    final token = RuntimeToolInstallCancelToken();
+    _elapsedTimer?.cancel();
     setState(() {
       _installing = true;
+      _cancelling = false;
       _lastExitCode = null;
+      _installingLabel = label ?? tools.join(' / ');
+      _installingTools = tools.map((e) => e.trim().toLowerCase()).toSet();
+      _installStartedAt = DateTime.now();
+      _cancelToken = token;
       _logs.clear();
+    });
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _installing) setState(() {});
     });
     final runtime = ref.read(localRuntimeProvider).status;
     try {
       final code = await installRuntimeToolsInContainer(
         runtime: runtime,
         tools: tools,
+        cancelToken: token,
         onLog: (line) {
           if (!mounted) return;
           setState(() {
@@ -94,9 +204,11 @@ class _PluginRuntimeDepsSheetState
       await ref.read(runtimeToolchainProvider.notifier).refresh();
       await ref.read(agyConfigProvider.notifier).refresh();
       if (!mounted) return;
-      if (code == 0) {
+      if (code == kRuntimeToolInstallCancelledExitCode) {
+        showBriefNotice(context, '已停止安装 $_installingLabel');
+      } else if (code == 0) {
         _installedAny = true;
-        showBriefNotice(context, '插件运行库安装完成，已自动刷新插件 MCP 挂载状态');
+        showBriefNotice(context, '$_installingLabel 安装完成，已刷新运行库状态');
       } else {
         showBriefNotice(context, '安装退出码 $code，可查看下方日志或点击「在终端安装」');
       }
@@ -108,16 +220,250 @@ class _PluginRuntimeDepsSheetState
       });
       showBriefNotice(context, '安装失败：$e');
     } finally {
-      if (mounted) setState(() => _installing = false);
+      _elapsedTimer?.cancel();
+      _elapsedTimer = null;
+      _cancelToken = null;
+      if (mounted) {
+        setState(() {
+          _installing = false;
+          _cancelling = false;
+          _installingTools = const {};
+        });
+      }
     }
   }
 
   void _openInTerminal(List<String> tools) {
-    final cmd = buildAptInstallCommand(tools);
+    final cmd = buildRuntimeToolsInstallCommand(tools);
     Navigator.of(context).pop(_installedAny);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TerminalScreen(initialCommand: cmd),
+      ),
+    );
+  }
+
+  Widget _buildToolRow({
+    required BuildContext context,
+    required _RuntimeToolItem item,
+    required RuntimeToolchainStatus toolchain,
+    required Set<String> highlightSet,
+    required bool canInstall,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final dsh = DshColors.of(context);
+    final installed = toolchain.has(item.tool);
+    final highlighted = highlightSet.contains(item.tool);
+    final isThisInstalling =
+        _installing && _installingTools.contains(item.tool);
+    final statusColor = installed
+        ? dsh.success
+        : (highlighted ? dsh.warning : dsh.textTertiary);
+
+    return Row(
+      children: [
+        Icon(
+          installed
+              ? AppIcons.verified
+              : (highlighted ? AppIcons.warning : AppIcons.command),
+          size: 16,
+          color: isThisInstalling ? scheme.primary : statusColor,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (item.badgeHint.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest.withValues(
+                          alpha: 0.75,
+                        ),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        item.badgeHint,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 9.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 1),
+              Text(
+                item.desc,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (isThisInstalling)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: scheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: scheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  '安装中',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 10.5,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (toolchain.probing && !toolchain.probed)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: statusColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              '检测中',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: statusColor,
+                fontWeight: FontWeight.w600,
+                fontSize: 10.5,
+              ),
+            ),
+          )
+        else if (installed)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: dsh.success.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              '已安装',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: dsh.success,
+                fontWeight: FontWeight.w600,
+                fontSize: 10.5,
+              ),
+            ),
+          )
+        else if (canInstall)
+          FilledButton.tonal(
+            key: ValueKey('runtime-deps-install-tool-${item.tool}'),
+            onPressed: _installing
+                ? null
+                : () => unawaited(
+                    _installTools([item.tool], label: item.label),
+                  ),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(52, 28),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact,
+              backgroundColor: highlighted
+                  ? dsh.warning.withValues(alpha: 0.18)
+                  : null,
+              foregroundColor: highlighted ? dsh.warning : null,
+            ),
+            child: Text(
+              highlighted ? '当前缺少' : '安装',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: statusColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              highlighted ? '当前缺少' : '未安装',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: statusColor,
+                fontWeight: FontWeight.w600,
+                fontSize: 10.5,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildToolListCard({
+    required BuildContext context,
+    required List<_RuntimeToolItem> items,
+    required RuntimeToolchainStatus toolchain,
+    required Set<String> highlightSet,
+    required bool canInstall,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 14,
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+            _buildToolRow(
+              context: context,
+              item: items[i],
+              toolchain: toolchain,
+              highlightSet: highlightSet,
+              canInstall: canInstall,
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -133,15 +479,20 @@ class _PluginRuntimeDepsSheetState
     final containerReady =
         (runtime.executionMode == 'appine' && runtime.appineInstalled) ||
         (runtime.executionMode == 'proot' && runtime.prootInstalled);
+    final canInstall = isLinux && containerReady;
 
     final highlightSet = widget.highlightTools
         .map((e) => e.trim().toLowerCase())
         .where((e) => e.isNotEmpty)
         .toSet();
     final missingHighlighted = highlightSet
-        .where((t) => !toolchain.has(t) && hasAptInstallableTool([t]))
+        .where((t) => !toolchain.has(t) && hasAutoInstallableTool([t]))
         .toList()
       ..sort();
+
+    final optionalInstalledCount = _optionalTools
+        .where((item) => toolchain.has(item.tool))
+        .length;
 
     return PopScope(
       canPop: !_installing,
@@ -175,7 +526,7 @@ class _PluginRuntimeDepsSheetState
               ),
               Text(
                 isLinux
-                    ? 'Appine Debian 13 与 PRoot 容器默认保持极简体积，安装常用工具链即可解锁全部 Python / Node / curl 脚本及本地 stdio MCP 插件。'
+                    ? 'Appine Debian 13 与 PRoot 容器默认保持极简体积。核心 5 项可一键装齐；下方扩展运行库按需单项点击安装即可，避免白占空间。'
                     : '当前处于原生 Android Bionic 模式，仅包含基础 POSIX 命令；切换为 Appine Debian 13 即可一键安装完整插件运行库。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -184,97 +535,37 @@ class _PluginRuntimeDepsSheetState
               ),
               const SizedBox(height: 12),
 
-              // Live tool status grid
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+              // Section 1: Core bundle (all 5 included in full one-tap install)
+              Row(
+                children: [
+                  Text(
+                    '核心插件运行库（一键全齐）',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                child: Column(
-                  children: [
-                    for (var i = 0; i < _displayTools.length; i++) ...[
-                      if (i > 0)
-                        Divider(
-                          height: 12,
-                          color: scheme.outlineVariant.withValues(alpha: 0.35),
-                        ),
-                      Builder(
-                        builder: (context) {
-                          final (tool, desc) = _displayTools[i];
-                          final installed = toolchain.has(tool);
-                          final highlighted = highlightSet.contains(tool);
-                          final statusColor = installed
-                              ? dsh.success
-                              : (highlighted
-                                    ? dsh.warning
-                                    : dsh.textTertiary);
-                          return Row(
-                            children: [
-                              Icon(
-                                installed
-                                    ? AppIcons.verified
-                                    : (highlighted
-                                          ? AppIcons.warning
-                                          : AppIcons.command),
-                                size: 16,
-                                color: statusColor,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                tool,
-                                style: const TextStyle(
-                                  fontFamily: 'JetBrainsMono',
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  desc,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(color: scheme.onSurfaceVariant),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: statusColor.withValues(alpha: 0.13),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  toolchain.probing && !toolchain.probed
-                                      ? '检测中'
-                                      : (installed
-                                            ? '已安装'
-                                            : (highlighted ? '当前缺少' : '未安装')),
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: statusColor,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 10.5,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                ),
+                  const Spacer(),
+                  Text(
+                    '${toolchain.installedCoreCount}/5',
+                    style: AppType.mono(
+                      size: 11,
+                      color: toolchain.hasFullBundle
+                          ? dsh.success
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 6),
+              _buildToolListCard(
+                context: context,
+                items: _coreTools,
+                toolchain: toolchain,
+                highlightSet: highlightSet,
+                canInstall: canInstall,
+              ),
+              const SizedBox(height: 12),
 
               if (!isLinux) ...[
                 FilledButton.icon(
@@ -307,7 +598,12 @@ class _PluginRuntimeDepsSheetState
                     key: const ValueKey('runtime-deps-install-missing'),
                     onPressed: _installing
                         ? null
-                        : () => unawaited(_installTools(missingHighlighted)),
+                        : () => unawaited(
+                            _installTools(
+                              missingHighlighted,
+                              label: missingHighlighted.join(' / '),
+                            ),
+                          ),
                     icon: _installing
                         ? const SizedBox(
                             width: 15,
@@ -317,7 +613,7 @@ class _PluginRuntimeDepsSheetState
                         : const Icon(AppIcons.download, size: 16),
                     label: Text(
                       _installing
-                          ? '正在 apt 安装…'
+                          ? '正在安装 $_installingLabel…'
                           : '一键安装当前缺失依赖（${missingHighlighted.join(' / ')}）',
                     ),
                   ),
@@ -327,8 +623,12 @@ class _PluginRuntimeDepsSheetState
                   key: const ValueKey('runtime-deps-install-basic'),
                   onPressed: _installing
                       ? null
-                      : () =>
-                            unawaited(_installTools(kBasicPluginRuntimeTools)),
+                      : () => unawaited(
+                          _installTools(
+                            kBasicPluginRuntimeTools,
+                            label: '基础运行库',
+                          ),
+                        ),
                   icon: const Icon(AppIcons.download, size: 16),
                   label: Text(
                     toolchain.hasBasicBundle
@@ -341,15 +641,185 @@ class _PluginRuntimeDepsSheetState
                   key: const ValueKey('runtime-deps-install-full'),
                   onPressed: _installing
                       ? null
-                      : () => unawaited(_installTools(kFullPluginRuntimeTools)),
+                      : () => unawaited(
+                          _installTools(
+                            kFullPluginRuntimeTools,
+                            label: '完整核心运行库',
+                          ),
+                        ),
                   icon: const Icon(AppIcons.plugin, size: 16),
                   label: Text(
                     toolchain.hasFullBundle
-                        ? '完整运行库已齐备（含 Node.js / npm）'
-                        : '一键安装完整运行库（含 Node.js / npm）',
+                        ? '核心运行库已齐备（5/5 含 Node.js / npm）'
+                        : '一键安装完整核心运行库（5/5 含 Node.js / npm）',
                   ),
                 ),
-                const SizedBox(height: 6),
+              ],
+
+              // Live install progress + stop button + log console
+              if (_installing || _logs.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(
+                      alpha: 0.55,
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: (_installing ? scheme.primary : scheme.outlineVariant)
+                          .withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          if (_installing) ...[
+                            SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: _cancelling
+                                    ? scheme.error
+                                    : scheme.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                          ],
+                          Expanded(
+                            child: Text(
+                              _installing
+                                  ? (_cancelling
+                                        ? '正在停止安装 $_installingLabel…'
+                                        : '正在安装 $_installingLabel · ${_formatElapsed()}')
+                                  : (_lastExitCode == 0
+                                        ? '安装完成 (exit 0)'
+                                        : (_lastExitCode ==
+                                                  kRuntimeToolInstallCancelledExitCode
+                                              ? '已手动停止安装'
+                                              : '输出日志 (exit ${_lastExitCode ?? '?'})')),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: _installing
+                                        ? (_cancelling
+                                              ? scheme.error
+                                              : scheme.primary)
+                                        : (_lastExitCode == 0
+                                              ? dsh.success
+                                              : (_lastExitCode ==
+                                                        kRuntimeToolInstallCancelledExitCode
+                                                    ? dsh.warning
+                                                    : scheme.error)),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          if (_installing)
+                            OutlinedButton.icon(
+                              key: const ValueKey('runtime-deps-stop-install'),
+                              onPressed: _cancelling ? null : _stopInstall,
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                minimumSize: const Size(64, 28),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                foregroundColor: scheme.error,
+                                side: BorderSide(
+                                  color: scheme.error.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              icon: Icon(
+                                AppIcons.stop,
+                                size: 13,
+                                color: scheme.error,
+                              ),
+                              label: Text(
+                                _cancelling ? '停止中' : '停止安装',
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (_installing) ...[
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            minHeight: 3.5,
+                            color: _cancelling ? scheme.error : scheme.primary,
+                          ),
+                        ),
+                      ],
+                      if (_logs.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 140,
+                          child: ListView.builder(
+                            controller: _logScroll,
+                            itemCount: _logs.length,
+                            itemBuilder: (_, i) => Text(
+                              _logs[i],
+                              style: const TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                fontSize: 11,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+
+              // Section 2: On-demand optional toolchains (user installs individually)
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Text(
+                    '按需扩展运行库（点击单项安装）',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '已装 $optionalInstalledCount/${_optionalTools.length}',
+                    style: AppType.mono(
+                      size: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '日常对话与大多数插件无需全部安装；用到 Python pip / uvx MCP / 代码检索 / 音视频处理 / 编译环境时再点对应项安装即可。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 11.5,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildToolListCard(
+                context: context,
+                items: _optionalTools,
+                toolchain: toolchain,
+                highlightSet: highlightSet,
+                canInstall: canInstall,
+              ),
+
+              if (canInstall) ...[
+                const SizedBox(height: 8),
                 TextButton.icon(
                   key: const ValueKey('runtime-deps-open-terminal'),
                   onPressed: _installing
@@ -361,63 +831,6 @@ class _PluginRuntimeDepsSheetState
                         ),
                   icon: const Icon(AppIcons.terminal, size: 15),
                   label: const Text('改为在内置终端交互安装'),
-                ),
-              ],
-
-              if (_logs.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Text(
-                      _installing
-                          ? '安装进度输出'
-                          : (_lastExitCode == 0
-                                ? '安装完成 (exit 0)'
-                                : '输出日志 (exit ${_lastExitCode ?? '?'})'),
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: _lastExitCode == 0
-                            ? dsh.success
-                            : (_lastExitCode != null && _lastExitCode != 0
-                                  ? scheme.error
-                                  : scheme.primary),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (_installing) ...[
-                      const SizedBox(width: 8),
-                      const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.8),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  height: 150,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest.withValues(
-                      alpha: 0.55,
-                    ),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: scheme.outlineVariant.withValues(alpha: 0.45),
-                    ),
-                  ),
-                  child: ListView.builder(
-                    controller: _logScroll,
-                    itemCount: _logs.length,
-                    itemBuilder: (_, i) => Text(
-                      _logs[i],
-                      style: const TextStyle(
-                        fontFamily: 'JetBrainsMono',
-                        fontSize: 11,
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
                 ),
               ],
             ],

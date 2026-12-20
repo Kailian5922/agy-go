@@ -259,12 +259,17 @@ class RuntimePlugin(
                 val rawArgs = call.argument<List<String>>("args") ?: emptyList()
                 val timeoutSec = (call.argument<Number>("timeoutSeconds")?.toLong() ?: 120L)
                     .coerceIn(10L, 240L)
-                controller.runPluginCommand(rawArgs, timeoutSec) { outcome ->
+                val opId = call.argument<String>("opId")?.trim()?.takeIf { it.isNotEmpty() }
+                controller.runPluginCommand(rawArgs, timeoutSec, opId) { outcome ->
                     mainHandler.post {
                         outcome.onSuccess { result.success(it) }
                             .onFailure { result.error("PLUGIN_CMD_FAILED", it.message, null) }
                     }
                 }
+            }
+            "cancelPluginCommand" -> {
+                val opId = call.argument<String>("opId")?.trim()?.takeIf { it.isNotEmpty() }
+                result.success(controller.cancelPluginCommand(opId))
             }
             "startRemoteControl" -> {
                 controller.startRemoteControl()

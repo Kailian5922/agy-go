@@ -323,11 +323,16 @@ class RuntimeChannel {
   Future<Map<String, Object?>> runPluginCommand(
     List<String> args, {
     int timeoutSeconds = 120,
+    String? opId,
   }) async {
     try {
       final raw = await _methods.invokeMethod<Map<Object?, Object?>>(
         'runPluginCommand',
-        {'args': args, 'timeoutSeconds': timeoutSeconds},
+        {
+          'args': args,
+          'timeoutSeconds': timeoutSeconds,
+          if (opId != null && opId.isNotEmpty) 'opId': opId,
+        },
       );
       if (raw == null) return const {};
       return {
@@ -336,6 +341,20 @@ class RuntimeChannel {
       };
     } on MissingPluginException {
       return const {'unsupported': true};
+    }
+  }
+
+  /// Requests immediate cancellation of a running/queued `agy plugin` command
+  /// identified by [opId] (or all tracked plugin commands when omitted).
+  Future<bool> cancelPluginCommand({String? opId}) async {
+    try {
+      final res = await _methods.invokeMethod<bool>(
+        'cancelPluginCommand',
+        opId != null && opId.isNotEmpty ? {'opId': opId} : null,
+      );
+      return res == true;
+    } on MissingPluginException {
+      return false;
     }
   }
 

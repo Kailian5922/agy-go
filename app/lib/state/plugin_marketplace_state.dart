@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../runtime/runtime_channel.dart';
+import '../runtime/runtime_models.dart';
 import 'agy_config_state.dart';
 import 'bundled_github_plugin.dart';
 import 'mcp_oauth_client.dart';
@@ -504,6 +505,7 @@ class PluginActionResult {
     this.stderr = '',
     this.needsCredentialSetup = false,
     this.pluginId = '',
+    this.cancelled = false,
   });
 
   final bool ok;
@@ -512,6 +514,60 @@ class PluginActionResult {
   final String stderr;
   final bool needsCredentialSetup;
   final String pluginId;
+  final bool cancelled;
+}
+
+/// Live progress snapshot for an in-flight `agy plugin install` operation,
+/// displayed in `PluginMarketplaceView`, `PluginDetailPage`, and
+/// `PluginCustomInstallCard` with a one-tap stop/cancel button.
+class PluginInstallProgress {
+  const PluginInstallProgress({
+    required this.opId,
+    required this.pluginKey,
+    required this.displayName,
+    required this.target,
+    required this.stage,
+    required this.startedAt,
+    this.stepIndex = 1,
+    this.totalSteps = 4,
+    this.cancelling = false,
+    this.logs = const [],
+  });
+
+  final String opId;
+  final String pluginKey;
+  final String displayName;
+  final String target;
+  final String stage;
+  final DateTime startedAt;
+  final int stepIndex;
+  final int totalSteps;
+  final bool cancelling;
+  final List<String> logs;
+
+  String get latestLog => logs.isNotEmpty ? logs.last : '';
+
+  double? get fraction =>
+      totalSteps > 0 ? (stepIndex / totalSteps).clamp(0.05, 0.95) : null;
+
+  PluginInstallProgress copyWith({
+    String? stage,
+    int? stepIndex,
+    int? totalSteps,
+    bool? cancelling,
+    List<String>? logs,
+  }) => PluginInstallProgress(
+    opId: opId,
+    pluginKey: pluginKey,
+    displayName: displayName,
+    target: target,
+    stage: stage ?? this.stage,
+    startedAt: startedAt,
+    stepIndex: stepIndex ?? this.stepIndex,
+    totalSteps: totalSteps ?? this.totalSteps,
+    cancelling: cancelling ?? this.cancelling,
+    logs: logs ?? this.logs,
+  );
 }
 
 
@@ -1599,6 +1655,7 @@ class PluginMarketplaceState {
     this.syncingCatalog = false,
     this.syncingInstalled = false,
     this.busyIds = const {},
+    this.activeInstalls = const {},
     this.syncedFromLive = false,
     this.lastSyncedAt,
     this.lastSyncError,
@@ -1609,6 +1666,7 @@ class PluginMarketplaceState {
   final bool syncingCatalog;
   final bool syncingInstalled;
   final Set<String> busyIds;
+  final Map<String, PluginInstallProgress> activeInstalls;
   final bool syncedFromLive;
   final DateTime? lastSyncedAt;
   final String? lastSyncError;
@@ -1617,12 +1675,16 @@ class PluginMarketplaceState {
     for (final p in cliInstalled) p.name.toLowerCase(): p,
   };
 
+  PluginInstallProgress? installProgressFor(String pluginId) =>
+      activeInstalls[pluginId.trim().toLowerCase()];
+
   PluginMarketplaceState copyWith({
     List<MarketplacePluginEntry>? catalog,
     List<CliInstalledPlugin>? cliInstalled,
     bool? syncingCatalog,
     bool? syncingInstalled,
     Set<String>? busyIds,
+    Map<String, PluginInstallProgress>? activeInstalls,
     bool? syncedFromLive,
     DateTime? lastSyncedAt,
     String? lastSyncError,
@@ -1633,6 +1695,7 @@ class PluginMarketplaceState {
     syncingCatalog: syncingCatalog ?? this.syncingCatalog,
     syncingInstalled: syncingInstalled ?? this.syncingInstalled,
     busyIds: busyIds ?? this.busyIds,
+    activeInstalls: activeInstalls ?? this.activeInstalls,
     syncedFromLive: syncedFromLive ?? this.syncedFromLive,
     lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
     lastSyncError: clearSyncError
@@ -1650,13 +1713,140 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   static const _kCacheCatalog = 'agy.marketplaceCatalog.v2';
   static const _kCacheTimestampMs = 'agy.marketplaceCatalogTs.v2';
   static const _cacheTtl = Duration(hours: 24);
+  static const _maxInstallLogs = 80;
 
-  final RuntimeChannel _runtimeChannel = RuntimeChannel();
+  RuntimeChannel get _runtimeChannel => ref.read(runtimeChannelProvider);
+
+  int _opSeq = 0;
+  final Set<String> _cancelledOpIds = <String>{};
+  StreamSubscription<RuntimePluginCmdLogEvent>? _cmdLogSub;
 
   @override
   PluginMarketplaceState build() {
+    _cmdLogSub?.cancel();
+    _cmdLogSub = ref
+        .read(pluginCmdLogControllerProvider)
+        .stream
+        .listen(_onPluginCmdLog);
+    ref.onDispose(() {
+      unawaited(_cmdLogSub?.cancel());
+      _cmdLogSub = null;
+    });
     unawaited(_hydrateCacheThenRefresh());
     return const PluginMarketplaceState();
+  }
+
+  void _onPluginCmdLog(RuntimePluginCmdLogEvent event) {
+    if (!ref.mounted) return;
+    final clean = stripAnsiEscapes(event.line).trim();
+    if (clean.isEmpty) return;
+    final existingEntry = state.activeInstalls.entries
+        .cast<MapEntry<String, PluginInstallProgress>?>()
+        .firstWhere(
+          (e) => e?.value.opId == event.opId,
+          orElse: () => null,
+        );
+    if (existingEntry == null) return;
+    final cur = existingEntry.value;
+    final nextLogs = List<String>.from(cur.logs)..add(clean);
+    if (nextLogs.length > _maxInstallLogs) {
+      nextLogs.removeRange(0, nextLogs.length - _maxInstallLogs);
+    }
+    final inferredStage = _inferStageFromInstallLog(clean, cur);
+    final nextMap = Map<String, PluginInstallProgress>.from(
+      state.activeInstalls,
+    );
+    nextMap[existingEntry.key] = cur.copyWith(
+      logs: nextLogs,
+      stage: cur.cancelling ? cur.stage : (inferredStage ?? cur.stage),
+    );
+    state = state.copyWith(activeInstalls: nextMap);
+  }
+
+  String? _inferStageFromInstallLog(String line, PluginInstallProgress cur) {
+    final lower = line.toLowerCase();
+    if (lower.contains('cloning') ||
+        lower.contains('downloading') ||
+        lower.contains('fetching')) {
+      return '正在下载插件仓库与资源…';
+    }
+    if (lower.contains('unpack') ||
+        lower.contains('extract') ||
+        lower.contains('installing')) {
+      return '正在解压并写入插件目录…';
+    }
+    if (lower.contains('verif') || lower.contains('validat')) {
+      return '正在校验插件清单与配置…';
+    }
+    return null;
+  }
+
+  void _setInstallProgress(String key, PluginInstallProgress progress) {
+    if (!ref.mounted) return;
+    final next = Map<String, PluginInstallProgress>.from(state.activeInstalls);
+    next[key] = progress;
+    state = state.copyWith(activeInstalls: next);
+  }
+
+  void _updateInstallProgress(
+    String key, {
+    String? stage,
+    int? stepIndex,
+    bool? cancelling,
+    String? appendLog,
+  }) {
+    if (!ref.mounted) return;
+    final cur = state.activeInstalls[key];
+    if (cur == null) return;
+    List<String>? nextLogs;
+    if (appendLog != null && appendLog.trim().isNotEmpty) {
+      nextLogs = List<String>.from(cur.logs)..add(appendLog.trim());
+      if (nextLogs.length > _maxInstallLogs) {
+        nextLogs.removeRange(0, nextLogs.length - _maxInstallLogs);
+      }
+    }
+    final next = Map<String, PluginInstallProgress>.from(state.activeInstalls);
+    next[key] = cur.copyWith(
+      stage: stage,
+      stepIndex: stepIndex,
+      cancelling: cancelling,
+      logs: nextLogs,
+    );
+    state = state.copyWith(activeInstalls: next);
+  }
+
+  void _clearInstallProgress(String key) {
+    if (!ref.mounted) return;
+    if (!state.activeInstalls.containsKey(key)) return;
+    final next = Map<String, PluginInstallProgress>.from(state.activeInstalls)
+      ..remove(key);
+    state = state.copyWith(activeInstalls: next);
+  }
+
+  /// Requests immediate cancellation of an in-flight plugin installation by
+  /// either its lowercase plugin key or its `opId`.
+  Future<void> cancelPluginInstall(String pluginKeyOrOpId) async {
+    final clean = pluginKeyOrOpId.trim().toLowerCase();
+    if (clean.isEmpty) return;
+    MapEntry<String, PluginInstallProgress>? target =
+        state.activeInstalls.containsKey(clean)
+            ? MapEntry(clean, state.activeInstalls[clean]!)
+            : state.activeInstalls.entries
+                  .cast<MapEntry<String, PluginInstallProgress>?>()
+                  .firstWhere(
+                    (e) => e?.value.opId.toLowerCase() == clean,
+                    orElse: () => null,
+                  );
+    if (target == null) return;
+    final opId = target.value.opId;
+    _cancelledOpIds.add(opId);
+    _updateInstallProgress(
+      target.key,
+      stage: '正在停止安装…',
+      cancelling: true,
+      appendLog: '正在停止安装进程…',
+    );
+    await _runtimeChannel.cancelPluginCommand(opId: opId);
   }
 
   Future<void> _hydrateCacheThenRefresh() async {
@@ -1812,6 +2002,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   Future<PluginActionResult> installPlugin(
     String rawTarget, {
     String? knownId,
+    String? displayName,
     PluginMobileCompat? mobileCompatHint,
   }) async {
     final target = normalizePluginInstallTarget(rawTarget);
@@ -1823,6 +2014,13 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     }
 
     final busyKey = (knownId ?? _inferPluginIdFromTarget(target)).toLowerCase();
+    final catalogEntry = state.catalog.cast<MarketplacePluginEntry?>().firstWhere(
+      (e) => e?.id.toLowerCase() == busyKey,
+      orElse: () => null,
+    );
+    final label = (displayName?.trim().isNotEmpty == true)
+        ? displayName!.trim()
+        : (catalogEntry?.displayName ?? (knownId ?? _inferPluginIdFromTarget(target)));
     final isOfficial =
         !target.startsWith('http://') &&
         !target.startsWith('https://') &&
@@ -1844,7 +2042,25 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       );
     }
 
+    final opId = 'install-${++_opSeq}-${DateTime.now().millisecondsSinceEpoch}';
+    bool isCancelled([Map<String, Object?>? res]) =>
+        _cancelledOpIds.contains(opId) || res?['cancelled'] == true;
+
     _setBusy(busyKey, true);
+    _setInstallProgress(
+      busyKey,
+      PluginInstallProgress(
+        opId: opId,
+        pluginKey: busyKey,
+        displayName: label,
+        target: target,
+        stage: '正在连接并调用 agy plugin install…',
+        startedAt: DateTime.now(),
+        stepIndex: 1,
+        totalSteps: 4,
+        logs: ['开始安装 $label ($target)'],
+      ),
+    );
     try {
       var exitCode = -1;
       var stdout = '';
@@ -1854,10 +2070,24 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
 
       if (!(isBundledGitHub &&
           settings.authMode == LocalAuthMode.geminiApiKey)) {
+        _updateInstallProgress(
+          busyKey,
+          stage: '正在下载并安装插件包…',
+          stepIndex: 2,
+        );
         var res = await _runtimeChannel.runPluginCommand(
           ['install', target],
           timeoutSeconds: 180,
+          opId: opId,
         );
+        if (isCancelled(res)) {
+          return PluginActionResult(
+            ok: false,
+            cancelled: true,
+            message: '已停止安装「$label」',
+            pluginId: busyKey,
+          );
+        }
         if (res['unsupported'] == true && !isBundledGitHub) {
           return const PluginActionResult(
             ok: false,
@@ -1875,6 +2105,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           // the redundant retry for `github`, which has a built-in fallback).
           if (exitCode != 0 &&
               !isBundledGitHub &&
+              !isCancelled() &&
               target.endsWith('@$kOfficialMarketplace')) {
             final lowErr = combined.toLowerCase();
             if (lowErr.contains('not found') ||
@@ -1883,10 +2114,25 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
                 lowErr.contains('invalid marketplace')) {
               final bareId = target.split('@').first.trim();
               if (bareId.isNotEmpty) {
+                _updateInstallProgress(
+                  busyKey,
+                  stage: '目录未命中，正在尝试短 ID 重试安装…',
+                  stepIndex: 2,
+                  appendLog: '尝试使用短 ID 重试：agy plugin install $bareId',
+                );
                 final retryRes = await _runtimeChannel.runPluginCommand(
                   ['install', bareId],
                   timeoutSeconds: 180,
+                  opId: opId,
                 );
+                if (isCancelled(retryRes)) {
+                  return PluginActionResult(
+                    ok: false,
+                    cancelled: true,
+                    message: '已停止安装「$label」',
+                    pluginId: busyKey,
+                  );
+                }
                 final retryCode = (retryRes['exitCode'] as num?)?.toInt() ?? -1;
                 if (retryCode == 0) {
                   res = retryRes;
@@ -1901,6 +2147,15 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
             }
           }
         }
+      }
+
+      if (isCancelled()) {
+        return PluginActionResult(
+          ok: false,
+          cancelled: true,
+          message: '已停止安装「$label」',
+          pluginId: busyKey,
+        );
       }
 
       // Google's official `github` plugin currently ships only inside
@@ -1928,12 +2183,35 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           if (homePath.isNotEmpty) {
             final stagingDir =
                 '$homePath/.gemini/tmp/agy-go-bundled-plugins/$kBundledGitHubPluginId';
+            _updateInstallProgress(
+              busyKey,
+              stage: '正在部署 AGY Go 内置 GitHub 插件…',
+              stepIndex: 2,
+              appendLog: '正在释放内置 GitHub Remote MCP 插件清单…',
+            );
             try {
               await stageBundledGitHubPlugin(stagingDir);
+              if (isCancelled()) {
+                return PluginActionResult(
+                  ok: false,
+                  cancelled: true,
+                  message: '已停止安装「$label」',
+                  pluginId: busyKey,
+                );
+              }
               final localRes = await _runtimeChannel.runPluginCommand(
                 ['install', stagingDir],
                 timeoutSeconds: 120,
+                opId: opId,
               );
+              if (isCancelled(localRes)) {
+                return PluginActionResult(
+                  ok: false,
+                  cancelled: true,
+                  message: '已停止安装「$label」',
+                  pluginId: busyKey,
+                );
+              }
               final localCode = localRes['unsupported'] == true
                   ? -1
                   : ((localRes['exitCode'] as num?)?.toInt() ?? -1);
@@ -1970,6 +2248,15 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         }
       }
 
+      if (isCancelled()) {
+        return PluginActionResult(
+          ok: false,
+          cancelled: true,
+          message: '已停止安装「$label」',
+          pluginId: busyKey,
+        );
+      }
+
       if (exitCode != 0) {
         return PluginActionResult(
           ok: false,
@@ -1982,6 +2269,11 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         );
       }
 
+      _updateInstallProgress(
+        busyKey,
+        stage: '正在刷新已安装插件清单…',
+        stepIndex: 3,
+      );
       await Future.wait([
         refreshInstalledFromCli(),
         ref.read(agyConfigProvider.notifier).refresh(),
@@ -1999,6 +2291,11 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
 
       // Inspect newly installed plugin files to detect OAuth or required vars
       // so OAuth / API-key plugins immediately prompt configuration after install.
+      _updateInstallProgress(
+        busyKey,
+        stage: '正在校验插件凭据与 MCP 依赖…',
+        stepIndex: 4,
+      );
       final catalogMatch = state.catalog.cast<MarketplacePluginEntry?>().firstWhere(
         (e) => e?.id.toLowerCase() == resolvedId.toLowerCase(),
         orElse: () => null,
@@ -2046,8 +2343,18 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         pluginId: resolvedId,
       );
     } catch (e) {
+      if (isCancelled()) {
+        return PluginActionResult(
+          ok: false,
+          cancelled: true,
+          message: '已停止安装「$label」',
+          pluginId: busyKey,
+        );
+      }
       return PluginActionResult(ok: false, message: '安装失败：$e', stderr: '$e');
     } finally {
+      _cancelledOpIds.remove(opId);
+      _clearInstallProgress(busyKey);
       _setBusy(busyKey, false);
     }
   }

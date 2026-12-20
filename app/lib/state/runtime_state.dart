@@ -12,6 +12,16 @@ final runtimeChannelProvider = Provider<RuntimeChannel>(
   (ref) => const RuntimeChannel(),
 );
 
+/// Broadcast event bus carrying live redacted `agy plugin` stdout/stderr lines
+/// from Android's `RuntimeController` to `PluginMarketplaceNotifier` without
+/// opening a second Android `EventChannel` sink.
+final pluginCmdLogControllerProvider =
+    Provider<StreamController<RuntimePluginCmdLogEvent>>((ref) {
+      final ctrl = StreamController<RuntimePluginCmdLogEvent>.broadcast();
+      ref.onDispose(ctrl.close);
+      return ctrl;
+    });
+
 class LocalRuntimeState {
   const LocalRuntimeState({
     this.hydrated = false,
@@ -250,6 +260,11 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         state = state.copyWith(clearOAuthUrl: true);
         if (exitCode == 0) {
           unawaited(_restartAfterOAuthLogin());
+        }
+      case RuntimePluginCmdLogEvent():
+        final bus = ref.read(pluginCmdLogControllerProvider);
+        if (!bus.isClosed) {
+          bus.add(event);
         }
     }
   }

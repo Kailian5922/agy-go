@@ -192,9 +192,14 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
         .installPlugin(
           widget.entry.installTarget,
           knownId: widget.entry.id,
+          displayName: widget.entry.displayName,
           mobileCompatHint: widget.entry.mobileCompat,
         );
     if (!mounted) return;
+    if (res.cancelled) {
+      showBriefNotice(context, res.message);
+      return;
+    }
     if (!res.ok) {
       await showPluginInstallErrorDialog(
         context,
@@ -707,22 +712,43 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
             ],
             const SizedBox(height: 14),
             if (busy)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+              Builder(
+                builder: (context) {
+                  final installProgress = ref.watch(
+                    pluginMarketplaceProvider.select(
+                      (s) => s.installProgressFor(entry.id),
+                    ),
+                  );
+                  if (installProgress != null) {
+                    return PluginInstallProgressCard(
+                      key: ValueKey('detail-install-progress-${entry.id}'),
+                      progress: installProgress,
+                      expandedByDefault: true,
+                      onCancel: () => unawaited(
+                        ref
+                            .read(pluginMarketplaceProvider.notifier)
+                            .cancelPluginInstall(installProgress.opId),
                       ),
-                      SizedBox(width: 10),
-                      Text('正在通过 agy CLI 执行操作…'),
-                    ],
-                  ),
-                ),
+                    );
+                  }
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 10),
+                          Text('正在通过 agy CLI 执行操作…'),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               )
             else if (!installed)
               Row(

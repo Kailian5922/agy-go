@@ -7,10 +7,14 @@ import 'package:agy_go/state/acp_diagnostics.dart';
 import 'package:agy_go/state/chat_state.dart';
 import 'package:agy_go/state/connection_state.dart';
 import 'package:agy_go/state/hosts_state.dart';
+import 'package:agy_go/state/plugin_marketplace_state.dart';
+import 'package:agy_go/state/plugin_preflight.dart';
 import 'package:agy_go/state/runtime_state.dart';
 import 'package:agy_go/state/settings_state.dart';
 import 'package:agy_go/state/system_state.dart';
 import 'package:agy_go/ui/common/app_haptics.dart';
+import 'package:agy_go/ui/features/plugin_marketplace_view.dart';
+import 'package:agy_go/ui/features/plugin_runtime_deps_sheet.dart';
 import 'package:agy_go/ui/remote/ssh_hosts_screen.dart';
 import 'package:agy_go/ui/theme/theme.dart';
 import 'package:agy_remote/agy_remote.dart';
@@ -497,6 +501,281 @@ void main() {
       );
     });
   });
+
+  group('Plugin install progress, cancellation, and on-demand toolchains', () {
+    test('installPlugin streams live logs and supports mid-flight cancelPluginInstall', () async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeChannel = _FakePluginInstallRuntimeChannel();
+      addTearDown(fakeChannel.dispose);
+
+      final container = ProviderContainer(
+        overrides: [runtimeChannelProvider.overrideWithValue(fakeChannel)],
+      );
+      addTearDown(container.dispose);
+
+      // Boot LocalRuntimeController so its EventChannel subscription forwards
+      // RuntimePluginCmdLogEvent into pluginCmdLogControllerProvider.
+      container.read(localRuntimeProvider);
+      final notifier = container.read(pluginMarketplaceProvider.notifier);
+
+      final installFuture = notifier.installPlugin(
+        'stripe@antigravity-plugins-partners',
+        knownId: 'stripe',
+        displayName: 'Stripe',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final inFlight = container.read(pluginMarketplaceProvider).activeInstalls['stripe'];
+      expect(inFlight, isNotNull);
+      expect(inFlight!.displayName, 'Stripe');
+      expect(inFlight.stepIndex, 2);
+      expect(fakeChannel.lastOpId, inFlight.opId);
+
+      // Stream a live CLI log line through RuntimeChannel events.
+      fakeChannel.emitEvent(
+        RuntimePluginCmdLogEvent(
+          opId: inFlight.opId,
+          stream: 'stdout',
+          line: 'Downloading stripe plugin archive...',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final afterLog = container.read(pluginMarketplaceProvider).activeInstalls['stripe'];
+      expect(afterLog?.logs, contains('Downloading stripe plugin archive...'));
+      expect(afterLog?.stage, contains('正在下载'));
+
+      // Cancel mid-flight -> forwards opId to native cancelPluginCommand and settles cleanly.
+      await notifier.cancelPluginInstall(inFlight.opId);
+      expect(fakeChannel.cancelledOpIds, contains(inFlight.opId));
+      expect(
+        container.read(pluginMarketplaceProvider).activeInstalls['stripe']?.cancelling,
+        isTrue,
+      );
+
+      fakeChannel.completeInstall(const {'exitCode': -2, 'cancelled': true});
+      final result = await installFuture;
+      expect(result.ok, isFalse);
+      expect(result.cancelled, isTrue);
+      expect(result.message, contains('已停止安装'));
+      expect(container.read(pluginMarketplaceProvider).activeInstalls, isEmpty);
+      expect(container.read(pluginMarketplaceProvider).busyIds, isEmpty);
+    });
+
+    testWidgets('PluginInstallProgressCard renders live progress, expandable logs, and stop button', (
+      tester,
+    ) async {
+      var cancelled = false;
+      final progress = PluginInstallProgress(
+        opId: 'op-42',
+        pluginKey: 'stripe',
+        displayName: 'Stripe',
+        target: 'stripe@antigravity-plugins-partners',
+        stage: '正在下载插件仓库与资源…',
+        startedAt: DateTime.now().subtract(const Duration(seconds: 7)),
+        stepIndex: 2,
+        totalSteps: 4,
+        logs: const [
+          '开始安装 Stripe',
+          'Downloading stripe archive...',
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLightTheme(),
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: PluginInstallProgressCard(
+                progress: progress,
+                onCancel: () => cancelled = true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.textContaining('正在安装「Stripe」'), findsOneWidget);
+      expect(find.text('正在下载插件仓库与资源…'), findsOneWidget);
+      expect(find.textContaining('查看实时日志 (2)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('plugin-install-toggle-logs-stripe')));
+      await tester.pump();
+      expect(find.text('Downloading stripe archive...'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('plugin-install-stop-stripe')));
+      await tester.pump();
+      expect(cancelled, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    test('buildRuntimeToolsInstallCommand supports extended apt tools and Astral uv installer', () {
+      final aptCmd = buildRuntimeToolsInstallCommand(
+        const ['pip3', 'rg', 'sqlite3', 'ffmpeg', 'gcc', 'go', 'gh'],
+      );
+      expect(aptCmd, contains('python3-pip'));
+      expect(aptCmd, contains('python3-venv'));
+      expect(aptCmd, contains('ripgrep'));
+      expect(aptCmd, contains('sqlite3'));
+      expect(aptCmd, contains('ffmpeg'));
+      expect(aptCmd, contains('build-essential'));
+      expect(aptCmd, contains('cmake'));
+      expect(aptCmd, contains('golang-go'));
+      expect(aptCmd, contains('gh'));
+
+      final uvCmd = buildRuntimeToolsInstallCommand(const ['uv']);
+      expect(uvCmd, contains('https://astral.sh/uv/install.sh'));
+      expect(hasAptInstallableTool(const ['uv']), isFalse);
+      expect(hasAutoInstallableTool(const ['uv']), isTrue);
+      expect(hasAutoInstallableTool(const ['uvx']), isTrue);
+      expect(hasAptInstallableTool(const ['pip3', 'rg', 'ffmpeg', 'go']), isTrue);
+
+      const status = RuntimeToolchainStatus(
+        probed: true,
+        executionMode: 'appine',
+        available: {'curl', 'git', 'jq', 'python3', 'node', 'pip3', 'uv', 'gcc'},
+      );
+      expect(status.hasFullBundle, isTrue);
+      expect(status.installedCoreCount, 5);
+      expect(status.has('pip'), isTrue);
+      expect(status.has('uvx'), isTrue);
+      expect(status.has('cmake'), isTrue);
+      expect(status.has('gh'), isFalse);
+    });
+
+    testWidgets('showPluginRuntimeDepsSheet splits core 5 vs on-demand optional tools with individual install buttons', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeChannel = _FakePluginInstallRuntimeChannel();
+      addTearDown(fakeChannel.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fakeChannel),
+            runtimeToolchainProvider.overrideWith(
+              () => _StubRuntimeToolchainController(
+                const RuntimeToolchainStatus(
+                  probed: true,
+                  executionMode: 'appine',
+                  available: {'curl', 'git', 'jq', 'python3', 'node'},
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) {
+                  // Hydrate localRuntimeProvider before opening the sheet.
+                  ref.watch(localRuntimeProvider);
+                  return Center(
+                    child: FilledButton(
+                      key: const ValueKey('open-extended-deps'),
+                      onPressed: () => showPluginRuntimeDepsSheet(context, ref),
+                      child: const Text('Open Deps'),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-extended-deps')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('核心插件运行库（一键全齐）'), findsOneWidget);
+      expect(find.text('5/5'), findsOneWidget);
+      expect(find.text('按需扩展运行库（点击单项安装）'), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-pip3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-uv')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-rg')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-sqlite3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-ffmpeg')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-gcc')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-go')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runtime-deps-install-tool-gh')), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+}
+
+class _StubRuntimeToolchainController extends RuntimeToolchainController {
+  _StubRuntimeToolchainController(this._status);
+  final RuntimeToolchainStatus _status;
+
+  @override
+  RuntimeToolchainStatus build() => _status;
+
+  @override
+  Future<void> refresh() async {
+    state = _status;
+  }
+}
+
+class _FakePluginInstallRuntimeChannel extends RuntimeChannel {
+  final _events = StreamController<RuntimeEvent>.broadcast();
+  Completer<Map<String, Object?>>? _pendingInstall;
+  String? lastOpId;
+  final List<String> cancelledOpIds = <String>[];
+
+  void emitEvent(RuntimeEvent e) => _events.add(e);
+
+  void completeInstall(Map<String, Object?> result) {
+    final c = _pendingInstall;
+    if (c != null && !c.isCompleted) {
+      c.complete(result);
+    }
+  }
+
+  void dispose() => _events.close();
+
+  @override
+  Stream<RuntimeEvent> events() => _events.stream;
+
+  @override
+  Future<RuntimeStatus> getStatus() async => const RuntimeStatus(
+    phase: RuntimePhase.installed,
+    executionMode: 'appine',
+    appineInstalled: true,
+    homePath: '/tmp/agy-test-home',
+  );
+
+  @override
+  Future<List<String>> getLogs() async => const [];
+
+  @override
+  Future<PhoneStorageStatus> storageStatus() async => const PhoneStorageStatus();
+
+  @override
+  Future<Map<String, Object?>> runPluginCommand(
+    List<String> args, {
+    int timeoutSeconds = 120,
+    String? opId,
+  }) {
+    lastOpId = opId;
+    if (args.isNotEmpty && args.first == 'install') {
+      _pendingInstall = Completer<Map<String, Object?>>();
+      return _pendingInstall!.future;
+    }
+    return Future.value(const {'exitCode': 0, 'stdout': '[]', 'stderr': ''});
+  }
+
+  @override
+  Future<bool> cancelPluginCommand({String? opId}) async {
+    if (opId != null) cancelledOpIds.add(opId);
+    return true;
+  }
 }
 
 class _StubConnController extends ActiveConnectionController {

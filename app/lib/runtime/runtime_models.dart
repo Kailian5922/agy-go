@@ -440,6 +440,15 @@ sealed class RuntimeEvent {
         return url != null ? RuntimeOAuthUrlEvent(url) : null;
       case 'oauthDone':
         return RuntimeOAuthDoneEvent((raw['exitCode'] as num?)?.toInt() ?? -1);
+      case 'pluginCmdLog':
+        final opId = (raw['opId'] as String? ?? '').trim();
+        final line = (raw['line'] as String? ?? '').trim();
+        if (opId.isEmpty || line.isEmpty) return null;
+        return RuntimePluginCmdLogEvent(
+          opId: opId,
+          stream: raw['stream'] as String? ?? 'stdout',
+          line: line,
+        );
       default:
         return null;
     }
@@ -470,4 +479,16 @@ final class RuntimeOAuthUrlEvent extends RuntimeEvent {
 final class RuntimeOAuthDoneEvent extends RuntimeEvent {
   const RuntimeOAuthDoneEvent(this.exitCode);
   final int exitCode;
+}
+
+final class RuntimePluginCmdLogEvent extends RuntimeEvent {
+  const RuntimePluginCmdLogEvent({
+    required this.opId,
+    required this.stream,
+    required this.line,
+  });
+
+  final String opId;
+  final String stream;
+  final String line;
 }

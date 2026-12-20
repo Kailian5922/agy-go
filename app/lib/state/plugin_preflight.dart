@@ -17,8 +17,14 @@ const List<String> kProbedRuntimeTools = [
   'python3',
   'node',
   'npx',
+  'pip3',
   'uv',
   'uvx',
+  'rg',
+  'sqlite3',
+  'ffmpeg',
+  'gcc',
+  'go',
   'dart',
   'gh',
 ];
@@ -26,7 +32,7 @@ const List<String> kProbedRuntimeTools = [
 /// Basic Debian/Ubuntu toolchain bundle unlocking Python/curl/jq/git plugin scripts.
 const List<String> kBasicPluginRuntimeTools = ['curl', 'git', 'jq', 'python3'];
 
-/// Full Debian/Ubuntu toolchain bundle adding Node.js/npm for stdio MCP plugins.
+/// Full core Debian/Ubuntu toolchain bundle adding Node.js/npm for stdio MCP plugins.
 const List<String> kFullPluginRuntimeTools = [
   'curl',
   'git',
@@ -43,8 +49,20 @@ const Map<String, List<String>> kAptPackagesByTool = {
   'python3': ['python3'],
   'node': ['nodejs', 'npm'],
   'npx': ['nodejs', 'npm'],
+  'pip3': ['python3-pip', 'python3-venv'],
+  'pip': ['python3-pip', 'python3-venv'],
+  'rg': ['ripgrep'],
+  'sqlite3': ['sqlite3'],
+  'ffmpeg': ['ffmpeg'],
+  'gcc': ['build-essential', 'pkg-config', 'cmake'],
+  'make': ['build-essential', 'pkg-config', 'cmake'],
+  'cmake': ['build-essential', 'pkg-config', 'cmake'],
+  'go': ['golang-go'],
   'gh': ['gh'],
 };
+
+/// Optional tools installed via official standalone script rather than `apt-get`.
+const Set<String> kScriptInstallableTools = {'uv', 'uvx'};
 
 /// Snapshot of which CLI/runtime binaries are currently available in the active backend.
 class RuntimeToolchainStatus {
@@ -67,6 +85,15 @@ class RuntimeToolchainStatus {
     if (clean.isEmpty) return true;
     if (clean == 'sh' || clean == 'bash' || clean == '/bin/sh') return true;
     if (clean == 'agy-node') return available.contains('node');
+    if (clean == 'pip' || clean == 'pip3') {
+      return available.contains('pip3') || available.contains('pip');
+    }
+    if (clean == 'uvx') {
+      return available.contains('uvx') || available.contains('uv');
+    }
+    if (clean == 'g++' || clean == 'make' || clean == 'cmake') {
+      return available.contains(clean) || available.contains('gcc');
+    }
     return available.contains(clean);
   }
 
@@ -129,9 +156,51 @@ String buildAptInstallCommand(Iterable<String> tools) {
       'echo "=== 插件运行库安装完成 ==="';
 }
 
+/// Builds a shell command that installs any combination of `apt-get` tools and
+/// standalone script tools (such as Astral `uv` / `uvx` into `/root/.local/bin`).
+String buildRuntimeToolsInstallCommand(Iterable<String> tools) {
+  final normalized = tools
+      .map((t) => t.trim().toLowerCase())
+      .where((t) => t.isNotEmpty)
+      .toList();
+  final wantsUv = normalized.any(kScriptInstallableTools.contains);
+  final aptPkgs = <String>{};
+  for (final t in normalized) {
+    final mapped = kAptPackagesByTool[t];
+    if (mapped != null) aptPkgs.addAll(mapped);
+  }
+  if (!wantsUv) {
+    return buildAptInstallCommand(normalized);
+  }
+  final steps = <String>[];
+  if (aptPkgs.isNotEmpty) {
+    aptPkgs.addAll(const ['curl', 'ca-certificates']);
+    steps.add(
+      'apt-get update && '
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${aptPkgs.join(' ')}',
+    );
+  } else {
+    steps.add(
+      '(command -v curl >/dev/null 2>&1 || '
+      '(apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates))',
+    );
+  }
+  steps.add('curl -LsSf https://astral.sh/uv/install.sh | sh');
+  steps.add('echo "=== 插件运行库安装完成 ==="');
+  return steps.join(' && ');
+}
+
 /// Returns true when at least one tool in [tools] can be installed via `apt-get`.
 bool hasAptInstallableTool(Iterable<String> tools) =>
     tools.any((t) => kAptPackagesByTool.containsKey(t.trim().toLowerCase()));
+
+/// Returns true when at least one tool in [tools] can be auto-installed inside
+/// Appine Debian 13 or PRoot Ubuntu (via `apt-get` or official script such as `uv`).
+bool hasAutoInstallableTool(Iterable<String> tools) => tools.any((t) {
+  final clean = t.trim().toLowerCase();
+  return kAptPackagesByTool.containsKey(clean) ||
+      kScriptInstallableTools.contains(clean);
+});
 
 /// Probes available CLI binaries inside the active runtime (Appine Debian 13,
 /// PRoot Ubuntu, or Native/Host filesystem).
@@ -262,20 +331,65 @@ Future<Set<String>> _probeDirsForTools(
   return found;
 }
 
-/// Runs a non-interactive `apt-get install` command inside Appine Debian 13 or
-/// PRoot Ubuntu, streaming log lines to [onLog] and returning the process exit code.
+/// Exit code returned by [installRuntimeToolsInContainer] when the user cancels
+/// an in-flight toolchain install via [RuntimeToolInstallCancelToken.cancel].
+const int kRuntimeToolInstallCancelledExitCode = -2;
+
+/// Cancellation token allowing the UI to stop an active container toolchain install.
+class RuntimeToolInstallCancelToken {
+  bool _cancelled = false;
+  Process? _process;
+
+  bool get isCancelled => _cancelled;
+
+  void attach(Process proc) {
+    _process = proc;
+    if (_cancelled) {
+      _terminate(proc);
+    }
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final proc = _process;
+    if (proc != null) {
+      _terminate(proc);
+    }
+  }
+
+  void _terminate(Process proc) {
+    try {
+      proc.kill(ProcessSignal.sigterm);
+    } catch (_) {}
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      try {
+        proc.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+    });
+  }
+}
+
+/// Runs a non-interactive container toolchain install (`apt-get` and/or `uv`
+/// installer) inside Appine Debian 13 or PRoot Ubuntu, streaming log lines to
+/// [onLog] and returning the process exit code (or `-2` if cancelled).
 Future<int> installRuntimeToolsInContainer({
   required RuntimeStatus runtime,
   required Iterable<String> tools,
   void Function(String line)? onLog,
+  RuntimeToolInstallCancelToken? cancelToken,
   Duration timeout = const Duration(minutes: 6),
 }) async {
+  if (cancelToken?.isCancelled == true) {
+    onLog?.call('已停止运行库安装。');
+    return kRuntimeToolInstallCancelledExitCode;
+  }
   final home = (runtime.homePath ?? '').trim().replaceAll(RegExp(r'/+$'), '');
   if (home.isEmpty) {
     onLog?.call('本地运行环境尚未就绪。');
     return -1;
   }
-  final shellCmd = buildAptInstallCommand(tools);
+  final shellCmd = buildRuntimeToolsInstallCommand(tools);
 
   final proxyEntries = <String>[];
   for (final k in const [
@@ -389,12 +503,13 @@ Future<int> installRuntimeToolsInContainer({
         'LD_LIBRARY_PATH': runtime.prootLibPath!,
     };
   } else {
-    onLog?.call('当前运行模式不支持 apt 安装，请先切换为 Appine Debian 13 或 PRoot Ubuntu。');
+    onLog?.call('当前运行模式不支持自动安装运行库，请先切换为 Appine Debian 13 或 PRoot Ubuntu。');
     return -1;
   }
 
   onLog?.call('\$ $shellCmd');
   final proc = await Process.start(executable, args, environment: hostEnv);
+  cancelToken?.attach(proc);
   final subs = <StreamSubscription<String>>[];
   void emitLine(String raw) {
     final clean = stripAnsiEscapes(raw).trimRight();
@@ -422,6 +537,10 @@ Future<int> installRuntimeToolsInContainer({
         return -1;
       },
     );
+    if (cancelToken?.isCancelled == true) {
+      onLog?.call('=== 已手动停止运行库安装 ===');
+      return kRuntimeToolInstallCancelledExitCode;
+    }
     return code;
   } finally {
     for (final s in subs) {
@@ -533,7 +652,7 @@ class PluginPreflightReport {
   final bool needsCredentials;
   final bool isDesktopOnly;
 
-  bool get canAutoInstallMissingTools => hasAptInstallableTool(missingTools);
+  bool get canAutoInstallMissingTools => hasAutoInstallableTool(missingTools);
 }
 
 /// Performs a fast local preflight health check on an installed plugin:
@@ -797,8 +916,8 @@ Future<PluginPreflightReport> runPluginPreflight({
           tone: PluginPreflightCheckTone.warn,
           title: '缺少运行库：${missingTools.join('、')}',
           detail: toolchain.isLinuxContainer
-              ? (hasAptInstallableTool(missingTools)
-                    ? '点击下方按钮即可在容器内一键 apt 安装缺失依赖'
+              ? (hasAutoInstallableTool(missingTools)
+                    ? '点击下方按钮即可在容器内一键安装缺失依赖'
                     : '容器内未检测到 ${missingTools.join('、')}，可在终端手动安装')
               : '当前为原生 Bionic 模式，切换至 Appine Debian 13 后可一键安装运行库',
         ),
