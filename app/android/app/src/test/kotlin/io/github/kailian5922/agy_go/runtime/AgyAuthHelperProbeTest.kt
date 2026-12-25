@@ -77,4 +77,21 @@ class AgyAuthHelperProbeTest {
         assertTrue(AgyAuthHelper.isAuthExpiredLogLine("oauth2: token expired (invalid_grant)"))
         assertFalse(AgyAuthHelper.isAuthExpiredLogLine("Antigravity server is running."))
     }
+
+    @Test
+    fun hasOAuthCredentialsRecognizesUnifiedAndLegacyTokenFiles() {
+        val home = Files.createTempDirectory("agy-unified-token-test").toFile()
+        try {
+            assertFalse(AgyAuthHelper.hasOAuthCredentials(home))
+            val cliDir = File(home, ".gemini/antigravity-cli").apply { mkdirs() }
+            val unified = File(cliDir, "antigravity-oauth-token-unified")
+            unified.writeText("""{"access_token":"ya29.unified-token-payload"}""")
+            assertTrue(
+                "Unified OAuth token written under AGY_CLI_FORCE_FILE_TOKEN_STORAGE must be detected",
+                AgyAuthHelper.hasOAuthCredentials(home),
+            )
+        } finally {
+            home.deleteRecursively()
+        }
+    }
 }

@@ -1641,6 +1641,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
                     env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
                     env["SSH_CONNECTION"] = "127.0.0.1 0 127.0.0.1 22"
                     env["NO_BROWSER"] = "1"
                     if (activeBackend == RuntimeBackend.PROOT) {
@@ -1752,6 +1753,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
                     env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
                     if (activeBackend == RuntimeBackend.PROOT) {
                         AgyProcess.applyProotHostEnvironment(context, installer, env)
                     }
@@ -1855,7 +1857,9 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                     env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                    env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
                     env["NO_BROWSER"] = "1"
                     val currentPath = env["PATH"] ?: "/system/bin:/system/xbin"
                     env["PATH"] = "${installer.binDir.absolutePath}:$currentPath"
@@ -2071,6 +2075,7 @@ class RuntimeController private constructor(private val context: Context) {
                     env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
                     env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
                     env["NO_BROWSER"] = "1"
                     env["NO_COLOR"] = "1"
                     env["CLICOLOR"] = "0"

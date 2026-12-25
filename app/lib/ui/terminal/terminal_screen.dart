@@ -354,6 +354,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           '--env',
           'AGY_CLI_DISABLE_AUTO_UPDATE=true',
           '--env',
+          'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true',
+          '--env',
           'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin',
           '--env',
           'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
@@ -484,6 +486,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           'TMPDIR=/root/.cache/tmp',
           'ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli',
           'AGY_CLI_DISABLE_AUTO_UPDATE=true',
+          'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true',
           'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin',
           if (hasCaBundle)
             'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt',
@@ -576,6 +579,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         'SHELL': shellBin,
         'TMPDIR': tmpDir,
         'AGY_CLI_DISABLE_AUTO_UPDATE': 'true',
+        'AGY_CLI_FORCE_FILE_TOKEN_STORAGE': 'true',
         if (runtime.phoneStorageMounted)
           'AGY_PHONE_STORAGE': runtime.phoneStoragePath,
         'PATH': pathParts.join(':'),

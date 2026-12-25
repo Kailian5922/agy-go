@@ -67,6 +67,7 @@ object AppineRuntime {
         |export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin
         |export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
         |export AGY_CLI_DISABLE_AUTO_UPDATE=true
+        |export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true
         |
         """.trimMargin()
 
@@ -240,6 +241,7 @@ object AppineRuntime {
             add("--env"); add("XDG_DATA_HOME=/root/.local/share")
             add("--env"); add("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli")
             add("--env"); add("AGY_CLI_DISABLE_AUTO_UPDATE=true")
+            add("--env"); add("AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true")
             add("--env"); add("NO_PROXY=127.0.0.1,localhost,::1")
             add("--env"); add("no_proxy=127.0.0.1,localhost,::1")
             add("--env"); add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin:/root/.gemini/antigravity-cli/bin:/root/.gemini/antigravity/bin")

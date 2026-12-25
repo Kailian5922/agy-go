@@ -119,6 +119,8 @@ class AppineRuntimeTest {
         assertTrue(cmd.contains("SHELL=/bin/bash"))
         assertTrue(cmd.contains("TMPDIR=/root/.cache/tmp"))
         assertTrue(cmd.contains("ANTIGRAVITY_APP_DATA_DIR=/root/.gemini/antigravity-cli"))
+        assertTrue(cmd.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true"))
+        assertTrue(AppineRuntime.DEBIAN13_PROFILE_SCRIPT.contains("export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true"))
         assertTrue(cmd.any { it.startsWith("PATH=") && it.contains("/root/.gemini/antigravity-cli/bin") && it.contains("/root/.gemini/antigravity/bin") })
         assertTrue(cmd.contains("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"))
         assertTrue(cmd.contains("HTTPS_PROXY=http://127.0.0.1:7890"))

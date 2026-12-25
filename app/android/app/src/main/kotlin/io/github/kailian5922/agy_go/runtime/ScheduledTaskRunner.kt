@@ -239,7 +239,9 @@ object ScheduledTaskRunner {
                 env["XDG_CONFIG_HOME"] = File(installer.homeDir, ".config").absolutePath
                 env["XDG_CACHE_HOME"] = File(installer.homeDir, ".cache").absolutePath
                 env["XDG_DATA_HOME"] = File(installer.homeDir, ".local/share").absolutePath
+                env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
                 env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
                 env["NO_BROWSER"] = "1"
                 val loopbackBypass = AgyProcess.mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
                 env["NO_PROXY"] = loopbackBypass

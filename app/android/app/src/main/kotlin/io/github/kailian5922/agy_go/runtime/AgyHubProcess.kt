@@ -123,6 +123,7 @@ class AgyHubProcess(
             env["ANTIGRAVITY_APP_DATA_DIR"] = File(installer.homeDir, ".gemini/antigravity-cli").absolutePath
             env["TERM"] = "xterm-256color"
             env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+            env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
             env["AGY_ENABLE_HUB"] = "1"
             env["NO_BROWSER"] = "1"
             if (env["GOMEMLIMIT"].isNullOrBlank()) {

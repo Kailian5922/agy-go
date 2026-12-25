@@ -161,9 +161,11 @@ object AgyAuthHelper {
      */
     fun hasOAuthCredentials(homeDir: File): Boolean {
         val candidates = listOf(
+            File(homeDir, ".gemini/antigravity-cli/antigravity-oauth-token-unified"),
             File(homeDir, ".gemini/antigravity-cli/antigravity-oauth-token"),
             File(homeDir, ".gemini/antigravity-cli/oauth_creds.json"),
             File(homeDir, ".gemini/oauth_creds.json"),
+            File(homeDir, ".config/antigravity/antigravity-oauth-token-unified"),
             File(homeDir, ".config/antigravity/oauth_creds.json"),
             File(homeDir, ".config/antigravity/antigravity-oauth-token"),
         )
