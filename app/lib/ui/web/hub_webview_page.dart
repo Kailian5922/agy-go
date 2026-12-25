@@ -235,9 +235,36 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final bg = Theme.of(context).colorScheme.surface;
-      unawaited(controller.setBackgroundColor(bg));
-      unawaited(controller.loadRequest(Uri.parse(_currentUrl)));
+      unawaited(_loadBootstrapUrl(controller, bg, _currentUrl));
     });
+  }
+
+  Future<void> _resetWebViewSessionState(WebViewController controller) async {
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {}
+    try {
+      await controller.clearCache();
+    } catch (_) {}
+    try {
+      await controller.clearLocalStorage();
+    } catch (_) {}
+  }
+
+  Future<void> _loadBootstrapUrl(
+    WebViewController controller,
+    Color bg,
+    String url,
+  ) async {
+    unawaited(controller.setBackgroundColor(bg));
+    // When opening a newly started Hub instance (carrying a fresh single-use `#t=`
+    // bootstrap token), wipe stale localhost cookies, HTTP cache, and localStorage
+    // left over from any previously stopped Hub instance before exchanging `#t=`.
+    if (extractHubBootstrapToken(url) != null) {
+      await _resetWebViewSessionState(controller);
+    }
+    if (!mounted) return;
+    await controller.loadRequest(Uri.parse(url));
   }
 
   String? _workspacePathFromUri(String? uriStr) {
@@ -344,7 +371,14 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
           final hasFreshTok = extractHubBootstrapToken(fresh) != null;
           final target = hasFreshTok ? fresh : stripHubBootstrapFragment(fresh);
           setState(() => _currentUrl = target);
-          await _controller?.loadRequest(Uri.parse(target));
+          final ctrl = _controller;
+          if (ctrl != null) {
+            if (hasFreshTok) {
+              await _resetWebViewSessionState(ctrl);
+              if (!mounted) return;
+            }
+            await ctrl.loadRequest(Uri.parse(target));
+          }
           return;
         }
       } catch (e) {
@@ -584,6 +618,16 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     if (_stoppingHub) return;
     setState(() => _stoppingHub = true);
     try {
+      final ctrl = _controller;
+      if (ctrl != null) {
+        // Sever in-flight SSE / Connect-RPC / WebSocket streams and wipe cookies/cache
+        // BEFORE stopping `agy --hub` so Go shuts down gracefully and Chromium releases
+        // its per-origin connection pool cleanly.
+        try {
+          await ctrl.loadRequest(Uri.parse('about:blank'));
+        } catch (_) {}
+        await _resetWebViewSessionState(ctrl);
+      }
       await ref.read(hubProvider.notifier).stop();
       _triggerSyncOnce();
       if (!mounted) return;
@@ -596,6 +640,11 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
 
   @override
   void dispose() {
+    final ctrl = _controller;
+    _controller = null;
+    if (ctrl != null) {
+      unawaited(ctrl.loadRequest(Uri.parse('about:blank')).catchError((_) {}));
+    }
     _triggerSyncOnce(deferred: true);
     super.dispose();
   }

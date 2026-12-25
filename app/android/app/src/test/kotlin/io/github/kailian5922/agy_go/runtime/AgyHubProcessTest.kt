@@ -191,4 +191,35 @@ class AgyHubProcessTest {
         assertTrue(paths.any { it.endsWith("/.cache/antigravity-cli/daemon") })
         assertTrue(paths.any { it.endsWith("/.local/share/antigravity-cli/daemon") })
     }
+
+    @Test
+    fun nextRotatedHubPort_cyclesAcross4400To4499() {
+        assertEquals(4401, AgyHubProcess.nextRotatedHubPort(4400))
+        assertEquals(4402, AgyHubProcess.nextRotatedHubPort(4401))
+        assertEquals(4499, AgyHubProcess.nextRotatedHubPort(4498))
+        assertEquals(4400, AgyHubProcess.nextRotatedHubPort(4499))
+        assertEquals(4400, AgyHubProcess.nextRotatedHubPort(9999))
+    }
+
+    @Test
+    fun pruneStaleHubDiscoveryFiles_removesMatchingPortDescriptorOnly() {
+        val home = tempFolder.newFolder("home-prune")
+        val daemonDir = File(home, ".gemini/antigravity-cli/daemon").apply { mkdirs() }
+        val target = File(daemonDir, "hub_4400.json").apply { writeText("""{"pid":1}""") }
+        val other = File(daemonDir, "hub_4401.json").apply { writeText("""{"pid":2}""") }
+
+        AgyHubProcess.pruneStaleHubDiscoveryFiles(home, 4400)
+
+        assertFalse(target.exists())
+        assertTrue(other.exists())
+    }
+
+    @Test
+    fun shouldForwardHubServerLogLine_keepsGlogWarningsErrorsAndTimeouts() {
+        assertTrue(AgyHubProcess.shouldForwardHubServerLogLine("W1225 02:41:49.166807 709 aicode.go:117] failed"))
+        assertTrue(AgyHubProcess.shouldForwardHubServerLogLine("E1225 02:41:55.261628 87 errorreport.go:271] EOF"))
+        assertTrue(AgyHubProcess.shouldForwardHubServerLogLine("rpc error: context deadline exceeded"))
+        assertFalse(AgyHubProcess.shouldForwardHubServerLogLine("I1225 02:41:00.000001 12 server.go:42] serving request"))
+        assertFalse(AgyHubProcess.shouldForwardHubServerLogLine("   "))
+    }
 }

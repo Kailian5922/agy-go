@@ -103,6 +103,7 @@ class RuntimeController private constructor(private val context: Context) {
     @Volatile private var hubWarning: String? = null
     @Volatile private var hubProcess: AgyHubProcess? = null
     @Volatile private var lastHubLogEmitMs: Long = 0L
+    private var nextHubPreferredPort: Int = AgyHubProcess.DEFAULT_HUB_PORT
     private val hubLogRing = ArrayDeque<String>(MAX_RC_LOG_LINES)
 
     // Interactive OAuth login helper process (`agy acp --login`), if active.
@@ -1230,6 +1231,7 @@ class RuntimeController private constructor(private val context: Context) {
             val mountStorage: Boolean
             val binds: List<String>
             val startDir: String?
+            val effectivePreferredPort: Int
             synchronized(lock) {
                 if (hubPhase == "running" && hubProcess?.isAlive() == true) {
                     emitStatus()
@@ -1280,6 +1282,15 @@ class RuntimeController private constructor(private val context: Context) {
                 mountStorage = phoneStorageEnabled && PhoneStorage.isGranted(context)
                 binds = extraWorkspaceBinds
                 startDir = workingDir?.trim()?.takeIf { it.startsWith("/") } ?: preferredWorkingDir
+                // Rotate default port (4400..4499) on every fresh Hub launch so Android WebView
+                // gets a brand-new browser origin with zero stale cookies, HTTP/1.1 keep-alive
+                // sockets, or cached JS/storage state from a previously stopped Hub process.
+                if (preferredPort == AgyHubProcess.DEFAULT_HUB_PORT) {
+                    effectivePreferredPort = nextHubPreferredPort
+                    nextHubPreferredPort = AgyHubProcess.nextRotatedHubPort(nextHubPreferredPort)
+                } else {
+                    effectivePreferredPort = preferredPort
+                }
             }
 
             AgyService.setHubActive(context, true)
@@ -1297,7 +1308,7 @@ class RuntimeController private constructor(private val context: Context) {
                     phoneStorageMounted = mountStorage,
                     extraWorkspaceBinds = binds,
                     initialWorkingDir = startDir,
-                    preferredPort = preferredPort,
+                    preferredPort = effectivePreferredPort,
                     safBridgePort = safBridge?.first,
                     safBridgeToken = safBridge?.second,
                     listener = object : AgyHubProcess.Listener {

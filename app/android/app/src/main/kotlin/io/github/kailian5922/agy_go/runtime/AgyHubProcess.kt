@@ -174,6 +174,9 @@ class AgyHubProcess(
         thread(name = "agy-hub-probe", isDaemon = true) {
             probeUntilReady(proc, port)
         }
+        thread(name = "agy-hub-log-tailer", isDaemon = true) {
+            tailHubServerLogs(proc)
+        }
         thread(name = "agy-hub-waiter", isDaemon = true) {
             val code = try {
                 proc.waitFor()
@@ -192,11 +195,12 @@ class AgyHubProcess(
 
     fun isAlive(): Boolean = process?.isAlive == true
 
-    fun stop(graceMs: Long = 1500L) {
+    fun stop(graceMs: Long = 2500L) {
         stopping = true
         val portToRelease = boundPort
         cleanupProcessOnly(graceMs = graceMs)
         if (portToRelease > 0) {
+            pruneStaleHubDiscoveryFiles(installer.homeDir, portToRelease)
             waitUntilPortReleased(portToRelease, maxWaitMs = PORT_RELEASE_WAIT_MS)
         }
     }
@@ -443,13 +447,62 @@ class AgyHubProcess(
         }
     }
 
+    private fun tailHubServerLogs(proc: Process) {
+        val logDir = File(installer.homeDir, ".gemini/antigravity-cli/log")
+        val offsets = HashMap<String, Long>()
+        var forwarded = 0
+        val minMtime = spawnStartedAtMs - DISCOVERY_SKEW_MS
+        while (!stopping && proc.isAlive && forwarded < MAX_HUB_SERVER_LOG_LINES) {
+            try {
+                Thread.sleep(HUB_LOG_TAIL_POLL_MS)
+            } catch (_: InterruptedException) {
+                return
+            }
+            if (stopping || !proc.isAlive) break
+            val files = logDir.listFiles()?.filter { f ->
+                f.isFile &&
+                    f.name.endsWith(".log") &&
+                    !f.name.startsWith("acp", ignoreCase = true) &&
+                    f.lastModified() >= minMtime
+            }?.sortedByDescending { it.lastModified() }?.take(3).orEmpty()
+            for (file in files) {
+                if (forwarded >= MAX_HUB_SERVER_LOG_LINES) break
+                val key = file.name
+                val len = file.length()
+                val prev = offsets[key] ?: 0L
+                val start = if (len < prev) 0L else prev
+                if (len <= start) continue
+                runCatching {
+                    java.io.RandomAccessFile(file, "r").use { raf ->
+                        raf.seek(start)
+                        val toRead = (len - start).coerceAtMost(32_768L).toInt()
+                        val buf = ByteArray(toRead)
+                        val read = raf.read(buf)
+                        if (read > 0) {
+                            offsets[key] = start + read
+                            val text = String(buf, 0, read, Charsets.UTF_8)
+                            for (raw in text.lineSequence()) {
+                                if (forwarded >= MAX_HUB_SERVER_LOG_LINES) break
+                                val line = raw.trim()
+                                if (shouldForwardHubServerLogLine(line)) {
+                                    forwarded++
+                                    listener.onLog(redactHubLogLine(line, authConfig.apiKey), "hub-log")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun emitReadyOnce(port: Int, url: String) {
         if (readyEmitted.compareAndSet(false, true)) {
             listener.onReady(port, normalizeToLocalhost(url))
         }
     }
 
-    private fun cleanupProcessOnly(graceMs: Long = 1500L) {
+    private fun cleanupProcessOnly(graceMs: Long = 2500L) {
         val p = process
         process = null
         if (p != null) {
@@ -499,16 +552,20 @@ class AgyHubProcess(
 
     companion object {
         const val DEFAULT_HUB_PORT = 4400
+        private const val MAX_ROTATED_HUB_PORT = 4499
         private const val STARTUP_PROBE_TIMEOUT_MS = 35_000L
         private const val STDOUT_TOKEN_GRACE_MS = 6_000L
         private const val PORT_RELEASE_WAIT_MS = 800L
         private const val PORT_RELEASE_POLL_MS = 50L
+        private const val HUB_LOG_TAIL_POLL_MS = 2_000L
+        private const val MAX_HUB_SERVER_LOG_LINES = 40
         private const val PROBE_INTERVAL_MS = 200L
         private const val DISCOVERY_SKEW_MS = 2_000L
         private const val MAX_DISCOVERY_BYTES = 4096L
         private const val MAX_MINT_ATTEMPTS = 3
 
         private val ANSI_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
+        private val GLOG_WARN_ERR_REGEX = Regex("^[WEF]\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\.")
         private val LOCAL_HUB_URL_REGEX = Regex(
             """http://(?:127\.0\.0\.1|localhost):(\d{2,5})(?:/[^\s"'<>`]*)?""",
             RegexOption.IGNORE_CASE,
@@ -522,6 +579,43 @@ class AgyHubProcess(
         )
         private val LS_DISCOVERY_NAME_REGEX = Regex("""^ls_[A-Za-z0-9_-]+\.json$""")
         private val HUB_DISCOVERY_NAME_REGEX = Regex("""^hub_(\d+)\.json$""")
+
+        /**
+         * Advances the preferred local Hub port across `[DEFAULT_HUB_PORT, MAX_ROTATED_HUB_PORT]`
+         * so each stopped -> restarted `agy --hub` process gets a brand-new browser origin.
+         */
+        internal fun nextRotatedHubPort(currentPort: Int): Int {
+            return if (currentPort in DEFAULT_HUB_PORT until MAX_ROTATED_HUB_PORT) {
+                currentPort + 1
+            } else {
+                DEFAULT_HUB_PORT
+            }
+        }
+
+        internal fun shouldForwardHubServerLogLine(line: String): Boolean {
+            if (line.isBlank()) return false
+            if (GLOG_WARN_ERR_REGEX.containsMatchIn(line)) return true
+            val lower = line.lowercase()
+            return lower.contains("deadline exceeded") ||
+                lower.contains("timed out") ||
+                lower.contains("panic:") ||
+                lower.contains("fatal") ||
+                lower.contains("csrf")
+        }
+
+        /**
+         * Removes stale `hub_<port>.json` descriptors across candidate daemon dirs after stopping
+         * `agy --hub` so an ungraceful exit cannot leave orphaned port discovery files behind.
+         */
+        internal fun pruneStaleHubDiscoveryFiles(homeDir: File, port: Int) {
+            if (port !in 1..65535) return
+            for (dir in candidateDaemonDirs(homeDir)) {
+                val target = File(dir, "hub_$port.json")
+                if (target.isFile) {
+                    runCatching { target.delete() }
+                }
+            }
+        }
 
         fun allocateAvailablePort(preferredPort: Int = DEFAULT_HUB_PORT): Int {
             if (preferredPort in 1024..65535) {

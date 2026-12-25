@@ -136,10 +136,26 @@ object ProcessReaper {
         }
 
         val boundedGrace = graceMs.coerceIn(100L, 5000L)
-        val exitedGracefully = if (proc.isAlive) {
-            runCatching { proc.waitFor(boundedGrace, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        val firstStageMs = minOf(boundedGrace, 1150L)
+        var exitedGracefully = if (proc.isAlive) {
+            runCatching { proc.waitFor(firstStageMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
         } else {
             true
+        }
+
+        // Appine's `appine-run` forwards the 1st SIGTERM to guest PID 1 and triggers clean
+        // `machine.kill_all()` + `fuse_abort` on a 2nd SIGTERM after >= 1s. Send a 2nd
+        // SIGTERM before escalating to SIGKILL so guest/FUSE cleanup runs cleanly.
+        val remainingMs = boundedGrace - firstStageMs
+        if (!exitedGracefully && proc.isAlive && remainingMs > 0L) {
+            if (rootPid != null) {
+                sendSignal(rootPid, SIGTERM)
+            } else {
+                runCatching { proc.destroy() }
+            }
+            exitedGracefully = runCatching {
+                proc.waitFor(remainingMs, TimeUnit.MILLISECONDS)
+            }.getOrDefault(false)
         }
 
         // Re-scan remaining descendants and SIGKILL any survivors + root if still alive.
