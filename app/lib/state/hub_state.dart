@@ -288,6 +288,7 @@ enum HubAuthConsumer { none, webView, externalBrowser }
 class _HubSessionTracker {
   HubAuthConsumer lastLocalConsumer = HubAuthConsumer.none;
   bool pendingRefreshOnResume = false;
+  Future<void>? localStopFuture;
 
   void resetLocalConsumer() {
     lastLocalConsumer = HubAuthConsumer.none;
@@ -558,6 +559,7 @@ class HubController extends Notifier<HubState> {
     String? hostTheme,
     String? workspaceUri,
     String? workingDir,
+    bool forceTokenRestart = false,
     void Function()? onRestarting,
   }) async {
     final container = ref.container;
@@ -582,7 +584,8 @@ class HubController extends Notifier<HubState> {
     final tracker = container.read(_hubSessionTrackerProvider);
     if (isLocal &&
         !hasTok &&
-        tracker.lastLocalConsumer == HubAuthConsumer.externalBrowser) {
+        (forceTokenRestart ||
+            tracker.lastLocalConsumer == HubAuthConsumer.externalBrowser)) {
       onRestarting?.call();
       final restartRes = await container
           .read(hubProvider.notifier)
@@ -643,9 +646,23 @@ class HubController extends Notifier<HubState> {
     required Duration timeout,
     bool forceStart = false,
   }) async {
+    final tracker = container.read(_hubSessionTrackerProvider);
+    final pendingStop = tracker.localStopFuture;
+    if (pendingStop != null) {
+      try {
+        await pendingStop;
+      } catch (_) {}
+      if (!container.read(hostsProvider).active.isLocal) {
+        return const HubStartResult.fail('已取消');
+      }
+    }
+
     final rt = container.read(localRuntimeProvider);
     var status = rt.status;
-    if (!rt.hydrated) {
+    if (!rt.hydrated ||
+        (!forceStart &&
+            status.hubPhase == HubPhase.running &&
+            status.hubPort != null)) {
       try {
         status = await container.read(runtimeChannelProvider).getStatus();
       } catch (_) {}
@@ -675,7 +692,7 @@ class HubController extends Notifier<HubState> {
       return HubStartResult.ok(port: status.hubPort!, url: url);
     }
 
-    container.read(_hubSessionTrackerProvider).resetLocalConsumer();
+    tracker.resetLocalConsumer();
     var sawNonRunning = !forceStart || status.hubPhase != HubPhase.running;
     final completer = Completer<HubStartResult>();
     void handleStatus(RuntimeStatus next) {
@@ -855,8 +872,59 @@ class HubController extends Notifier<HubState> {
     final container = ref.container;
     final activeHost = container.read(hostsProvider).active;
     if (activeHost.isLocal) {
-      await container.read(runtimeChannelProvider).stopHub();
-      container.read(_hubSessionTrackerProvider).resetLocalConsumer();
+      final tracker = container.read(_hubSessionTrackerProvider);
+      final inFlight = tracker.localStopFuture;
+      if (inFlight != null) {
+        await inFlight;
+        return;
+      }
+
+      Future<void> runLocalStop() async {
+        final initialPhase = container.read(localRuntimeProvider).status.hubPhase;
+        final needsWait =
+            initialPhase == HubPhase.running || initialPhase == HubPhase.starting;
+        Completer<void>? stoppedCompleter;
+        ProviderSubscription<HubPhase>? sub;
+        if (needsWait) {
+          stoppedCompleter = Completer<void>();
+          sub = container.listen<HubPhase>(
+            localRuntimeProvider.select((s) => s.status.hubPhase),
+            (_, next) {
+              if ((next == HubPhase.stopped || next == HubPhase.error) &&
+                  !stoppedCompleter!.isCompleted) {
+                stoppedCompleter.complete();
+              }
+            },
+          );
+        }
+        try {
+          await container.read(runtimeChannelProvider).stopHub();
+          tracker.resetLocalConsumer();
+          if (stoppedCompleter != null) {
+            final currentPhase =
+                container.read(localRuntimeProvider).status.hubPhase;
+            if (currentPhase == HubPhase.running ||
+                currentPhase == HubPhase.starting) {
+              await stoppedCompleter.future.timeout(
+                const Duration(seconds: 5),
+                onTimeout: () {},
+              );
+            }
+          }
+        } finally {
+          sub?.close();
+        }
+      }
+
+      final op = runLocalStop();
+      tracker.localStopFuture = op;
+      try {
+        await op;
+      } finally {
+        if (identical(tracker.localStopFuture, op)) {
+          tracker.localStopFuture = null;
+        }
+      }
       if (!ref.mounted) return;
       state = state.copyWith(
         phase: HubPhase.stopped,

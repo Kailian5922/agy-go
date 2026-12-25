@@ -76,6 +76,8 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   bool _bannerDismissed = false;
   bool _syncedOnExit = false;
   bool _restartingForBrowser = false;
+  bool _stoppingHub = false;
+  bool _needsAuthRecovery = false;
   final List<String> _webDiagnostics = <String>[];
   int _diagnosticErrorCount = 0;
 
@@ -125,6 +127,12 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
       ..setOnConsoleMessage((msg) {
         final isErr = msg.level == JavaScriptLogLevel.error;
         if (isErr || msg.level == JavaScriptLogLevel.warning) {
+          final lower = msg.message.toLowerCase();
+          if (lower.contains('csrf') ||
+              lower.contains('unauthenticated') ||
+              lower.contains('missing ls csrf')) {
+            _needsAuthRecovery = true;
+          }
           _recordDiagnostic(
             '[console:${msg.level.name}] ${msg.message}',
             isError: isErr,
@@ -160,6 +168,12 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
           onHttpError: (error) {
             final status = error.response?.statusCode ?? 0;
             final reqUrl = error.request?.uri.toString() ?? '';
+            final reqUri = error.request?.uri;
+            if ((status == 401 || status == 403) &&
+                reqUri != null &&
+                isLoopbackNavigationUri(reqUri)) {
+              _needsAuthRecovery = true;
+            }
             _recordDiagnostic(
               '[http $status] $reqUrl',
               isError: status >= 400,
@@ -176,6 +190,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
               );
               return;
             }
+            _needsAuthRecovery = true;
             _recordDiagnostic(
               '[mainframe ${error.errorCode}] ${error.url ?? ''}: $desc',
               isError: true,
@@ -267,7 +282,10 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   Future<void> _reloadFresh({
     bool remint = true,
     bool clearCache = false,
+    bool forceTokenRestart = false,
   }) async {
+    final hadLoadError = _loadError != null;
+    final shouldRestartToken = forceTokenRestart || _needsAuthRecovery || hadLoadError;
     if (mounted) {
       setState(() {
         _loadError = null;
@@ -293,6 +311,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                 hostTheme: hostTheme,
                 workspaceUri: widget.workspaceUri,
                 workingDir: _workspacePathFromUri(widget.workspaceUri),
+                forceTokenRestart: shouldRestartToken,
                 onRestarting: () {
                   if (mounted) {
                     showBriefNotice(context, '正在重新生成应用内网页登录令牌…');
@@ -304,6 +323,9 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
               );
           if (entry.ok) {
             fresh = entry.url;
+            if (entry.hasBootstrapToken || entry.restarted) {
+              _needsAuthRecovery = false;
+            }
           } else if (entry.error != null) {
             _recordDiagnostic(
               '[hub] WebView refresh URL failed: ${entry.error}',
@@ -559,11 +581,17 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
   }
 
   Future<void> _stopHubAndClose() async {
-    await ref.read(hubProvider.notifier).stop();
-    _triggerSyncOnce();
-    if (!mounted) return;
-    showBriefNotice(context, '已停止本地网页版并释放内存');
-    Navigator.of(context).maybePop();
+    if (_stoppingHub) return;
+    setState(() => _stoppingHub = true);
+    try {
+      await ref.read(hubProvider.notifier).stop();
+      _triggerSyncOnce();
+      if (!mounted) return;
+      showBriefNotice(context, '已停止本地网页版并释放内存');
+      Navigator.of(context).maybePop();
+    } finally {
+      if (mounted) setState(() => _stoppingHub = false);
+    }
   }
 
   @override
@@ -696,9 +724,19 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                     ),
                     IconButton(
                       key: const ValueKey('hub-webview-stop-btn'),
-                      icon: Icon(AppIcons.stop, size: 19, color: scheme.error),
+                      icon: _stoppingHub
+                          ? SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: scheme.error,
+                              ),
+                            )
+                          : Icon(AppIcons.stop, size: 19, color: scheme.error),
                       tooltip: '停止本地 Hub 释放内存',
-                      onPressed: () => unawaited(_stopHubAndClose()),
+                      onPressed: _stoppingHub
+                          ? null
+                          : () => unawaited(_stopHubAndClose()),
                     ),
                   ],
                 ),
@@ -795,11 +833,19 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                                     _reloadFresh(
                                       remint: true,
                                       clearCache: true,
+                                      forceTokenRestart: true,
                                     ),
                                   ),
                                   icon: const Icon(AppIcons.refresh, size: 16),
                                   label: const Text('刷新令牌重试'),
                                 ),
+                                if (widget.isLocal)
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        unawaited(_restartLocalHubAndReload()),
+                                    icon: const Icon(AppIcons.restart, size: 16),
+                                    label: const Text('重启本地 Hub'),
+                                  ),
                                 OutlinedButton.icon(
                                   onPressed: () =>
                                       unawaited(_openInCustomTabs()),

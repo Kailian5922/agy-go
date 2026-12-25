@@ -273,6 +273,7 @@ class _RemoteControlBody extends ConsumerStatefulWidget {
 
 class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
   bool _launchingHub = false;
+  bool _stoppingHub = false;
   bool _launchingCloud = false;
   bool _showHubLogs = false;
   bool _showCloudLogs = false;
@@ -296,8 +297,8 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         unawaited(_startAndOpenHub(preferBrowser: false));
       } else {
         unawaited(ref.read(remoteControlProvider.notifier).refreshStatus());
+        unawaited(_refreshEmptyCount());
       }
-      unawaited(_refreshEmptyCount());
     });
   }
 
@@ -438,9 +439,15 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
   }
 
   Future<void> _stopHub() async {
-    await ref.read(hubProvider.notifier).stop();
-    if (mounted) {
-      showBriefNotice(context, '已停止本地官方网页版并释放内存');
+    if (_stoppingHub) return;
+    setState(() => _stoppingHub = true);
+    try {
+      await ref.read(hubProvider.notifier).stop();
+      if (mounted) {
+        showBriefNotice(context, '已停止本地官方网页版并释放内存');
+      }
+    } finally {
+      if (mounted) setState(() => _stoppingHub = false);
     }
   }
 
@@ -552,7 +559,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
       settingsProvider.select((s) => s.authMode == LocalAuthMode.geminiApiKey),
     );
 
-    final hubBusy = _launchingHub || hub.isStarting;
+    final hubBusy = _launchingHub || _stoppingHub || hub.isStarting;
     final cloudBusy = _launchingCloud || rc.isStarting;
     final unconfirmedCloudRunning = rc.isRunning && !rc.confirmed;
     final cloudSectionExpanded =
@@ -767,10 +774,10 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               ListPageRow(
                 key: const ValueKey('hub-stop-row'),
                 icon: AppIcons.stop,
-                title: '停止本地网页版（释放内存）',
+                title: _stoppingHub ? '正在停止本地网页版…' : '停止本地网页版（释放内存）',
                 subtitle: '退出不再需要时建议关闭，避免与 agy acp 双进程常驻占内存',
                 danger: true,
-                onTap: () => unawaited(_stopHub()),
+                onTap: _stoppingHub ? null : () => unawaited(_stopHub()),
               ),
           ],
         ),

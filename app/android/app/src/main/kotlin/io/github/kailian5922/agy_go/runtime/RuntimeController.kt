@@ -46,6 +46,8 @@ class RuntimeController private constructor(private val context: Context) {
         Thread(r, "agy-auto-restart").apply { isDaemon = true }
     }
     private val quotaWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-quota-worker") }
+    private val hubWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-hub-ctrl") }
+    private val hubMintWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-hub-mint") }
     private val pluginWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-plugin-worker") }
     private val pluginReadWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "agy-plugin-read") }
     private val activePluginProcesses = ConcurrentHashMap<String, Process>()
@@ -149,7 +151,7 @@ class RuntimeController private constructor(private val context: Context) {
         remoteControlDeviceName = AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
         val granted = PhoneStorage.isGranted(context)
         if (installer.isInstalled(activeBackendLocked())) {
-            probeOAuthStatusAsync(force = false)
+            scheduleNonBlockingOAuthProbe()
         }
         PhoneStorage.syncShortcuts(installer.homeDir, installer.prootRootfsDir, phoneStorageEnabled && granted)
         val initialBackend = activeBackendLocked()
@@ -275,6 +277,10 @@ class RuntimeController private constructor(private val context: Context) {
             ?: AgyRemoteControlProcess.readRemoteControlHostname(installer.homeDir)
         val safPort = if (safBridgeServer.isRunning) safBridgeServer.port else null
         val safToken = if (safBridgeServer.isRunning) safBridgeServer.authToken else null
+        val hubAlive = hubProcess?.isAlive() == true
+        val effectiveHubPhase = if (hubPhase == "running" && !hubAlive) "stopped" else hubPhase
+        val effectiveHubPort = if (effectiveHubPhase == "running") hubPort else null
+        val effectiveHubUrl = if (effectiveHubPhase == "running") hubUrl else null
         mapOf(
             "phase" to phase,
             "abi" to installer.primaryAbi(),
@@ -326,9 +332,9 @@ class RuntimeController private constructor(private val context: Context) {
             "remoteControlError" to remoteControlError,
             "remoteControlWarning" to remoteControlWarning,
             "remoteControlLogs" to rcLogs,
-            "hubPhase" to hubPhase,
-            "hubPort" to hubPort,
-            "hubUrl" to hubUrl,
+            "hubPhase" to effectiveHubPhase,
+            "hubPort" to effectiveHubPort,
+            "hubUrl" to effectiveHubUrl,
             "hubError" to hubError,
             "hubWarning" to hubWarning,
             "hubLogs" to hubLogs,
@@ -785,7 +791,7 @@ class RuntimeController private constructor(private val context: Context) {
                                 "Antigravity CLI running ($executionMode · :$port)",
                             )
                             emitStatus()
-                            probeOAuthStatusAsync(force = false)
+                            scheduleNonBlockingOAuthProbe()
                         }
 
                         override fun onOAuthUrl(url: String) {
@@ -1218,7 +1224,7 @@ class RuntimeController private constructor(private val context: Context) {
         preferredPort: Int = AgyHubProcess.DEFAULT_HUB_PORT,
         workingDir: String? = null,
     ) {
-        worker.execute {
+        hubWorker.execute {
             val targetBackend: RuntimeBackend
             val currentAuth: AgyAuthHelper.AuthConfig
             val mountStorage: Boolean
@@ -1229,7 +1235,7 @@ class RuntimeController private constructor(private val context: Context) {
                     emitStatus()
                     return@execute
                 }
-                if (hubPhase == "starting") {
+                if (hubPhase == "starting" && hubProcess?.isAlive() == true) {
                     emitStatus()
                     return@execute
                 }
@@ -1395,19 +1401,31 @@ class RuntimeController private constructor(private val context: Context) {
         }
     }
 
-    fun stopHub() {
-        worker.execute {
-            val prevHubProc = synchronized(lock) { detachHubLocked() }
-            prevHubProc?.stop()
-            AgyService.setHubActive(context, false)
-            appendLog("[hub] stopped", "system")
-            emitStatus()
+    fun stopHub(onComplete: (() -> Unit)? = null) {
+        hubWorker.execute {
+            try {
+                val prevHubProc = synchronized(lock) { detachHubLocked() }
+                if (prevHubProc != null) {
+                    appendHubLog("[system] [hub] stopping")
+                }
+                // Emit `stopped` immediately so Flutter never observes stale `hubPhase == running`
+                // while ProcessReaper terminates the Appine/agy process tree and releases the port.
+                emitStatus()
+                prevHubProc?.stop()
+                AgyService.setHubActive(context, false)
+                appendLog("[hub] stopped", "system")
+                appendHubLog("[system] [hub] stopped")
+                emitStatus()
+            } finally {
+                onComplete?.invoke()
+            }
         }
     }
 
     /**
-     * Mints a fresh `http://localhost:<port>/...#t=<token>` URL on a background worker thread
-     * for the currently running local `agy --hub` process.
+     * Mints a fresh `http://localhost:<port>/...#t=<token>` URL on a dedicated background worker
+     * thread for the currently running local `agy --hub` process so it never blocks behind slow
+     * quota fetches or `agy conversations list` scans on `quotaWorker`.
      */
     fun mintHubUrl(
         route: String? = null,
@@ -1415,7 +1433,7 @@ class RuntimeController private constructor(private val context: Context) {
         workspaceUri: String? = null,
         callback: (Result<String?>) -> Unit,
     ) {
-        quotaWorker.execute {
+        hubMintWorker.execute {
             try {
                 val proc = synchronized(lock) {
                     hubProcess?.takeIf { it.isAlive() && hubPhase == "running" }
@@ -1703,6 +1721,26 @@ class RuntimeController private constructor(private val context: Context) {
             } catch (e: Throwable) {
                 appendLog("[auth] failed to submit code: ${e.message}", "error")
             }
+        }
+    }
+
+    /**
+     * Defers non-forced `agy login --status` probes slightly when on-disk OAuth credentials are
+     * already present, avoiding spawning an extra Appine DBT process concurrently with `agy acp`
+     * during the critical cold-boot `initialize` + `session/list` window.
+     */
+    private fun scheduleNonBlockingOAuthProbe() {
+        val delayMs = if (AgyAuthHelper.hasOAuthCredentials(installer.homeDir)) 8_000L else 0L
+        if (delayMs <= 0L) {
+            probeOAuthStatusAsync(force = false)
+            return
+        }
+        runCatching {
+            restartScheduler.schedule(
+                { probeOAuthStatusAsync(force = false) },
+                delayMs,
+                TimeUnit.MILLISECONDS,
+            )
         }
     }
 

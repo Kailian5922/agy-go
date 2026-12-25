@@ -286,8 +286,9 @@ class RuntimePlugin(
                 result.success(null)
             }
             "stopHub" -> {
-                controller.stopHub()
-                result.success(null)
+                controller.stopHub {
+                    mainHandler.post { result.success(null) }
+                }
             }
             "mintHubUrl" -> {
                 val route = call.argument<String>("route")

@@ -1301,6 +1301,112 @@ void main() {
         expect(find.textContaining('官方插件授权 ·'), findsOneWidget);
       },
     );
+
+    test(
+      'HubController stop awaits HubPhase.stopped so immediate reopen launches fresh Hub with new #t= token',
+      () async {
+        final fake = _FakeHubRuntimeChannel()
+          ..asyncRebuildMode = true
+          ..singleUsePerGeneration = true;
+        addTearDown(fake.dispose);
+
+        final container = ProviderContainer(
+          overrides: [runtimeChannelProvider.overrideWithValue(fake)],
+        );
+        addTearDown(container.dispose);
+
+        container.read(localRuntimeProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // 1st open: launches gen=1 and consumes boot-gen-1.
+        final first = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(route: 'c/conv-1', hostTheme: 'light');
+        expect(first.ok, isTrue);
+        expect(first.url, contains('#t=boot-gen-1'));
+        expect(fake.startHubCalls, 1);
+
+        // Stop (asynchronous 15ms teardown) + IMMEDIATE reopen without sleeping!
+        final stopFuture = container.read(hubProvider.notifier).stop();
+        final reopenFuture = container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(route: 'c/conv-1', hostTheme: 'light');
+
+        await stopFuture;
+        final second = await reopenFuture;
+
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 2);
+        expect(second.ok, isTrue);
+        expect(second.hasBootstrapToken, isTrue);
+        expect(second.url, contains('#t=boot-gen-2'));
+      },
+    );
+
+    testWidgets(
+      'HubWebViewPage error overlay 刷新令牌重试 restarts local Hub to mint a fresh #t= token',
+      (tester) async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            nativeInstalled: true,
+            installedVersion: '1.6.4',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/',
+          ),
+        )
+          ..omitTokenUntilRestart = true
+          ..singleUsePerGeneration = true;
+        addTearDown(fake.dispose);
+
+        late ValueChanged<String?> triggerError;
+        String? lastUrl;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              runtimeChannelProvider.overrideWithValue(fake),
+              hubWebViewBodyBuilderProvider.overrideWithValue(
+                (
+                  context, {
+                  required currentUrl,
+                  required onExternalNavigation,
+                  required onProgress,
+                  required onError,
+                }) {
+                  lastUrl = currentUrl;
+                  triggerError = onError;
+                  return Center(child: Text('WEBVIEW:$currentUrl'));
+                },
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildLightTheme(),
+              home: const HubWebViewPage(
+                initialUrl: 'http://localhost:4400/',
+                title: '官方本地网页版',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Simulate mainframe connection failure -> error overlay appears with Retry & Restart.
+        triggerError('net::ERR_CONNECTION_REFUSED');
+        await tester.pumpAndSettle();
+        expect(find.text('本地官方网页版加载异常'), findsOneWidget);
+        expect(find.text('重启本地 Hub'), findsOneWidget);
+
+        // Tapping `刷新令牌重试` triggers forceTokenRestart and obtains a fresh #t= token.
+        await tester.tap(find.text('刷新令牌重试'));
+        await tester.pumpAndSettle();
+
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 1);
+        expect(lastUrl, contains('#t=boot-gen-1'));
+      },
+    );
   });
 }
 

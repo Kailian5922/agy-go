@@ -160,4 +160,35 @@ class AgyHubProcessTest {
         val fallbackOnly = AgyHubProcess.findFreshDiscoveryRecords(home, port = 4400, minModifiedMs = baseTime)
         assertEquals(listOf("ls-csrf-internal"), fallbackOnly.map { it.csrfToken })
     }
+
+    @Test
+    fun waitUntilPortReleased_waitsUntilSocketClosesAndRespectsDeadline() {
+        var probes = 0
+        val released = AgyHubProcess.waitUntilPortReleased(
+            port = 4400,
+            maxWaitMs = 400L,
+            pollIntervalMs = 15L,
+        ) {
+            probes++
+            probes < 3
+        }
+        assertTrue(released)
+        assertEquals(3, probes)
+
+        val timedOut = AgyHubProcess.waitUntilPortReleased(
+            port = 4400,
+            maxWaitMs = 40L,
+            pollIntervalMs = 15L,
+        ) { true }
+        assertFalse(timedOut)
+    }
+
+    @Test
+    fun candidateDaemonDirs_includesXdgCacheAndDataFallbackLocations() {
+        val home = tempFolder.newFolder("home-xdg")
+        val paths = AgyHubProcess.candidateDaemonDirs(home).map { it.absolutePath }
+        assertTrue(paths.any { it.endsWith("/.gemini/antigravity-cli/daemon") })
+        assertTrue(paths.any { it.endsWith("/.cache/antigravity-cli/daemon") })
+        assertTrue(paths.any { it.endsWith("/.local/share/antigravity-cli/daemon") })
+    }
 }

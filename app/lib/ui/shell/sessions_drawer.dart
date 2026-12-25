@@ -561,12 +561,17 @@ class _SessionList extends ConsumerWidget {
       return const _SkeletonList();
     }
     if (sessionsState.error != null && sessionsState.sessions.isEmpty) {
+      final rawErr = sessionsState.error!;
+      final isTimeout = rawErr.toLowerCase().contains('timed out');
+      final message = isTimeout
+          ? '读取对话列表超时（引擎冷启动或正在同步会话索引），请点下方重试；若持续超时可在「本机引擎」重启引擎。\n$rawErr'
+          : rawErr;
       return _Centered(
         child: EmptyView(
           compact: true,
           icon: AppIcons.offline,
           title: '加载对话失败',
-          message: sessionsState.error,
+          message: message,
           actionLabel: '重试',
           onAction: () => unawaited(ref.read(sessionsProvider.notifier).refresh()),
         ),

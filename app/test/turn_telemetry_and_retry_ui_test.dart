@@ -1414,6 +1414,111 @@ void main() {
         '/tmp/ws-alpha',
       );
     });
+
+    test(
+      'SessionsController hydrates disk cache instantly, emits global sessions before slow workspace probes, and retries once on timeout',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'agy.sessions.meta.local.local':
+              '{"pinned":[],"archived":[],"deleted":["s-deleted"],"titles":{},"sessionWorkspaces":{"s-cached":"/tmp/ws-slow"},"sessionCreatedAt":{},"cachedSessions":[{"id":"s-cached","cwd":"/tmp/ws-slow","title":"缓存对话","updatedAt":"2026-12-24T10:00:00Z"},{"id":"s-deleted","cwd":"/tmp/default","title":"已删对话"}]}',
+        });
+
+        final (clientTransport, agentTransport) = MemoryAcpTransport.pair();
+        final client = AcpClient(clientTransport);
+        final agent = AcpJsonRpcPeer(agentTransport);
+        addTearDown(() async {
+          await client.close();
+          await agent.close();
+        });
+
+        final slowWsGate = Completer<void>();
+        var globalAttempts = 0;
+
+        agent.onRequest('initialize', (_) async => {
+          'protocolVersion': 1,
+          'agentInfo': {'name': 'antigravity-cli', 'version': '1.6.4'},
+          'agentCapabilities': {
+            'loadSession': true,
+            'sessionCapabilities': {'list': <String, Object?>{}},
+          },
+        });
+        agent.onRequest('session/list', (params) async {
+          final cwd = params['cwd'] as String?;
+          if (cwd == null) {
+            globalAttempts++;
+            if (globalAttempts == 1) {
+              throw const AcpRpcException(
+                code: -32000,
+                message: 'Request "session/list" timed out after 30000ms',
+              );
+            }
+            return {
+              'sessions': [
+                {
+                  'sessionId': 's-global-live',
+                  'cwd': '/tmp/default',
+                  'title': '实时全局对话',
+                  'updatedAt': '2026-12-25T02:00:00Z',
+                },
+              ],
+            };
+          }
+          await slowWsGate.future;
+          return {
+            'sessions': [
+              {
+                'sessionId': 's-ws-extra',
+                'cwd': cwd,
+                'title': '慢工作区对话',
+                'updatedAt': '2026-12-25T01:00:00Z',
+              },
+            ],
+          };
+        });
+
+        final init = await client.initialize();
+        final conn = HostConnection(
+          host: const HostRef.local(),
+          label: '本机',
+          client: client,
+          initResult: init,
+          defaultCwd: '/tmp/default',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            activeConnectionProvider.overrideWith(() => _StubConnection(conn)),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final sub = container.listen(sessionsProvider, (_, _) {});
+        addTearDown(sub.close);
+        await container.read(activeConnectionProvider.future);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        // 1. Disk cache hydrated immediately (filtering deleted IDs) even while retry is waiting!
+        final early = container.read(sessionsProvider);
+        expect(early.sessions.map((s) => s.sessionId), ['s-cached']);
+
+        // 2. Wait for automatic 1.2s retry to finish global listing while slow workspace probe is still blocked.
+        await Future<void>.delayed(const Duration(milliseconds: 1450));
+        final afterGlobal = container.read(sessionsProvider);
+        expect(globalAttempts, 2);
+        expect(afterGlobal.loading, isFalse);
+        expect(afterGlobal.error, isNull);
+        expect(afterGlobal.sessions.map((s) => s.sessionId), ['s-global-live']);
+
+        // 3. Unblock slow workspace probe -> merges secondary workspace session cleanly.
+        slowWsGate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final afterWs = container.read(sessionsProvider);
+        expect(
+          afterWs.sessions.map((s) => s.sessionId),
+          ['s-global-live', 's-ws-extra'],
+        );
+      },
+    );
   });
 
   group('Model-to-UI state sync regression suite', () {

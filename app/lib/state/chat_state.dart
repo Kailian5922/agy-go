@@ -1367,7 +1367,7 @@ class ChatController extends Notifier<ChatState> {
       try {
         if (container.read(sessionsProvider).loading) {
           await done.future.timeout(
-            const Duration(seconds: 4),
+            const Duration(seconds: 15),
             onTimeout: () {},
           );
         }

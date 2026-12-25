@@ -194,7 +194,11 @@ class AgyHubProcess(
 
     fun stop(graceMs: Long = 1500L) {
         stopping = true
+        val portToRelease = boundPort
         cleanupProcessOnly(graceMs = graceMs)
+        if (portToRelease > 0) {
+            waitUntilPortReleased(portToRelease, maxWaitMs = PORT_RELEASE_WAIT_MS)
+        }
     }
 
     /**
@@ -497,6 +501,8 @@ class AgyHubProcess(
         const val DEFAULT_HUB_PORT = 4400
         private const val STARTUP_PROBE_TIMEOUT_MS = 35_000L
         private const val STDOUT_TOKEN_GRACE_MS = 6_000L
+        private const val PORT_RELEASE_WAIT_MS = 800L
+        private const val PORT_RELEASE_POLL_MS = 50L
         private const val PROBE_INTERVAL_MS = 200L
         private const val DISCOVERY_SKEW_MS = 2_000L
         private const val MAX_DISCOVERY_BYTES = 4096L
@@ -541,6 +547,30 @@ class AgyHubProcess(
             } catch (_: Exception) {
                 false
             }
+        }
+
+        /**
+         * Waits briefly after reaping `agy --hub` until the kernel closes the loopback listening
+         * socket so an immediate Stop -> Reopen cycle does not collide with a dying listener.
+         */
+        internal fun waitUntilPortReleased(
+            port: Int,
+            maxWaitMs: Long = PORT_RELEASE_WAIT_MS,
+            pollIntervalMs: Long = PORT_RELEASE_POLL_MS,
+            reachabilityCheck: (Int) -> Boolean = ::isLoopbackPortReachable,
+        ): Boolean {
+            if (port !in 1..65535) return true
+            val deadline = System.currentTimeMillis() + maxWaitMs.coerceAtLeast(0L)
+            while (reachabilityCheck(port)) {
+                if (System.currentTimeMillis() >= deadline) return false
+                try {
+                    Thread.sleep(pollIntervalMs.coerceIn(10L, 200L))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return !reachabilityCheck(port)
+                }
+            }
+            return true
         }
 
         fun extractHubUrl(rawLine: String): String? {
@@ -619,6 +649,8 @@ class AgyHubProcess(
             File(homeDir, ".gemini/antigravity-cli/daemon"),
             File(homeDir, ".gemini/antigravity/daemon"),
             File(homeDir, ".gemini/daemon"),
+            File(homeDir, ".cache/antigravity-cli/daemon"),
+            File(homeDir, ".local/share/antigravity-cli/daemon"),
         )
 
         /**

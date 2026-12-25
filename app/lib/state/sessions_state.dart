@@ -164,6 +164,10 @@ class SessionsState {
 
 class SessionsController extends Notifier<SessionsState> {
   static const _maxListPages = 10;
+  static const _maxCachedSessions = 150;
+  static const _maxUnregisteredWsQueries = 6;
+  static const _globalListTimeout = Duration(seconds: 45);
+  static const _workspaceListTimeout = Duration(seconds: 12);
 
   String _prefsKey = '';
   int _metaGen = 0;
@@ -171,6 +175,11 @@ class SessionsController extends Notifier<SessionsState> {
   Future<void> _metaReady = Future.value();
   final Map<String, SessionsState> _hostCache = {};
   final Set<String> _createdInMemory = {};
+  bool _refreshInFlight = false;
+  HostConnection? _inFlightConn;
+  HostConnection? _scheduledConn;
+  bool _liveLoadedForConn = false;
+  Set<String> _queriedWsPaths = {};
 
   @override
   SessionsState build() {
@@ -182,10 +191,15 @@ class SessionsController extends Notifier<SessionsState> {
     _prefsKey = key;
     final metaGen = ++_metaGen;
     _refreshSeq++;
+    _refreshInFlight = false;
+    _inFlightConn = null;
+    _scheduledConn = null;
+    _liveLoadedForConn = false;
+    _queriedWsPaths = {};
     _metaReady = _loadMeta(key, metaGen);
 
-    // Re-query sessions whenever workspaces finish loading or change paths so
-    // non-default workspace sessions are always discovered reliably.
+    // Re-query sessions when workspaces gain new paths without canceling an
+    // already in-flight or scheduled startup refresh or duplicating `session/list`.
     ref.listen<(bool, String)>(
       workspacesProvider.select(
         (w) => (w.loaded, w.workspaces.map((e) => e.path).join('|')),
@@ -193,7 +207,22 @@ class SessionsController extends Notifier<SessionsState> {
       (prev, next) {
         if (prev == null || prev == next) return;
         final conn = ref.read(activeConnectionProvider).value;
-        if (conn != null) unawaited(_refreshFor(conn));
+        if (conn == null) return;
+        if ((_refreshInFlight && identical(_inFlightConn, conn)) ||
+            identical(_scheduledConn, conn)) {
+          // `_refreshFor` reads `workspacesProvider` after global `session/list`
+          // completes, so newly hydrated workspaces are picked up automatically.
+          return;
+        }
+        final currentPaths = <String>{
+          for (final ws in ref.read(workspacesProvider).workspaces)
+            if (normalizeWorkspacePath(ws.path).isNotEmpty)
+              normalizeWorkspacePath(ws.path),
+        };
+        if (_liveLoadedForConn && currentPaths.every(_queriedWsPaths.contains)) {
+          return;
+        }
+        unawaited(_refreshFor(conn));
       },
     );
 
@@ -204,11 +233,16 @@ class SessionsController extends Notifier<SessionsState> {
           ? cached.copyWith(loading: false)
           : const SessionsState();
     }
+    _scheduledConn = conn;
     Future<void>.microtask(() {
+      if (identical(_scheduledConn, conn)) {
+        _scheduledConn = null;
+      }
       if (ref.mounted &&
           _metaGen == metaGen &&
           _prefsKey == key &&
-          identical(ref.read(activeConnectionProvider).value, conn)) {
+          identical(ref.read(activeConnectionProvider).value, conn) &&
+          !(_refreshInFlight && identical(_inFlightConn, conn))) {
         unawaited(_refreshFor(conn));
       }
     });
@@ -248,6 +282,40 @@ class SessionsController extends Notifier<SessionsState> {
           state.currentSessionId != null &&
           deletedSet.contains(state.currentSessionId);
 
+      // Hydrate disk-cached session summaries on cold launch so the drawer renders
+      // instantly (<50ms) instead of blocking on a skeleton during Appine cold boot.
+      final diskCachedSessions = <AcpSessionInfo>[];
+      final rawCached = map['cachedSessions'];
+      if (rawCached is List) {
+        for (final item in rawCached) {
+          if (item is! Map) continue;
+          final sid = item['id']?.toString().trim() ?? '';
+          if (sid.isEmpty || deletedSet.contains(sid)) continue;
+          final rawCwd = item['cwd']?.toString().trim() ?? '';
+          final title = item['title']?.toString();
+          final rawUpdated = item['updatedAt']?.toString();
+          diskCachedSessions.add(
+            AcpSessionInfo(
+              sessionId: sid,
+              cwd: rawCwd.isEmpty ? '' : normalizeWorkspacePath(rawCwd),
+              title: title,
+              updatedAt: rawUpdated != null ? DateTime.tryParse(rawUpdated) : null,
+            ),
+          );
+        }
+      }
+
+      final hydratedSessions = _liveLoadedForConn || diskCachedSessions.isEmpty
+          ? filteredSessions
+          : () {
+              final existingIds = {for (final s in filteredSessions) s.sessionId};
+              return [
+                ...filteredSessions,
+                for (final s in diskCachedSessions)
+                  if (!existingIds.contains(s.sessionId)) s,
+              ];
+            }();
+
       // Merge disk metadata with any mutations that happened before hydration
       // completed so neither disk data nor in-memory actions are lost.
       final diskWorkspaces = <String, String>{
@@ -281,7 +349,7 @@ class SessionsController extends Notifier<SessionsState> {
 
       _setState(
         state.copyWith(
-          sessions: filteredSessions,
+          sessions: hydratedSessions,
           clearCurrent: clearCurrent,
           pinnedIds: [
             ...state.pinnedIds,
@@ -311,6 +379,15 @@ class SessionsController extends Notifier<SessionsState> {
     if (!ref.mounted || _prefsKey != key || _metaGen != gen) return;
     // Encode the snapshot synchronously before awaiting SharedPreferences so a
     // concurrent host switch can never write Host B's state under Host A's key.
+    final cachedSnapshot = [
+      for (final s in state.sessions.take(_maxCachedSessions))
+        {
+          'id': s.sessionId,
+          if (s.cwd.isNotEmpty) 'cwd': s.cwd,
+          if (s.title != null && s.title!.isNotEmpty) 'title': s.title,
+          if (s.updatedAt != null) 'updatedAt': s.updatedAt!.toIso8601String(),
+        },
+    ];
     final payload = jsonEncode({
       'pinned': state.pinnedIds,
       'archived': state.archivedIds,
@@ -322,6 +399,7 @@ class SessionsController extends Notifier<SessionsState> {
         for (final e in state.sessionCreatedAt.entries)
           e.key: e.value.toIso8601String(),
       },
+      'cachedSessions': cachedSnapshot,
     });
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -338,11 +416,16 @@ class SessionsController extends Notifier<SessionsState> {
   Future<List<AcpSessionInfo>> _listAllPages(
     HostConnection conn, {
     String? cwd,
+    Duration timeout = _globalListTimeout,
   }) async {
     final collected = <AcpSessionInfo>[];
     String? cursor;
     for (var page = 0; page < _maxListPages; page++) {
-      final res = await conn.client.listSessions(cwd: cwd, cursor: cursor);
+      final res = await conn.client.listSessions(
+        cwd: cwd,
+        cursor: cursor,
+        timeout: timeout,
+      );
       collected.addAll(res.sessions);
       final next = res.nextCursor?.trim();
       if (next == null || next.isEmpty || next == cursor) break;
@@ -351,15 +434,24 @@ class SessionsController extends Notifier<SessionsState> {
     return collected;
   }
 
+  bool _isTimeoutError(Object error) {
+    if (error is TimeoutException) return true;
+    final lower = error.toString().toLowerCase();
+    return lower.contains('timed out') || lower.contains('deadline_exceeded');
+  }
+
   Future<void> _refreshFor(HostConnection conn) async {
     final seq = ++_refreshSeq;
     final key = _prefsKey;
+    _refreshInFlight = true;
+    _inFlightConn = conn;
     // Wait for persisted sessionWorkspaces/deletedIds/pinnedIds before merging
     // or writing back to SharedPreferences (prevents wiping metadata on startup).
     await _metaReady;
     if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
 
     if (!conn.initResult.capabilities.canListSessions) {
+      _refreshInFlight = false;
       _setState(state.copyWith(loading: false, clearError: true));
       return;
     }
@@ -398,95 +490,158 @@ class SessionsController extends Notifier<SessionsState> {
         }
       }
 
-      // 1. Global session listing (following pagination cursors).
-      final globalSessions = await _listAllPages(conn);
-      if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
-      ingest(globalSessions);
+      List<AcpSessionInfo> buildMergedSnapshot() {
+        // Re-check latest deletedIds in case deleteSession ran mid-refresh.
+        final latestDeleted = state.deletedIds.toSet();
+        final snapshot = Map<String, AcpSessionInfo>.from(byId)
+          ..removeWhere((id, _) => latestDeleted.contains(id));
 
-      // 2. Per-workspace session listing for every registered workspace AND any
-      // persisted session workspace paths, ensuring sessions scoped to
-      // non-default workspaces are always discovered.
-      final wsPaths = <String>{};
-      for (final ws in ref.read(workspacesProvider).workspaces) {
-        final norm = normalizeWorkspacePath(ws.path);
-        if (norm.isNotEmpty) wsPaths.add(norm);
-      }
-      for (final savedPath in state.sessionWorkspaces.values) {
-        final norm = normalizeWorkspacePath(savedPath);
-        if (norm.isNotEmpty) wsPaths.add(norm);
-      }
-      for (final path in wsPaths) {
-        if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
-        try {
-          final wsSessions = await _listAllPages(conn, cwd: path);
-          if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
-          ingest(wsSessions, fallbackCwd: path);
-        } catch (_) {
-          // Ignore individual unreachable directories; keep other workspaces intact.
+        // Preserve the active session and any session created in this runtime
+        // session if `agy acp` has not flushed it onto disk yet.
+        final keepIds = <String>{
+          if (state.currentSessionId != null) state.currentSessionId!,
+          ..._createdInMemory,
+        };
+        for (final s in state.sessions) {
+          if (keepIds.contains(s.sessionId) &&
+              !latestDeleted.contains(s.sessionId) &&
+              !snapshot.containsKey(s.sessionId)) {
+            snapshot[s.sessionId] = s;
+          }
         }
+
+        return snapshot.values.toList()
+          ..sort((a, b) {
+            final ta = a.updatedAt;
+            final tb = b.updatedAt;
+            if (ta == null && tb == null) return 0;
+            if (ta == null) return 1;
+            if (tb == null) return -1;
+            return tb.compareTo(ta);
+          });
       }
 
-      // Re-check latest deletedIds in case deleteSession ran mid-refresh.
-      final latestDeleted = state.deletedIds.toSet();
-      byId.removeWhere((id, _) => latestDeleted.contains(id));
-
-      // Preserve the active session and any session created in this runtime
-      // session if `agy acp` has not flushed it onto disk yet.
-      final keepIds = <String>{
-        if (state.currentSessionId != null) state.currentSessionId!,
-        ..._createdInMemory,
-      };
-      for (final s in state.sessions) {
-        if (keepIds.contains(s.sessionId) &&
-            !latestDeleted.contains(s.sessionId) &&
-            !byId.containsKey(s.sessionId)) {
-          byId[s.sessionId] = s;
-        }
-      }
-
-      final merged = byId.values.toList()
-        ..sort((a, b) {
-          final ta = a.updatedAt;
-          final tb = b.updatedAt;
-          if (ta == null && tb == null) return 0;
-          if (ta == null) return 1;
-          if (tb == null) return -1;
-          return tb.compareTo(ta);
-        });
-
-      final nextWorkspaces = Map<String, String>.from(state.sessionWorkspaces);
-      final nextCreatedAt = Map<String, DateTime>.from(state.sessionCreatedAt);
-      var metaChanged = false;
-      final observedNow = DateTime.now();
-      for (final s in merged) {
-        if (s.cwd.trim().isNotEmpty) {
-          final norm = normalizeWorkspacePath(s.cwd);
-          if (nextWorkspaces[s.sessionId] != norm) {
-            nextWorkspaces[s.sessionId] = norm;
+      bool publishSnapshot({required bool loading}) {
+        final merged = buildMergedSnapshot();
+        final nextWorkspaces = Map<String, String>.from(state.sessionWorkspaces);
+        final nextCreatedAt = Map<String, DateTime>.from(state.sessionCreatedAt);
+        var metaChanged = false;
+        final observedNow = DateTime.now();
+        for (final s in merged) {
+          if (s.cwd.trim().isNotEmpty) {
+            final norm = normalizeWorkspacePath(s.cwd);
+            if (nextWorkspaces[s.sessionId] != norm) {
+              nextWorkspaces[s.sessionId] = norm;
+              metaChanged = true;
+            }
+          }
+          if (!nextCreatedAt.containsKey(s.sessionId)) {
+            nextCreatedAt[s.sessionId] = s.updatedAt ?? observedNow;
             metaChanged = true;
           }
         }
-        if (!nextCreatedAt.containsKey(s.sessionId)) {
-          nextCreatedAt[s.sessionId] = s.updatedAt ?? observedNow;
-          metaChanged = true;
-        }
+        final sessionsChanged =
+            merged.length != state.sessions.length ||
+            merged.indexed.any((e) {
+              final cur = state.sessions[e.$1];
+              return cur.sessionId != e.$2.sessionId ||
+                  cur.title != e.$2.title ||
+                  cur.cwd != e.$2.cwd ||
+                  cur.updatedAt != e.$2.updatedAt;
+            });
+        _setState(
+          state.copyWith(
+            sessions: merged,
+            sessionWorkspaces: nextWorkspaces,
+            sessionCreatedAt: nextCreatedAt,
+            loading: loading,
+            clearError: true,
+          ),
+        );
+        return metaChanged || sessionsChanged;
       }
 
+      // 1. Global session listing (with 1 automatic retry on cold-boot timeout).
+      List<AcpSessionInfo> globalSessions;
+      try {
+        globalSessions = await _listAllPages(conn, timeout: _globalListTimeout);
+      } catch (e) {
+        if (!_isTimeoutError(e) ||
+            !ref.mounted ||
+            seq != _refreshSeq ||
+            _prefsKey != key) {
+          rethrow;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
+        globalSessions = await _listAllPages(conn, timeout: _globalListTimeout);
+      }
       if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
-      _setState(
-        state.copyWith(
-          sessions: merged,
-          sessionWorkspaces: nextWorkspaces,
-          sessionCreatedAt: nextCreatedAt,
-          loading: false,
-        ),
-      );
-      if (metaChanged) {
+      ingest(globalSessions);
+      _liveLoadedForConn = true;
+
+      // Progressive emission: show global conversations immediately instead of
+      // keeping the drawer stuck in skeleton loading during per-workspace probes.
+      var shouldSaveMeta = publishSnapshot(loading: false);
+
+      // 2. Non-blocking per-workspace secondary discovery for registered
+      // workspaces and a bounded set of historical workspace paths.
+      final defaultNorm = normalizeWorkspacePath(conn.defaultCwd);
+      final registeredPaths = <String>{
+        for (final ws in ref.read(workspacesProvider).workspaces)
+          if (normalizeWorkspacePath(ws.path).isNotEmpty)
+            normalizeWorkspacePath(ws.path),
+      };
+      final wsPaths = <String>{};
+      for (final p in registeredPaths) {
+        if (globalSessions.isNotEmpty && p == defaultNorm) continue;
+        wsPaths.add(p);
+      }
+      var extraCount = 0;
+      for (final savedPath in state.sessionWorkspaces.values) {
+        if (extraCount >= _maxUnregisteredWsQueries) break;
+        final norm = normalizeWorkspacePath(savedPath);
+        if (norm.isEmpty || wsPaths.contains(norm)) continue;
+        if (globalSessions.isNotEmpty && norm == defaultNorm) continue;
+        wsPaths.add(norm);
+        extraCount++;
+      }
+
+      final beforeExtraCount = byId.length;
+      var updatedExtra = false;
+      for (final path in wsPaths) {
+        if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
+        try {
+          final wsSessions = await _listAllPages(
+            conn,
+            cwd: path,
+            timeout: _workspaceListTimeout,
+          );
+          if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
+          if (wsSessions.isNotEmpty) {
+            ingest(wsSessions, fallbackCwd: path);
+            updatedExtra = true;
+          }
+        } catch (_) {
+          // Ignore individual unreachable or slow directories; keep global results intact.
+        }
+      }
+      _queriedWsPaths = {...registeredPaths, ...wsPaths};
+
+      if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
+      if (updatedExtra || byId.length != beforeExtraCount) {
+        shouldSaveMeta = publishSnapshot(loading: false) || shouldSaveMeta;
+      }
+      if (shouldSaveMeta) {
         unawaited(_saveMeta());
       }
     } catch (e) {
       if (!ref.mounted || seq != _refreshSeq || _prefsKey != key) return;
       _setState(state.copyWith(loading: false, error: e.toString()));
+    } finally {
+      if (seq == _refreshSeq) {
+        _refreshInFlight = false;
+      }
     }
   }
 
