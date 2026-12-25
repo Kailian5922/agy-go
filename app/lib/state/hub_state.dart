@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../runtime/runtime_models.dart';
 import 'agy_config_state.dart';
+import 'chat_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'remote_control_state.dart';
@@ -289,6 +290,8 @@ class _HubSessionTracker {
   HubAuthConsumer lastLocalConsumer = HubAuthConsumer.none;
   bool pendingRefreshOnResume = false;
   Future<void>? localStopFuture;
+  Future<void>? localAcpSyncFuture;
+  int hubSyncedConversationSeq = 0;
 
   void resetLocalConsumer() {
     lastLocalConsumer = HubAuthConsumer.none;
@@ -459,12 +462,20 @@ class HubController extends Notifier<HubState> {
     );
   }
 
+  /// Marks that the native client mutated a local conversation (prompt sent,
+  /// session created/deleted) so the next reopen of an already-running local
+  /// `agy --hub` restarts cleanly and loads the latest turns from disk.
+  void markLocalNativeConversationMutated() {
+    ref.container.read(localNativeConversationSeqProvider.notifier).bump();
+  }
+
   /// Prepares a Chrome Custom Tabs / external browser URL with a guaranteed fresh
   /// `#t=` bootstrap token on local hosts.
   ///
   /// Chrome Custom Tabs uses a separate cookie jar from Android WebView. When
   /// `/auth/mint` has no daemon discovery file (e.g. `agy 1.6.1` under Appine)
-  /// and the single-use stdout `#t=` token was already consumed, this method
+  /// and the single-use stdout `#t=` token was already consumed, OR when the
+  /// native client mutated local conversations after Hub booted, this method
   /// transparently restarts the local Hub once and mints the brand-new `#t=`
   /// token without ever reusing a stale/disposed `Notifier` reference.
   Future<HubEntryUrlResult> resolveFreshBrowserUrl({
@@ -475,6 +486,12 @@ class HubController extends Notifier<HubState> {
     void Function()? onRestarting,
   }) async {
     final container = ref.container;
+    final isLocalBefore = container.read(hostsProvider).active.isLocal;
+    final tracker = container.read(_hubSessionTrackerProvider);
+    final wasLocalRunning =
+        isLocalBefore &&
+        container.read(localRuntimeProvider).status.hubPhase == HubPhase.running;
+
     final started = await container
         .read(hubProvider.notifier)
         .ensureStarted(workingDir: workingDir);
@@ -493,7 +510,13 @@ class HubController extends Notifier<HubState> {
     var hasTok = extractHubBootstrapToken(url ?? '') != null;
     var restarted = false;
 
-    if (isLocal && !hasTok) {
+    final currentConvSeq = container.read(localNativeConversationSeqProvider);
+    final needsConversationSync =
+        isLocal &&
+        wasLocalRunning &&
+        currentConvSeq != tracker.hubSyncedConversationSeq;
+
+    if (isLocal && (needsConversationSync || !hasTok)) {
       onRestarting?.call();
       final restartRes = await container
           .read(hubProvider.notifier)
@@ -536,8 +559,7 @@ class HubController extends Notifier<HubState> {
     }
 
     if (isLocal && (hasTok || restarted)) {
-      container.read(_hubSessionTrackerProvider).lastLocalConsumer =
-          HubAuthConsumer.externalBrowser;
+      tracker.lastLocalConsumer = HubAuthConsumer.externalBrowser;
     }
 
     return HubEntryUrlResult(
@@ -551,9 +573,10 @@ class HubController extends Notifier<HubState> {
   /// Prepares an entry URL for the embedded [HubWebViewPage].
   ///
   /// Reuses WebView's existing CSRF cookie without restarting when WebView
-  /// already authenticated against the running local Hub process, but
-  /// automatically restarts local Hub once if Chrome Custom Tabs had previously
-  /// restarted the process and consumed its single-use `#t=` token.
+  /// already authenticated against the running local Hub process and no native
+  /// conversations changed since Hub booted, but automatically restarts local
+  /// Hub once if native conversations were mutated (so Hub reloads fresh turns
+  /// from disk) or if Chrome Custom Tabs consumed the single-use `#t=` token.
   Future<HubEntryUrlResult> resolveFreshWebViewUrl({
     String? route,
     String? hostTheme,
@@ -563,6 +586,12 @@ class HubController extends Notifier<HubState> {
     void Function()? onRestarting,
   }) async {
     final container = ref.container;
+    final isLocalBefore = container.read(hostsProvider).active.isLocal;
+    final tracker = container.read(_hubSessionTrackerProvider);
+    final wasLocalRunning =
+        isLocalBefore &&
+        container.read(localRuntimeProvider).status.hubPhase == HubPhase.running;
+
     final started = await container
         .read(hubProvider.notifier)
         .ensureStarted(workingDir: workingDir);
@@ -581,11 +610,18 @@ class HubController extends Notifier<HubState> {
     var hasTok = extractHubBootstrapToken(url ?? '') != null;
     var restarted = false;
 
-    final tracker = container.read(_hubSessionTrackerProvider);
+    final currentConvSeq = container.read(localNativeConversationSeqProvider);
+    final needsConversationSync =
+        isLocal &&
+        wasLocalRunning &&
+        currentConvSeq != tracker.hubSyncedConversationSeq;
+
     if (isLocal &&
-        !hasTok &&
-        (forceTokenRestart ||
-            tracker.lastLocalConsumer == HubAuthConsumer.externalBrowser)) {
+        (needsConversationSync ||
+            (!hasTok &&
+                (forceTokenRestart ||
+                    tracker.lastLocalConsumer ==
+                        HubAuthConsumer.externalBrowser)))) {
       onRestarting?.call();
       final restartRes = await container
           .read(hubProvider.notifier)
@@ -692,6 +728,7 @@ class HubController extends Notifier<HubState> {
       return HubStartResult.ok(port: status.hubPort!, url: url);
     }
 
+    final startConvSeq = container.read(localNativeConversationSeqProvider);
     tracker.resetLocalConsumer();
     var sawNonRunning = !forceStart || status.hubPhase != HubPhase.running;
     final completer = Completer<HubStartResult>();
@@ -700,6 +737,7 @@ class HubController extends Notifier<HubState> {
       switch (next.hubPhase) {
         case HubPhase.running:
           if (!sawNonRunning) return;
+          tracker.hubSyncedConversationSeq = startConvSeq;
           final p = next.hubPort ?? preferredPort;
           final u = normalizeHubUrlToLocalhost(
             next.hubUrl ?? buildHubTargetUrl(port: p),
@@ -739,6 +777,7 @@ class HubController extends Notifier<HubState> {
         onTimeout: () {
           final latest = container.read(localRuntimeProvider).status;
           if (latest.hubPhase == HubPhase.running && latest.hubPort != null) {
+            tracker.hubSyncedConversationSeq = startConvSeq;
             return HubStartResult.ok(
               port: latest.hubPort!,
               url: normalizeHubUrlToLocalhost(
@@ -1041,21 +1080,55 @@ class HubController extends Notifier<HubState> {
     return opened;
   }
 
-  /// Synchronizes local MCP/plugin configs from disk and refreshes sessions
+  /// Synchronizes local MCP/plugin configs from disk and reloads conversations
   /// after closing the embedded Hub WebView or returning from Chrome Custom Tabs.
+  ///
+  /// On local Android hosts where `agy acp` is running and no native chat turn
+  /// is currently streaming, this restarts ONLY `agy acp` (leaving `agy --hub`,
+  /// Remote Control, and `AgyService` untouched) so `agy acp`'s in-memory
+  /// trajectory/summary cache and plugin/auth state reload fresh disk updates
+  /// written by `agy --hub`.
   ///
   /// Deliberately avoids spawning an extra `agy plugin list --json` Appine/PRoot
   /// process on resume so it never contends with live `agy acp` + `agy --hub`
   /// processes for the Appine inode store or `~/.gemini/antigravity-cli`.
   Future<void> syncAfterWebExit() async {
     final container = ref.container;
+    final isLocal = container.read(hostsProvider).active.isLocal;
+    final rtStatus = container.read(localRuntimeProvider).status;
+    final hasRunningNativeTurn =
+        container.read(chatProvider).hasAnyRunningSession;
+    final shouldRestartLocalAcp =
+        isLocal && rtStatus.isRunning && !hasRunningNativeTurn;
+
     final futures = <Future<void>>[
       container.read(agyConfigProvider.notifier).refresh(),
     ];
-    if (container.read(activeConnectionProvider).value != null) {
+    if (shouldRestartLocalAcp) {
+      futures.add(_syncLocalAcpAfterHubExit(container));
+    } else if (container.read(activeConnectionProvider).value != null) {
       futures.add(container.read(sessionsProvider.notifier).refresh());
     }
     await Future.wait(futures.map((f) => f.catchError((_) {})));
+  }
+
+  Future<void> _syncLocalAcpAfterHubExit(ProviderContainer container) async {
+    final tracker = container.read(_hubSessionTrackerProvider);
+    final inFlight = tracker.localAcpSyncFuture;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+
+    final op = container.read(runtimeChannelProvider).restartAcp();
+    tracker.localAcpSyncFuture = op;
+    try {
+      await op;
+    } finally {
+      if (identical(tracker.localAcpSyncFuture, op)) {
+        tracker.localAcpSyncFuture = null;
+      }
+    }
   }
 
   /// Called by `HomeShell` on `AppLifecycleState.resumed`.

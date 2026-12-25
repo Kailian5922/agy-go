@@ -107,6 +107,11 @@ class RuntimePlugin(
                 controller.stop()
                 result.success(null)
             }
+            "restartAcp" -> {
+                controller.restartAcp {
+                    mainHandler.post { result.success(null) }
+                }
+            }
             "reset" -> {
                 val keepHome = call.argument<Boolean>("keepHome") ?: true
                 controller.reset(keepHome)

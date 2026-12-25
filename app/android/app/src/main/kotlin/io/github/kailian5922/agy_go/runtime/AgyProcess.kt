@@ -154,6 +154,10 @@ class AgyProcess(
                 env["TERM"] = "xterm-256color"
                 env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
                 env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
+                env["NO_BROWSER"] = "1"
+                if (env["GOMEMLIMIT"].isNullOrBlank()) {
+                    env["GOMEMLIMIT"] = "1536MiB"
+                }
                 val loopbackBypass = mergeNoProxy(env["NO_PROXY"] ?: env["no_proxy"])
                 env["NO_PROXY"] = loopbackBypass
                 env["no_proxy"] = loopbackBypass
@@ -300,6 +304,8 @@ class AgyProcess(
     private fun buildCommand(acpLogFile: File, activeBackend: RuntimeBackend): List<String> {
         executionMode = activeBackend.wireValue
         val extraGuestEnv = buildList {
+            add("NO_BROWSER=1")
+            add("GOMEMLIMIT=1536MiB")
             if (activeBackend == RuntimeBackend.APPINE) {
                 add("GOMAXPROCS=4")
             }

@@ -355,6 +355,72 @@ Future<void> logoutCliPlugin({
   }
 }
 
+/// Mirrors the newest non-empty `token.json` for [pluginDirName] across both
+/// `$home/.gemini/antigravity/plugin_data/<plugin>/token.json` and
+/// `$home/.gemini/antigravity-cli/plugin_data/<plugin>/token.json` so CLI tools
+/// (`gmail`, `gdrive`, `gcalendar`, etc.) find saved local credentials
+/// regardless of whether `ANTIGRAVITY_APP_DATA_DIR` is set.
+Future<void> mirrorCliPluginTokenFile({
+  required String homePath,
+  required String pluginDirName,
+}) async {
+  final cleanHome = _trimTrailingSlash(homePath);
+  final cleanDirName = pluginDirName.trim();
+  if (cleanHome.isEmpty || cleanDirName.isEmpty) return;
+
+  final legacyFile = File(
+    '$cleanHome/.gemini/antigravity/plugin_data/$cleanDirName/token.json',
+  );
+  final cliFile = File(
+    '$cleanHome/.gemini/antigravity-cli/plugin_data/$cleanDirName/token.json',
+  );
+
+  File? src;
+  File? dst;
+  try {
+    final legacyExists = await legacyFile.exists();
+    final cliExists = await cliFile.exists();
+    final legacyLen = legacyExists ? await legacyFile.length() : 0;
+    final cliLen = cliExists ? await cliFile.length() : 0;
+    final legacyValid = legacyLen > 10;
+    final cliValid = cliLen > 10;
+    if (legacyValid && !cliValid) {
+      src = legacyFile;
+      dst = cliFile;
+    } else if (cliValid && !legacyValid) {
+      src = cliFile;
+      dst = legacyFile;
+    } else if (legacyValid && cliValid) {
+      final legacyStat = await legacyFile.stat();
+      final cliStat = await cliFile.stat();
+      if (cliStat.modified.isAfter(legacyStat.modified)) {
+        src = cliFile;
+        dst = legacyFile;
+      } else if (legacyStat.modified.isAfter(cliStat.modified)) {
+        src = legacyFile;
+        dst = cliFile;
+      }
+    }
+    if (src == null || dst == null) return;
+    await dst.parent.create(recursive: true);
+    final bytes = await src.readAsBytes();
+    final tmp = File(
+      '${dst.path}.tmp.${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      try {
+        await Process.run('chmod', ['600', tmp.path]);
+      } catch (_) {}
+      await tmp.rename(dst.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 /// Persists a manual OAuth/PAT `access_token` into
 /// `<homePath>/.gemini/antigravity-cli/plugin_data/<pluginDirName>/token.json`
 /// in compact JSON format (`{"access_token":"..."}`), matching what official
@@ -383,6 +449,10 @@ Future<void> saveCliPluginAccessToken({
   try {
     await Process.run('chmod', ['600', tokenFile.path]);
   } catch (_) {}
+  await mirrorCliPluginTokenFile(
+    homePath: cleanHome,
+    pluginDirName: cleanDirName,
+  );
 }
 
 /// Resolves the target `linux_arm64` or `linux_x86_64` string for downloading
@@ -746,6 +816,10 @@ class PluginCliOAuthSession {
               : '${launcher.toolName} 授权失败（退出码 $code）',
         );
       }
+      await mirrorCliPluginTokenFile(
+        homePath: homePath,
+        pluginDirName: launcher.pluginDirName,
+      );
       final status = await readCliPluginTokenStatus(
         homePath: homePath,
         pluginDirName: launcher.pluginDirName,

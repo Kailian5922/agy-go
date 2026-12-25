@@ -1035,6 +1035,9 @@ class SessionsController extends Notifier<SessionsState> {
       ),
     );
     await _saveMeta();
+    if ((conn == null || conn.isLocal) && removedSet.isNotEmpty && ref.mounted) {
+      ref.read(localNativeConversationSeqProvider.notifier).bump();
+    }
     if (conn != null && ref.mounted && _prefsKey == key) {
       unawaited(refresh());
     }
@@ -1105,6 +1108,9 @@ class SessionsController extends Notifier<SessionsState> {
       ),
     );
     await _saveMeta();
+    if ((conn == null || conn.isLocal) && ref.mounted) {
+      ref.read(localNativeConversationSeqProvider.notifier).bump();
+    }
   }
 }
 

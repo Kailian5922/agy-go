@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:agy_go/runtime/runtime_channel.dart';
 import 'package:agy_go/runtime/runtime_models.dart';
 import 'package:agy_go/state/agy_config_state.dart';
+import 'package:agy_go/state/chat_state.dart';
+import 'package:agy_go/state/hosts_state.dart';
 import 'package:agy_go/state/hub_state.dart';
 import 'package:agy_go/state/plugin_detail_state.dart';
 import 'package:agy_go/state/plugin_marketplace_state.dart';
@@ -37,6 +39,8 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   RuntimeStatus _status;
   int startHubCalls = 0;
   int stopHubCalls = 0;
+  int restartAcpCalls = 0;
+  Completer<void>? restartAcpGate;
   int mintCalls = 0;
   int runPluginCommandCalls = 0;
   bool omitTokenUntilRestart = false;
@@ -46,6 +50,15 @@ class _FakeHubRuntimeChannel extends RuntimeChannel {
   int _lastConsumedGeneration = -1;
   String? nextHubError;
   int nextPort = 4400;
+
+  @override
+  Future<void> restartAcp() async {
+    restartAcpCalls++;
+    final gate = restartAcpGate;
+    if (gate != null) {
+      await gate.future;
+    }
+  }
 
   @override
   Future<Map<String, Object?>> runPluginCommand(
@@ -1407,7 +1420,210 @@ void main() {
         expect(lastUrl, contains('#t=boot-gen-1'));
       },
     );
+
+    test(
+      'App -> Hub sync: native local conversation mutation restarts already-running local Hub once on reopen while clean reopens stay instant',
+      () async {
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            nativeInstalled: true,
+            installedVersion: '1.6.4',
+            hubPhase: HubPhase.stopped,
+          ),
+        )..asyncRebuildMode = true;
+        addTearDown(fake.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigController(const AgyConfigState()),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // 1. Initial open boots local Hub -> captures current conversation seq (0).
+        final first = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(first.ok, isTrue);
+        expect(first.restarted, isFalse);
+        expect(fake.startHubCalls, 1);
+        expect(fake.stopHubCalls, 0);
+
+        // 2. Reopen without any native conversation mutation -> reuses running Hub instantly.
+        final second = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(second.ok, isTrue);
+        expect(second.restarted, isFalse);
+        expect(fake.startHubCalls, 1);
+        expect(fake.stopHubCalls, 0);
+
+        // 3. Native client sends/completes a local prompt -> marks local Hub stale.
+        container.read(hubProvider.notifier).markLocalNativeConversationMutated();
+
+        // 4. Next WebView open automatically restarts local Hub to reload fresh native turns.
+        final third = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(third.ok, isTrue);
+        expect(third.restarted, isTrue);
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 2);
+
+        // 5. Reopening again with no further native mutation does NOT restart again.
+        final fourth = await container
+            .read(hubProvider.notifier)
+            .resolveFreshWebViewUrl(hostTheme: 'light');
+        expect(fourth.ok, isTrue);
+        expect(fourth.restarted, isFalse);
+        expect(fake.stopHubCalls, 1);
+        expect(fake.startHubCalls, 2);
+
+        // 6. Another native mutation also forces Chrome Custom Tabs entry to restart stale Hub.
+        container.read(localNativeConversationSeqProvider.notifier).bump();
+        final fifth = await container
+            .read(hubProvider.notifier)
+            .resolveFreshBrowserUrl(hostTheme: 'light');
+        expect(fifth.ok, isTrue);
+        expect(fifth.restarted, isTrue);
+        expect(fake.stopHubCalls, 2);
+        expect(fake.startHubCalls, 3);
+      },
+    );
+
+    test(
+      'Hub -> App sync: syncAfterWebExit restarts only agy acp when idle on local host, deduplicates concurrent calls, and skips when busy or stopped or SSH',
+      () async {
+        final gate = Completer<void>();
+        final fake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.running,
+            port: 39000,
+            token: 'test-token',
+            nativeInstalled: true,
+            installedVersion: '1.6.4',
+            hubPhase: HubPhase.running,
+            hubPort: 4400,
+            hubUrl: 'http://localhost:4400/',
+          ),
+        )..restartAcpGate = gate;
+        addTearDown(fake.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigController(const AgyConfigState()),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // Hydrate localRuntimeProvider so status.isRunning == true.
+        container.read(localRuntimeProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // Concurrent syncAfterWebExit() calls deduplicate into a single restartAcp()
+        // and NEVER stop Hub or spawn an extra CLI plugin process.
+        final f1 = container.read(hubProvider.notifier).syncAfterWebExit();
+        final f2 = container.read(hubProvider.notifier).syncAfterWebExit();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(fake.restartAcpCalls, 1);
+        expect(fake.stopHubCalls, 0);
+        expect(fake.runPluginCommandCalls, 0);
+        gate.complete();
+        await Future.wait([f1, f2]);
+        expect(fake.restartAcpCalls, 1);
+
+        // Busy native chat turn must NEVER be interrupted by restartAcp().
+        final busyContainer = ProviderContainer(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigController(const AgyConfigState()),
+            ),
+            chatProvider.overrideWith(
+              () => _StubChatController(const ChatState(isSending: true)),
+            ),
+          ],
+        );
+        addTearDown(busyContainer.dispose);
+        busyContainer.read(localRuntimeProvider);
+        busyContainer.read(chatProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        fake.restartAcpGate = null;
+        await busyContainer.read(hubProvider.notifier).syncAfterWebExit();
+        expect(fake.restartAcpCalls, 1);
+
+        // Stopped local runtime must NOT call restartAcp().
+        final stoppedFake = _FakeHubRuntimeChannel(
+          initial: const RuntimeStatus(
+            phase: RuntimePhase.installed,
+            nativeInstalled: true,
+            installedVersion: '1.6.4',
+          ),
+        );
+        addTearDown(stoppedFake.dispose);
+        final stoppedContainer = ProviderContainer(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(stoppedFake),
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigController(const AgyConfigState()),
+            ),
+          ],
+        );
+        addTearDown(stoppedContainer.dispose);
+        stoppedContainer.read(localRuntimeProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await stoppedContainer.read(hubProvider.notifier).syncAfterWebExit();
+        expect(stoppedFake.restartAcpCalls, 0);
+
+        // SSH active host must NOT call local restartAcp().
+        final sshContainer = ProviderContainer(
+          overrides: [
+            runtimeChannelProvider.overrideWithValue(fake),
+            agyConfigProvider.overrideWith(
+              () => _StubAgyConfigController(const AgyConfigState()),
+            ),
+            hostsProvider.overrideWith(
+              () => _StubHostsController(
+                const HostsState(
+                  active: HostRef.ssh('srv-1'),
+                ),
+              ),
+            ),
+          ],
+        );
+        addTearDown(sshContainer.dispose);
+        sshContainer.read(localRuntimeProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await sshContainer.read(hubProvider.notifier).syncAfterWebExit();
+        expect(fake.restartAcpCalls, 1);
+      },
+    );
   });
+}
+
+class _StubChatController extends ChatController {
+  _StubChatController(this._initial);
+
+  final ChatState _initial;
+
+  @override
+  ChatState build() => _initial;
+}
+
+class _StubHostsController extends HostsController {
+  _StubHostsController(this._initial);
+
+  final HostsState _initial;
+
+  @override
+  HostsState build() => _initial;
 }
 
 class _StubAgyConfigController extends AgyConfigController {

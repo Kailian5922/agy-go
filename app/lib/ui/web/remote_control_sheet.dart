@@ -71,7 +71,7 @@ Future<bool> openLocalHubWebUiFlow(
             workingDir: workspaceCwd,
             onRestarting: () {
               if (context.mounted) {
-                showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
+                showBriefNotice(context, '正在重启本地 Hub 同步最新对话并生成 Chrome 登录令牌…');
               }
             },
           )
@@ -82,7 +82,7 @@ Future<bool> openLocalHubWebUiFlow(
             workingDir: workspaceCwd,
             onRestarting: () {
               if (context.mounted) {
-                showBriefNotice(context, '正在重新生成应用内网页登录令牌…');
+                showBriefNotice(context, '正在重启本地 Hub 同步最新对话与网页登录令牌…');
               }
             },
           );

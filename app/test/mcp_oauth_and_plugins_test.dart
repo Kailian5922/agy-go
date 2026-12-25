@@ -1935,7 +1935,8 @@ Gmail 目前尚未登录，请先完成授权：
         find.byKey(const ValueKey('inline-plugin-card-auth-gmail')),
         findsOneWidget,
       );
-      expect(find.text('去授权 / 管理凭据'), findsOneWidget);
+      expect(find.text('本地授权 / 管理凭据'), findsOneWidget);
+      expect(find.text('官方网页版授权/使用'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('inline-plugin-card-gcalendar')),
         findsOneWidget,
@@ -1947,6 +1948,51 @@ Gmail 目前尚未登录，请先完成授权：
       expect(find.textContaining('<plugin-card'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    });
+
+    test('mirrorCliPluginTokenFile mirrors newest token.json across antigravity and antigravity-cli roots', () async {
+      final tmp = await Directory.systemTemp.createTemp('agy_token_mirror_');
+      try {
+        final cliToken = File(
+          '${tmp.path}/.gemini/antigravity-cli/plugin_data/gmail/token.json',
+        );
+        final legacyToken = File(
+          '${tmp.path}/.gemini/antigravity/plugin_data/gmail/token.json',
+        );
+        await cliToken.parent.create(recursive: true);
+        await cliToken.writeAsString(
+          '{"access_token":"tok-cli-1","refresh_token":"ref-1"}',
+        );
+
+        await mirrorCliPluginTokenFile(
+          homePath: tmp.path,
+          pluginDirName: 'gmail',
+        );
+        expect(await legacyToken.exists(), isTrue);
+        expect(
+          await legacyToken.readAsString(),
+          '{"access_token":"tok-cli-1","refresh_token":"ref-1"}',
+        );
+
+        // Newer write in legacy root overwrites older copy in cli root.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await legacyToken.writeAsString(
+          '{"access_token":"tok-legacy-2","refresh_token":"ref-2"}',
+        );
+        await legacyToken.setLastModified(
+          DateTime.now().add(const Duration(seconds: 10)),
+        );
+        await mirrorCliPluginTokenFile(
+          homePath: tmp.path,
+          pluginDirName: 'gmail',
+        );
+        expect(
+          await cliToken.readAsString(),
+          '{"access_token":"tok-legacy-2","refresh_token":"ref-2"}',
+        );
+      } finally {
+        await tmp.delete(recursive: true);
+      }
     });
 
     test('official GitHub plugin is in curated catalog with bundled icon, upgrades stale cache, and reads/writes token.json cleanly', () async {

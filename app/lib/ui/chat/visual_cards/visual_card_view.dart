@@ -238,7 +238,7 @@ class _InlinePluginCard extends ConsumerWidget {
                     ),
                   ),
                   icon: const Icon(AppIcons.lock, size: 15),
-                  label: const Text('去授权 / 管理凭据'),
+                  label: const Text('本地授权 / 管理凭据'),
                 ),
                 OutlinedButton.icon(
                   key: ValueKey('inline-plugin-card-hub-auth-$cleanId'),
@@ -248,11 +248,11 @@ class _InlinePluginCard extends ConsumerWidget {
                       ref,
                       title: '官方插件授权 · $displayName',
                       bannerHint:
-                          '请在官方本地网页版中进入插件页完成「$displayName」的账号授权，关闭返回后将自动同步配置',
+                          '在官方本地网页版完成「$displayName」授权后可在网页版立即使用；如需在原生聊天调用 CLI 插件，请同时在「本地授权 / 管理凭据」完成本地 CLI 登录。关闭返回后将自动同步对话与配置',
                     ),
                   ),
                   icon: const Icon(AppIcons.webConsole, size: 15),
-                  label: const Text('官方网页授权'),
+                  label: const Text('官方网页版授权/使用'),
                 ),
                 TextButton(
                   key: ValueKey('inline-plugin-card-detail-$cleanId'),

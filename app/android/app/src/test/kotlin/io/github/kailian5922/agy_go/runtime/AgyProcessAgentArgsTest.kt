@@ -1,5 +1,7 @@
 package io.github.kailian5922.agy_go.runtime
 
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -57,5 +59,30 @@ class AgyProcessAgentArgsTest {
             ),
         )
         assertTrue(rejectedArgs.none { it == "--agent" })
+    }
+
+    @Test
+    fun syncCliPluginBinaries_mirrorsPluginTokenJsonBothWaysAndPrefersNewer() {
+        val tempHome = Files.createTempDirectory("agy-token-mirror-test").toFile()
+        try {
+            val cliToken = File(tempHome, ".gemini/antigravity-cli/plugin_data/gmail/token.json")
+            val legacyToken = File(tempHome, ".gemini/antigravity/plugin_data/gmail/token.json")
+            cliToken.parentFile.mkdirs()
+            cliToken.writeText("""{"access_token":"tok-v1","refresh_token":"ref-v1"}""")
+            cliToken.setLastModified(1_700_000_000_000L)
+
+            GuestWorkspaceSetup.syncCliPluginBinaries(tempHome)
+            assertTrue(legacyToken.isFile)
+            assertEquals(cliToken.readText(), legacyToken.readText())
+
+            // Newer refresh in legacy root propagates back to cli root.
+            legacyToken.writeText("""{"access_token":"tok-v2","refresh_token":"ref-v2"}""")
+            legacyToken.setLastModified(1_700_000_060_000L)
+
+            GuestWorkspaceSetup.syncCliPluginBinaries(tempHome)
+            assertEquals("""{"access_token":"tok-v2","refresh_token":"ref-v2"}""", cliToken.readText())
+        } finally {
+            tempHome.deleteRecursively()
+        }
     }
 }

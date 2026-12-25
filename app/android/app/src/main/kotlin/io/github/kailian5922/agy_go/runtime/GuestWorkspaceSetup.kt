@@ -193,6 +193,64 @@ object GuestWorkspaceSetup {
             // 3. Mirror `bin/<tool>` launcher shims in both directions.
             mirrorBinShims(File(legacyRoot, "bin"), File(cliRoot, "bin"))
             mirrorBinShims(File(cliRoot, "bin"), File(legacyRoot, "bin"))
+
+            // 4. Mirror `plugin_data/<p>/token.json` across both roots (newest non-empty wins)
+            //    so CLI tools like `gmail`/`gdrive`/`gcalendar` work consistently whether invoked
+            //    with or without `ANTIGRAVITY_APP_DATA_DIR`.
+            mirrorPluginTokenFiles(legacyPluginData, cliPluginData)
+        }
+    }
+
+    private fun mirrorPluginTokenFiles(legacyPluginData: File, cliPluginData: File) {
+        val pluginNames = LinkedHashSet<String>()
+        legacyPluginData.listFiles()?.filter { it.isDirectory }?.forEach { pluginNames.add(it.name) }
+        cliPluginData.listFiles()?.filter { it.isDirectory }?.forEach { pluginNames.add(it.name) }
+        for (pluginName in pluginNames) {
+            runCatching {
+                val legacyToken = File(legacyPluginData, "$pluginName/token.json")
+                val cliToken = File(cliPluginData, "$pluginName/token.json")
+                val legacyValid = legacyToken.isFile && legacyToken.length() > 10L
+                val cliValid = cliToken.isFile && cliToken.length() > 10L
+                val (src, dst) = when {
+                    legacyValid && !cliValid -> legacyToken to cliToken
+                    cliValid && !legacyValid -> cliToken to legacyToken
+                    legacyValid && cliValid -> {
+                        if (legacyToken.lastModified() == cliToken.lastModified() &&
+                            legacyToken.length() == cliToken.length()
+                        ) {
+                            return@runCatching
+                        }
+                        if (cliToken.lastModified() > legacyToken.lastModified()) {
+                            cliToken to legacyToken
+                        } else if (legacyToken.lastModified() > cliToken.lastModified()) {
+                            legacyToken to cliToken
+                        } else {
+                            return@runCatching
+                        }
+                    }
+                    else -> return@runCatching
+                }
+                dst.parentFile?.mkdirs()
+                val tmp = File(dst.parentFile, ".token.json.tmp.${System.nanoTime()}")
+                try {
+                    src.copyTo(tmp, overwrite = true)
+                    tmp.setReadable(false, false)
+                    tmp.setReadable(true, true)
+                    tmp.setWritable(false, false)
+                    tmp.setWritable(true, true)
+                    if (!tmp.renameTo(dst)) {
+                        tmp.copyTo(dst, overwrite = true)
+                        dst.setReadable(false, false)
+                        dst.setReadable(true, true)
+                        dst.setWritable(false, false)
+                        dst.setWritable(true, true)
+                        tmp.delete()
+                    }
+                    dst.setLastModified(src.lastModified())
+                } catch (_: Throwable) {
+                    tmp.delete()
+                }
+            }
         }
     }
 

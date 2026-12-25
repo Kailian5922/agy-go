@@ -66,6 +66,17 @@ class RuntimeChannel {
     await _methods.invokeMethod<void>('stop');
   }
 
+  /// Restarts only the `agy acp` process (keeping local `agy --hub`, Remote
+  /// Control, and `AgyService` untouched) so native chat reloads on-disk
+  /// conversation and plugin/auth updates written by local Hub.
+  Future<void> restartAcp() async {
+    try {
+      await _methods.invokeMethod<void>('restartAcp');
+    } on MissingPluginException {
+      // Non-Android desktop/test environments.
+    }
+  }
+
   Future<void> reset({bool keepHome = true}) async {
     await _methods.invokeMethod<void>('reset', {'keepHome': keepHome});
   }

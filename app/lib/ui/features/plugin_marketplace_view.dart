@@ -1264,17 +1264,21 @@ class _PluginCredentialsSheetState
   Widget _buildOfficialHubOAuthCard(
     BuildContext context,
     ColorScheme scheme,
-    DshColors dsh,
-  ) {
+    DshColors dsh, {
+    bool forCliPlugin = false,
+  }) {
     return Container(
       key: ValueKey('plugin-oauth-hub-card-${_spec.pluginId}'),
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: scheme.primaryContainer.withValues(alpha: 0.24),
+        color: (forCliPlugin
+                ? scheme.surfaceContainerHighest.withValues(alpha: 0.42)
+                : scheme.primaryContainer.withValues(alpha: 0.24)),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: scheme.primary.withValues(alpha: 0.32),
+          color: (forCliPlugin ? scheme.outlineVariant : scheme.primary)
+              .withValues(alpha: forCliPlugin ? 0.45 : 0.32),
         ),
       ),
       child: Column(
@@ -1282,22 +1286,31 @@ class _PluginCredentialsSheetState
         children: [
           Row(
             children: [
-              Icon(AppIcons.webConsole, size: 16, color: scheme.primary),
+              Icon(
+                AppIcons.webConsole,
+                size: 16,
+                color: forCliPlugin ? scheme.onSurfaceVariant : scheme.primary,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '官方本地网页版授权',
+                  forCliPlugin ? '官方本地网页版托管授权' : '官方本地网页版授权',
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-              _TinyTag(label: '推荐', color: scheme.primary),
+              _TinyTag(
+                label: forCliPlugin ? '网页版可用' : '推荐',
+                color: forCliPlugin ? scheme.secondary : scheme.primary,
+              ),
             ],
           ),
           const SizedBox(height: 6),
           Text(
-            '通过官方 agy --hub 本地页面完成托管 OAuth / 账号重连，外部登录页自动调用 Chrome Custom Tabs，关闭返回后配置立即同步到原生聊天。',
+            forCliPlugin
+                ? '官方 agy --hub 本地网页版使用云端托管 OAuth，完成连接后可在网页版中立即使用「${widget.displayName}」；但当前版本 agy acp 原生聊天的命令行工具仍需本地 token.json，若要在原生聊天直接使用请先完成上方的本地 CLI 授权。'
+                : '通过官方 agy --hub 本地页面完成托管 OAuth / 账号重连，外部登录页自动调用 Chrome Custom Tabs，关闭返回后自动同步配置与对话。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.4,
@@ -1317,7 +1330,9 @@ class _PluginCredentialsSheetState
             label: Text(
               _openingHub
                   ? '正在启动官方本地网页版…'
-                  : '通过官方本地网页版完成授权（推荐）',
+                  : (forCliPlugin
+                        ? '打开官方本地网页版授权 / 使用'
+                        : '通过官方本地网页版完成授权（推荐）'),
             ),
           ),
         ],
@@ -1826,9 +1841,17 @@ class _PluginCredentialsSheetState
                   const SizedBox(height: 12),
                 ],
                 if (_spec.hasOAuth) ...[
-                  _buildOfficialHubOAuthCard(context, scheme, dsh),
+                  if (firstCliLauncher == null)
+                    _buildOfficialHubOAuthCard(context, scheme, dsh),
                   for (final srv in _spec.oauthServers)
                     _buildOAuthServerCard(context, srv, scheme, dsh),
+                  if (firstCliLauncher != null)
+                    _buildOfficialHubOAuthCard(
+                      context,
+                      scheme,
+                      dsh,
+                      forCliPlugin: true,
+                    ),
                   if (firstCliLauncher != null) ...[
                     OutlinedButton.icon(
                       key: ValueKey(

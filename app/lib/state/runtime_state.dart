@@ -465,6 +465,12 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
     await start(extraBinds: extraBinds, workingDir: workingDir);
   }
 
+  /// Restarts only `agy acp` while keeping `agy --hub` and foreground service
+  /// alive so native chat reloads conversations and plugin auth written by Hub.
+  Future<void> restartAcp() async {
+    await ref.read(runtimeChannelProvider).restartAcp();
+  }
+
   Future<void> reset({bool keepHome = true}) async {
     await ref.read(runtimeChannelProvider).reset(keepHome: keepHome);
   }
@@ -534,4 +540,22 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
 final localRuntimeProvider =
     NotifierProvider<LocalRuntimeController, LocalRuntimeState>(
       LocalRuntimeController.new,
+    );
+
+/// Monotonic revision bumped whenever the native Android client mutates a local
+/// conversation (creating a session, sending/completing a prompt, or deleting/
+/// cleaning sessions). `HubController` compares this against the revision
+/// captured when local `agy --hub` booted to detect stale Hub caches.
+class LocalNativeConversationSeq extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() {
+    state = state + 1;
+  }
+}
+
+final localNativeConversationSeqProvider =
+    NotifierProvider<LocalNativeConversationSeq, int>(
+      LocalNativeConversationSeq.new,
     );

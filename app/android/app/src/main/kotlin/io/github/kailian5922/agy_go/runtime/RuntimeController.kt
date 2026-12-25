@@ -931,6 +931,36 @@ class RuntimeController private constructor(private val context: Context) {
     }
 
     /**
+     * Restarts ONLY the `agy acp` child process so its in-memory conversation/summary
+     * cache and plugin/auth state reload fresh disk updates written by a sibling local
+     * `agy --hub` process, while keeping `hubProcess`, `remoteControlProcess`, and
+     * [AgyService] untouched.
+     */
+    fun restartAcp(onComplete: (() -> Unit)? = null) {
+        worker.execute {
+            val (prevProc, shouldStart) = synchronized(lock) {
+                val activeOrStarting = process != null || phase == "running" || phase == "starting"
+                if (maintenanceModeEnabled || phase == "installing" || !activeOrStarting) {
+                    Pair(null, false)
+                } else {
+                    val p = detachProcessLocked()
+                    refreshInstalledStateLocked()
+                    Pair(p, installedVersion != null)
+                }
+            }
+            if (prevProc != null) {
+                appendLog("[runtime] restarting agy acp to sync disk state (preserving hub)", "system")
+                prevProc.stop()
+            }
+            emitStatus()
+            if (shouldStart) {
+                startInternal(autoRestartGen = null)
+            }
+            onComplete?.invoke()
+        }
+    }
+
+    /**
      * Fast non-reentrant process reap invoked from [AgyService.onTaskRemoved] when the user
      * swipes AGY Go out of Android Recents. Detaches all managed processes immediately and
      * terminates their process trees with a tight grace window so no orphan PRoot/Appine/agy

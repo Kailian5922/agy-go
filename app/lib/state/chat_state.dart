@@ -2670,6 +2670,9 @@ class ChatController extends Notifier<ChatState> {
     required List<AcpContentBlock> blocks,
     required int myGen,
   }) async {
+    if (conn.isLocal && ref.mounted) {
+      ref.read(localNativeConversationSeqProvider.notifier).bump();
+    }
     try {
       final result = await _sendPromptWithCancelSettle(conn, sid, blocks, myGen);
       if (result == null ||
@@ -2826,6 +2829,10 @@ class ChatController extends Notifier<ChatState> {
           error: e.toString(),
         ),
       );
+    } finally {
+      if (conn.isLocal && ref.mounted) {
+        ref.read(localNativeConversationSeqProvider.notifier).bump();
+      }
     }
   }
 
