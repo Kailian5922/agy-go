@@ -253,7 +253,7 @@ index 5ebfb1d..145d038 100644
          interest: u32,
          deadline: Option<std::time::Instant>,
 diff --git a/core/kernel/src/vfs/fuse.rs b/core/kernel/src/vfs/fuse.rs
-index be52b9a..d71007f 100644
+index be52b9a..870e719 100644
 --- a/core/kernel/src/vfs/fuse.rs
 +++ b/core/kernel/src/vfs/fuse.rs
 @@ -638,7 +638,7 @@ impl Conn {
@@ -265,7 +265,274 @@ index be52b9a..d71007f 100644
                      return true;
                  }
                  ns = n.parent.clone();
-@@ -3543,6 +3543,170 @@ pub(crate) fn snapshot(
+@@ -1937,9 +1937,11 @@ impl Node {
+     }
+ }
+ 
+-/// Whether something valid `until` and fetched by syscall `token` can be used now.
++/// Whether something valid `until`, or fetched at sequence `t` at or after this syscall started
++/// (`token()`), can be used now.
+ fn fresh(until: Option<Instant>, t: u64) -> bool {
+-    (t != 0 && t == token()) || until.is_some_and(|u| Instant::now() < u)
++    let cur = token();
++    (t != 0 && cur != 0 && t >= cur) || until.is_some_and(|u| Instant::now() < u)
+ }
+ 
+ impl Fuses {
+@@ -2083,12 +2085,22 @@ impl Fuses {
+     /// so following parents always ends at a root. The root's node id is EIO; ENOTCONN when `dir`
+     /// is gone (its instance went while the request was answered).
+     pub fn enter(&mut self, dir: FuseId, name: &[u8], e: &Entry) -> Result<FuseId, Errno> {
++        let seq = if token() != 0 { next_seq() } else { 0 };
++        self.enter_at(dir, name, e, seq)
++    }
++
++    pub fn enter_at(
++        &mut self,
++        dir: FuseId,
++        name: &[u8],
++        e: &Entry,
++        seq: u64,
++    ) -> Result<FuseId, Errno> {
+         let dev = self.nodes.get(&dir).ok_or(Errno::ENOTCONN)?.dev;
+         // The root's node id names no entry (6.1's invalid_nodeid)
+         if e.nodeid == ROOT_ID {
+             return Err(Errno::EIO);
+         }
+-        let t = token();
+         let known = self
+             .by_nodeid
+             .get(&(dev, e.nodeid))
+@@ -2160,17 +2172,23 @@ impl Fuses {
+             n.parent = dir;
+             n.name = name.to_vec();
+         }
+-        n.attr = e.attr;
+-        n.attr_until = e.attr_until;
+-        n.attr_token = t;
+-        n.attr_seen = true;
+-        n.link = None;
++        if n.attr_token <= seq {
++            n.attr = e.attr;
++            n.attr_until = e.attr_until;
++            n.attr_token = seq;
++            n.attr_seen = true;
++            if n.link.as_ref().is_none_or(|(_, prev)| *prev <= seq) {
++                n.link = None;
++            }
++        }
+         clear_lookup_error(dir, name);
+-        self.nodes
+-            .get_mut(&dir)
+-            .unwrap()
+-            .children
+-            .insert(name.to_vec(), (Some(id), e.entry_until, t));
++        let children = &mut self.nodes.get_mut(&dir).unwrap().children;
++        let keep_newer = children
++            .get(name)
++            .is_some_and(|&(_, _, prev_seq)| prev_seq > seq);
++        if !keep_newer {
++            children.insert(name.to_vec(), (Some(id), e.entry_until, seq));
++        }
+         Ok(id)
+     }
+ 
+@@ -2429,10 +2447,28 @@ impl Fuses {
+     }
+ 
+     /// Records that directory `dir` has no `name`, for `until` and this syscall.
++    #[cfg(test)]
+     pub fn enter_negative(&mut self, dir: FuseId, name: &[u8], until: Option<Instant>) {
++        let seq = if token() != 0 { next_seq() } else { 0 };
++        self.enter_negative_at(dir, name, until, seq);
++    }
++
++    pub fn enter_negative_at(
++        &mut self,
++        dir: FuseId,
++        name: &[u8],
++        until: Option<Instant>,
++        seq: u64,
++    ) {
+         clear_lookup_error(dir, name);
+         if let Some(n) = self.nodes.get_mut(&dir) {
+-            n.children.insert(name.to_vec(), (None, until, token()));
++            let keep_newer = n
++                .children
++                .get(name)
++                .is_some_and(|&(_, _, prev_seq)| prev_seq > seq);
++            if !keep_newer {
++                n.children.insert(name.to_vec(), (None, until, seq));
++            }
+         }
+     }
+ 
+@@ -2461,7 +2497,15 @@ impl Fuses {
+ 
+     /// Node `id`'s attributes as the daemon just reported them, valid until `until`.
+     pub fn set_attr(&mut self, id: FuseId, attr: Attr, until: Option<Instant>) {
++        let seq = if token() != 0 { next_seq() } else { 0 };
++        self.set_attr_at(id, attr, until, seq);
++    }
++
++    pub fn set_attr_at(&mut self, id: FuseId, attr: Attr, until: Option<Instant>, seq: u64) {
+         if let Some(n) = self.nodes.get_mut(&id) {
++            if n.attr_token > seq {
++                return;
++            }
+             // The type is the node's for good (a reply giving another one is ignored there)
+             let kind = n.attr.mode & mode::S_IFMT;
+             n.attr = Attr {
+@@ -2469,7 +2513,7 @@ impl Fuses {
+                 ..attr
+             };
+             n.attr_until = until;
+-            n.attr_token = token();
++            n.attr_token = seq;
+             n.attr_seen = true;
+         }
+     }
+@@ -2482,17 +2526,21 @@ impl Fuses {
+         }
+     }
+ 
+-    /// Symlink `id`'s target, when this syscall has read it.
++    /// Symlink `id`'s target, when read at or after this syscall started.
+     pub fn link(&self, id: FuseId) -> Option<&[u8]> {
++        let cur = token();
+         match &self.nodes.get(&id)?.link {
+-            Some((target, t)) if *t == token() => Some(target),
++            Some((target, t)) if *t != 0 && cur != 0 && *t >= cur => Some(target),
+             _ => None,
+         }
+     }
+ 
+-    pub fn set_link(&mut self, id: FuseId, target: Vec<u8>) {
++    pub fn set_link_at(&mut self, id: FuseId, target: Vec<u8>, seq: u64) {
+         if let Some(n) = self.nodes.get_mut(&id) {
+-            n.link = Some((target, token()));
++            if n.link.as_ref().is_some_and(|(_, prev_seq)| *prev_seq > seq) {
++                return;
++            }
++            n.link = Some((target, seq));
+         }
+     }
+ 
+@@ -2729,11 +2777,18 @@ pub(crate) fn token() -> u64 {
+     TOKEN.get()
+ }
+ 
+-/// A new syscall starts on this thread: what the last one read stops counting as fresh, and
+-/// the program copies it kept go.
++static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++
++/// Allocates the next strictly increasing sequence number shared by syscall start tokens and
++/// FUSE cache refreshes.
++fn next_seq() -> u64 {
++    NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
++}
++
++/// A new syscall starts on this thread: what earlier requests fetched before this syscall
++/// started stops counting as fresh (unless still within its TTL), and the program copies it kept go.
+ pub(crate) fn new_syscall() {
+-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+-    TOKEN.set(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
++    TOKEN.set(next_seq());
+     if LOOKUP_ERRORS.with_borrow(|e| !e.is_empty()) {
+         LOOKUP_ERRORS.with_borrow_mut(Vec::clear);
+     }
+@@ -2885,11 +2940,12 @@ pub(crate) fn serve(
+         }
+         Query::Readlink(id) => {
+             let (conn, nodeid) = target(&vfs, id)?;
++            let seq = next_seq();
+             let target = call(cx, &conn, op::READLINK, nodeid, &[])?;
+             if target.is_empty() || target.contains(&0) {
+                 return Err(Errno::EIO);
+             }
+-            vfs.fuse_mut().set_link(id, target);
++            vfs.fuse_mut().set_link_at(id, target, seq);
+             Ok(())
+         }
+     }
+@@ -2914,9 +2970,10 @@ pub(crate) fn lookup(
+         return Err(Errno::ENAMETOOLONG);
+     }
+     let (conn, nodeid) = target(vfs, dir)?;
++    let seq = next_seq();
+     let reply = match call(cx, &conn, op::LOOKUP, nodeid, &Args::default().name(name).0) {
+         Err(Errno::ENOENT) => {
+-            vfs.fuse_mut().enter_negative(dir, name, None);
++            vfs.fuse_mut().enter_negative_at(dir, name, None, seq);
+             return Err(Errno::ENOENT);
+         }
+         r => r?,
+@@ -2943,14 +3000,14 @@ pub(crate) fn lookup(
+                         .flatten()
+                 })
+                 .flatten();
+-            let id = vfs.fuse_mut().enter(dir, name, &e)?;
++            let id = vfs.fuse_mut().enter_at(dir, name, &e, seq)?;
+             if let Some(pages) = inval {
+                 invalidate_pages(cx, &pages, 0, u64::MAX);
+             }
+             Ok(id)
+         }
+         Err(until) => {
+-            vfs.fuse_mut().enter_negative(dir, name, until);
++            vfs.fuse_mut().enter_negative_at(dir, name, until, seq);
+             Err(Errno::ENOENT)
+         }
+     }
+@@ -2995,6 +3052,7 @@ fn getattr_inner(
+         .u32(if fh.is_some() { GETATTR_FH } else { 0 })
+         .u32(0)
+         .u64(fh.unwrap_or(0));
++    let seq = next_seq();
+     let reply = request(
+         cx,
+         &cx.cred(),
+@@ -3005,7 +3063,7 @@ fn getattr_inner(
+     )?;
+     let (attr, until) = attr_out(&reply, conn.borrow().user_ns())?;
+     let invalidate = auto_inval_check && conn.borrow().flags & init::AUTO_INVAL_DATA != 0;
+-    update_attr(cx, vfs, id, attr, until, invalidate)
++    update_attr(cx, vfs, id, attr, until, invalidate, seq)
+ }
+ 
+ fn fetch_statx(
+@@ -3024,11 +3082,12 @@ fn fetch_statx(
+             .u64(fh.unwrap_or(0))
+             .u32(0)
+             .u32(mask);
++        let seq = next_seq();
+         match call(cx, &conn, op::STATX, nodeid, &args.0) {
+             Ok(reply) => {
+                 let (attr, until) = statx_out(&reply, conn.borrow().user_ns())?;
+                 let invalidate = conn.borrow().flags & init::AUTO_INVAL_DATA != 0;
+-                return update_attr(cx, vfs, id, attr, until, invalidate);
++                return update_attr(cx, vfs, id, attr, until, invalidate, seq);
+             }
+             Err(Errno::ENOSYS) => {}
+             Err(e) => return Err(e),
+@@ -3044,6 +3103,7 @@ fn update_attr(
+     attr: Attr,
+     until: Option<Instant>,
+     invalidate: bool,
++    seq: u64,
+ ) -> Result<Attr, Errno> {
+     let (res, inval_pages) = {
+         let mut f = vfs.fuse_mut();
+@@ -3056,7 +3116,7 @@ fn update_attr(
+             && (attr.size != n.attr.size || attr.mtime_ns != n.attr.mtime_ns))
+             .then(|| n.pages.upgrade())
+             .flatten();
+-        f.set_attr(id, attr, until);
++        f.set_attr_at(id, attr, until, seq);
+         (f.node(id).attr, inval)
+     };
+     if let Some(pages) = inval_pages {
+@@ -3543,6 +3603,170 @@ pub(crate) fn snapshot(
      Ok(file)
  }
  
@@ -436,6 +703,81 @@ index be52b9a..d71007f 100644
  #[cfg(test)]
  pub(crate) mod tests {
      use super::*;
+@@ -4000,6 +4224,74 @@ pub(crate) mod tests {
+         assert!(f.get(a).is_none() && f.root_of(0x30).is_none());
+     }
+ 
++    #[test]
++    fn concurrent_zero_ttl_lookups_do_not_invalidate_earlier_syscalls() {
++        let mut f = Fuses::default();
++        let root = f.add(Rc::new(RefCell::new(conn(Options {
++            rootmode: Some(mode::S_IFDIR | 0o755),
++            ..Options::default()
++        }))));
++        let make_entry = |nodeid, size, mode| Entry {
++            nodeid,
++            attr: Attr {
++                ino: nodeid,
++                size,
++                mode,
++                nlink: 1,
++                ..Attr::default()
++            },
++            entry_until: None,
++            attr_until: None,
++        };
++
++        // Simulate two overlapping syscalls: T1 starts first, then T2 starts.
++        new_syscall();
++        let t1 = token();
++        new_syscall();
++        let t2 = token();
++        assert!(t2 > t1);
++
++        // T1 begins a lookup before T2 refreshes; T2's newer lookup arrives first.
++        let seq1 = next_seq();
++        let seq2 = next_seq();
++        let dir_id = f
++            .enter_at(root, b"d", &make_entry(2, 4096, mode::S_IFDIR | 0o755), seq2)
++            .unwrap();
++        let link_id = f
++            .enter_at(
++                dir_id,
++                b"l",
++                &make_entry(3, 5, mode::S_IFLNK | 0o777),
++                seq2,
++            )
++            .unwrap();
++        f.set_link_at(link_id, b"new-target".to_vec(), seq2);
++        f.enter_negative_at(dir_id, b"missing", None, seq2);
++
++        // T1's stale reply (seq1 < seq2) must not clobber T2's fresher attrs/link/dentry.
++        assert_eq!(
++            f.enter_at(root, b"d", &make_entry(2, 128, mode::S_IFDIR | 0o755), seq1),
++            Ok(dir_id)
++        );
++        f.set_link_at(link_id, b"old-target".to_vec(), seq1);
++
++        // Both T1 and T2 see T2's fresh positive entry, negative entry, attrs, and link.
++        for tok in [t1, t2] {
++            TOKEN.set(tok);
++            assert_eq!(f.cached_child(root, b"d"), Some(Ok(dir_id)));
++            assert_eq!(f.node(dir_id).fresh_attr().map(|a| a.size), Some(4096));
++            assert_eq!(f.cached_child(dir_id, b"missing"), Some(Err(Errno::ENOENT)));
++            assert_eq!(f.link(link_id), Some(b"new-target".as_slice()));
++        }
++
++        // A subsequent syscall T3 starting after seq2 must still miss (zero TTL preserved).
++        new_syscall();
++        assert_eq!(f.cached_child(root, b"d"), None);
++        assert!(f.node(dir_id).fresh_attr().is_none());
++        assert_eq!(f.cached_child(dir_id, b"missing"), None);
++        assert_eq!(f.link(link_id), None);
++    }
++
+     #[test]
+     fn expired_entries_retain_their_dentry_until_invalidated() {
+         new_syscall();
 diff --git a/core/kernel/src/vfs/mod.rs b/core/kernel/src/vfs/mod.rs
 index 5e687c4..737cc27 100644
 --- a/core/kernel/src/vfs/mod.rs

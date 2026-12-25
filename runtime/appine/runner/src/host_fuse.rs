@@ -131,6 +131,7 @@ enum OpenKind {
     Dir {
         fd: OwnedFd,
         entries: Vec<DirEntrySnap>,
+        loaded: bool,
     },
 }
 
@@ -138,6 +139,12 @@ struct OpenHandle {
     nodeid: u64,
     kind: OpenKind,
 }
+
+/// Short positive entry/attribute cache validity (100 ms) so repeated path walks across shared
+/// prefixes like `/root/.gemini/config/plugins/...` avoid redundant FUSE roundtrips while
+/// keeping cross-VM / host edits visible almost immediately. Guest mutations still invalidate
+/// immediately in Appine's kernel, and `ENOENT` remains uncached (`0` TTL).
+const DEFAULT_CACHE_TTL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Stateful Linux FUSE 7.x passthrough filesystem rooted at a single host directory.
 pub struct HostFuse {
@@ -147,10 +154,16 @@ pub struct HostFuse {
     next_nodeid: u64,
     handles: HashMap<u64, OpenHandle>,
     next_fh: u64,
+    cache_ttl_sec: u64,
+    cache_ttl_nsec: u32,
 }
 
 impl HostFuse {
     pub fn new(root_path: PathBuf) -> std::io::Result<Self> {
+        Self::with_cache_ttl(root_path, DEFAULT_CACHE_TTL)
+    }
+
+    pub fn with_cache_ttl(root_path: PathBuf, ttl: std::time::Duration) -> std::io::Result<Self> {
         let canonical = fs::canonicalize(&root_path)?;
         let mut nodes = HashMap::new();
         nodes.insert(
@@ -168,6 +181,8 @@ impl HostFuse {
             next_nodeid: 2,
             handles: HashMap::new(),
             next_fh: 1,
+            cache_ttl_sec: ttl.as_secs(),
+            cache_ttl_nsec: ttl.subsec_nanos(),
         })
     }
 
@@ -184,7 +199,10 @@ impl HostFuse {
                 Ok(m) => m,
                 Err(Errno::ENODEV) => break,
                 Err(Errno::EINTR) => continue,
-                Err(_) => break,
+                Err(err) => {
+                    eprintln!("appine-run: host-fuse exited unexpectedly on read: {err:?}");
+                    break;
+                }
             };
             if let Some(reply) = self.handle_message(&msg)
                 && should_break_on_fuse_write_result(machine.fuse_write(dev, &reply))
@@ -313,7 +331,7 @@ impl HostFuse {
         let child_path = self.child_path(parent, name)?;
         let st = host_lstat(&child_path)?;
         let nodeid = self.register_node(child_path, &st);
-        Ok(encode_entry_out(nodeid, &st))
+        Ok(self.encode_entry_out(nodeid, &st))
     }
 
     fn op_getattr(&self, nodeid: u64, body: &[u8]) -> Result<Vec<u8>, i32> {
@@ -340,7 +358,7 @@ impl HostFuse {
                 Err(e) => return Err(e),
             }
         };
-        Ok(encode_attr_out(&st))
+        Ok(self.encode_attr_out(&st))
     }
 
     fn op_setattr(&self, nodeid: u64, body: &[u8]) -> Result<Vec<u8>, i32> {
@@ -465,7 +483,7 @@ impl HostFuse {
         } else {
             host_lstat(&path)?
         };
-        Ok(encode_attr_out(&st))
+        Ok(self.encode_attr_out(&st))
     }
 
     fn op_readlink(&self, nodeid: u64) -> Result<Vec<u8>, i32> {
@@ -489,7 +507,7 @@ impl HostFuse {
         }
         let st = host_lstat(&link_path)?;
         let nodeid = self.register_node(link_path, &st);
-        Ok(encode_entry_out(nodeid, &st))
+        Ok(self.encode_entry_out(nodeid, &st))
     }
 
     fn op_mknod(&mut self, parent: u64, body: &[u8]) -> Result<Vec<u8>, i32> {
@@ -529,7 +547,7 @@ impl HostFuse {
         }
         let st = host_lstat(&child_path)?;
         let nodeid = self.register_node(child_path, &st);
-        Ok(encode_entry_out(nodeid, &st))
+        Ok(self.encode_entry_out(nodeid, &st))
     }
 
     fn op_mkdir(&mut self, parent: u64, body: &[u8]) -> Result<Vec<u8>, i32> {
@@ -545,7 +563,7 @@ impl HostFuse {
         }
         let st = host_lstat(&child_path)?;
         let nodeid = self.register_node(child_path, &st);
-        Ok(encode_entry_out(nodeid, &st))
+        Ok(self.encode_entry_out(nodeid, &st))
     }
 
     fn op_unlink(&mut self, parent: u64, body: &[u8], is_rmdir: bool) -> Result<Vec<u8>, i32> {
@@ -626,7 +644,7 @@ impl HostFuse {
         }
         let st = host_lstat(&new_path)?;
         let nodeid = self.register_node(new_path, &st);
-        Ok(encode_entry_out(nodeid, &st))
+        Ok(self.encode_entry_out(nodeid, &st))
     }
 
     fn op_open(&mut self, nodeid: u64, body: &[u8]) -> Result<Vec<u8>, i32> {
@@ -664,7 +682,7 @@ impl HostFuse {
         let st = host_fstat(fd.as_raw_fd())?;
         let nodeid = self.register_node(child_path, &st);
         let fh = self.alloc_handle(nodeid, OpenKind::File(fd));
-        let mut out = encode_entry_out(nodeid, &st);
+        let mut out = self.encode_entry_out(nodeid, &st);
         out.extend_from_slice(&encode_open_out(fh, 0));
         Ok(out)
     }
@@ -810,8 +828,14 @@ impl HostFuse {
             return Err(last_errno());
         }
         let fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-        let entries = read_dir_entries(fd.as_raw_fd(), &path)?;
-        let fh = self.alloc_handle(nodeid, OpenKind::Dir { fd, entries });
+        let fh = self.alloc_handle(
+            nodeid,
+            OpenKind::Dir {
+                fd,
+                entries: Vec::new(),
+                loaded: false,
+            },
+        );
         Ok(encode_open_out(fh, 0))
     }
 
@@ -827,11 +851,17 @@ impl HostFuse {
             .map(|n| n.path.clone())
             .ok_or(libc::EBADF)?;
         let handle = self.handles.get_mut(&fh).ok_or(libc::EBADF)?;
-        let OpenKind::Dir { fd, entries } = &mut handle.kind else {
+        let OpenKind::Dir {
+            fd,
+            entries,
+            loaded,
+        } = &mut handle.kind
+        else {
             return Err(libc::ENOTDIR);
         };
-        if offset == 0 {
+        if !*loaded || offset == 0 {
             *entries = read_dir_entries(fd.as_raw_fd(), &dir_path)?;
+            *loaded = true;
         }
         let mut out = Vec::with_capacity(size.min(16 * 1024));
         for (idx, ent) in entries.iter().enumerate().skip(offset) {
@@ -1005,6 +1035,14 @@ impl HostFuse {
                 OpenKind::Dir { fd, .. } => fd.as_raw_fd(),
             })
     }
+
+    fn encode_entry_out(&self, nodeid: u64, st: &libc::stat) -> Vec<u8> {
+        encode_entry_out_with_ttl(nodeid, st, self.cache_ttl_sec, self.cache_ttl_nsec)
+    }
+
+    fn encode_attr_out(&self, st: &libc::stat) -> Vec<u8> {
+        encode_attr_out_with_ttl(st, self.cache_ttl_sec, self.cache_ttl_nsec)
+    }
 }
 
 /// Translates guest arm64 Linux open flags to host `libc::O_*` flags.
@@ -1150,23 +1188,22 @@ fn encode_fuse_attr(w: &mut Writer, st: &libc::stat) {
     w.u32(0); // flags
 }
 
-fn encode_entry_out(nodeid: u64, st: &libc::stat) -> Vec<u8> {
+fn encode_entry_out_with_ttl(nodeid: u64, st: &libc::stat, ttl_sec: u64, ttl_nsec: u32) -> Vec<u8> {
     let mut w = Writer::with_capacity(128);
     w.u64(nodeid);
     w.u64(0); // generation
-    // Zero validity ensures instant visibility of host <-> guest file edits.
-    w.u64(0); // entry_valid
-    w.u64(0); // attr_valid
-    w.u32(0); // entry_valid_nsec
-    w.u32(0); // attr_valid_nsec
+    w.u64(ttl_sec); // entry_valid
+    w.u64(ttl_sec); // attr_valid
+    w.u32(ttl_nsec); // entry_valid_nsec
+    w.u32(ttl_nsec); // attr_valid_nsec
     encode_fuse_attr(&mut w, st);
     w.into_inner()
 }
 
-fn encode_attr_out(st: &libc::stat) -> Vec<u8> {
+fn encode_attr_out_with_ttl(st: &libc::stat, ttl_sec: u64, ttl_nsec: u32) -> Vec<u8> {
     let mut w = Writer::with_capacity(104);
-    w.u64(0); // attr_valid
-    w.u32(0); // attr_valid_nsec
+    w.u64(ttl_sec); // attr_valid
+    w.u32(ttl_nsec); // attr_valid_nsec
     w.u32(0); // dummy
     encode_fuse_attr(&mut w, st);
     w.into_inner()

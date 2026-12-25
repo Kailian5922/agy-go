@@ -363,6 +363,11 @@ class AgyHubProcess(
             add("NO_BROWSER=1")
             add("AGY_ENABLE_HUB=1")
             add("GOMEMLIMIT=1536MiB")
+            if (activeBackend == RuntimeBackend.APPINE) {
+                // Appine serializes guest syscalls on a single BKL; capping GOMAXPROCS avoids
+                // 8+ Go P threads spinning on BKL alongside sibling `agy acp` and Android WebView.
+                add("GOMAXPROCS=4")
+            }
             for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
                 add("$k=$v")
             }

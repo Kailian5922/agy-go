@@ -1166,6 +1166,198 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    #[test]
+    fn end_to_end_concurrent_guests_walk_deep_zero_ttl_host_fuse_without_livelock() {
+        let tmp = unique_temp_dir("e2e-concurrent-fuse");
+        let store_dir = tmp.join("store");
+        let host_bind_dir = tmp.join("shared_host");
+        let deep_dir = host_bind_dir.join("d1").join("d2").join("d3");
+        let host_elf_path = tmp.join("walk_probe.elf");
+        fs::create_dir_all(&store_dir).unwrap();
+        fs::create_dir_all(&deep_dir).unwrap();
+        fs::write(deep_dir.join("f.txt"), b"hello").unwrap();
+
+        let empty_tar_gz = minimal_empty_tar_gz();
+        let cancel = AtomicBool::new(false);
+        appine_kernel::import_rootfs_reader(
+            &store_dir,
+            Cursor::new(empty_tar_gz),
+            &cancel,
+            |_| {},
+        )
+        .expect("import minimal rootfs");
+
+        let elf_bytes = build_aarch64_concurrent_walk_probe_elf(40);
+        fs::write(&host_elf_path, &elf_bytes).unwrap();
+        appine_kernel::import_host_file(
+            &store_dir,
+            &host_elf_path,
+            "/usr/local/bin/walk_probe",
+            0o755,
+            true,
+            0,
+            0,
+        )
+        .expect("import walk_probe");
+        appine_kernel::sync_store(&store_dir).unwrap();
+
+        let opts = MachineOptions {
+            tier: Tier::Interpreter,
+            rootfs: Some(store_dir.clone()),
+            ..MachineOptions::default()
+        };
+        let machine = Arc::new(Machine::start(&opts).expect("start machine"));
+        let mut daemon = HostFuse::with_cache_ttl(host_bind_dir.clone(), std::time::Duration::ZERO)
+            .expect("HostFuse::with_cache_ttl");
+        let dev = machine
+            .mount_host_fuse(&[b"/mnt/a"], DEFAULT_MAX_READ)
+            .expect("mount_host_fuse");
+        let m_daemon = machine.clone();
+        let fuse_thread = thread::Builder::new()
+            .name("host-fuse-concurrent-test".into())
+            .spawn(move || daemon.serve_loop(&m_daemon, dev))
+            .expect("spawn fuse daemon");
+
+        let started = std::time::Instant::now();
+        let mut pids = Vec::new();
+        for _ in 0..8 {
+            let pid = machine
+                .spawn(
+                    b"/usr/local/bin/walk_probe",
+                    &[b"/usr/local/bin/walk_probe".to_vec()],
+                    &[],
+                    Stdio::Host,
+                )
+                .expect("spawn walk_probe");
+            pids.push(pid);
+        }
+        let statuses: Vec<ExitStatus> = pids.into_iter().map(|p| machine.wait(p)).collect();
+        let elapsed = started.elapsed();
+
+        machine.fuse_abort(dev);
+        let _ = fuse_thread.join();
+        drop(machine);
+        let _ = fs::remove_dir_all(&tmp);
+
+        for (i, st) in statuses.iter().enumerate() {
+            assert_eq!(
+                *st,
+                ExitStatus::Exited(0),
+                "worker {i} failed after {elapsed:?} (all statuses={statuses:?})"
+            );
+        }
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "concurrent deep FUSE walk took too long ({elapsed:?}), possible FUSE_RETRY livelock"
+        );
+    }
+
+    fn build_aarch64_concurrent_walk_probe_elf(iterations: u64) -> Vec<u8> {
+        const BASE_VADDR: u64 = 0x40_0000;
+        const CODE_OFF: usize = 0x100;
+        const DATA_OFF: usize = 0x300;
+        const TOTAL_SIZE: usize = 0x500;
+
+        let path_ok = b"/mnt/a/d1/d2/d3/f.txt\0";
+        let path_missing = b"/mnt/a/d1/d2/d3/missing.txt\0";
+        let off_ok = DATA_OFF;
+        let off_missing = off_ok + path_ok.len();
+        let va = |off: usize| BASE_VADDR + off as u64;
+
+        let mut insns: Vec<u32> = Vec::new();
+        let emit_mov64 = |insns: &mut Vec<u32>, reg: u32, val: u64| {
+            insns.push(0xd280_0000 | (((val & 0xffff) as u32) << 5) | reg);
+            if (val >> 16) & 0xffff != 0 {
+                insns.push(0xf2a0_0000 | ((((val >> 16) & 0xffff) as u32) << 5) | reg);
+            }
+            if (val >> 32) & 0xffff != 0 {
+                insns.push(0xf2c0_0000 | ((((val >> 32) & 0xffff) as u32) << 5) | reg);
+            }
+        };
+        let emit_movn = |insns: &mut Vec<u32>, reg: u32, inv: u16| {
+            insns.push(0x9280_0000 | (u32::from(inv) << 5) | reg);
+        };
+        let emit_svc = |insns: &mut Vec<u32>, nr: u64| {
+            emit_mov64(insns, 8, nr);
+            insns.push(0xd400_0001);
+        };
+        let emit_fail_if_neg = |insns: &mut Vec<u32>| {
+            insns.push(0xf100_001f); // cmp x0, #0
+            insns.push(0x5400_008a); // b.ge +4 insns
+            insns.push(0xcb00_03e0); // neg x0, x0
+            insns.push(0xd280_0bc8); // movz x8, #94 (SYS_exit_group)
+            insns.push(0xd400_0001); // svc #0
+        };
+
+        emit_mov64(&mut insns, 21, iterations);
+        let loop_top = insns.len();
+
+        // openat(AT_FDCWD, "/mnt/a/d1/d2/d3/f.txt", O_RDONLY, 0)
+        emit_movn(&mut insns, 0, 99);
+        emit_mov64(&mut insns, 1, va(off_ok));
+        emit_mov64(&mut insns, 2, 0);
+        emit_mov64(&mut insns, 3, 0);
+        emit_svc(&mut insns, 56);
+        emit_fail_if_neg(&mut insns);
+
+        // close(fd)
+        emit_svc(&mut insns, 57);
+        emit_fail_if_neg(&mut insns);
+
+        // openat(AT_FDCWD, "/mnt/a/d1/d2/d3/missing.txt", O_RDONLY, 0) -> expect -ENOENT (-2)
+        emit_movn(&mut insns, 0, 99);
+        emit_mov64(&mut insns, 1, va(off_missing));
+        emit_mov64(&mut insns, 2, 0);
+        emit_mov64(&mut insns, 3, 0);
+        emit_svc(&mut insns, 56);
+        insns.push(0xb100_081f); // cmn x0, #2 (sets Z iff x0 == -2)
+        insns.push(0x5400_0080); // b.eq +4 insns
+        insns.push(0xcb00_03e0); // neg x0, x0 (report unexpected errno)
+        insns.push(0xd280_0bc8); // movz x8, #94
+        insns.push(0xd400_0001); // svc #0
+
+        // subs x21, x21, #1; b.ne loop_top
+        insns.push(0xf100_06b5);
+        let branch_idx = insns.len();
+        let delta = (loop_top as i32) - (branch_idx as i32);
+        insns.push(0x5400_0001 | (((delta as u32) & 0x7_ffff) << 5));
+
+        // exit_group(0)
+        emit_mov64(&mut insns, 0, 0);
+        emit_svc(&mut insns, 94);
+
+        let mut elf = vec![0u8; TOTAL_SIZE];
+        elf[0..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[16..18].copy_from_slice(&2u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&183u16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        elf[24..32].copy_from_slice(&va(CODE_OFF).to_le_bytes());
+        elf[32..40].copy_from_slice(&64u64.to_le_bytes());
+        elf[52..54].copy_from_slice(&64u16.to_le_bytes());
+        elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+        elf[56..58].copy_from_slice(&1u16.to_le_bytes());
+        let ph = &mut elf[64..120];
+        ph[0..4].copy_from_slice(&1u32.to_le_bytes());
+        ph[4..8].copy_from_slice(&7u32.to_le_bytes());
+        ph[8..16].copy_from_slice(&0u64.to_le_bytes());
+        ph[16..24].copy_from_slice(&BASE_VADDR.to_le_bytes());
+        ph[24..32].copy_from_slice(&BASE_VADDR.to_le_bytes());
+        ph[32..40].copy_from_slice(&(TOTAL_SIZE as u64).to_le_bytes());
+        ph[40..48].copy_from_slice(&(TOTAL_SIZE as u64).to_le_bytes());
+        ph[48..56].copy_from_slice(&0x1000u64.to_le_bytes());
+        for (i, &insn) in insns.iter().enumerate() {
+            let at = CODE_OFF + i * 4;
+            elf[at..at + 4].copy_from_slice(&insn.to_le_bytes());
+        }
+        elf[off_ok..off_ok + path_ok.len()].copy_from_slice(path_ok);
+        elf[off_missing..off_missing + path_missing.len()].copy_from_slice(path_missing);
+        elf
+    }
+
+
     fn unique_temp_dir(prefix: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "agy-appine-{prefix}-{}-{}",

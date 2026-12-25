@@ -156,6 +156,7 @@ enum SafHandleKind {
     },
     Dir {
         entries: Vec<DirEntrySnap>,
+        fresh_from_open: bool,
     },
 }
 
@@ -411,7 +412,10 @@ impl SafFuse {
                 Ok(m) => m,
                 Err(Errno::ENODEV) => break,
                 Err(Errno::EINTR) => continue,
-                Err(_) => break,
+                Err(err) => {
+                    eprintln!("appine-run: saf-fuse exited unexpectedly on read: {err:?}");
+                    break;
+                }
             };
             if let Some(reply) = self.handle_message(&msg)
                 && crate::host_fuse::should_break_on_fuse_write_result(
@@ -780,7 +784,13 @@ impl SafFuse {
     fn op_opendir(&mut self, nodeid: u64) -> Result<Vec<u8>, i32> {
         let rel = self.node_rel_path(nodeid)?.to_owned();
         let entries = self.fetch_dir_entries(&rel)?;
-        let fh = self.alloc_handle(nodeid, SafHandleKind::Dir { entries });
+        let fh = self.alloc_handle(
+            nodeid,
+            SafHandleKind::Dir {
+                entries,
+                fresh_from_open: true,
+            },
+        );
         Ok(encode_open_out(fh, 0))
     }
 
@@ -791,16 +801,33 @@ impl SafFuse {
         let size = r.u32()? as usize;
         let nodeid = self.handles.get(&fh).ok_or(libc::EBADF)?.nodeid;
         if offset == 0 {
-            let rel = self.node_rel_path(nodeid)?.to_owned();
-            let fresh = self.fetch_dir_entries(&rel)?;
-            let handle = self.handles.get_mut(&fh).ok_or(libc::EBADF)?;
-            let SafHandleKind::Dir { entries } = &mut handle.kind else {
-                return Err(libc::ENOTDIR);
+            let needs_refresh = {
+                let handle = self.handles.get_mut(&fh).ok_or(libc::EBADF)?;
+                let SafHandleKind::Dir {
+                    fresh_from_open, ..
+                } = &mut handle.kind
+                else {
+                    return Err(libc::ENOTDIR);
+                };
+                if *fresh_from_open {
+                    *fresh_from_open = false;
+                    false
+                } else {
+                    true
+                }
             };
-            *entries = fresh;
+            if needs_refresh {
+                let rel = self.node_rel_path(nodeid)?.to_owned();
+                let fresh = self.fetch_dir_entries(&rel)?;
+                let handle = self.handles.get_mut(&fh).ok_or(libc::EBADF)?;
+                let SafHandleKind::Dir { entries, .. } = &mut handle.kind else {
+                    return Err(libc::ENOTDIR);
+                };
+                *entries = fresh;
+            }
         }
         let handle = self.handles.get(&fh).ok_or(libc::EBADF)?;
-        let SafHandleKind::Dir { entries } = &handle.kind else {
+        let SafHandleKind::Dir { entries, .. } = &handle.kind else {
             return Err(libc::ENOTDIR);
         };
         let mut out = Vec::with_capacity(size.min(16 * 1024));
@@ -1274,23 +1301,27 @@ fn encode_fuse_attr(w: &mut Writer, st: SafStat) {
     w.u32(0); // flags
 }
 
+/// Short positive entry/attribute cache validity (250 ms) to avoid redundant SAF ContentProvider
+/// roundtrips across repeated directory/tree traversals while keeping `ENOENT` uncached.
+const SAF_CACHE_TTL_NSEC: u32 = 250_000_000;
+
 fn encode_entry_out(nodeid: u64, st: SafStat) -> Vec<u8> {
     let mut w = Writer::with_capacity(128);
     w.u64(nodeid);
     w.u64(0);
     w.u64(0); // entry_valid
     w.u64(0); // attr_valid
-    w.u32(0);
-    w.u32(0);
+    w.u32(SAF_CACHE_TTL_NSEC); // entry_valid_nsec
+    w.u32(SAF_CACHE_TTL_NSEC); // attr_valid_nsec
     encode_fuse_attr(&mut w, st);
     w.into_inner()
 }
 
 fn encode_attr_out(st: SafStat) -> Vec<u8> {
     let mut w = Writer::with_capacity(104);
-    w.u64(0);
-    w.u32(0);
-    w.u32(0);
+    w.u64(0); // attr_valid
+    w.u32(SAF_CACHE_TTL_NSEC); // attr_valid_nsec
+    w.u32(0); // dummy
     encode_fuse_attr(&mut w, st);
     w.into_inner()
 }

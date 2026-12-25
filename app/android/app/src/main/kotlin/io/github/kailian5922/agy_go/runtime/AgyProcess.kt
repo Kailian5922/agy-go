@@ -300,6 +300,9 @@ class AgyProcess(
     private fun buildCommand(acpLogFile: File, activeBackend: RuntimeBackend): List<String> {
         executionMode = activeBackend.wireValue
         val extraGuestEnv = buildList {
+            if (activeBackend == RuntimeBackend.APPINE) {
+                add("GOMAXPROCS=4")
+            }
             for ((k, v) in AgyAuthHelper.environmentOverrides(authConfig)) {
                 add("$k=$v")
             }
