@@ -222,4 +222,114 @@ class AgyHubProcessTest {
         assertFalse(AgyHubProcess.shouldForwardHubServerLogLine("I1225 02:41:00.000001 12 server.go:42] serving request"))
         assertFalse(AgyHubProcess.shouldForwardHubServerLogLine("   "))
     }
+
+    @Test
+    fun redactHubLogLine_alsoRedactsSessionTokenJsonField() {
+        val redacted = AgyHubProcess.redactHubLogLine("""{"sessionToken":"sess_secret_42"}""")
+        assertFalse(redacted.contains("sess_secret_42"))
+        assertTrue(redacted.contains("\"sessionToken\":\"[REDACTED_TOKEN]\""))
+    }
+
+    @Test
+    fun loopbackAuthExchangeAndMint_sendsMatchingOriginAndMintsUnlimitedFreshTokens() {
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val capturedOrigins = mutableListOf<String>()
+        val capturedHosts = mutableListOf<String>()
+        var mintSeq = 0
+        val worker = Thread {
+            try {
+                // Serve 3 requests: 1x POST /auth + 2x POST /auth/mint (one chunked)
+                repeat(3) { idx ->
+                    server.accept().use { sock ->
+                        val reader = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream(), Charsets.ISO_8859_1))
+                        val requestLine = reader.readLine().orEmpty()
+                        val hdrs = HashMap<String, String>()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val colon = line.indexOf(':')
+                            if (colon > 0) {
+                                hdrs[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                            }
+                        }
+                        val contentLen = hdrs["content-length"]?.toIntOrNull() ?: 0
+                        val bodyChars = CharArray(contentLen)
+                        var read = 0
+                        while (read < contentLen) {
+                            val n = reader.read(bodyChars, read, contentLen - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        val body = String(bodyChars, 0, read)
+                        val host = hdrs["host"].orEmpty()
+                        val origin = hdrs["origin"].orEmpty()
+                        synchronized(capturedOrigins) {
+                            capturedHosts.add(host)
+                            capturedOrigins.add(origin)
+                        }
+                        val out = sock.getOutputStream()
+                        if (requestLine.startsWith("POST /auth ")) {
+                            if (origin != "http://localhost:$port" || host != "localhost:$port") {
+                                val resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 16\r\nConnection: close\r\n\r\nForbidden Origin"
+                                out.write(resp.toByteArray(Charsets.UTF_8))
+                            } else if (body.contains("boot-stdout-once")) {
+                                val json = """{"sessionToken":"session-csrf-36-char-token"}"""
+                                val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.length}\r\nConnection: close\r\n\r\n$json"
+                                out.write(resp.toByteArray(Charsets.UTF_8))
+                            } else {
+                                val resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                out.write(resp.toByteArray(Charsets.UTF_8))
+                            }
+                        } else if (requestLine.startsWith("POST /auth/mint ")) {
+                            val csrf = hdrs["x-codeium-csrf-token"].orEmpty()
+                            if (csrf != "session-csrf-36-char-token") {
+                                val resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                out.write(resp.toByteArray(Charsets.UTF_8))
+                            } else {
+                                mintSeq++
+                                val json = """{"bootstrapToken":"minted-fresh-$mintSeq"}"""
+                                if (idx == 2) {
+                                    // Verify chunked Transfer-Encoding response decoding as well.
+                                    val chunkHex = Integer.toHexString(json.toByteArray(Charsets.UTF_8).size)
+                                    val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n$chunkHex\r\n$json\r\n0\r\n\r\n"
+                                    out.write(resp.toByteArray(Charsets.UTF_8))
+                                } else {
+                                    val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.length}\r\nConnection: close\r\n\r\n$json"
+                                    out.write(resp.toByteArray(Charsets.UTF_8))
+                                }
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+            } catch (_: Exception) {
+                // Socket closed at end of test.
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+
+        try {
+            val exchanged = AgyHubProcess.exchangeBootstrapForSessionToken(port, "boot-stdout-once")
+            assertTrue("expected Token, got $exchanged", exchanged is AgyHubProcess.SessionOutcome.Token)
+            val sessionTok = (exchanged as AgyHubProcess.SessionOutcome.Token).sessionToken
+            assertEquals("session-csrf-36-char-token", sessionTok)
+
+            val mint1 = AgyHubProcess.requestMintedBootstrapToken(port, sessionTok)
+            assertEquals(AgyHubProcess.MintOutcome.Token("minted-fresh-1"), mint1)
+
+            val mint2 = AgyHubProcess.requestMintedBootstrapToken(port, sessionTok)
+            assertEquals(AgyHubProcess.MintOutcome.Token("minted-fresh-2"), mint2)
+
+            worker.join(2000)
+            assertEquals(listOf("localhost:$port", "localhost:$port", "localhost:$port"), capturedHosts)
+            assertEquals(
+                listOf("http://localhost:$port", "http://localhost:$port", "http://localhost:$port"),
+                capturedOrigins,
+            )
+        } finally {
+            runCatching { server.close() }
+        }
+    }
 }

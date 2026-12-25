@@ -23,7 +23,7 @@ final _fragmentTokenRegex = RegExp(
   caseSensitive: false,
 );
 final _jsonSecretRegex = RegExp(
-  r'("(?:csrfToken|bootstrapToken|x-codeium-csrf-token)"\s*:\s*")[^"]+(")',
+  r'("(?:csrfToken|sessionToken|bootstrapToken|x-codeium-csrf-token)"\s*:\s*")[^"]+(")',
   caseSensitive: false,
 );
 
@@ -844,16 +844,20 @@ class HubController extends Notifier<HubState> {
         bootstrapToken: _sshInitialToken,
       );
 
+      final portMismatchWarn = tunnel.localPort != remotePort
+          ? '本地端口 $remotePort 已被占用，当前改用 localhost:${tunnel.localPort} 转发；若远端网页鉴权出现 403，请先停止本机 Hub 后重试。'
+          : null;
       state = state.copyWith(
         phase: HubPhase.running,
         localPort: tunnel.localPort,
         remotePort: remotePort,
         url: forwardedUrl,
         clearError: true,
-        warning: cliErr,
+        warning: cliErr ?? portMismatchWarn,
         logs: [
           ...redactedLogs,
           '[ssh-hub] 已转发 localhost:${tunnel.localPort} -> 远端 127.0.0.1:$remotePort',
+          if (portMismatchWarn != null) '[ssh-hub] $portMismatchWarn',
         ],
       );
       return HubStartResult.ok(port: tunnel.localPort, url: forwardedUrl);

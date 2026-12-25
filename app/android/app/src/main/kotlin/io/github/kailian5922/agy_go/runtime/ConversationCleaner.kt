@@ -68,6 +68,7 @@ object ConversationCleaner {
         excludeIds: Set<String> = emptySet(),
         knownNonEmptyIds: Set<String> = emptySet(),
         extraCandidateIds: Set<String> = emptySet(),
+        includeCliList: Boolean = false,
     ): ScanResult = scanEmptyConversations(
         context = context,
         installer = installer,
@@ -76,6 +77,7 @@ object ConversationCleaner {
         excludeIds = excludeIds,
         knownNonEmptyIds = knownNonEmptyIds,
         extraCandidateIds = extraCandidateIds,
+        includeCliList = includeCliList,
     )
 
     fun scanEmptyConversations(
@@ -86,10 +88,16 @@ object ConversationCleaner {
         excludeIds: Set<String> = emptySet(),
         knownNonEmptyIds: Set<String> = emptySet(),
         extraCandidateIds: Set<String> = emptySet(),
+        includeCliList: Boolean = false,
     ): ScanResult {
         val cliDataDirs = dataDirsFor(installer.homeDir)
-        val canRunCli = canRunCli(installer, backend)
-        val cliListed = if (canRunCli) {
+        // Pure on-disk scanning avoids spawning an extra full Antigravity Language Server VM
+        // (`agy conversations list`) alongside live `agy acp` / `agy --hub` processes, which
+        // caused multi-Appine contention and 30s+ teardown stalls whenever RemoteControlSheet
+        // opened. All summary indexes (`conversation_summaries.db`, `jetbox_summaries_proto.pb`,
+        // `agyhub_summaries_proto.pb`, `cache/conversation_metadata.json`, `conversations/*`,
+        // and `brain/*`) are inspected directly below in < 20ms.
+        val cliListed = if (includeCliList && canRunCli(installer, backend)) {
             runCliList(context, installer, authConfig, backend)
         } else {
             emptyList()

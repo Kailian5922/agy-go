@@ -172,15 +172,22 @@ impl HostFuse {
     }
 
     /// Serves FUSE requests from `machine` for mounted device `dev` until aborted (`ENODEV`).
+    ///
+    /// Matches Linux `/dev/fuse` daemon semantics: `fuse_write` returning `ENOENT` means the
+    /// replied request was already interrupted, cancelled, or completed (common under Go's
+    /// 10ms `SIGURG` preemption racing with `FUSE_INTERRUPT`) — it is non-fatal and must NOT
+    /// terminate the FUSE daemon. If the connection was actually aborted, the subsequent
+    /// `fuse_read` immediately returns `ENODEV` and exits cleanly.
     pub fn serve_loop(&mut self, machine: &Arc<Machine>, dev: u64) {
         loop {
             let msg = match machine.fuse_read(dev, READ_BUF_LEN) {
                 Ok(m) => m,
                 Err(Errno::ENODEV) => break,
+                Err(Errno::EINTR) => continue,
                 Err(_) => break,
             };
             if let Some(reply) = self.handle_message(&msg)
-                && let Err(Errno::ENOENT | Errno::ENODEV) = machine.fuse_write(dev, &reply)
+                && should_break_on_fuse_write_result(machine.fuse_write(dev, &reply))
             {
                 break;
             }
@@ -1491,4 +1498,19 @@ mod tests {
         assert_eq!(f & libc::O_APPEND, 0);
         assert_ne!(f & libc::O_CLOEXEC, 0);
     }
+
+    #[test]
+    fn fuse_write_enoent_does_not_terminate_serve_loop_while_enodev_does() {
+        assert!(!should_break_on_fuse_write_result(Ok(16)));
+        assert!(!should_break_on_fuse_write_result(Err(Errno::ENOENT)));
+        assert!(!should_break_on_fuse_write_result(Err(Errno::EINVAL)));
+        assert!(should_break_on_fuse_write_result(Err(Errno::ENODEV)));
+    }
+}
+
+/// Returns `true` only when `Machine::fuse_write` reports that the FUSE device/connection is
+/// permanently gone (`ENODEV`). `ENOENT` (reply to an already-interrupted or completed request)
+/// MUST NOT stop the daemon loop.
+pub(crate) fn should_break_on_fuse_write_result(res: Result<usize, Errno>) -> bool {
+    matches!(res, Err(Errno::ENODEV))
 }

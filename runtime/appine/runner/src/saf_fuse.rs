@@ -410,10 +410,13 @@ impl SafFuse {
             let msg = match machine.fuse_read(dev, READ_BUF_LEN) {
                 Ok(m) => m,
                 Err(Errno::ENODEV) => break,
+                Err(Errno::EINTR) => continue,
                 Err(_) => break,
             };
             if let Some(reply) = self.handle_message(&msg)
-                && let Err(Errno::ENOENT | Errno::ENODEV) = machine.fuse_write(dev, &reply)
+                && crate::host_fuse::should_break_on_fuse_write_result(
+                    machine.fuse_write(dev, &reply),
+                )
             {
                 break;
             }

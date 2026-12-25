@@ -135,8 +135,19 @@ class SshAcpConnection {
 
   /// Opens a local loopback TCP port forwarder (`127.0.0.1:<localPort>` ->
   /// remote `127.0.0.1:<remotePort>`) over this active SSH connection.
-  Future<SshLocalPortTunnel> openLocalPortForward(int remotePort) =>
-      SshLocalPortTunnel.start(sshClient: sshClient, remotePort: remotePort);
+  ///
+  /// When [preferSamePort] is `true` (default), attempts to bind the exact same
+  /// local port as [remotePort] first so `agy --hub`'s strict `Origin` port check
+  /// (`http://localhost:<remotePort>`) passes without `403 Forbidden Origin`,
+  /// falling back automatically to an ephemeral port if already in use.
+  Future<SshLocalPortTunnel> openLocalPortForward(
+    int remotePort, {
+    bool preferSamePort = true,
+  }) => SshLocalPortTunnel.start(
+    sshClient: sshClient,
+    remotePort: remotePort,
+    preferSamePort: preferSamePort,
+  );
 
   /// Cleans the specified conversation IDs on the remote SSH host via `agy conversations clean -y`.
   Future<SshCommandOutput> cleanRemoteConversations(
@@ -663,14 +674,34 @@ class SshLocalPortTunnel {
 
   bool get isOpen => !_closed;
 
+  static Future<ServerSocket> bindLoopbackSocket({
+    required int remotePort,
+    int localBindPort = 0,
+    bool preferSamePort = false,
+  }) async {
+    if (localBindPort > 0) {
+      return ServerSocket.bind(InternetAddress.loopbackIPv4, localBindPort);
+    }
+    if (preferSamePort && remotePort >= 1024 && remotePort <= 65535) {
+      try {
+        return await ServerSocket.bind(InternetAddress.loopbackIPv4, remotePort);
+      } on SocketException {
+        // Preferred local port is occupied (e.g. local Hub is running); fall back to ephemeral.
+      }
+    }
+    return ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  }
+
   static Future<SshLocalPortTunnel> start({
     required SSHClient sshClient,
     required int remotePort,
     int localBindPort = 0,
+    bool preferSamePort = false,
   }) async {
-    final server = await ServerSocket.bind(
-      InternetAddress.loopbackIPv4,
-      localBindPort,
+    final server = await bindLoopbackSocket(
+      remotePort: remotePort,
+      localBindPort: localBindPort,
+      preferSamePort: preferSamePort,
     );
     final tunnel = SshLocalPortTunnel._(server: server, remotePort: remotePort);
     server.listen(

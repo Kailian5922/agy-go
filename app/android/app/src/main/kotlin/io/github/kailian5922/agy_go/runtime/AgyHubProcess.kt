@@ -4,14 +4,14 @@ import android.content.Context
 import io.github.kailian5922.agy_go.storage.SafBridgeServer
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStreamReader
-import java.net.HttpURLConnection
+import java.net.ConnectException
 import java.net.InetAddress
-import java.net.Proxy
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -29,10 +29,13 @@ import kotlin.concurrent.thread
  *    without low-port remapping.
  *  - Always emits browser-facing URLs with host `localhost` (not `127.0.0.1`) so Google OAuth
  *    loopback checks and web fetch origins succeed cleanly on Android.
- *  - Supports fresh single-use `#t=<bootstrapToken>` minting via `POST /auth/mint` (always
- *    bypassing system HTTP proxies via [Proxy.NO_PROXY]) when a fresh `daemon/hub_<port>.json`
- *    or `daemon/ls_<hash>.json` discovery file is present, with single-consume stdout fallback.
- *  - Redacts `#t=...`, `csrfToken`, `bootstrapToken`, and API keys before emitting any log line.
+ *  - Supports unlimited fresh single-use `#t=<bootstrapToken>` minting via `POST /auth/mint`
+ *    (always bypassing system HTTP proxies via direct loopback sockets): prefers a cached
+ *    long-lived `sessionToken` (bootstrapped once by exchanging the stdout `#t=` via
+ *    `POST /auth` with `Origin: http://localhost:<port>`, which works even under Appine FUSE
+ *    where `agy` skips writing `daemon/hub_<port>.json`), falling back to fresh discovery
+ *    files and finally single-consume stdout `#t=`.
+ *  - Redacts `#t=...`, `csrfToken`, `sessionToken`, `bootstrapToken`, and API keys before emitting any log line.
  *  - Reaps the entire process tree via [ProcessReaper] on stop/destroy to prevent orphan leaks.
  */
 class AgyHubProcess(
@@ -70,9 +73,11 @@ class AgyHubProcess(
     @Volatile private var spawnStartedAtMs: Long = 0L
     @Volatile private var initialBootstrapToken: String? = null
     @Volatile private var initialTokenConsumed = false
+    @Volatile private var cachedSessionToken: String? = null
     @Volatile private var mintUnsupported = false
     @Volatile private var lastErrorDetail: String? = null
     @Volatile private var lastStdOutputLine: String? = null
+    private val authExchangeLock = Any()
     private val readyEmitted = AtomicBoolean(false)
 
     var executionMode: String = backend.wireValue
@@ -96,6 +101,7 @@ class AgyHubProcess(
         spawnStartedAtMs = System.currentTimeMillis()
         initialBootstrapToken = null
         initialTokenConsumed = false
+        cachedSessionToken = null
         mintUnsupported = false
 
         val requestedDir = initialWorkingDir?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
@@ -208,6 +214,13 @@ class AgyHubProcess(
     /**
      * Mints a fresh browser-ready `http://localhost:<port>/...#t=<bootstrapToken>` URL for
      * opening or reopening the local Hub Web UI without hitting `Missing LS CSRF token cookie`.
+     *
+     * Resolution order (serialized via [authExchangeLock]):
+     *  1. Cached `sessionToken` (`POST /auth/mint`) — instant, works under Appine FUSE.
+     *  2. Fresh daemon discovery file (`hub_<port>.json` / `ls_*.json`) -> `POST /auth/mint`.
+     *  3. One-time self-bootstrap: exchange stdout `#t=` via `POST /auth` -> cache `sessionToken`
+     *     -> immediately mint a fresh `#t=` via `POST /auth/mint`.
+     *  4. Fallback: issue unconsumed stdout `#t=` directly.
      */
     fun mintFreshUrl(
         route: String? = null,
@@ -218,19 +231,44 @@ class AgyHubProcess(
         var freshToken: String? = null
         var lastMintFailure: String? = null
 
-        if (!mintUnsupported) {
-            val candidates = findFreshDiscoveryRecords(
-                homeDir = installer.homeDir,
-                port = port,
-                minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
-            )
-            if (candidates.isEmpty()) {
-                lastMintFailure = "no fresh daemon discovery file"
-            } else {
+        synchronized(authExchangeLock) {
+            val cached = cachedSessionToken
+            if (!mintUnsupported && !cached.isNullOrBlank()) {
+                when (val minted = requestMintedBootstrapToken(port, cached)) {
+                    is MintOutcome.Token -> {
+                        freshToken = minted.token
+                        listener.onLog(
+                            "[hub] minted fresh #t bootstrap token via /auth/mint (session)",
+                            "system",
+                        )
+                    }
+                    is MintOutcome.Unsupported -> {
+                        mintUnsupported = true
+                        lastMintFailure = "HTTP ${minted.statusCode}"
+                        listener.onLog(
+                            "[hub] /auth/mint unsupported (HTTP ${minted.statusCode}); falling back to stdout token",
+                            "system",
+                        )
+                    }
+                    is MintOutcome.Failed -> {
+                        lastMintFailure = minted.reason
+                        if (minted.reason == "HTTP 401" || minted.reason == "HTTP 403") {
+                            cachedSessionToken = null
+                        }
+                    }
+                }
+            }
+
+            if (freshToken == null && !mintUnsupported) {
+                val candidates = findFreshDiscoveryRecords(
+                    homeDir = installer.homeDir,
+                    port = port,
+                    minModifiedMs = spawnStartedAtMs - DISCOVERY_SKEW_MS,
+                )
                 for (discovery in candidates.take(MAX_MINT_ATTEMPTS)) {
-                    val minted = requestMintedBootstrapToken(port, discovery.csrfToken)
-                    when (minted) {
+                    when (val minted = requestMintedBootstrapToken(port, discovery.csrfToken)) {
                         is MintOutcome.Token -> {
+                            cachedSessionToken = discovery.csrfToken
                             freshToken = minted.token
                             listener.onLog(
                                 "[hub] minted fresh #t bootstrap token via /auth/mint (${discovery.sourceName.ifEmpty { "discovery" }})",
@@ -252,23 +290,61 @@ class AgyHubProcess(
                         }
                     }
                 }
+                if (freshToken == null && candidates.isEmpty() && lastMintFailure == null) {
+                    lastMintFailure = "no fresh daemon discovery file"
+                }
             }
-        }
 
-        if (freshToken == null) {
-            val fallbackToken = initialBootstrapToken
-            if (!fallbackToken.isNullOrBlank() && !initialTokenConsumed) {
-                initialTokenConsumed = true
-                freshToken = fallbackToken
-                listener.onLog(
-                    "[hub] issuing initial stdout #t bootstrap token${lastMintFailure?.let { " (mint: $it)" } ?: ""}",
-                    "system",
-                )
-            } else {
-                listener.onLog(
-                    "[hub] opening without fresh #t token (${lastMintFailure ?: if (initialTokenConsumed) "initial token already consumed" else "no stdout token captured"})",
-                    "system",
-                )
+            if (freshToken == null && !mintUnsupported) {
+                val bootTok = initialBootstrapToken
+                if (!bootTok.isNullOrBlank() && !initialTokenConsumed) {
+                    when (val exchanged = exchangeBootstrapForSessionToken(port, bootTok)) {
+                        is SessionOutcome.Token -> {
+                            initialTokenConsumed = true
+                            cachedSessionToken = exchanged.sessionToken
+                            when (val minted = requestMintedBootstrapToken(port, exchanged.sessionToken)) {
+                                is MintOutcome.Token -> {
+                                    freshToken = minted.token
+                                    listener.onLog(
+                                        "[hub] bootstrapped session via /auth and minted fresh #t token",
+                                        "system",
+                                    )
+                                }
+                                is MintOutcome.Unsupported -> {
+                                    mintUnsupported = true
+                                    lastMintFailure = "HTTP ${minted.statusCode}"
+                                    listener.onLog(
+                                        "[hub] /auth/mint unsupported after /auth exchange (HTTP ${minted.statusCode})",
+                                        "system",
+                                    )
+                                }
+                                is MintOutcome.Failed -> {
+                                    lastMintFailure = "post-auth mint: ${minted.reason}"
+                                }
+                            }
+                        }
+                        is SessionOutcome.Failed -> {
+                            lastMintFailure = "auth exchange: ${exchanged.reason}"
+                        }
+                    }
+                }
+            }
+
+            if (freshToken == null) {
+                val fallbackToken = initialBootstrapToken
+                if (!fallbackToken.isNullOrBlank() && !initialTokenConsumed) {
+                    initialTokenConsumed = true
+                    freshToken = fallbackToken
+                    listener.onLog(
+                        "[hub] issuing initial stdout #t bootstrap token${lastMintFailure?.let { " (mint: $it)" } ?: ""}",
+                        "system",
+                    )
+                } else {
+                    listener.onLog(
+                        "[hub] opening without fresh #t token (${lastMintFailure ?: if (initialTokenConsumed) "initial token already consumed" else "no stdout token captured"})",
+                        "system",
+                    )
+                }
             }
         }
 
@@ -505,6 +581,7 @@ class AgyHubProcess(
     private fun cleanupProcessOnly(graceMs: Long = 2500L) {
         val p = process
         process = null
+        cachedSessionToken = null
         if (p != null) {
             runCatching { ProcessReaper.terminateProcessTree(p, graceMs = graceMs) }
             runCatching { p.inputStream.close() }
@@ -513,42 +590,21 @@ class AgyHubProcess(
         }
     }
 
-    private sealed class MintOutcome {
+    internal sealed class SessionOutcome {
+        data class Token(val sessionToken: String) : SessionOutcome()
+        data class Failed(val reason: String) : SessionOutcome()
+    }
+
+    internal sealed class MintOutcome {
         data class Token(val token: String) : MintOutcome()
         data class Unsupported(val statusCode: Int) : MintOutcome()
         data class Failed(val reason: String) : MintOutcome()
     }
 
-    private fun requestMintedBootstrapToken(port: Int, csrfToken: String): MintOutcome {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL("http://127.0.0.1:$port/auth/mint")
-            // Always bypass Android system HTTP proxies (e.g. Clash/FlClash) for loopback RPC.
-            conn = (url.openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 1500
-                readTimeout = 2500
-                doOutput = false
-                setRequestProperty("x-codeium-csrf-token", csrfToken)
-                setRequestProperty("Content-Length", "0")
-            }
-            val code = conn.responseCode
-            if (code == 404 || code == 405) {
-                return MintOutcome.Unsupported(code)
-            }
-            if (code !in 200..299) {
-                return MintOutcome.Failed("HTTP $code")
-            }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(body)
-            val tok = json.optString("bootstrapToken", "").trim()
-            if (tok.isNotEmpty()) MintOutcome.Token(tok) else MintOutcome.Failed("empty bootstrapToken")
-        } catch (e: Exception) {
-            MintOutcome.Failed(e.javaClass.simpleName)
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    internal data class LoopbackHttpResponse(
+        val statusCode: Int,
+        val body: String,
+    )
 
     companion object {
         const val DEFAULT_HUB_PORT = 4400
@@ -563,6 +619,7 @@ class AgyHubProcess(
         private const val DISCOVERY_SKEW_MS = 2_000L
         private const val MAX_DISCOVERY_BYTES = 4096L
         private const val MAX_MINT_ATTEMPTS = 3
+        private const val MAX_LOOPBACK_HTTP_BYTES = 64 * 1024
 
         private val ANSI_REGEX = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
         private val GLOG_WARN_ERR_REGEX = Regex("^[WEF]\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\.")
@@ -572,13 +629,208 @@ class AgyHubProcess(
         )
         private val FRAGMENT_TOKEN_REGEX = Regex("""(?i)(#(?:[^&\s"'<>]*&)?t=)([^&\s"'<>]+)""")
         private val JSON_SECRET_FIELD_REGEX = Regex(
-            """(?i)("(?:csrfToken|bootstrapToken|x-codeium-csrf-token)"\s*:\s*")[^"]+(")""",
+            """(?i)("(?:csrfToken|sessionToken|bootstrapToken|x-codeium-csrf-token)"\s*:\s*")[^"]+(")""",
         )
         private val HEADER_CSRF_REGEX = Regex(
             """(?i)(x-codeium-csrf-token\s*[:=]\s*)[^\s"',}]+""",
         )
         private val LS_DISCOVERY_NAME_REGEX = Regex("""^ls_[A-Za-z0-9_-]+\.json$""")
         private val HUB_DISCOVERY_NAME_REGEX = Regex("""^hub_(\d+)\.json$""")
+
+        /**
+         * Exchanges the single-use stdout `#t=<bootstrapToken>` once against `POST /auth`
+         * (with matching `Host: localhost:<port>` and `Origin: http://localhost:<port>`)
+         * to obtain the long-lived `sessionToken` (`csrfToken`) valid for the entire lifetime
+         * of this `agy --hub` process — even on Appine FUSE where `hub_<port>.json` is skipped.
+         */
+        internal fun exchangeBootstrapForSessionToken(
+            port: Int,
+            bootstrapToken: String,
+        ): SessionOutcome {
+            return try {
+                val payload = JSONObject()
+                    .put("bootstrapToken", bootstrapToken)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                val resp = postLoopbackHttp(
+                    port = port,
+                    path = "/auth",
+                    headers = mapOf("Content-Type" to "application/json"),
+                    body = payload,
+                )
+                if (resp.statusCode !in 200..299) {
+                    return SessionOutcome.Failed("HTTP ${resp.statusCode}")
+                }
+                val json = JSONObject(resp.body)
+                val sessionTok = json.optString("sessionToken", "").trim()
+                if (sessionTok.isNotEmpty()) {
+                    SessionOutcome.Token(sessionTok)
+                } else {
+                    SessionOutcome.Failed("empty sessionToken")
+                }
+            } catch (e: Exception) {
+                SessionOutcome.Failed(e.javaClass.simpleName)
+            }
+        }
+
+        /**
+         * Mints a fresh single-use `#t=<bootstrapToken>` via `POST /auth/mint` authenticated
+         * with `x-codeium-csrf-token` (from cached `sessionToken` or fresh daemon discovery JSON).
+         */
+        internal fun requestMintedBootstrapToken(
+            port: Int,
+            csrfToken: String,
+        ): MintOutcome {
+            return try {
+                val resp = postLoopbackHttp(
+                    port = port,
+                    path = "/auth/mint",
+                    headers = mapOf("x-codeium-csrf-token" to csrfToken),
+                    body = ByteArray(0),
+                )
+                if (resp.statusCode == 404 || resp.statusCode == 405) {
+                    return MintOutcome.Unsupported(resp.statusCode)
+                }
+                if (resp.statusCode !in 200..299) {
+                    return MintOutcome.Failed("HTTP ${resp.statusCode}")
+                }
+                val json = JSONObject(resp.body)
+                val tok = json.optString("bootstrapToken", "").trim()
+                if (tok.isNotEmpty()) MintOutcome.Token(tok) else MintOutcome.Failed("empty bootstrapToken")
+            } catch (e: Exception) {
+                MintOutcome.Failed(e.javaClass.simpleName)
+            }
+        }
+
+        /**
+         * Sends a direct loopback HTTP/1.1 POST to `127.0.0.1:<port>` with explicit
+         * `Host: localhost:<port>` and `Origin: http://localhost:<port>` headers.
+         *
+         * Using a direct [Socket] guarantees both complete bypass of Android/Clash HTTP proxies
+         * AND verbatim `Host`/`Origin` headers across both Android ART and OpenJDK unit tests
+         * (where `HttpURLConnection` silently strips restricted headers like `Origin`/`Host`).
+         */
+        internal fun postLoopbackHttp(
+            port: Int,
+            path: String,
+            headers: Map<String, String> = emptyMap(),
+            body: ByteArray = ByteArray(0),
+            connectTimeoutMs: Int = 1500,
+            readTimeoutMs: Int = 2500,
+        ): LoopbackHttpResponse {
+            var lastConnectErr: ConnectException? = null
+            for (attempt in 0 until 2) {
+                val sock = Socket()
+                try {
+                    sock.connect(InetSocketAddress("127.0.0.1", port), connectTimeoutMs)
+                } catch (e: ConnectException) {
+                    runCatching { sock.close() }
+                    lastConnectErr = e
+                    if (attempt == 0) {
+                        try {
+                            Thread.sleep(120L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw e
+                        }
+                        continue
+                    }
+                    throw e
+                }
+
+                // Once connected, never retry automatically so single-use tokens are not double-posted.
+                sock.use { s ->
+                    s.soTimeout = readTimeoutMs
+                    s.tcpNoDelay = true
+                    val req = StringBuilder()
+                        .append("POST ").append(path).append(" HTTP/1.1\r\n")
+                        .append("Host: localhost:").append(port).append("\r\n")
+                        .append("Origin: http://localhost:").append(port).append("\r\n")
+                        .append("Connection: close\r\n")
+                    for ((k, v) in headers) {
+                        val safeKey = k.replace("\r", "").replace("\n", "")
+                        val safeVal = v.replace("\r", "").replace("\n", "")
+                        req.append(safeKey).append(": ").append(safeVal).append("\r\n")
+                    }
+                    req.append("Content-Length: ").append(body.size).append("\r\n\r\n")
+
+                    val out = s.getOutputStream()
+                    out.write(req.toString().toByteArray(Charsets.ISO_8859_1))
+                    if (body.isNotEmpty()) {
+                        out.write(body)
+                    }
+                    out.flush()
+
+                    val raw = ByteArrayOutputStream()
+                    val buf = ByteArray(4096)
+                    val input = s.getInputStream()
+                    while (raw.size() < MAX_LOOPBACK_HTTP_BYTES) {
+                        val n = input.read(buf, 0, minOf(buf.size, MAX_LOOPBACK_HTTP_BYTES - raw.size()))
+                        if (n <= 0) break
+                        raw.write(buf, 0, n)
+                    }
+                    return parseLoopbackHttpResponse(raw.toByteArray())
+                }
+            }
+            throw lastConnectErr ?: ConnectException("Failed to connect to 127.0.0.1:$port")
+        }
+
+        private fun parseLoopbackHttpResponse(bytes: ByteArray): LoopbackHttpResponse {
+            val text = String(bytes, Charsets.ISO_8859_1)
+            val crlfSep = text.indexOf("\r\n\r\n")
+            val (headerBlock, bodyStart) = if (crlfSep >= 0) {
+                text.substring(0, crlfSep) to (crlfSep + 4)
+            } else {
+                val lfSep = text.indexOf("\n\n")
+                if (lfSep >= 0) text.substring(0, lfSep) to (lfSep + 2) else text to bytes.size
+            }
+            val lines = headerBlock.lines()
+            val statusLine = lines.firstOrNull().orEmpty()
+            val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            val isChunked = lines.drop(1).any { line ->
+                val idx = line.indexOf(':')
+                idx > 0 &&
+                    line.substring(0, idx).trim().equals("Transfer-Encoding", ignoreCase = true) &&
+                    line.substring(idx + 1).lowercase().contains("chunked")
+            }
+            val bodyBytes = if (bodyStart < bytes.size) {
+                bytes.copyOfRange(bodyStart, bytes.size)
+            } else {
+                ByteArray(0)
+            }
+            val decodedBytes = if (isChunked) decodeChunkedBody(bodyBytes) else bodyBytes
+            return LoopbackHttpResponse(
+                statusCode = statusCode,
+                body = String(decodedBytes, Charsets.UTF_8),
+            )
+        }
+
+        private fun decodeChunkedBody(raw: ByteArray): ByteArray {
+            val out = ByteArrayOutputStream()
+            var pos = 0
+            while (pos < raw.size) {
+                var lineEnd = pos
+                while (lineEnd < raw.size && raw[lineEnd] != '\n'.code.toByte()) {
+                    lineEnd++
+                }
+                if (lineEnd >= raw.size) break
+                val sizeStr = String(raw, pos, lineEnd - pos, Charsets.ISO_8859_1)
+                    .trim()
+                    .substringBefore(';')
+                    .trim()
+                val chunkSize = sizeStr.toIntOrNull(16) ?: break
+                pos = lineEnd + 1
+                if (chunkSize == 0) break
+                val avail = minOf(chunkSize, raw.size - pos)
+                if (avail > 0) {
+                    out.write(raw, pos, avail)
+                }
+                pos += avail
+                if (pos < raw.size && raw[pos] == '\r'.code.toByte()) pos++
+                if (pos < raw.size && raw[pos] == '\n'.code.toByte()) pos++
+            }
+            return out.toByteArray()
+        }
 
         /**
          * Advances the preferred local Hub port across `[DEFAULT_HUB_PORT, MAX_ROTATED_HUB_PORT]`

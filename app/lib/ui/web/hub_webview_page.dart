@@ -239,13 +239,18 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     });
   }
 
-  Future<void> _resetWebViewSessionState(WebViewController controller) async {
+  Future<void> _resetWebViewSessionState(
+    WebViewController controller, {
+    bool clearCache = true,
+  }) async {
     try {
       await WebViewCookieManager().clearCookies();
     } catch (_) {}
-    try {
-      await controller.clearCache();
-    } catch (_) {}
+    if (clearCache) {
+      try {
+        await controller.clearCache();
+      } catch (_) {}
+    }
     try {
       await controller.clearLocalStorage();
     } catch (_) {}
@@ -257,11 +262,13 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     String url,
   ) async {
     unawaited(controller.setBackgroundColor(bg));
-    // When opening a newly started Hub instance (carrying a fresh single-use `#t=`
-    // bootstrap token), wipe stale localhost cookies, HTTP cache, and localStorage
-    // left over from any previously stopped Hub instance before exchanging `#t=`.
+    // When opening a Hub instance carrying a fresh single-use `#t=` bootstrap token,
+    // clear stale cookies and localStorage (where the Hub frontend persists
+    // `agy_session_csrf_token`) so `#t=` always exchanges cleanly without keeping a
+    // stale token from an earlier Hub process. Preserve HTTP cache so reopening the
+    // same Hub reuses the ~5MB JS bundle immediately.
     if (extractHubBootstrapToken(url) != null) {
-      await _resetWebViewSessionState(controller);
+      await _resetWebViewSessionState(controller, clearCache: false);
     }
     if (!mounted) return;
     await controller.loadRequest(Uri.parse(url));

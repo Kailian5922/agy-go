@@ -268,5 +268,34 @@ void main() {
       );
       expect(injection, endsWith("exec 'agy' acp"));
     });
+
+    test('SshLocalPortTunnel.bindLoopbackSocket prefers exact remotePort and falls back when busy', () async {
+      // Reserve an ephemeral port, release it to know a free high port, then verify 1:1 binding.
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final targetPort = probe.port;
+      await probe.close();
+
+      final exact = await SshLocalPortTunnel.bindLoopbackSocket(
+        remotePort: targetPort,
+        preferSamePort: true,
+      );
+      try {
+        expect(exact.port, targetPort);
+
+        // While targetPort is occupied, a second bind with preferSamePort falls back cleanly.
+        final fallback = await SshLocalPortTunnel.bindLoopbackSocket(
+          remotePort: targetPort,
+          preferSamePort: true,
+        );
+        try {
+          expect(fallback.port, isNot(targetPort));
+          expect(fallback.port, greaterThan(0));
+        } finally {
+          await fallback.close();
+        }
+      } finally {
+        await exact.close();
+      }
+    });
   });
 }
