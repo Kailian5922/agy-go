@@ -366,7 +366,7 @@ jobs:
           - 支持在 `/agents` 与聊天模型面板切换主 Agent（`--agent`，覆盖工作区 / 全局 / 已启用插件 Agent，兼容本机 ACP 与 SSH 远端主机，#13）。
           - 新增 `agy login --status` 登录态探测、切回 Google OAuth 自动清理残留 `GEMINI_API_KEY`、初始化显式认证握手、`session/cancel` 15 秒防卡死兜底、无 MCP 轻量探测确保 CLI 升级后自动刷新最新可用模型，以及高信噪比聊天诊断横幅（过滤正常启动期噪音）。
 
-          #### 5. 稳定性、保活自愈与交互细节打磨（借鉴 DSH Go）
+          #### 5. 稳定性、保活自愈与交互细节打磨
           - 新增 LMK 静默查杀退避自动重启（`RuntimeAutoRestartPolicy`）、Shizuku 虚拟屏释放前任务栈安全迁移、引擎页「一键安全修复异常插件/MCP」（保留登录态与对话）、受控 `DocumentsProvider` 维护模式根目录、SSH 凭据脱敏、线性/转子马达分级震动、桌宠 15 秒贴边探头唤醒及全新运行状态脉冲动效。
 
           完整更新日志请查看 [CHANGELOG.md](https://github.com/Kailian5922/agy-go/blob/main/CHANGELOG.md)。

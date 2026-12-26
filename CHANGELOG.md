@@ -28,7 +28,7 @@ All notable changes to **AGY Go** are documented in this file.
 - **On-Device Official `agy --hub` WebView & SSH Hub Forwarding**: Embedded official Hub console + Chrome Custom Tabs handoff + remote SSH Hub tunnel, with Cloud Remote Control neatly folded in.
 - **Live Plugin Install Progress, Real-Time Logs & One-Tap Stop**: Streaming redacted CLI output, stage progress (`1/4`–`4/4`), elapsed timer, non-blocking read queries, and immediate process cancellation.
 - **Two-Tier Runtime Toolchain Installer**: Core 5 (`curl`, `git`, `jq`, `python3`, `node`) one-tap bundle + 8 on-demand tools (`pip3`, `uv`/`uvx`, `rg`, `sqlite3`, `ffmpeg`, `gcc`/`cmake`, `go`, `gh`) with progress & stop controls.
-- **ACP Protocol, Auto-Recovery & DSH Go Polish**: `agy login --status` probing, API-key residue cleanup, 15s `session/cancel` safeguard, zero-MCP model auto-refresh, LMK exit-0 exponential backoff auto-restart, Shizuku virtual display task evacuation, one-tap safe plugin/MCP repair, SSH secret redaction, motor-tier adaptive haptics, and pet edge-peek.
+- **ACP Protocol, Auto-Recovery & Tactile Polish**: `agy login --status` probing, API-key residue cleanup, 15s `session/cancel` safeguard, zero-MCP model auto-refresh, LMK exit-0 exponential backoff auto-restart, Shizuku virtual display task evacuation, one-tap safe plugin/MCP repair, SSH secret redaction, motor-tier adaptive haptics, and pet edge-peek.
 
 ---
 
