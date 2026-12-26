@@ -2,6 +2,36 @@
 
 All notable changes to **AGY Go** are documented in this file.
 
+## [v2.1.0] - 2026-12-26
+
+> **Stable release (`Latest`)** — 23 commits since `v2.0.0`, consolidating `v2.1.0-beta.1`, `v2.1.0-beta.2`, and all post-beta Appine FUSE, Local Hub, conversation sync, and plugin auth stabilization fixes.
+> Same package ID (`io.github.kailian5922.agy_go`) and release signing key (`versionCode: 6`) — upgrades cleanly in-place over `v2.1.0-beta.2` (`versionCode: 5`), `v2.1.0-beta.1` (`versionCode: 4`), `v2.0.0` (`versionCode: 3`), and `v1.0.0`.
+
+### Highlights & Stabilization Since `v2.1.0-beta.2`
+
+1. **Appine Multi-Thread Host-FUSE / SAF-FUSE Livelock & `readdir` Stall Fix**
+   - Eliminated a critical multi-thread `FUSE_RETRY` livelock and duplicate `readdir` stall in Appine's `libappine_run.so` kernel patch + Host-FUSE / SAF-FUSE bridge (`host_fuse.rs`, `saf_fuse.rs`, `0001-host-fuse-and-import-file.patch`), and fixed premature exits on FUSE `ENOENT`, preventing `agy --hub` and `agy acp` from hanging on `~/.gemini/antigravity-cli/antigravity_state.pbtxt` and `config.json` reads under concurrent Go goroutines.
+   - Added 2-stage graceful `SIGTERM → SIGKILL` shutdown for Appine processes (`ProcessReaper.kt`) and unified `NO_BROWSER=1` / `GOMEMLIMIT=1536MiB` across `agy acp` and `agy --hub`.
+
+2. **On-Device Official `agy --hub` Reliability & Seamless App ↔ Hub Conversation Sync**
+   - Bootstrapped a persistent `/auth` session cookie in `AgyHubProcess.kt` to mint unlimited fresh `#t=` bootstrap tokens via `/auth/mint`, rotated local Hub ports cleanly per restart, reset WebView session state, and fixed stop/reopen races plus SSH Hub 1:1 port forwarding (`dartssh2`).
+   - Added **bidirectional local App (`agy acp`) ↔ Hub (`agy --hub`) conversation sync**: returning from local Hub restarts **only** `agy acp` (leaving Hub, Remote Control, and `AgyService` running, never interrupting active native turns), and opening local Hub auto-restarts Hub only when native conversations changed (instant reuse otherwise).
+   - Hardened resilient `session/list` loading and eliminated redundant 3rd Appine VM scans on Hub resume.
+
+3. **Unified File Token Storage & CLI Plugin Auth Alignment**
+   - Enabled `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` across all `agy` launch paths (ACP, Hub, Remote Control, auth helper, terminal, scheduled tasks) and updated OAuth login detection to recognize `agy 1.6.4+` unified file token storage.
+   - Added atomic (`0600`, newest-wins) two-way mirroring of CLI plugin `token.json` across `~/.gemini/antigravity/plugin_data/<id>/token.json` and `~/.gemini/antigravity-cli/plugin_data/<id>/token.json` in both Kotlin (`GuestWorkspaceSetup`) and Dart (`plugin_cli_auth`), and prioritized local CLI OAuth ahead of Official Hub Web OAuth for CLI-backed plugins (e.g., Gmail, Drive, Calendar) with clear scope guidance.
+
+### Included From `v2.1.0-beta.1` & `v2.1.0-beta.2`
+
+- **Main Agent Selection (`--agent`)**: Full `/agents` and chat model-sheet switching across workspace, global, and plugin agents on both local ACP and SSH hosts (#13).
+- **On-Device Official `agy --hub` WebView & SSH Hub Forwarding**: Embedded official Hub console + Chrome Custom Tabs handoff + remote SSH Hub tunnel, with Cloud Remote Control neatly folded in.
+- **Live Plugin Install Progress, Real-Time Logs & One-Tap Stop**: Streaming redacted CLI output, stage progress (`1/4`–`4/4`), elapsed timer, non-blocking read queries, and immediate process cancellation.
+- **Two-Tier Runtime Toolchain Installer**: Core 5 (`curl`, `git`, `jq`, `python3`, `node`) one-tap bundle + 8 on-demand tools (`pip3`, `uv`/`uvx`, `rg`, `sqlite3`, `ffmpeg`, `gcc`/`cmake`, `go`, `gh`) with progress & stop controls.
+- **ACP Protocol, Auto-Recovery & DSH Go Polish**: `agy login --status` probing, API-key residue cleanup, 15s `session/cancel` safeguard, zero-MCP model auto-refresh, LMK exit-0 exponential backoff auto-restart, Shizuku virtual display task evacuation, one-tap safe plugin/MCP repair, SSH secret redaction, motor-tier adaptive haptics, and pet edge-peek.
+
+---
+
 ## [v2.1.0-beta.2] - 2026-12-20 (Experimental Pre-Release)
 
 > **Experimental preview build (`Pre-release`)** — 8 commits since `v2.1.0-beta.1`.
