@@ -9,6 +9,7 @@ import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../runtime/runtime_models.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
@@ -337,18 +338,18 @@ class WebModeButton extends StatelessWidget {
     };
     final tooltip = switch (phase) {
       RemoteControlPhase.running => confirmed
-          ? '切换到官方网页版（隧道已连接，长按管理）'
-          : '官方网页版进程已启动，等待云端注册（点击查看日志）',
-      RemoteControlPhase.starting => '官方网页版隧道启动中…',
-      RemoteControlPhase.error => '官方网页版未就绪（点击查看原因）',
-      RemoteControlPhase.stopped => '切换到官方网页版（长按管理隧道）',
+          ? context.tr('切换到官方网页版（隧道已连接，长按管理）', 'Switch to official web (tunnel connected, long-press to manage)')
+          : context.tr('官方网页版进程已启动，等待云端注册（点击查看日志）', 'Official web started, awaiting cloud registration (tap for logs)'),
+      RemoteControlPhase.starting => context.tr('官方网页版隧道启动中…', 'Starting official web tunnel…'),
+      RemoteControlPhase.error => context.tr('官方网页版未就绪（点击查看原因）', 'Official web not ready (tap for details)'),
+      RemoteControlPhase.stopped => context.tr('切换到官方网页版（长按管理隧道）', 'Switch to official web (long-press to manage tunnel)'),
     };
 
     return Tooltip(
       message: tooltip,
       child: Semantics(
         button: true,
-        label: '官方网页版',
+        label: context.tr('官方网页版', 'Official web'),
         onTap: onTap,
         onLongPress: onLongPress,
         excludeSemantics: true,
@@ -409,7 +410,7 @@ class NewChatButton extends StatelessWidget {
   static double widthOf(BuildContext context) {
     final label = TextPainter(
       text: TextSpan(
-        text: '新对话',
+        text: context.tr('新对话', 'New chat'),
         style: Theme.of(context).textTheme.labelLarge,
       ),
       textScaler: MediaQuery.textScalerOf(context),
@@ -427,7 +428,7 @@ class NewChatButton extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Semantics(
       button: true,
-      label: '新对话',
+      label: context.tr('新对话', 'New chat'),
       onTap: onTap,
       excludeSemantics: true,
       child: Pressable(
@@ -461,7 +462,7 @@ class NewChatButton extends StatelessWidget {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '新对话',
+                            context.tr('新对话', 'New chat'),
                             style: theme.textTheme.labelLarge?.copyWith(
                               color: scheme.onPrimary,
                             ),
@@ -564,15 +565,18 @@ class _SessionList extends ConsumerWidget {
       final rawErr = sessionsState.error!;
       final isTimeout = rawErr.toLowerCase().contains('timed out');
       final message = isTimeout
-          ? '读取对话列表超时（引擎冷启动或正在同步会话索引），请点下方重试；若持续超时可在「本机引擎」重启引擎。\n$rawErr'
+          ? context.tr(
+              '读取对话列表超时（引擎冷启动或正在同步会话索引），请点下方重试；若持续超时可在「本机引擎」重启引擎。\n$rawErr',
+              'Timed out loading chats (engine cold start or index sync). Tap Retry; if it persists, restart the engine in "Local engine".\n$rawErr',
+            )
           : rawErr;
       return _Centered(
         child: EmptyView(
           compact: true,
           icon: AppIcons.offline,
-          title: '加载对话失败',
+          title: context.tr('加载对话失败', 'Failed to load chats'),
           message: message,
-          actionLabel: '重试',
+          actionLabel: context.tr('重试', 'Retry'),
           onAction: () => unawaited(ref.read(sessionsProvider.notifier).refresh()),
         ),
       );
@@ -631,35 +635,35 @@ class _SessionList extends ConsumerWidget {
                   children: [
                     ListTile(
                       leading: Icon(pinned ? AppIcons.pinActive : AppIcons.pin),
-                      title: Text(pinned ? '取消置顶' : '置顶'),
+                      title: Text(pinned ? context.tr('取消置顶', 'Unpin') : context.tr('置顶', 'Pin')),
                       onTap: () =>
                           Navigator.pop(sheet, pinned ? 'unpin' : 'pin'),
                     ),
                     ListTile(
                       leading: const Icon(AppIcons.rename),
-                      title: const Text('重命名'),
+                      title: Text(context.tr('重命名', 'Rename')),
                       onTap: () => Navigator.pop(sheet, 'rename'),
                     ),
                     ListTile(
                       leading: const Icon(AppIcons.moveToFolder),
-                      title: Text(inFolder ? '移到其他文件夹' : '移到文件夹'),
+                      title: Text(inFolder ? context.tr('移到其他文件夹', 'Move to another folder') : context.tr('移到文件夹', 'Move to folder')),
                       onTap: () => Navigator.pop(sheet, 'folder'),
                     ),
                     ListTile(
                       leading: const Icon(AppIcons.share),
-                      title: const Text('分享'),
+                      title: Text(context.tr('分享', 'Share')),
                       onTap: () => Navigator.pop(sheet, 'share'),
                     ),
                     ListTile(
                       leading: const Icon(AppIcons.multiSelect),
-                      title: const Text('多选'),
+                      title: Text(context.tr('多选', 'Select')),
                       onTap: () => Navigator.pop(sheet, 'select'),
                     ),
                     ListTile(
                       leading: const Icon(AppIcons.archive),
-                      title: const Text('归档'),
+                      title: Text(context.tr('归档', 'Archive')),
                       subtitle: Text(
-                        running ? '当前仍在运行，归档后会从主列表移入「已归档」' : '归档后从主列表移入「已归档」',
+                        running ? context.tr('当前仍在运行，归档后会从主列表移入「已归档」', 'Still running. Archived chats move out of the main list into "Archived"') : context.tr('归档后从主列表移入「已归档」', 'Archived chats move out of the main list into "Archived"'),
                       ),
                       onTap: () => Navigator.pop(sheet, 'archive'),
                     ),
@@ -669,7 +673,7 @@ class _SessionList extends ConsumerWidget {
                         color: DshColors.of(sheet).danger,
                       ),
                       title: Text(
-                        '删除',
+                        context.tr('删除', 'Delete'),
                         style: TextStyle(color: DshColors.of(sheet).danger),
                       ),
                       onTap: () => Navigator.pop(sheet, 'delete'),
@@ -690,10 +694,10 @@ class _SessionList extends ConsumerWidget {
       case 'rename':
         final next = await showTextPromptDialog(
           context,
-          title: '重命名对话',
-          initial: title == '新对话' ? '' : title,
-          hint: '输入新的标题',
-          confirmLabel: '保存',
+          title: context.tr('重命名对话', 'Rename chat'),
+          initial: (title == '新对话' || title == 'New chat') ? '' : title,
+          hint: context.tr('输入新的标题', 'Enter a new title'),
+          confirmLabel: context.tr('保存', 'Save'),
         );
         if (next != null && next.trim().isNotEmpty) {
           await ref
@@ -777,7 +781,7 @@ class _SkeletonListState extends State<_SkeletonList>
     );
     const widths = [0.72, 0.5, 0.64, 0.42, 0.58];
     return Semantics(
-      label: '正在加载对话',
+      label: context.tr('正在加载对话', 'Loading chats'),
       child: FadeTransition(
         opacity: _opacity,
         child: LayoutBuilder(
@@ -843,9 +847,9 @@ class _WorkspaceEmptyState extends ConsumerWidget {
       child: EmptyView(
         compact: true,
         icon: AppIcons.folderOpen,
-        title: '这个工作区还没有对话',
-        message: '在这里新建的对话会自动归入这个工作区。',
-        actionLabel: '全部对话',
+        title: context.tr('这个工作区还没有对话', 'No chats in this workspace'),
+        message: context.tr('在这里新建的对话会自动归入这个工作区。', 'New chats created here are filed under this workspace.'),
+        actionLabel: context.tr('全部对话', 'All chats'),
         onAction: () =>
             unawaited(ref.read(workspacesProvider.notifier).select(null)),
       ),
@@ -862,35 +866,35 @@ class _EmptyState extends ConsumerWidget {
     final hosts = ref.watch(hostsProvider);
     if (!hosts.active.isLocal) {
       final conn = ref.watch(activeConnectionProvider);
-      final name = hosts.sshById(hosts.active.id)?.name ?? 'SSH 主机';
+      final name = hosts.sshById(hosts.active.id)?.name ?? context.tr('SSH 主机', 'SSH host');
       final view = conn.when(
         data: (c) => c != null
-            ? const EmptyView(
+            ? EmptyView(
                 compact: true,
                 icon: AppIcons.chat,
-                title: '还没有对话',
-                message: '点击右上角「新对话」或在下方输入消息即可开始。',
+                title: context.tr('还没有对话', 'No chats yet'),
+                message: context.tr('点击右上角「新对话」或在下方输入消息即可开始。', 'Tap "New chat" at the top right or type a message below to start.'),
               )
             : EmptyView(
                 compact: true,
                 icon: AppIcons.disconnected,
-                title: '未连接到 $name',
-                message: '点左下角主机切换或重试连接。',
-                actionLabel: '重试',
+                title: context.tr('未连接到 $name', 'Not connected to $name'),
+                message: context.tr('点左下角主机切换或重试连接。', 'Switch host at bottom left or retry.'),
+                actionLabel: context.tr('重试', 'Retry'),
                 onAction: () => ref.invalidate(activeConnectionProvider),
               ),
         loading: () => EmptyView(
           compact: true,
           icon: AppIcons.reconnecting,
-          title: '正在连接 $name',
-          message: '连接成功后会自动拉取对话列表。',
+          title: context.tr('正在连接 $name', 'Connecting to $name'),
+          message: context.tr('连接成功后会自动拉取对话列表。', 'Chats load automatically once connected.'),
         ),
         error: (err, _) => EmptyView(
           compact: true,
           icon: AppIcons.disconnected,
-          title: '无法连接 $name',
+          title: context.tr('无法连接 $name', 'Cannot connect to $name'),
           message: err.toString(),
-          actionLabel: '重试',
+          actionLabel: context.tr('重试', 'Retry'),
           onAction: () => ref.invalidate(activeConnectionProvider),
         ),
       );
@@ -899,24 +903,24 @@ class _EmptyState extends ConsumerWidget {
 
     final status = ref.watch(localRuntimeProvider.select((s) => s.status));
     final view = switch (status.phase) {
-      RuntimePhase.running => const EmptyView(
+      RuntimePhase.running => EmptyView(
         compact: true,
         icon: AppIcons.chat,
-        title: '还没有对话',
-        message: '点击右上角「新对话」或在下方输入消息即可开始。',
+        title: context.tr('还没有对话', 'No chats yet'),
+        message: context.tr('点击右上角「新对话」或在下方输入消息即可开始。', 'Tap "New chat" at the top right or type a message below to start.'),
       ),
       RuntimePhase.starting || RuntimePhase.installing => EmptyView(
         compact: true,
         icon: AppIcons.loading,
-        title: status.phase == RuntimePhase.installing ? '正在安装本机引擎' : '正在启动本机引擎',
-        message: '就绪后会自动显示你的对话记录。',
+        title: status.phase == RuntimePhase.installing ? context.tr('正在安装本机引擎', 'Installing local engine') : context.tr('正在启动本机引擎', 'Starting local engine'),
+        message: context.tr('就绪后会自动显示你的对话记录。', 'Your chats will appear when ready.'),
       ),
       RuntimePhase.installed || RuntimePhase.error => EmptyView(
         compact: true,
         icon: AppIcons.power,
-        title: '本机引擎未运行',
-        message: status.error ?? '启动后即可开始对话。',
-        actionLabel: '启动引擎',
+        title: context.tr('本机引擎未运行', 'Local engine not running'),
+        message: status.error ?? context.tr('启动后即可开始对话。', 'Start it to begin chatting.'),
+        actionLabel: context.tr('启动引擎', 'Start engine'),
         onAction: () => unawaited(
           ref.read(localRuntimeProvider.notifier).start(),
         ),
@@ -924,18 +928,18 @@ class _EmptyState extends ConsumerWidget {
       RuntimePhase.notInstalled => EmptyView(
         compact: true,
         icon: AppIcons.thisPhone,
-        title: '尚未安装本机引擎',
-        message: '前往「本机引擎」完成一键安装后即可在本机离线启动。',
-        actionLabel: '安装并启动',
+        title: context.tr('尚未安装本机引擎', 'Local engine not installed'),
+        message: context.tr('前往「本机引擎」完成一键安装后即可在本机离线启动。', 'Go to "Local engine" to install in one tap and run offline.'),
+        actionLabel: context.tr('安装并启动', 'Install & start'),
         onAction: () => unawaited(
           ref.read(localRuntimeProvider.notifier).installOrUpdate(),
         ),
       ),
-      RuntimePhase.stopping => const EmptyView(
+      RuntimePhase.stopping => EmptyView(
         compact: true,
         icon: AppIcons.power,
-        title: '本机引擎正在停止',
-        message: '稍候可重新启动。',
+        title: context.tr('本机引擎正在停止', 'Local engine is stopping'),
+        message: context.tr('稍候可重新启动。', 'You can restart shortly.'),
       ),
     };
     return _Centered(child: view);
@@ -973,27 +977,27 @@ class IdentityBar extends ConsumerWidget {
     final conn = ref.watch(activeConnectionProvider);
     final isLocal = hosts.active.isLocal;
     final name = isLocal
-        ? '本机'
-        : (hosts.sshById(hosts.active.id)?.name ?? 'SSH 主机');
+        ? context.tr('本机', 'This phone')
+        : (hosts.sshById(hosts.active.id)?.name ?? context.tr('SSH 主机', 'SSH host'));
 
     final (StatusTone tone, String statusLabel) = isLocal
         ? switch (runtime.phase) {
-            RuntimePhase.running => (StatusTone.ok, '运行中'),
+            RuntimePhase.running => (StatusTone.ok, context.tr('运行中', 'Running')),
             RuntimePhase.starting || RuntimePhase.installing => (
               StatusTone.busy,
-              runtime.phase == RuntimePhase.installing ? '安装中' : '启动中',
+              runtime.phase == RuntimePhase.installing ? context.tr('安装中', 'Installing') : context.tr('启动中', 'Starting'),
             ),
-            RuntimePhase.error => (StatusTone.error, '异常'),
-            RuntimePhase.installed => (StatusTone.idle, '已停止'),
-            RuntimePhase.notInstalled => (StatusTone.warn, '未安装'),
-            RuntimePhase.stopping => (StatusTone.busy, '停止中'),
+            RuntimePhase.error => (StatusTone.error, context.tr('异常', 'Error')),
+            RuntimePhase.installed => (StatusTone.idle, context.tr('已停止', 'Stopped')),
+            RuntimePhase.notInstalled => (StatusTone.warn, context.tr('未安装', 'Not installed')),
+            RuntimePhase.stopping => (StatusTone.busy, context.tr('停止中', 'Stopping')),
           }
         : conn.when(
             data: (c) => c != null
-                ? (StatusTone.ok, 'SSH 已连接')
-                : (StatusTone.idle, '未连接'),
-            loading: () => (StatusTone.busy, '连接中…'),
-            error: (_, _) => (StatusTone.error, '连接失败'),
+                ? (StatusTone.ok, context.tr('SSH 已连接', 'SSH connected'))
+                : (StatusTone.idle, context.tr('未连接', 'Disconnected')),
+            loading: () => (StatusTone.busy, context.tr('连接中…', 'Connecting…')),
+            error: (_, _) => (StatusTone.error, context.tr('连接失败', 'Connection failed')),
           );
 
     final tint = isLocal ? 0 : 6;
@@ -1009,7 +1013,7 @@ class IdentityBar extends ConsumerWidget {
                 const SizedBox(width: 6),
                 IconButton(
                   key: const ValueKey('identity-host-details'),
-                  tooltip: isLocal ? '本机引擎详情' : '管理 SSH 主机',
+                  tooltip: isLocal ? context.tr('本机引擎详情', 'Local engine details') : context.tr('管理 SSH 主机', 'Manage SSH hosts'),
                   onPressed: isLocal ? onLocalDetails : onHost,
                   padding: const EdgeInsets.all(4),
                   constraints: const BoxConstraints.tightFor(
@@ -1037,7 +1041,7 @@ class IdentityBar extends ConsumerWidget {
                 Expanded(
                   child: Semantics(
                     button: true,
-                    label: '$name，$statusLabel',
+                    label: context.tr('$name，$statusLabel', '$name, $statusLabel'),
                     onTap: onHost,
                     excludeSemantics: true,
                     child: InkWell(
@@ -1120,13 +1124,13 @@ class IdentityBar extends ConsumerWidget {
           const SizedBox(width: 8),
           _RoundButton(
             icon: AppIcons.allFeatures,
-            tooltip: '全部功能',
+            tooltip: context.tr('全部功能', 'All features'),
             onTap: onFeatures,
           ),
           const SizedBox(width: 8),
           _RoundButton(
             icon: AppIcons.settings,
-            tooltip: '设置',
+            tooltip: context.tr('设置', 'Settings'),
             onTap: onSettings,
             onLongPress: onSettingsHold,
           ),
@@ -1217,19 +1221,19 @@ Future<void> showHostSwitcherSheet(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SheetTitleBar('切换主机'),
+                SheetTitleBar(context.tr('切换主机', 'Switch host')),
                 SheetGroup(
-                  title: '本机',
+                  title: context.tr('本机', 'This phone'),
                   margin: margin,
                   children: [
                     ListPageRow(
                       icon: AppIcons.thisPhone,
-                      title: '本机',
+                      title: context.tr('本机', 'This phone'),
                       subtitle: runtime.isRunning
-                          ? '运行中 (${runtime.executionModeDisplayLabel})'
+                          ? context.tr('运行中 (${runtime.executionModeDisplayLabel})', 'Running (${runtime.executionModeDisplayLabel})')
                           : (runtime.installedVersion != null
-                                ? '已安装 v${runtime.installedVersion}'
-                                : '未安装官方 agy'),
+                                ? context.tr('已安装 v${runtime.installedVersion}', 'Installed v${runtime.installedVersion}')
+                                : context.tr('未安装官方 agy', 'Official agy not installed')),
                       trailing: RowCheck(visible: hosts.active.isLocal),
                       onTap: () {
                         unawaited(
@@ -1244,7 +1248,7 @@ Future<void> showHostSwitcherSheet(
                 ),
                 if (hosts.sshHosts.isNotEmpty)
                   SheetGroup(
-                    title: 'SSH 远程主机',
+                    title: context.tr('SSH 远程主机', 'SSH remote hosts'),
                     margin: margin,
                     children: [
                       for (final h in hosts.sshHosts)
@@ -1272,7 +1276,7 @@ Future<void> showHostSwitcherSheet(
                   children: [
                     ListPageRow(
                       icon: AppIcons.remoteHosts,
-                      title: '管理 SSH 远程主机',
+                      title: context.tr('管理 SSH 远程主机', 'Manage SSH remote hosts'),
                       onTap: () {
                         Navigator.pop(sheet);
                         if (onManage != null) {

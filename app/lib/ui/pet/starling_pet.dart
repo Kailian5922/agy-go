@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/chat_state.dart';
 import '../../state/pet_state.dart';
 import '../../state/phone_state.dart';
@@ -556,21 +557,32 @@ class PetStatusPill extends ConsumerWidget {
       final bgPendingCount = chat.backgroundSummaries.values
           .where((s) => s.hasPendingPermission)
           .length;
-      detail = '后台待确认 ($bgPendingCount)';
+      detail = context.tr(
+        '后台待确认 ($bgPendingCount)',
+        'Pending ($bgPendingCount)',
+      );
     } else if (chat.backgroundRunningIds.isNotEmpty) {
       final first = chat.backgroundSummaries[chat.backgroundRunningIds.first];
       if (chat.backgroundRunningIds.length == 1 &&
           first?.activeToolLabel != null &&
           first!.activeToolLabel!.trim().isNotEmpty) {
-        detail = '后台 · ${first.activeToolLabel!.trim()}';
+        detail = context.tr(
+          '后台 · ${first.activeToolLabel!.trim()}',
+          'BG · ${first.activeToolLabel!.trim()}',
+        );
       } else {
-        detail = '后台运行 (${chat.backgroundRunningIds.length})';
+        detail = context.tr(
+          '后台运行 (${chat.backgroundRunningIds.length})',
+          'Running (${chat.backgroundRunningIds.length})',
+        );
       }
     } else {
       detail = mood.label;
     }
 
-    final prefix = isPrism ? '极其喵✦' : '极其喵';
+    final prefix = isPrism
+        ? context.tr('极其喵✦', 'Starling✦')
+        : context.tr('极其喵', 'Starling');
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
@@ -610,10 +622,10 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
   PetMood _previewMood = PetMood.idle;
   bool _previewPrism = false;
 
-  static const _sizePresets = <(int dp, String label)>[
-    (54, '小'),
-    (68, '中'),
-    (84, '大'),
+  static final _sizePresets = <(int dp, String zh, String en)>[
+    (54, '小', 'S'),
+    (68, tr('中', 'Medium'), 'M'),
+    (84, '大', 'L'),
   ];
 
   @override
@@ -623,8 +635,13 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
     final dsh = DshColors.of(context);
 
     return AppPage.list(
-      title: '极其喵',
-      subtitle: const Text('AGY Go 双形态像素桌宠与桌面悬浮球'),
+      title: context.tr('极其喵', 'Starling Pet'),
+      subtitle: Text(
+        context.tr(
+          'AGY Go 双形态像素桌宠与桌面悬浮球',
+          'Dual-form pixel companion & floating overlay ball',
+        ),
+      ),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -660,7 +677,10 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    '极其喵 · ${_previewMood.label}',
+                                    context.tr(
+                                      '极其喵 · ${_previewMood.label}',
+                                      'Starling · ${_previewMood.label}',
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.titleSmall,
@@ -668,7 +688,11 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
                                 ),
                                 const SizedBox(width: 6),
                                 FilterChip(
-                                  label: Text(_previewPrism ? '炫彩预览' : '正常形态'),
+                                  label: Text(
+                                    _previewPrism
+                                        ? context.tr('炫彩预览', 'Prism')
+                                        : context.tr('正常形态', 'Normal'),
+                                  ),
                                   selected: _previewPrism,
                                   visualDensity: VisualDensity.compact,
                                   materialTapTargetSize:
@@ -718,35 +742,56 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
           ),
         ),
         SettingsSection(
-          title: '应用外悬浮输入',
-          footer: const Text(
-            '切出 AGY Go 到任意其他应用时，单击悬浮桌宠即可弹出输入框「问一句」并切换当前对话/新对话；长按打开快捷菜单；拖拽拎起松手后会自动柔和归位并恢复当前实时状态；待确认的手机操控也会以悬浮气泡弹出。',
+          title: context.tr('应用外悬浮输入', 'Floating Ask Bar'),
+          footer: Text(
+            context.tr(
+              '切出 AGY Go 到任意其他应用时，单击悬浮桌宠即可弹出输入框「问一句」并切换当前对话/新对话；长按打开快捷菜单；拖拽拎起松手后会自动柔和归位并恢复当前实时状态；待确认的手机操控也会以悬浮气泡弹出。',
+              'Outside AGY Go, tap the floating pet to pop up a quick prompt bar for current or new chat; long-press for menu; drag to lift and release to float back. Pending phone-control approvals also appear as bubbles.',
+            ),
           ),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.overlayBall,
               tint: 1,
-              title: '应用外桌面悬浮球与悬浮输入',
+              title: context.tr('应用外桌面悬浮球与悬浮输入', 'System floating ball & ask bar'),
               subtitle: pet.canDrawOverlays
-                  ? '已获悬浮窗权限，单击悬浮球可在应用外直接输入提问'
+                  ? context.tr(
+                      '已获悬浮窗权限，单击悬浮球可在应用外直接输入提问',
+                      'Overlay granted; tap ball outside app to ask',
+                    )
                   : pet.canUseAccessibilityOverlay
-                  ? '已通过无障碍悬浮就绪（免额外悬浮窗权限）'
-                  : '需要「显示在其他应用上层」权限或开启手机操控无障碍服务',
+                  ? context.tr(
+                      '已通过无障碍悬浮就绪（免额外悬浮窗权限）',
+                      'Ready via Accessibility overlay',
+                    )
+                  : context.tr(
+                      '需要「显示在其他应用上层」权限或开启手机操控无障碍服务',
+                      'Requires Display over other apps or Accessibility service',
+                    ),
               value: pet.showSystemOverlay,
               onChanged: (v) async {
                 final ok = await ref
                     .read(petSettingsProvider.notifier)
                     .setShowSystemOverlay(v);
                 if (v && !ok && context.mounted) {
-                  showBriefNotice(context, '请在系统设置中允许悬浮窗后返回开启');
+                  showBriefNotice(
+                    context,
+                    context.tr(
+                      '请在系统设置中允许悬浮窗后返回开启',
+                      'Allow overlay permission in Settings and try again',
+                    ),
+                  );
                 }
               },
             ),
             SettingsSwitchTile(
               icon: AppIcons.openExternal,
               tint: 0,
-              title: '仅在切出 AGY Go 后显示',
-              subtitle: '回到本应用时自动隐藏桌面球，切到其他应用时自动滑出',
+              title: context.tr('仅在切出 AGY Go 后显示', 'Show only outside AGY Go'),
+              subtitle: context.tr(
+                '回到本应用时自动隐藏桌面球，切到其他应用时自动滑出',
+                'Auto-hides inside AGY Go and shows in other apps',
+              ),
               value: pet.onlyOutsideApp,
               onChanged: (v) =>
                   ref.read(petSettingsProvider.notifier).setOnlyOutsideApp(v),
@@ -755,8 +800,11 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
               SettingsTile(
                 icon: AppIcons.askAi,
                 tint: 4,
-                title: '立即弹出悬浮输入条体验',
-                subtitle: '在当前界面直接拉起悬浮「问一句」输入条',
+                title: context.tr('立即弹出悬浮输入条体验', 'Try floating ask bar now'),
+                subtitle: context.tr(
+                  '在当前界面直接拉起悬浮「问一句」输入条',
+                  'Open the floating quick-ask bar over this screen',
+                ),
                 onTap: () async {
                   if (!pet.showSystemOverlay) {
                     await ref
@@ -774,7 +822,13 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
                       .read(petSettingsProvider.notifier)
                       .openFloatingAskBar();
                   if (!opened && context.mounted) {
-                    showBriefNotice(context, '请先授予悬浮窗或无障碍权限');
+                    showBriefNotice(
+                      context,
+                      context.tr(
+                        '请先授予悬浮窗或无障碍权限',
+                        'Grant overlay or Accessibility permission first',
+                      ),
+                    );
                   }
                 },
               ),
@@ -782,21 +836,27 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
               SettingsTile(
                 icon: AppIcons.securityWarning,
                 tint: 3,
-                title: '打开应用信息（解除受限设置）',
-                subtitle: '若系统禁止开启悬浮窗，先在应用信息右上角 ⋮ 允许受限设置',
+                title: context.tr('打开应用信息（解除受限设置）', 'App info (allow restricted settings)'),
+                subtitle: context.tr(
+                  '若系统禁止开启悬浮窗，先在应用信息右上角 ⋮ 允许受限设置',
+                  'If blocked, tap ⋮ in App info to allow restricted settings',
+                ),
                 onTap: () =>
                     ref.read(petSettingsProvider.notifier).openAppDetails(),
               ),
           ],
         ),
         SettingsSection(
-          title: '应用内伙伴与形态',
+          title: context.tr('应用内伙伴与形态', 'In-App Companion & Form'),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.pet,
               tint: 2,
-              title: '在 App 内显示悬浮伙伴',
-              subtitle: '默认踩在输入框/状态栏最上沿，随键盘跟随，支持拎起缓落、连戳委屈与自动巡逻',
+              title: context.tr('在 App 内显示悬浮伙伴', 'Show companion in app'),
+              subtitle: context.tr(
+                '默认踩在输入框/状态栏最上沿，随键盘跟随，支持拎起缓落、连戳委屈与自动巡逻',
+                'Perches above the composer, supports lift/drop, poke & stroll',
+              ),
               value: pet.showInApp,
               onChanged: (v) =>
                   ref.read(petSettingsProvider.notifier).setShowInApp(v),
@@ -804,8 +864,11 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
             SettingsSwitchTile(
               icon: AppIcons.color,
               tint: 5,
-              title: '高思考自动切换炫彩形态',
-              subtitle: '默认关闭；开启后仅在思考强度为高/极高时切换炫彩星光形态',
+              title: context.tr('高思考自动切换炫彩形态', 'Auto Prism mode on high thinking'),
+              subtitle: context.tr(
+                '默认关闭；开启后仅在思考强度为高/极高时切换炫彩星光形态',
+                'Switches to Prism form during High/Max thinking effort',
+              ),
               value: pet.enablePrismMode,
               onChanged: (v) {
                 ref.read(petSettingsProvider.notifier).setEnablePrismMode(v);
@@ -814,14 +877,14 @@ class _PetSettingsPageState extends ConsumerState<PetSettingsPage> {
             SettingsTile(
               icon: AppIcons.configure,
               tint: 0,
-              title: '桌宠显示大小',
-              subtitle: '同时应用于 App 内与桌面悬浮桌宠',
+              title: context.tr('桌宠显示大小', 'Pet size'),
+              subtitle: context.tr('同时应用于 App 内与桌面悬浮桌宠', 'Applies to in-app and overlay pet'),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final preset in _sizePresets) ...[
                     ChoiceChip(
-                      label: Text(preset.$2),
+                      label: Text(context.tr(preset.$2, preset.$3)),
                       selected: pet.petSizeDp == preset.$1,
                       visualDensity: VisualDensity.compact,
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,

@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'package:acp_client/acp_client.dart';
 
 /// Directly observed ACP wire stage within an in-flight turn (no client-side guessing).
@@ -57,7 +58,7 @@ class TurnRetryInfo {
   final int? retryInSeconds;
 
   String compactPillLabel() {
-    final prefix = rateLimited ? '限流重试' : '网络重试';
+    final prefix = rateLimited ? tr('限流重试', 'Rate-limit retry') : tr('网络重试', 'Network retry');
     if (attempt != null && maxAttempts != null) {
       return '$prefix ($attempt/$maxAttempts)…';
     }
@@ -67,7 +68,7 @@ class TurnRetryInfo {
     if (retryInSeconds != null && retryInSeconds! > 0) {
       return '$prefix (${retryInSeconds}s)…';
     }
-    return '$prefix中…';
+    return tr('$prefix中…', '$prefix…');
   }
 }
 
@@ -113,7 +114,7 @@ class TurnHealth {
 /// Formats seconds into compact Chinese duration (`42秒` or `2分05秒`).
 String formatChineseDuration(int totalSeconds) {
   final secs = totalSeconds.clamp(0, 86400);
-  if (secs < 60) return '$secs秒';
+  if (secs < 60) return tr('$secs秒', '${secs}s');
   final m = secs ~/ 60;
   final s = secs % 60;
   return '$m分${s.toString().padLeft(2, '0')}秒';
@@ -130,14 +131,14 @@ String formatCompactDuration(int totalSeconds) {
 
 /// Formats recency of the last received engine chunk/event (`刚刚` / `12 秒前` / `2 分 05 秒前`).
 String formatLastSignalAge(int silentSeconds) {
-  if (silentSeconds <= 3) return '刚刚';
-  return '${formatChineseDuration(silentSeconds)}前';
+  if (silentSeconds <= 3) return tr('刚刚', 'just now');
+  return tr('${formatChineseDuration(silentSeconds)}前', '${formatChineseDuration(silentSeconds)} ago');
 }
 
 /// Formats character count concisely (`320字` / `1.4k字`).
 String formatCharCount(int chars) {
-  if (chars < 1000) return '$chars字';
-  return '${(chars / 1000).toStringAsFixed(1)}k字';
+  if (chars < 1000) return tr('$chars字', '$chars chars');
+  return tr('${(chars / 1000).toStringAsFixed(1)}k字', '${(chars / 1000).toStringAsFixed(1)}k chars');
 }
 
 /// Estimates LLM token count for mixed CJK + ASCII/code text.
@@ -355,13 +356,13 @@ String resolveNativeHeaderStatus({
   String? pendingApprovalLabel,
   int activeToolCount = 0,
 }) {
-  if (isStopping) return '正在停止…';
+  if (isStopping) return tr('正在停止…', 'Stopping…');
   if (hasPendingApproval) {
     final detail = pendingApprovalLabel?.trim();
     return (detail != null && detail.isNotEmpty) ? '等你确认 · $detail' : '等你确认';
   }
   if (activeRetry != null || phase == TurnLivePhase.retrying) {
-    return activeRetry?.compactPillLabel() ?? '重试中';
+    return activeRetry?.compactPillLabel() ?? tr('重试中', 'Retrying');
   }
 
   final tool = activeToolStatus?.trim();
@@ -382,10 +383,10 @@ String resolveNativeHeaderStatus({
   if (phase == TurnLivePhase.thinking) {
     final heading = liveThoughtHeadline?.trim();
     if (heading != null && heading.isNotEmpty) return '思考 · $heading';
-    return '思考中';
+    return tr('思考中', 'Thinking');
   }
   if (phase == TurnLivePhase.responding) {
-    return '回复中';
+    return tr('回复中', 'Replying');
   }
 
   if (hasTool) {
@@ -395,7 +396,7 @@ String resolveNativeHeaderStatus({
   final plan = activePlanLabel?.trim();
   if (plan != null && plan.isNotEmpty) return plan;
 
-  return '等待响应';
+  return tr('等待响应', 'Awaiting response');
 }
 
 /// Derives real-time turn liveness strictly from native ACP events and factual
@@ -443,7 +444,7 @@ TurnHealth deriveTurnHealth({
     final baseLabel =
         (activeToolLabel != null && activeToolLabel.trim().isNotEmpty)
         ? activeToolLabel.trim()
-        : '工具执行中';
+        : tr('工具执行中', 'Running tool');
     final label = _withConcurrentToolCount(baseLabel, activeToolCount);
     final warnLongTool = silentSecs >= 180;
     return TurnHealth(
@@ -455,10 +456,10 @@ TurnHealth deriveTurnHealth({
           ? '$label · ${formatCompactDuration(silentSecs)}'
           : label,
       detailHeadline: warnLongTool
-          ? '$label（已运行 ${formatChineseDuration(silentSecs)} 未返回结果）'
+          ? tr('$label（已运行 ${formatChineseDuration(silentSecs)} 未返回结果）', '$label (running for ${formatChineseDuration(silentSecs)} with no result)')
           : label,
       bannerText: warnLongTool
-          ? '「$label」已运行 ${formatChineseDuration(silentSecs)} 未返回结果，可查看日志或停止'
+          ? tr('「$label」已运行 ${formatChineseDuration(silentSecs)} 未返回结果，可查看日志或停止', '"$label" has run for ${formatChineseDuration(silentSecs)} with no result. Check the logs or stop it')
           : null,
     );
   }
@@ -468,8 +469,8 @@ TurnHealth deriveTurnHealth({
     return TurnHealth(
       tone: TurnHealthTone.waiting,
       silentSeconds: silentSecs,
-      pillText: '正在停止…',
-      detailHeadline: '正在中止当前轮次，等待引擎释放会话…',
+      pillText: tr('正在停止…', 'Stopping…'),
+      detailHeadline: tr('正在中止当前轮次，等待引擎释放会话…', 'Stopping the current turn, waiting for the engine to release the session…'),
     );
   }
 
@@ -478,10 +479,10 @@ TurnHealth deriveTurnHealth({
     return TurnHealth(
       tone: TurnHealthTone.waitingApproval,
       silentSeconds: silentSecs,
-      pillText: hasApprovalDetail ? '等你确认 · $cleanApproval' : '等你确认',
+      pillText: hasApprovalDetail ? tr('等你确认 · $cleanApproval', 'Awaiting you · $cleanApproval') : tr('等你确认', 'Waiting for you'),
       detailHeadline: hasApprovalDetail
-          ? '等待你的确认：$cleanApproval'
-          : '等待你的确认后继续执行',
+          ? tr('等待你的确认：$cleanApproval', 'Awaiting your confirmation: $cleanApproval')
+          : tr('等待你的确认后继续执行', 'Will continue after your confirmation'),
     );
   }
 
@@ -523,9 +524,9 @@ TurnHealth deriveTurnHealth({
       silentSeconds: silentSecs,
       pillText: silentSecs >= 15 ? '$cleanStatus · $compact' : cleanStatus,
       detailHeadline: silentSecs >= 15
-          ? '$cleanStatus（距上次事件 $full）'
+          ? tr('$cleanStatus（距上次事件 $full）', '$cleanStatus (${full} since last event)')
           : cleanStatus,
-      bannerText: silentSecs >= 60 ? '$cleanStatus（已 $full 无新事件）' : null,
+      bannerText: silentSecs >= 60 ? tr('$cleanStatus（已 $full 无新事件）', '$cleanStatus (no new events for $full)') : null,
     );
   }
 
@@ -534,16 +535,16 @@ TurnHealth deriveTurnHealth({
     if (silentSecs >= 15 && hasActiveTool) {
       return buildActiveToolHealth();
     }
-    final base = hasThoughtHeading ? '思考 · $cleanThought' : '思考中';
+    final base = hasThoughtHeading ? tr('思考 · $cleanThought', 'Thinking · $cleanThought') : tr('思考中', 'Thinking');
     if (silentSecs >= 60) {
       final compact = formatCompactDuration(silentSecs);
       final full = formatChineseDuration(silentSecs);
       return TurnHealth(
         tone: TurnHealthTone.suspectedStall,
         silentSeconds: silentSecs,
-        pillText: '$base · $compact无新事件',
-        detailHeadline: '$base（已 $full 未收到新思考片段）',
-        bannerText: '已 $full 未收到引擎新事件，可查看日志或停止',
+        pillText: tr('$base · $compact无新事件', '$base · $compact no new events'),
+        detailHeadline: tr('$base（已 $full 未收到新思考片段）', '$base (no new thinking chunks for $full)'),
+        bannerText: tr('已 $full 未收到引擎新事件，可查看日志或停止', 'No new engine events for $full. Check the logs or stop'),
       );
     }
     if (silentSecs >= 15) {
@@ -553,7 +554,7 @@ TurnHealth deriveTurnHealth({
         tone: TurnHealthTone.waiting,
         silentSeconds: silentSecs,
         pillText: '$base · $compact',
-        detailHeadline: '$base（上次收到思考片段：$full前）',
+        detailHeadline: tr('$base（上次收到思考片段：$full前）', '$base (last thinking chunk received $full ago)'),
       );
     }
     final pillSuffix = (includeSpeedInPill && compactSpeed != null)
@@ -561,7 +562,7 @@ TurnHealth deriveTurnHealth({
         : '';
     final detailParts = <String>[
       ?fullSpeed,
-      if (thoughtChars > 0) '已 ${formatCharCount(thoughtChars)}',
+      if (thoughtChars > 0) tr('已 ${formatCharCount(thoughtChars)}', '${formatCharCount(thoughtChars)} so far'),
     ];
     return TurnHealth(
       tone: TurnHealthTone.active,
@@ -588,9 +589,9 @@ TurnHealth deriveTurnHealth({
       return TurnHealth(
         tone: TurnHealthTone.suspectedStall,
         silentSeconds: silentSecs,
-        pillText: '回复中 · $compact无新事件',
-        detailHeadline: '已 $full 未收到新的回复片段',
-        bannerText: '已 $full 未收到引擎新事件，可查看日志或停止',
+        pillText: tr('回复中 · $compact无新事件', 'Replying · $compact no new events'),
+        detailHeadline: tr('已 $full 未收到新的回复片段', 'No new reply chunks for $full'),
+        bannerText: tr('已 $full 未收到引擎新事件，可查看日志或停止', 'No new engine events for $full. Check the logs or stop'),
       );
     }
     if (silentSecs >= 15) {
@@ -599,8 +600,8 @@ TurnHealth deriveTurnHealth({
       return TurnHealth(
         tone: TurnHealthTone.waiting,
         silentSeconds: silentSecs,
-        pillText: '回复中 · $compact',
-        detailHeadline: '回复中（上次收到片段：$full前）',
+        pillText: tr('回复中 · $compact', 'Replying · $compact'),
+        detailHeadline: tr('回复中（上次收到片段：$full前）', 'Replying (last chunk received $full ago)'),
       );
     }
     final pillSuffix = (includeSpeedInPill && compactSpeed != null)
@@ -610,8 +611,8 @@ TurnHealth deriveTurnHealth({
     return TurnHealth(
       tone: TurnHealthTone.active,
       silentSeconds: silentSecs,
-      pillText: '回复中$pillSuffix',
-      detailHeadline: '正在接收回复（$speedPart已 ${formatCharCount(answerChars)}）',
+      pillText: tr('回复中$pillSuffix', 'Replying$pillSuffix'),
+      detailHeadline: tr('正在接收回复（$speedPart已 ${formatCharCount(answerChars)}）', 'Receiving reply ($speedPart${formatCharCount(answerChars)} so far)'),
       liveSpeedLabel: compactSpeed,
     );
   }
@@ -628,9 +629,9 @@ TurnHealth deriveTurnHealth({
       silentSeconds: silentSecs,
       pillText: silentSecs >= 15 ? '$cleanPlan · $compact' : cleanPlan,
       detailHeadline: silentSecs >= 15
-          ? '$cleanPlan（距上次事件 $full）'
+          ? tr('$cleanPlan（距上次事件 $full）', '$cleanPlan ($full since last event)')
           : cleanPlan,
-      bannerText: silentSecs >= 60 ? '已 $full 未收到引擎新事件，可查看日志或停止' : null,
+      bannerText: silentSecs >= 60 ? tr('已 $full 未收到引擎新事件，可查看日志或停止', 'No new engine events for $full. Check the logs or stop') : null,
     );
   }
 
@@ -641,9 +642,9 @@ TurnHealth deriveTurnHealth({
     return TurnHealth(
       tone: TurnHealthTone.suspectedStall,
       silentSeconds: silentSecs,
-      pillText: '等待响应 · $compact无事件',
-      detailHeadline: '已 $full 未收到引擎新事件',
-      bannerText: '已 $full 未收到引擎新事件，可查看日志或停止',
+      pillText: tr('等待响应 · $compact无事件', 'Awaiting response · $compact no events'),
+      detailHeadline: tr('已 $full 未收到引擎新事件', 'No new engine events for $full'),
+      bannerText: tr('已 $full 未收到引擎新事件，可查看日志或停止', 'No new engine events for $full. Check the logs or stop'),
     );
   }
   if (silentSecs >= 15) {
@@ -652,16 +653,16 @@ TurnHealth deriveTurnHealth({
     return TurnHealth(
       tone: TurnHealthTone.waiting,
       silentSeconds: silentSecs,
-      pillText: '等待响应 · $compact',
-      detailHeadline: '等待引擎返回下一步事件（已等待 $full）',
+      pillText: tr('等待响应 · $compact', 'Awaiting response · $compact'),
+      detailHeadline: tr('等待引擎返回下一步事件（已等待 $full）', 'Waiting for the engine\'s next event (waited $full)'),
     );
   }
 
   return TurnHealth(
     tone: TurnHealthTone.active,
     silentSeconds: silentSecs,
-    pillText: inline ? '等待响应…' : '等待模型响应…',
-    detailHeadline: '已发送请求，等待引擎返回事件…',
+    pillText: inline ? tr('等待响应…', 'Awaiting response…') : tr('等待模型响应…', 'Waiting for the model…'),
+    detailHeadline: tr('已发送请求，等待引擎返回事件…', 'Request sent, waiting for the engine\'s events…'),
   );
 }
 
@@ -785,21 +786,21 @@ TurnRetryInfo? parseRetryFromLogLine(String rawLine, {DateTime? now}) {
   }
 
   final baseReason = isRateLimit
-      ? '触发模型限流 (429)，正在等待重试'
+      ? tr('触发模型限流 (429)，正在等待重试', 'Model rate limit (429) hit, waiting to retry')
       : isServiceBusy
-      ? '上游服务繁忙，正在自动重试'
+      ? tr('上游服务繁忙，正在自动重试', 'Upstream service busy, retrying automatically')
       : isNetworkDrop
-      ? '网络波动或连接中断，正在自动重试'
-      : '网络不稳定，引擎正在自动重试';
+      ? tr('网络波动或连接中断，正在自动重试', 'Network glitch or dropped connection, retrying automatically')
+      : tr('网络不稳定，引擎正在自动重试', 'Unstable network, the engine is retrying automatically');
 
   final details = <String>[];
   if (attempt != null && maxAttempts != null) {
-    details.add('第 $attempt/$maxAttempts 次');
+    details.add(tr('第 $attempt/$maxAttempts 次', 'Attempt $attempt/$maxAttempts'));
   } else if (attempt != null) {
-    details.add('第 $attempt 次');
+    details.add(tr('第 $attempt 次', 'Attempt $attempt'));
   }
   if (retrySecs != null && retrySecs > 0) {
-    details.add('约 ${retrySecs}s 后');
+    details.add(tr('约 ${retrySecs}s 后', 'in about ${retrySecs}s'));
   }
 
   final summary = details.isEmpty
@@ -952,7 +953,7 @@ String _clipStatusText(String raw) {
 
   if (stateToken == 'state_waiting_for_tasks' ||
       stateToken == 'waiting_for_tasks') {
-    return (text: '等待后台任务', clear: false);
+    return (text: tr('等待后台任务', 'Waiting for background tasks'), clear: false);
   }
 
   // Prefer human-readable descriptive fields emitted by the engine/model verbatim.
@@ -986,10 +987,10 @@ String _clipStatusText(String raw) {
 
   if (kindLower == 'compaction_update' ||
       kindLower == 'compaction_summary_chunk') {
-    return (text: '压缩上下文中', clear: false);
+    return (text: tr('压缩上下文中', 'Compacting context'), clear: false);
   }
   if (kindLower == 'background_turn_started') {
-    return (text: '后台任务执行中', clear: false);
+    return (text: tr('后台任务执行中', 'Running background tasks'), clear: false);
   }
 
   // Only surface raw `status`/`state` if it isn't an opaque boilerplate enum token.
@@ -1013,7 +1014,7 @@ String _clipStatusText(String raw) {
   final cleaned = cleanEngineLogLine(rawLine);
   if (cleaned.isEmpty) return null;
   if (cleaned.contains('STATE_WAITING_FOR_TASKS')) {
-    return (statusText: '等待后台任务', clear: false);
+    return (statusText: tr('等待后台任务', 'Waiting for background tasks'), clear: false);
   }
   if ((cleaned.contains('trajectoryStateUpdate') ||
           cleaned.contains('trajectory_state')) &&
@@ -1073,16 +1074,16 @@ TurnRetryInfo? _parseRetryFromMap({
   }
 
   final baseReason = parsed.rateLimited
-      ? '触发模型限流 (429)，正在等待重试'
-      : '网络不稳定，引擎正在自动重试';
+      ? tr('触发模型限流 (429)，正在等待重试', 'Model rate limit (429) hit, waiting to retry')
+      : tr('网络不稳定，引擎正在自动重试', 'Unstable network, the engine is retrying automatically');
   final details = <String>[];
   if (attempt != null && maxAttempts != null) {
-    details.add('第 $attempt/$maxAttempts 次');
+    details.add(tr('第 $attempt/$maxAttempts 次', 'Attempt $attempt/$maxAttempts'));
   } else if (attempt != null) {
-    details.add('第 $attempt 次');
+    details.add(tr('第 $attempt 次', 'Attempt $attempt'));
   }
   if (retrySecs != null && retrySecs > 0) {
-    details.add('约 ${retrySecs}s 后');
+    details.add(tr('约 ${retrySecs}s 后', 'in about ${retrySecs}s'));
   }
   return TurnRetryInfo(
     summary: details.isEmpty ? baseReason : '$baseReason（${details.join(' · ')}）',

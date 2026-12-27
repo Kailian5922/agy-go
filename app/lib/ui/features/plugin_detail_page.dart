@@ -1,3 +1,4 @@
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -367,7 +368,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
             selected: _tab,
             onChanged: (v) => setState(() => _tab = v),
             segments: [
-              const PillSegment(0, '概览'),
+              PillSegment(0, tr('概览', 'Overview')),
               PillSegment(
                 1,
                 _detail.skills.isNotEmpty
@@ -378,9 +379,9 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                 2,
                 _detail.permissions.isNotEmpty
                     ? '权限 (${_detail.permissions.length})'
-                    : '权限',
+                    : tr('权限', 'Permissions'),
               ),
-              const PillSegment(3, '规则'),
+              PillSegment(3, tr('规则', 'Rules')),
             ],
           ),
         ),
@@ -653,7 +654,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      if (entry.zhSubtitle.isNotEmpty) ...[
+                      if (!context.isEn && entry.zhSubtitle.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         Text(
                           entry.zhSubtitle,
@@ -666,7 +667,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                       if (_detail.authorName.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
-                          '发布者：${_detail.authorName}',
+                          context.tr('发布者：${_detail.authorName}', 'Publisher: ${_detail.authorName}'),
                           style: Theme.of(context).textTheme.labelSmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -1641,7 +1642,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                             ),
                             const SizedBox(width: 6),
                             if (v.secret)
-                              _DetailTag(label: '密钥', color: dsh.warning),
+                              _DetailTag(label: tr('密钥', 'Key'), color: dsh.warning),
                             if (v.description.isNotEmpty) ...[
                               const SizedBox(width: 6),
                               Expanded(

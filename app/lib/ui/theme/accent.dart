@@ -4,6 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/settings_state.dart' show AppAccentId;
 import 'palette.dart';
 
@@ -36,6 +37,8 @@ class AppAccent {
   final String id;
   final String label;
   final String labelEn;
+
+  String get displayLabel => tr(label, labelEn);
 
   final Color seed;
   final Color pressed;

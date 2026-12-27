@@ -3,6 +3,7 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 // Native Antigravity CLI (`agy acp`) model card grid + capsule thought-level selector.
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:acp_client/acp_client.dart';
@@ -33,13 +34,13 @@ import 'quota_card.dart';
 /// Translates ACP `thought_level` / `reasoning_effort` IDs into concise Chinese labels.
 String thoughtLevelLabel(String id, [String? fallback]) =>
     switch (id.trim().toLowerCase()) {
-      'off' || 'none' || 'disabled' => '不思考',
-      'minimal' || 'min' => '极简',
-      'low' => '低',
-      'medium' || 'med' || 'normal' || 'balanced' => '中',
-      'high' => '高',
-      'xhigh' || 'extra_high' || 'extra-high' || 'extra' => '超高',
-      'max' || 'maximum' => '最高',
+      'off' || 'none' || 'disabled' => tr('不思考', 'No thinking'),
+      'minimal' || 'min' => tr('极简', 'Minimal'),
+      'low' => tr('低', 'Low'),
+      'medium' || 'med' || 'normal' || 'balanced' => tr('中', 'Medium'),
+      'high' => tr('高', 'High'),
+      'xhigh' || 'extra_high' || 'extra-high' || 'extra' => tr('超高', 'Extra'),
+      'max' || 'maximum' => tr('最高', 'Max'),
       _ => (fallback != null && fallback.trim().isNotEmpty) ? fallback : id,
     };
 
@@ -78,7 +79,7 @@ String _inferModelGroup(AcpConfigOptionValue choice) {
   if (probe.contains('gpt') || probe.contains('openai') || probe.contains('o3') || probe.contains('o4')) {
     return 'OpenAI';
   }
-  return '其他';
+  return tr('其他', 'Other');
 }
 
 /// Top-right chrome-glass pill in [ChatHeader] mirroring DSH Go's ModelChip:
@@ -135,13 +136,13 @@ class ModelModeChip extends ConsumerWidget {
         effort = thoughtLevelLabel(tRaw, tMatch?.name);
       }
     } else if (!connected) {
-      label = '未连接';
+      label = tr('未连接', 'Not connected');
     } else if (chat.preparing) {
-      label = '加载模型';
+      label = tr('加载模型', 'Loading models');
     } else if (chat.authRequired) {
-      label = '需登录';
+      label = tr('需登录', 'Sign-in required');
     } else {
-      label = '选择模型';
+      label = tr('选择模型', 'Choose model');
     }
 
     if (iconOnly) {
@@ -336,16 +337,16 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
     if (perm.isHighRisk) {
       final confirmed = await confirmHighRiskAction(
         context,
-        title: '开启「完全放行」？',
+        title: tr('开启「完全放行」？', 'Enable "Full access"?'),
         body:
-            '开启后 Antigravity CLI 将跳过命令执行、文件修改与工具调用的逐次确认（等同 --dangerously-skip-permissions）。仅建议在受控工作区内使用；手机操控的支付安全闸门仍独立拦截。',
-        confirmLabel: '确认放行',
+            tr('开启后 Antigravity CLI 将跳过命令执行、文件修改与工具调用的逐次确认（等同 --dangerously-skip-permissions）。仅建议在受控工作区内使用；手机操控的支付安全闸门仍独立拦截。', 'Once enabled, Antigravity CLI skips per-action confirmation for command execution, file edits and tool calls (same as --dangerously-skip-permissions). Use only in controlled workspaces; the Phone Control payment safety gate still blocks independently.'),
+        confirmLabel: tr('确认放行', 'Confirm'),
       );
       if (!confirmed || !mounted) return;
     }
     await ref.read(chatProvider.notifier).setSessionToolPermission(perm);
     if (mounted) {
-      showBriefNotice(context, '权限已切换为「${perm.label}」');
+      showBriefNotice(context, tr('权限已切换为「${perm.label}」', 'Permission switched to "${perm.label}"'));
     }
   }
 
@@ -414,13 +415,13 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SheetHeader(
-                widget.focusEffort ? '模型与思考深度' : '选择模型',
+                widget.focusEffort ? tr('模型与思考深度', 'Model & thinking depth') : tr('选择模型', 'Choose model'),
                 actions: [
                   if (conn != null)
                     SheetIconButton(
                       key: const ValueKey('model-sheet-refresh-btn'),
                       icon: AppIcons.refresh,
-                      tooltip: '刷新可用模型',
+                      tooltip: tr('刷新可用模型', 'Refresh available models'),
                       onPressed: (chat.isPreparingModels || chat.isSending)
                           ? null
                           : () => unawaited(
@@ -435,9 +436,9 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                 EmptyView(
                   compact: true,
                   icon: AppIcons.disconnected,
-                  title: '引擎未连接',
-                  message: '请先启动本机 Antigravity 引擎或切换 SSH 远程主机，连接后将自动读取可用模型。',
-                  actionLabel: '前往本机引擎',
+                  title: tr('引擎未连接', 'Engine not connected'),
+                  message: tr('请先启动本机 Antigravity 引擎或切换 SSH 远程主机，连接后将自动读取可用模型。', 'Start the local Antigravity engine or switch to an SSH host first; available models are read automatically once connected.'),
+                  actionLabel: tr('前往本机引擎', 'Go to Local Engine'),
                   onAction: _openEnginePage,
                 )
               else if (models.isEmpty && chat.isPreparingModels)
@@ -456,7 +457,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        '正在获取 Antigravity 可用模型…',
+                        tr('正在获取 Antigravity 可用模型…', 'Fetching available Antigravity models…'),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: dsh.textTertiary,
                         ),
@@ -468,19 +469,19 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                 EmptyView(
                   compact: true,
                   icon: AppIcons.apiKey,
-                  title: '尚未完成认证',
-                  message: chat.modelError ?? '请先登录 Google 账号或填写 Gemini API Key。',
-                  actionLabel: '前往认证',
+                  title: tr('尚未完成认证', 'Not authenticated yet'),
+                  message: chat.modelError ?? tr('请先登录 Google 账号或填写 Gemini API Key。', 'Sign in to a Google account or enter a Gemini API key first.'),
+                  actionLabel: tr('前往认证', 'Go authenticate'),
                   onAction: _openEnginePage,
                 )
               else if (models.isEmpty)
                 EmptyView(
                   compact: true,
                   icon: AppIcons.model,
-                  title: '暂未获取到模型列表',
+                  title: tr('暂未获取到模型列表', 'Model list not available yet'),
                   message:
-                      chat.modelError ?? '当前连接的 ACP 服务暂未返回可选模型列表，点击下方重试。',
-                  actionLabel: '重新获取',
+                      chat.modelError ?? tr('当前连接的 ACP 服务暂未返回可选模型列表，点击下方重试。', 'The connected ACP service hasn\'t returned a model list yet. Tap retry below.'),
+                  actionLabel: tr('重新获取', 'Fetch again'),
                   onAction: () => unawaited(
                     ref.read(chatProvider.notifier).refreshModelCatalog(),
                   ),
@@ -548,7 +549,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                         child: Row(
                           children: [
                             Text(
-                              '思考深度',
+                              tr('思考深度', 'Thinking depth'),
                               style: groupTitleStyle(context)?.copyWith(
                                 color: widget.focusEffort
                                     ? colors.primary
@@ -587,8 +588,8 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                           ),
                           child: Text(
                             efforts.length == 1
-                                ? '当前模型固定为「${thoughtLevelLabel(efforts.first.value, efforts.first.name)}」'
-                                : '当前模型不支持手动调节思考深度',
+                                ? tr('当前模型固定为「${thoughtLevelLabel(efforts.first.value, efforts.first.name)}」', 'This model is fixed to "${thoughtLevelLabel(efforts.first.value, efforts.first.name)}"')
+                                : tr('当前模型不支持手动调节思考深度', 'This model doesn\'t support manual thinking-depth adjustment'),
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: dsh.textTertiary,
                             ),
@@ -647,7 +648,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                 // Unified Antigravity official 4-tier permission hierarchy + /plan toggle
                 const SizedBox(height: 18),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(
+                  padding: EdgeInsets.fromLTRB(
                     SheetTitleBar.inset + 4,
                     0,
                     SheetTitleBar.inset + 4,
@@ -656,12 +657,12 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                   child: Row(
                     children: [
                       Text(
-                        '权限层级',
+                        tr('权限层级', 'Permission level'),
                         style: groupTitleStyle(context)?.copyWith(
                           color: dsh.textTertiary,
                         ),
                       ),
-                      const Spacer(),
+                      Spacer(),
                       Text(
                         activePerm.label,
                         style: theme.textTheme.labelMedium?.copyWith(
@@ -675,15 +676,15 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(
+                  padding: EdgeInsets.symmetric(
                     horizontal: SheetTitleBar.inset,
                   ),
                   child: SegmentedPill<AgyToolPermission>(
-                    segments: const [
-                      PillSegment(AgyToolPermission.strict, '严格'),
-                      PillSegment(AgyToolPermission.requestReview, '询问'),
-                      PillSegment(AgyToolPermission.proceedInSandbox, '沙箱'),
-                      PillSegment(AgyToolPermission.alwaysProceed, '放行'),
+                    segments: [
+                      PillSegment(AgyToolPermission.strict, tr('严格', 'Strict')),
+                      PillSegment(AgyToolPermission.requestReview, tr('询问', 'Ask')),
+                      PillSegment(AgyToolPermission.proceedInSandbox, tr('沙箱', 'Sandbox')),
+                      PillSegment(AgyToolPermission.alwaysProceed, tr('放行', 'Allow')),
                     ],
                     selected: activePerm,
                     onChanged: (p) => unawaited(_pickPermission(p)),
@@ -711,8 +712,8 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                     ListPageRow(
                       icon: AppIcons.planMode,
                       iconColor: isPlan ? colors.primary : null,
-                      title: '计划模式（/plan）',
-                      subtitle: '只读调研并先输出方案，经你同意后再修改代码',
+                      title: tr('计划模式（/plan）', 'Plan mode (/plan)'),
+                      subtitle: tr('只读调研并先输出方案，经你同意后再修改代码', 'Read-only research with a plan first; code changes only after you approve'),
                       trailing: LiquidToggle(
                         value: isPlan,
                         onChanged: (v) => unawaited(
@@ -763,7 +764,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                           child: Row(
                             children: [
                               Text(
-                                '主 Agent',
+                                tr('主 Agent', 'Main Agent'),
                                 style: groupTitleStyle(context)?.copyWith(
                                   color: dsh.textTertiary,
                                 ),
@@ -771,7 +772,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  activeAgent.isEmpty ? '默认（官方）' : activeAgent,
+                                  activeAgent.isEmpty ? tr('默认（官方）', 'Default (official)') : activeAgent,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelMedium?.copyWith(
@@ -800,7 +801,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                                     horizontal: 8,
                                   ),
                                 ),
-                                child: const Text('管理'),
+                                child: Text(tr('管理', 'Manage')),
                               ),
                             ],
                           ),
@@ -815,7 +816,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                             children: [
                               ChoiceChip(
                                 key: const ValueKey('model-sheet-agent-default'),
-                                label: const Text('默认'),
+                                label: Text(tr('默认', 'Default')),
                                 selected: activeAgent.isEmpty,
                                 onSelected: (_) => unawaited(
                                   switchMainAgentFlow(context, ref, ''),
@@ -828,7 +829,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                                   ),
                                   label: Text(
                                     agent.isPlugin
-                                        ? '${agent.name} · 插件'
+                                        ? tr('${agent.name} · 插件', '${agent.name} · Plugin')
                                         : agent.name,
                                   ),
                                   selected:
@@ -859,7 +860,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                                     'model-sheet-agent-custom-input',
                                   ),
                                   avatar: const Icon(AppIcons.edit, size: 14),
-                                  label: const Text('指定名称'),
+                                  label: Text(tr('指定名称', 'Named')),
                                   onPressed: () => unawaited(
                                     showCustomMainAgentInputDialog(
                                       context,
@@ -884,7 +885,7 @@ class _ModelSheetBodyState extends ConsumerState<_ModelSheetBody> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          '引擎与账号状态（${conn.label}）',
+                          tr('引擎与账号状态（${conn.label}）', 'Engine & account status (${conn.label})'),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: dsh.textTertiary,
                           ),

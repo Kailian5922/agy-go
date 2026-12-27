@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -587,9 +588,9 @@ class ChatController extends Notifier<ChatState> {
       } catch (e) {
         if (!ref.mounted || _activeConn != conn || _loadGeneration != gen) return;
         final kindLabel = switch (step.kind) {
-          SessionRestoreKind.mode => '模式',
-          SessionRestoreKind.model => '模型',
-          SessionRestoreKind.thoughtLevel => '思考深度',
+          SessionRestoreKind.mode => tr('模式', 'Mode'),
+          SessionRestoreKind.model => tr('模型', 'Model'),
+          SessionRestoreKind.thoughtLevel => tr('思考深度', 'Thinking depth'),
         };
         _updateSessionOrDraftState(
           sid,
@@ -598,7 +599,7 @@ class ChatController extends Notifier<ChatState> {
               cur.turnEvents,
               TurnActivityLogEntry(
                 timestamp: DateTime.now(),
-                label: '恢复会话$kindLabel失败（已忽略）',
+                label: tr('恢复会话$kindLabel失败（已忽略）', 'Failed to resume session $kindLabel (ignored)'),
                 detail: redactSensitiveStderrLine(e.toString()),
                 isWarning: true,
               ),
@@ -1446,14 +1447,14 @@ class ChatController extends Notifier<ChatState> {
             isPreparingModels: false,
             modelError: (silent && prevConfigs.isNotEmpty)
                 ? state.modelError
-                : '刷新模型列表失败：$e',
+                : tr('刷新模型列表失败：$e', 'Failed to refresh model list: $e'),
           );
         } else {
           _updateSessionState(
             activeSid,
             (cur) => cur.copyWith(
               isPreparingModels: false,
-              modelError: silent ? cur.modelError : '刷新模型列表失败：$e',
+              modelError: silent ? cur.modelError : tr('刷新模型列表失败：$e', 'Failed to refresh model list: $e'),
             ),
           );
         }
@@ -1804,7 +1805,7 @@ class ChatController extends Notifier<ChatState> {
         isPreparingModels: false,
         authRequired: e.isAuthRequired,
         modelError: e.isAuthRequired
-            ? 'Antigravity CLI 尚未完成认证，请先前往「本机引擎」登录 Google 账号或填写 Gemini API Key。'
+            ? tr('Antigravity CLI 尚未完成认证，请先前往「本机引擎」登录 Google 账号或填写 Gemini API Key。', 'Antigravity CLI is not signed in yet. Go to "Local Engine" to sign in with Google or enter a Gemini API key.')
             : e.message,
       );
       return null;
@@ -2187,7 +2188,7 @@ class ChatController extends Notifier<ChatState> {
         sid,
         (cur) => cur.copyWith(
           isUpdatingModel: false,
-          modelError: '切换模型失败：$e',
+          modelError: tr('切换模型失败：$e', 'Failed to switch model: $e'),
         ),
       );
       return false;
@@ -2285,7 +2286,7 @@ class ChatController extends Notifier<ChatState> {
 
     final conn = _activeConn ?? ref.read(activeConnectionProvider).value;
     if (conn == null) {
-      state = state.copyWith(error: '引擎未连接，请先启动本机引擎或选择 SSH 主机。');
+      state = state.copyWith(error: tr('引擎未连接，请先启动本机引擎或选择 SSH 主机。', 'Engine not connected. Start the local engine or choose an SSH host first.'));
       return;
     }
 
@@ -2308,7 +2309,7 @@ class ChatController extends Notifier<ChatState> {
     var myGen = !isFirstTurn ? _bumpTurnGen(existingSid) : 0;
 
     final initialEvents = <TurnActivityLogEntry>[
-      TurnActivityLogEntry(timestamp: turnNow, label: '已发送请求，等待模型响应'),
+      TurnActivityLogEntry(timestamp: turnNow, label: tr('已发送请求，等待模型响应', 'Request sent, waiting for the model')),
     ];
 
     final attachmentBlocks = <AcpContentBlock>[
@@ -2633,7 +2634,7 @@ class ChatController extends Notifier<ChatState> {
             activeRetry: () => null,
             authRequired: e.isAuthRequired,
             error: e.isAuthRequired
-                ? 'Antigravity CLI 尚未登录或未配置 Gemini API Key，请前往「本机引擎 / 设置」完成认证。'
+                ? tr('Antigravity CLI 尚未登录或未配置 Gemini API Key，请前往「本机引擎 / 设置」完成认证。', 'Antigravity CLI is not signed in or has no Gemini API key. Go to "Local Engine / Settings" to authenticate.')
                 : e.message,
           );
         }
@@ -2725,8 +2726,8 @@ class ChatController extends Notifier<ChatState> {
             snap?.transcript.title ?? sessionInfo?.title ?? 'AGY Go';
         unawaited(
           ref.read(systemToolsProvider.notifier).notifyTurnEvent(
-            title: '回复已完成 · $sessionTitle',
-            body: '点击返回查看最新输出与变更',
+            title: tr('回复已完成 · $sessionTitle', 'Reply finished · $sessionTitle'),
+            body: tr('点击返回查看最新输出与变更', 'Tap to return and see the latest output and changes'),
             urgent: false,
           ),
         );
@@ -2761,7 +2762,7 @@ class ChatController extends Notifier<ChatState> {
               activeRetry: () => null,
               retryCount: 0,
               turnEvents: [
-                TurnActivityLogEntry(timestamp: nextNow, label: '已发送排队请求，等待模型响应'),
+                TurnActivityLogEntry(timestamp: nextNow, label: tr('已发送排队请求，等待模型响应', 'Queued request sent, waiting for the model')),
               ],
               turnLogs: const [],
               clearError: true,
@@ -2801,7 +2802,7 @@ class ChatController extends Notifier<ChatState> {
           activeRetry: () => null,
           authRequired: e.isAuthRequired,
           error: e.isAuthRequired
-              ? 'Antigravity CLI 尚未登录或未配置 Gemini API Key，请前往「本机引擎 / 设置」完成认证。'
+              ? tr('Antigravity CLI 尚未登录或未配置 Gemini API Key，请前往「本机引擎 / 设置」完成认证。', 'Antigravity CLI is not signed in or has no Gemini API key. Go to "Local Engine / Settings" to authenticate.')
               : e.message,
         ),
       );
@@ -2908,12 +2909,12 @@ class ChatController extends Notifier<ChatState> {
               sid,
               (cur) => cur.copyWith(
                 lastActivityAt: () => DateTime.now(),
-                liveStatusLabel: () => '正在结束上一轮，即将自动发送…',
+                liveStatusLabel: () => tr('正在结束上一轮，即将自动发送…', 'Finishing the previous turn, will send automatically…'),
                 turnEvents: _appendTurnEvent(
                   cur.turnEvents,
                   TurnActivityLogEntry(
                     timestamp: DateTime.now(),
-                    label: '正在等待上一轮中止完成，随后自动发送…',
+                    label: tr('正在等待上一轮中止完成，随后自动发送…', 'Waiting for the previous turn to stop, then sending automatically…'),
                   ),
                 ),
               ),
@@ -2942,7 +2943,7 @@ class ChatController extends Notifier<ChatState> {
         if (_isPromptCancellingError(e)) {
           throw AcpRpcException(
             code: e.code,
-            message: '上一轮任务仍在中止中（引擎暂未释放当前会话），请稍候几秒再试，或在「本机引擎」重启引擎。',
+            message: tr('上一轮任务仍在中止中（引擎暂未释放当前会话），请稍候几秒再试，或在「本机引擎」重启引擎。', 'The previous turn is still stopping (engine hasn\'t released the session). Wait a few seconds and retry, or restart the engine in "Local Engine".'),
             data: e.data,
             method: e.method,
           );
@@ -3047,7 +3048,7 @@ class ChatController extends Notifier<ChatState> {
             cur.turnEvents,
             TurnActivityLogEntry(
               timestamp: DateTime.now(),
-              label: '上一轮取消回包超时，已强制释放会话锁',
+              label: tr('上一轮取消回包超时，已强制释放会话锁', 'Cancel of the previous turn timed out; session lock was force-released'),
             ),
           ),
         ),
@@ -3069,7 +3070,7 @@ class ChatController extends Notifier<ChatState> {
       return true;
     } catch (e) {
       if (!ref.mounted || _activeConn != conn) return false;
-      state = state.copyWith(error: '退出登录失败：$e');
+      state = state.copyWith(error: tr('退出登录失败：$e', 'Sign-out failed: $e'));
       return false;
     }
   }
@@ -3130,7 +3131,7 @@ class ChatController extends Notifier<ChatState> {
               cur.turnEvents,
               TurnActivityLogEntry(
                 timestamp: now,
-                label: approved ? '已允许：$toolLabel' : '已拒绝：$toolLabel',
+                label: approved ? tr('已允许：$toolLabel', 'Allowed: $toolLabel') : tr('已拒绝：$toolLabel', 'Denied: $toolLabel'),
               ),
             )
           : cur.turnEvents;
@@ -3170,7 +3171,7 @@ class ChatController extends Notifier<ChatState> {
       if (!ref.mounted || _activeConn != conn) return;
       _updateSessionOrDraftState(
         sid,
-        (cur) => cur.copyWith(modelError: '切换模式失败: $e'),
+        (cur) => cur.copyWith(modelError: tr('切换模式失败: $e', 'Failed to switch mode: $e')),
       );
     }
   }
@@ -3222,7 +3223,7 @@ class ChatController extends Notifier<ChatState> {
         sid,
         (cur) => cur.copyWith(
           isUpdatingModel: false,
-          modelError: '更新会话选项失败: $e',
+          modelError: tr('更新会话选项失败: $e', 'Failed to update session options: $e'),
         ),
       );
       return false;
@@ -3420,7 +3421,7 @@ class ChatController extends Notifier<ChatState> {
         if (label.isNotEmpty) {
           nextEvents = _appendTurnEvent(
             nextEvents,
-            TurnActivityLogEntry(timestamp: now, label: '调用工具：$label'),
+            TurnActivityLogEntry(timestamp: now, label: tr('调用工具：$label', 'Calling tool: $label')),
           );
         }
       } else if (current.isSending && update is ToolCallPatchedUpdate) {
@@ -3438,7 +3439,7 @@ class ChatController extends Notifier<ChatState> {
             nextEvents,
             TurnActivityLogEntry(
               timestamp: now,
-              label: '工具执行失败：$label',
+              label: tr('工具执行失败：$label', 'Tool failed: $label'),
               isWarning: true,
             ),
           );
@@ -3449,21 +3450,21 @@ class ChatController extends Notifier<ChatState> {
     if (current.isSending && recoveredFromRetry) {
       nextEvents = _appendTurnEvent(
         nextEvents,
-        TurnActivityLogEntry(timestamp: now, label: '网络已恢复，继续输出'),
+        TurnActivityLogEntry(timestamp: now, label: tr('网络已恢复，继续输出', 'Network restored, resuming output')),
       );
     } else if (current.isSending &&
         current.thoughtChars == 0 &&
         addedThoughtChars > 0) {
       nextEvents = _appendTurnEvent(
         nextEvents,
-        TurnActivityLogEntry(timestamp: now, label: '开始接收模型思考'),
+        TurnActivityLogEntry(timestamp: now, label: tr('开始接收模型思考', 'Receiving model thinking')),
       );
     } else if (current.isSending &&
         current.answerChars == 0 &&
         addedAnswerChars > 0) {
       nextEvents = _appendTurnEvent(
         nextEvents,
-        TurnActivityLogEntry(timestamp: now, label: '开始生成正文回复'),
+        TurnActivityLogEntry(timestamp: now, label: tr('开始生成正文回复', 'Generating reply')),
       );
     }
 
@@ -3815,7 +3816,7 @@ class ChatController extends Notifier<ChatState> {
           cur.turnEvents,
           TurnActivityLogEntry(
             timestamp: now,
-            label: '等待确认：$toolLabel',
+            label: tr('等待确认：$toolLabel', 'Awaiting confirmation: $toolLabel'),
             isWarning: true,
           ),
         ),
@@ -3826,10 +3827,10 @@ class ChatController extends Notifier<ChatState> {
     if (_isAppBackgrounded && settings.notifyOnApproval) {
       unawaited(
         ref.read(systemToolsProvider.notifier).notifyTurnEvent(
-          title: '等待你的审批确认',
+          title: tr('等待你的审批确认', 'Waiting for your approval'),
           body: toolLabel.isNotEmpty
               ? toolLabel
-              : 'Antigravity 请求执行一项工具操作',
+              : tr('Antigravity 请求执行一项工具操作', 'Antigravity requests to run a tool action'),
           urgent: true,
         ),
       );

@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -162,9 +163,9 @@ class AgyCustomAgentItem {
   bool get isPlugin => scope == 'plugin';
 
   String get scopeLabel => switch (scope) {
-    'workspace' => '工作区',
-    'plugin' => pluginId.isNotEmpty ? '插件 · $pluginId' : '插件',
-    _ => '全局',
+    'workspace' => tr('工作区', 'Workspace'),
+    'plugin' => pluginId.isNotEmpty ? tr('插件 · $pluginId', 'Plugin · $pluginId') : tr('插件', 'Plugin'),
+    _ => tr('全局', 'Global'),
   };
 
   static AgyCustomAgentItem parseMarkdown({
@@ -212,7 +213,7 @@ class AgyCustomAgentItem {
           .map((l) => l.trim())
           .firstWhere(
             (l) => l.isNotEmpty && !l.startsWith('#') && !l.startsWith('---'),
-            orElse: () => '自定义 Antigravity Agent',
+            orElse: () => tr('自定义 Antigravity Agent', 'Custom Antigravity Agent'),
           );
     }
 
@@ -238,7 +239,7 @@ class AgyCustomAgentItem {
     final safeDesc = description.trim().replaceAll('\n', ' ');
     return '''---
 name: ${name.trim()}
-description: ${safeDesc.isEmpty ? '自定义 Antigravity Agent' : safeDesc}
+description: ${safeDesc.isEmpty ? tr('自定义 Antigravity Agent', 'Custom Antigravity Agent') : safeDesc}
 mainAgent: $mainAgent
 subagent: $subagent
 ---
@@ -315,7 +316,7 @@ class AgyHookEntry {
 
   String get eventLabel {
     final names = rules.map((r) => r.event).toSet().toList();
-    return names.isEmpty ? '未配置事件' : names.join(' · ');
+    return names.isEmpty ? tr('未配置事件', 'No events configured') : names.join(' · ');
   }
 
   String get primaryCommand {
@@ -340,7 +341,7 @@ class AgyHookEntry {
     if (matcher != null) parts.add('matcher: $matcher');
     final cmd = primaryCommand;
     if (cmd.isNotEmpty) parts.add(cmd);
-    return parts.isEmpty ? '无执行命令' : parts.join(' · ');
+    return parts.isEmpty ? tr('无执行命令', 'No command') : parts.join(' · ');
   }
 
   static List<AgyHookEntry> parseHooksMap(
@@ -1359,11 +1360,11 @@ class AgyConfigController extends Notifier<AgyConfigState> {
   Future<String?> saveRawSettingsJson(String raw) async {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return '根对象必须是 JSON Object ({...})';
+      if (decoded is! Map) return tr('根对象必须是 JSON Object ({...})', 'Root must be a JSON object ({...})');
       await _writeSettingsMap(Map<String, Object?>.from(decoded));
       return null;
     } catch (e) {
-      return 'JSON 格式错误：$e';
+      return tr('JSON 格式错误：$e', 'Invalid JSON: $e');
     }
   }
 
@@ -1511,13 +1512,13 @@ ${body.trim()}
   }) async {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return '根对象必须是 JSON Object ({...})';
+      if (decoded is! Map) return tr('根对象必须是 JSON Object ({...})', 'Root must be a JSON object ({...})');
       final path = global ? state.globalHooksPath : state.workspaceHooksPath;
       await _writeJsonMapAt(path, Map<String, Object?>.from(decoded));
       await refresh();
       return null;
     } catch (e) {
-      return 'JSON 格式错误：$e';
+      return tr('JSON 格式错误：$e', 'Invalid JSON: $e');
     }
   }
 
@@ -1603,7 +1604,7 @@ ${body.trim()}
       await agentFile.writeAsString(
         AgyCustomAgentItem.formatMarkdown(
           name: '$slug-helper',
-          description: '$slug 插件专用子智能体',
+          description: tr('$slug 插件专用子智能体', 'Dedicated sub-agent for the $slug plugin'),
           body: '# $slug Helper\n\n专注处理与 $slug 相关的子任务。',
         ),
       );
@@ -1638,14 +1639,14 @@ ${body.trim()}
   }) async {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return '根对象必须是 JSON Object ({...})';
+      if (decoded is! Map) return tr('根对象必须是 JSON Object ({...})', 'Root must be a JSON object ({...})');
       final path =
           global ? state.globalPluginsJsonPath : state.workspacePluginsJsonPath;
       await _writeJsonMapAt(path, Map<String, Object?>.from(decoded));
       await refresh();
       return null;
     } catch (e) {
-      return 'JSON 格式错误：$e';
+      return tr('JSON 格式错误：$e', 'Invalid JSON: $e');
     }
   }
 

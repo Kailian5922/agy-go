@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../theme/theme.dart';
 
 /// Parsed tabular CSV/TSV dataset for in-app rich file preview.
@@ -210,7 +211,7 @@ class CsvTablePreviewView extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            '空表格文件',
+            context.tr('空表格文件', 'Empty table'),
             style: theme.textTheme.bodyMedium?.copyWith(color: dsh.textTertiary),
           ),
         ),
@@ -224,7 +225,7 @@ class CsvTablePreviewView extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              '已显示前 ${table.rows.length} 行（共 ${table.headers.length} 列）',
+              context.tr('已显示前 ${table.rows.length} 行（共 ${table.headers.length} 列）', 'Showing first ${table.rows.length} rows (${table.headers.length} cols)'),
               style: theme.textTheme.bodySmall?.copyWith(color: dsh.warning),
             ),
           ),
@@ -306,7 +307,7 @@ class ZipDirectoryPreviewView extends StatelessWidget {
         borderRadius: AppShape.radiusMd,
         padding: const EdgeInsets.all(20),
         child: Text(
-          '未解析到压缩包目录项（可能为空包、加密包或非标准 ZIP 格式）。',
+          context.tr('未解析到压缩包目录项（可能为空包、加密包或非标准 ZIP 格式）。', 'No archive entries found (empty, encrypted, or non-standard ZIP).'),
           style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
         ),
       );
@@ -318,7 +319,7 @@ class ZipDirectoryPreviewView extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(
-            '共 $fileCount 个文件（${entries.length} 项）· 解压后约 ${_formatEntryBytes(totalUncompressed)}',
+            context.tr('共 $fileCount 个文件（${entries.length} 项）· 解压后约 ${_formatEntryBytes(totalUncompressed)}', '$fileCount files (${entries.length} entries) · ~${_formatEntryBytes(totalUncompressed)} unpacked'),
             style: AppType.monoLabel(color: dsh.textTertiary),
           ),
         ),

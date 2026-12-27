@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../../l10n/app_strings.dart';
+
 /// Physical vibration actuator class detected on Android.
 enum HapticMotorTier {
   linear,
@@ -26,17 +28,26 @@ enum HapticPreference {
   String get wireValue => name;
 
   String get label => switch (this) {
-    HapticPreference.auto => '自动识别',
-    HapticPreference.linear => '线性马达',
-    HapticPreference.rotor => '转子马达',
-    HapticPreference.off => '关闭',
+    HapticPreference.auto => tr('自动识别', 'Auto Detect'),
+    HapticPreference.linear => tr('线性马达', 'Linear Motor'),
+    HapticPreference.rotor => tr('转子马达', 'Rotor Motor'),
+    HapticPreference.off => tr('关闭', 'Off'),
   };
 
   String get description => switch (this) {
-    HapticPreference.auto => '自动识别线性 / 转子马达并匹配清脆细腻或利落单震',
-    HapticPreference.linear => '保留滑动刻度、轻点与流转微震（适合 X 轴线性马达）',
-    HapticPreference.rotor => '省略高频微震，仅保留清晰单点按与完成提示，避免发糊',
-    HapticPreference.off => '关闭应用内触感反馈',
+    HapticPreference.auto => tr(
+      '自动识别线性 / 转子马达并匹配清脆细腻或利落单震',
+      'Auto-detect linear or rotor motor and tune haptic crispness',
+    ),
+    HapticPreference.linear => tr(
+      '保留滑动刻度、轻点与流转微震（适合 X 轴线性马达）',
+      'Keep micro-ticks, light taps & fluid pulses (best for X-axis linear motors)',
+    ),
+    HapticPreference.rotor => tr(
+      '省略高频微震，仅保留清晰单点按与完成提示，避免发糊',
+      'Skip rapid micro-ticks; keep clean taps & completion cues to avoid muddiness',
+    ),
+    HapticPreference.off => tr('关闭应用内触感反馈', 'Disable in-app haptic feedback'),
   };
 
   static HapticPreference parse(String? raw) => switch (raw?.trim().toLowerCase()) {

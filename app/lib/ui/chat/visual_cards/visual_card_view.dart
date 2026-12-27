@@ -1,3 +1,4 @@
+import '../../../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -118,11 +119,9 @@ class _InlinePluginCard extends ConsumerWidget {
         '';
     final displayName = catalogEntry?.displayName ??
         (local?.name.isNotEmpty == true ? local!.name : cleanId);
-    final subtitle = catalogEntry?.zhSubtitle.isNotEmpty == true
-        ? catalogEntry!.zhSubtitle
-        : (catalogEntry?.description.isNotEmpty == true
-              ? catalogEntry!.description
-              : '完成该插件的账号授权或安装后即可继续在对话中使用');
+    final subtitle = catalogEntry?.displaySubtitle.isNotEmpty == true
+        ? catalogEntry!.displaySubtitle
+        : tr('完成该插件的账号授权或安装后即可继续在对话中使用', 'Finish this plugin\'s account authorization or install to keep using it in chats');
 
     void openDetailOrManager() {
       if (catalogEntry != null) {
@@ -191,7 +190,7 @@ class _InlinePluginCard extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            installed ? '已安装 · 去授权' : '需安装插件',
+                            installed ? tr('已安装 · 去授权', 'Installed · authorize') : tr('需安装插件', 'Plugin needs install'),
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,
@@ -238,7 +237,7 @@ class _InlinePluginCard extends ConsumerWidget {
                     ),
                   ),
                   icon: const Icon(AppIcons.lock, size: 15),
-                  label: const Text('本地授权 / 管理凭据'),
+                  label: Text(tr('本地授权 / 管理凭据', 'Local authorization / manage credentials')),
                 ),
                 OutlinedButton.icon(
                   key: ValueKey('inline-plugin-card-hub-auth-$cleanId'),
@@ -246,25 +245,25 @@ class _InlinePluginCard extends ConsumerWidget {
                     openLocalHubWebUiFlow(
                       context,
                       ref,
-                      title: '官方插件授权 · $displayName',
+                      title: tr('官方插件授权 · $displayName', 'Official plugin authorization · $displayName'),
                       bannerHint:
-                          '在官方本地网页版完成「$displayName」授权后可在网页版立即使用；如需在原生聊天调用 CLI 插件，请同时在「本地授权 / 管理凭据」完成本地 CLI 登录。关闭返回后将自动同步对话与配置',
+                          tr('在官方本地网页版完成「$displayName」授权后可在网页版立即使用；如需在原生聊天调用 CLI 插件，请同时在「本地授权 / 管理凭据」完成本地 CLI 登录。关闭返回后将自动同步对话与配置', 'After authorizing "$displayName" in the official local web app you can use it there right away; to call the CLI plugin in native chat, also sign in to the local CLI under "Local authorization / manage credentials". Chats and config sync automatically after you close and return.'),
                     ),
                   ),
                   icon: const Icon(AppIcons.webConsole, size: 15),
-                  label: const Text('官方网页版授权/使用'),
+                  label: Text(tr('官方网页版授权/使用', 'Official web app authorize/use')),
                 ),
                 TextButton(
                   key: ValueKey('inline-plugin-card-detail-$cleanId'),
                   onPressed: openDetailOrManager,
-                  child: const Text('查看详情'),
+                  child: Text(tr('查看详情', 'View details')),
                 ),
               ] else
                 FilledButton.tonalIcon(
                   key: ValueKey('inline-plugin-card-install-$cleanId'),
                   onPressed: openDetailOrManager,
                   icon: const Icon(AppIcons.download, size: 15),
-                  label: const Text('前往安装并授权'),
+                  label: Text(tr('前往安装并授权', 'Go install and authorize')),
                 ),
             ],
           ),
@@ -295,7 +294,7 @@ class _StreamingCardSkeleton extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            isIncomplete ? '正在绘制可视化交互卡片…' : '卡片数据加载中…',
+            isIncomplete ? tr('正在绘制可视化交互卡片…', 'Rendering interactive visual card…') : tr('卡片数据加载中…', 'Loading card data…'),
             style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
           ),
         ],
@@ -659,12 +658,12 @@ class _TimerCardState extends ConsumerState<_TimerCard> {
         });
         unawaited(
           ref.read(systemToolsProvider.notifier).notifyTurnEvent(
-                title: '计时完成：$title',
-                body: '你的倒计时已结束',
+                title: tr('计时完成：$title', 'Timer done: $title'),
+                body: tr('你的倒计时已结束', 'Your countdown has ended'),
                 urgent: true,
               ),
         );
-        showBriefNotice(context, '计时完成：$title');
+        showBriefNotice(context, tr('计时完成：$title', 'Timer done: $title'));
       } else {
         setState(() => _remaining--);
       }
@@ -743,7 +742,7 @@ class _TimerCardState extends ConsumerState<_TimerCard> {
           const SizedBox(width: 6),
           IconButton(
             visualDensity: VisualDensity.compact,
-            tooltip: '重置',
+            tooltip: tr('重置', 'Reset'),
             icon: const Icon(AppIcons.restart, size: 18),
             onPressed: _reset,
           ),
@@ -807,7 +806,7 @@ class _QuizCardState extends State<_QuizCard> {
               ),
               if (_picked.isNotEmpty)
                 Text(
-                  '得分 $score / ${questions.length}',
+                  tr('得分 $score / ${questions.length}', 'Score $score / ${questions.length}'),
                   style: AppType.monoSmall(color: dsh.success),
                 ),
             ],
@@ -939,7 +938,7 @@ class _FormCardState extends State<_FormCard> {
       final label = (f['label'] as String? ?? id).trim();
       final kind = (f['type'] as String? ?? 'text').trim().toLowerCase();
       final val = switch (kind) {
-        'toggle' => (_boolVals[id] ?? false) ? '是' : '否',
+        'toggle' => (_boolVals[id] ?? false) ? tr('是', 'Yes') : '否',
         'select' => _selectVals[id] ?? '',
         _ => _textCtrls[id]?.text.trim() ?? '',
       };
@@ -1142,7 +1141,7 @@ class _HtmlMiniAppCard extends ConsumerWidget {
                         );
                       },
                 icon: const Icon(AppIcons.code, size: 15),
-                label: const Text('查看源码'),
+                label: Text(tr('查看源码', 'View source')),
               ),
             ],
           ),

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -116,7 +117,7 @@ class ChatList extends ConsumerWidget {
       final isRisky = activePerm.isHighRisk;
       final isPlan = activeMode == AgyAgentMode.plan;
       final modePillLabel = isPlan
-          ? '计划模式 · ${activePerm.label}'
+          ? tr('计划模式 · ${activePerm.label}', 'Plan mode · ${activePerm.label}')
           : activePerm.label;
       final connected = connAsync.value != null;
       final st = runtime.status;
@@ -138,9 +139,9 @@ class ChatList extends ConsumerWidget {
                       autoStartIfInstalled: true,
                     ),
               ),
-              segments: const [
+              segments: [
                 PillSegment(LocalRuntimeMode.appine, 'Appine Debian'),
-                PillSegment(LocalRuntimeMode.nativeBionic, '原生运行'),
+                PillSegment(LocalRuntimeMode.nativeBionic, tr('原生运行', 'Native')),
                 PillSegment(LocalRuntimeMode.proot, 'PRoot Ubuntu'),
               ],
             ),
@@ -148,23 +149,23 @@ class ChatList extends ConsumerWidget {
           idle = switch (selectedMode) {
             LocalRuntimeMode.appine => ChatIdleAction(
                 message:
-                    'Appine Debian 13 + Linux 版 agy 尚未安装（免 Root、零 ptrace 开销，含完整 bash/apt）',
-                label: '一键安装 Appine Debian 13 + agy',
+                    tr('Appine Debian 13 + Linux 版 agy 尚未安装（免 Root、零 ptrace 开销，含完整 bash/apt）', 'Appine Debian 13 + Linux agy not installed yet (no root, zero ptrace overhead, full bash/apt)'),
+                label: tr('一键安装 Appine Debian 13 + agy', 'Install Appine Debian 13 + agy'),
                 onTap: () => ref
                     .read(localRuntimeProvider.notifier)
                     .installOrUpdate(mode: LocalRuntimeMode.appine),
               ),
             LocalRuntimeMode.proot => ChatIdleAction(
                 message:
-                    'PRoot Ubuntu 24.04 + Linux 版 agy 尚未安装（经典兜底方案，含完整 bash/apt）',
-                label: '一键安装 PRoot Ubuntu + agy',
+                    tr('PRoot Ubuntu 24.04 + Linux 版 agy 尚未安装（经典兜底方案，含完整 bash/apt）', 'PRoot Ubuntu 24.04 + Linux agy not installed yet (classic fallback, full bash/apt)'),
+                label: tr('一键安装 PRoot Ubuntu + agy', 'Install PRoot Ubuntu + agy'),
                 onTap: () => ref
                     .read(localRuntimeProvider.notifier)
                     .installOrUpdate(mode: LocalRuntimeMode.proot),
               ),
             LocalRuntimeMode.nativeBionic => ChatIdleAction(
-                message: '本机 Antigravity CLI 尚未安装（免 Root、官方 arm64）',
-                label: '一键安装官方 agy',
+                message: tr('本机 Antigravity CLI 尚未安装（免 Root、官方 arm64）', 'Local Antigravity CLI not installed yet (no root, official arm64)'),
+                label: tr('一键安装官方 agy', 'Install official agy'),
                 onTap: () => ref
                     .read(localRuntimeProvider.notifier)
                     .installOrUpdate(mode: LocalRuntimeMode.nativeBionic),
@@ -174,13 +175,13 @@ class ChatList extends ConsumerWidget {
           idle = ChatIdleAction(
             message: switch (selectedMode) {
               LocalRuntimeMode.appine =>
-                '正在下载并导入 Appine Debian 13 与 Linux 版 agy…',
+                tr('正在下载并导入 Appine Debian 13 与 Linux 版 agy…', 'Downloading and importing Appine Debian 13 and Linux agy…'),
               LocalRuntimeMode.proot =>
-                '正在下载并配置 PRoot Ubuntu 24.04 与 Linux 版 agy…',
+                tr('正在下载并配置 PRoot Ubuntu 24.04 与 Linux 版 agy…', 'Downloading and setting up PRoot Ubuntu 24.04 and Linux agy…'),
               LocalRuntimeMode.nativeBionic =>
-                '正在下载并校验 Google 官方 Antigravity CLI…',
+                tr('正在下载并校验 Google 官方 Antigravity CLI…', 'Downloading and verifying the official Google Antigravity CLI…'),
             },
-            label: '安装中…',
+            label: tr('安装中…', 'Installing…'),
             onTap: null,
             progress: runtime.progress?.fraction,
             progressDetail: runtime.progress?.detail,
@@ -190,7 +191,7 @@ class ChatList extends ConsumerWidget {
           idle = ChatIdleAction(
             message: st.error ??
                 '本机引擎已就绪（${selectedMode.shortLabel} · ${st.installedVersion ?? ''}）',
-            label: '启动本机引擎',
+            label: tr('启动本机引擎', 'Start local engine'),
             onTap: () => ref.read(localRuntimeProvider.notifier).start(),
           );
         }
@@ -209,7 +210,7 @@ class ChatList extends ConsumerWidget {
           onReconnect: !connected && connAsync.hasError
               ? () => ref.read(activeConnectionProvider.notifier).reconnect()
               : null,
-          workspace: selectedWs?.displayTitle ?? '默认工作区',
+          workspace: selectedWs?.displayTitle ?? tr('默认工作区', 'Default workspace'),
           onWorkspace: () => showWorkspaceSheet(context, ref),
           options: Wrap(
             alignment: WrapAlignment.center,
@@ -339,36 +340,36 @@ class _UserBubbleState extends ConsumerState<_UserBubble> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MenuTextPreview(text: cleanText, label: '我的消息'),
+            MenuTextPreview(text: cleanText, label: tr('我的消息', 'My message')),
             SheetGroup(
               children: [
                 ListPageRow(
                   icon: AppIcons.copy,
-                  title: '复制',
+                  title: tr('复制', 'Copy'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('copy'),
                 ),
                 ListPageRow(
                   icon: AppIcons.selectText,
-                  title: '自由选字',
+                  title: tr('自由选字', 'Select text'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('select'),
                 ),
                 ListPageRow(
                   icon: AppIcons.quote,
-                  title: '引用追问',
+                  title: tr('引用追问', 'Quote & ask'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('quote'),
                 ),
                 ListPageRow(
                   icon: AppIcons.edit,
-                  title: '编辑并重发',
+                  title: tr('编辑并重发', 'Edit & resend'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('edit'),
                 ),
                 ListPageRow(
                   icon: AppIcons.fork,
-                  title: '从此处分支新对话',
+                  title: tr('从此处分支新对话', 'Branch a new chat from here'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('fork'),
                 ),
@@ -383,7 +384,7 @@ class _UserBubbleState extends ConsumerState<_UserBubble> {
     switch (action) {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: item.text));
-        if (context.mounted) showBriefNotice(context, '已复制');
+        if (context.mounted) showBriefNotice(context, tr('已复制', 'Copied'));
       case 'select':
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -396,7 +397,7 @@ class _UserBubbleState extends ConsumerState<_UserBubble> {
         onEdit(cleanText);
       case 'fork':
         await ref.read(chatProvider.notifier).forkFromText(cleanText);
-        if (context.mounted) showBriefNotice(context, '已创建新分支并载入引用上下文');
+        if (context.mounted) showBriefNotice(context, tr('已创建新分支并载入引用上下文', 'New branch created with quoted context loaded'));
     }
   }
 
@@ -670,7 +671,7 @@ class _UserImageThumbState extends State<_UserImageThumb> {
     final uri = widget.uri;
     final label = (uri != null && uri.isNotEmpty)
         ? uri.split('/').last
-        : '图片预览';
+        : tr('图片预览', 'Image preview');
 
     Widget? preview;
     VoidCallback? onTap;
@@ -1191,17 +1192,17 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
           if (copyText.isNotEmpty) ...[
             _ActionIcon(
               icon: AppIcons.copy,
-              tooltip: '复制',
+              tooltip: tr('复制', 'Copy'),
               onTap: () {
                 Clipboard.setData(ClipboardData(text: copyText));
-                showBriefNotice(context, '已复制');
+                showBriefNotice(context, tr('已复制', 'Copied'));
               },
             ),
             _ActionIcon(
               icon: isSpeaking
                   ? AppIcons.stopGenerating
                   : AppIcons.readAloud,
-              tooltip: isSpeaking ? '停止朗读' : '朗读',
+              tooltip: isSpeaking ? tr('停止朗读', 'Stop reading') : tr('朗读', 'Read aloud'),
               onTap: () {
                 final v = ref.read(voiceProvider.notifier);
                 if (isSpeaking) {
@@ -1213,19 +1214,19 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
             ),
             _ActionIcon(
               icon: AppIcons.quote,
-              tooltip: '引用追问',
+              tooltip: tr('引用追问', 'Quote & ask'),
               onTap: () => widget.onQuote(copyText),
             ),
             _ActionIcon(
               icon: AppIcons.regenerate,
-              tooltip: '重新生成',
+              tooltip: tr('重新生成', 'Regenerate'),
               onTap: () => unawaited(
                 ref.read(chatProvider.notifier).regenerateLast(),
               ),
             ),
             _ActionIcon(
               icon: AppIcons.share,
-              tooltip: '分享与导出',
+              tooltip: tr('分享与导出', 'Share & export'),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const ShareScreen(),
@@ -1234,7 +1235,7 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
             ),
             _ActionIcon(
               icon: AppIcons.more,
-              tooltip: '更多操作',
+              tooltip: tr('更多操作', 'More actions'),
               onTap: () => unawaited(_openMoreMenu(context, copyText)),
             ),
           ],
@@ -1275,36 +1276,36 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MenuTextPreview(text: text, label: 'Antigravity 回复'),
+            MenuTextPreview(text: text, label: tr('Antigravity 回复', 'Antigravity reply')),
             SheetGroup(
               children: [
                 ListPageRow(
                   icon: AppIcons.copy,
-                  title: '复制全文',
+                  title: tr('复制全文', 'Copy all'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('copy'),
                 ),
                 ListPageRow(
                   icon: AppIcons.selectText,
-                  title: '自由选字',
+                  title: tr('自由选字', 'Select text'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('select'),
                 ),
                 ListPageRow(
                   icon: AppIcons.regenerate,
-                  title: '重新生成',
+                  title: tr('重新生成', 'Regenerate'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('regen'),
                 ),
                 ListPageRow(
                   icon: AppIcons.quote,
-                  title: '引用追问',
+                  title: tr('引用追问', 'Quote & ask'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('quote'),
                 ),
                 ListPageRow(
                   icon: AppIcons.fork,
-                  title: '从此处分支新对话',
+                  title: tr('从此处分支新对话', 'Branch a new chat from here'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('fork'),
                 ),
@@ -1312,13 +1313,13 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
                   icon: isSpeaking
                       ? AppIcons.stopGenerating
                       : AppIcons.readAloud,
-                  title: isSpeaking ? '停止朗读' : '语音朗读',
+                  title: isSpeaking ? tr('停止朗读', 'Stop reading') : tr('语音朗读', 'Read aloud'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('speak'),
                 ),
                 ListPageRow(
                   icon: AppIcons.share,
-                  title: '分享长图 / 导出',
+                  title: tr('分享长图 / 导出', 'Share image / export'),
                   chevron: false,
                   onTap: () => Navigator.of(sheet).pop('share'),
                 ),
@@ -1333,7 +1334,7 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
     switch (action) {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: text));
-        if (context.mounted) showBriefNotice(context, '已复制');
+        if (context.mounted) showBriefNotice(context, tr('已复制', 'Copied'));
       case 'select':
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => SelectTextPage(text: text)),
@@ -1344,7 +1345,7 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
         widget.onQuote(text);
       case 'fork':
         await ref.read(chatProvider.notifier).forkFromText(text);
-        if (context.mounted) showBriefNotice(context, '已创建新分支并载入引用上下文');
+        if (context.mounted) showBriefNotice(context, tr('已创建新分支并载入引用上下文', 'New branch created with quoted context loaded'));
       case 'speak':
         final v = ref.read(voiceProvider.notifier);
         if (isSpeaking) {
@@ -1362,12 +1363,12 @@ class _AssistantTurnViewState extends ConsumerState<_AssistantTurnView> {
   String _processSummary(AssistantTranscriptItem item, {int thoughtCount = 0}) {
     final parts = <String>[];
     if (thoughtCount > 1) {
-      parts.add('$thoughtCount 段思考');
+      parts.add(tr('$thoughtCount 段思考', '$thoughtCount thoughts'));
     } else if (item.thought.isNotEmpty) {
-      parts.add('思考过程');
+      parts.add(tr('思考过程', 'Thinking process'));
     }
     if (item.toolCalls.isNotEmpty) {
-      parts.add('${item.toolCalls.length} 次工具调用');
+      parts.add(tr('${item.toolCalls.length} 次工具调用', '${item.toolCalls.length} tool calls'));
     }
     return parts.join(' · ');
   }
@@ -1573,8 +1574,8 @@ class _LiveFileChangesCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     anyActive
-                        ? '正在修改文件 · ${files.length} 个'
-                        : '文件变更 · ${files.length} 个文件',
+                        ? tr('正在修改文件 · ${files.length} 个', 'Editing files · ${files.length}')
+                        : tr('文件变更 · ${files.length} 个文件', 'File changes · ${files.length} files'),
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: scheme.onSurface,
                       fontWeight: FontWeight.w600,
@@ -1626,7 +1627,7 @@ class _LiveFileChangesCard extends StatelessWidget {
                       ),
                     ),
                   );
-                  showBriefNotice(context, '已复制路径');
+                  showBriefNotice(context, tr('已复制路径', 'Path copied'));
                 },
                 borderRadius: BorderRadius.circular(8),
                 child: Padding(
@@ -1669,14 +1670,14 @@ class _LiveFileChangesCard extends StatelessWidget {
                               ),
                               if (f.isNew)
                                 TextSpan(
-                                  text: ' 新建',
+                                  text: tr(' 新建', ' new'),
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: dsh.success,
                                   ),
                                 ),
                               if (f.isDeleted)
                                 TextSpan(
-                                  text: ' 删除',
+                                  text: tr(' 删除', ' deleted'),
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: dsh.danger,
                                   ),
@@ -1741,7 +1742,7 @@ class _LiveFileChangesCard extends StatelessWidget {
                   MaterialPageRoute<void>(
                     builder: (_) => DiffViewerPage(
                       entries: allDiffs,
-                      title: '本轮文件变更',
+                      title: tr('本轮文件变更', 'File changes this turn'),
                     ),
                   ),
                 ),
@@ -1751,7 +1752,7 @@ class _LiveFileChangesCard extends StatelessWidget {
                   child: Row(
                     children: [
                       Text(
-                        hidden > 0 ? '查看全部改动（还有 $hidden 个文件）' : '查看全部 Diff',
+                        hidden > 0 ? tr('查看全部改动（还有 $hidden 个文件）', 'View all changes ($hidden more files)') : tr('查看全部 Diff', 'View full diff'),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.primary,
                           fontWeight: FontWeight.w600,
@@ -1808,9 +1809,9 @@ class _TurnSpeedBadge extends StatelessWidget {
     final muted = DshColors.of(context).textTertiary;
     final label = formatTokensPerSecond(metrics.tokensPerSecond);
     if (label.isEmpty) return const SizedBox.shrink();
-    final approxPrefix = metrics.estimated ? '约 ' : '';
+    final approxPrefix = metrics.estimated ? tr('约 ', 'about ') : '';
     final detail =
-        '本轮速度 $label · $approxPrefix${metrics.tokens} tokens · 生成 ${metrics.generationSeconds.toStringAsFixed(1)} 秒';
+        tr('本轮速度 $label · $approxPrefix${metrics.tokens} tokens · 生成 ${metrics.generationSeconds.toStringAsFixed(1)} 秒', 'Speed this turn $label · $approxPrefix${metrics.tokens} tokens · generated in ${metrics.generationSeconds.toStringAsFixed(1)}s');
     return Tooltip(
       message: detail,
       child: InkWell(
@@ -1990,7 +1991,7 @@ class _LiveTurnFooterState extends ConsumerState<_LiveTurnFooter> {
             (live.activePlanLabel == null ||
                 live.activePlanLabel!.trim().isEmpty) &&
             (widget.item.toolCalls.isNotEmpty || widget.item.thought.isNotEmpty)
-        ? '等待引擎返回下一步事件…'
+        ? tr('等待引擎返回下一步事件…', 'Waiting for the engine\'s next event…')
         : health.detailHeadline;
 
     return Padding(
@@ -2065,8 +2066,8 @@ class _ThinkingRow extends StatelessWidget {
         ? formatCharCount(reasoning.trim().length)
         : null;
     final title = active
-        ? (isSubThought ? '小思考中' : '思考中')
-        : (isSubThought ? '小思考' : '思考');
+        ? (isSubThought ? tr('小思考中', 'Light thinking') : tr('思考中', 'Thinking'))
+        : (isSubThought ? tr('小思考', 'Light thinking') : tr('思考', 'Thinking'));
     final badgeDim = isSubThought ? 18.0 : 22.0;
 
     return Padding(

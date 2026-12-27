@@ -1,6 +1,7 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 // Native Antigravity CLI (`agy`) customizations: Custom Agents, Lifecycle Hooks (`hooks.json`), and Plugins (`plugin.json` / `config.json`).
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -309,7 +310,7 @@ class CustomAgentsPage extends ConsumerWidget {
     final dsh = DshColors.of(context);
 
     return AppPage.list(
-      title: '自定义 Agents',
+      title: tr('自定义 Agents', 'Custom Agents'),
       subtitle: const Text(
         '管理全局、工作区与已启用插件中的智能体，并选择主会话 Agent（--agent）',
       ),
@@ -364,7 +365,7 @@ class CustomAgentsPage extends ConsumerWidget {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    child: const Text('指定名称'),
+                    child: Text(tr('指定名称', 'Named')),
                   ),
                 ],
               ),
@@ -589,7 +590,7 @@ class _HooksPageState extends ConsumerState<HooksPage> {
     }
 
     return AppPage.list(
-      title: '生命周期 Hooks',
+      title: tr('生命周期 Hooks', 'Lifecycle hooks'),
       subtitle: const Text('配置 ~/.gemini/config/hooks.json 与工作区 .agents/hooks.json'),
       actions: [
         GlassIconButton(
@@ -829,9 +830,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         dirPath: local.dirPath,
         enabled: local.enabled,
         scopeLabel: switch (local.scope) {
-          'workspace' => '工作区',
+          'workspace' => tr('工作区', 'Workspace'),
           'external' => '外部路径',
-          _ => '全局',
+          _ => tr('全局', 'Global'),
         },
         componentBadges: local.componentBadges,
         localPlugin: local,
@@ -892,7 +893,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final installed = _buildMergedInstalled(config, market);
 
     return AppPage.list(
-      title: 'Plugins 插件管理',
+      title: tr('Plugins 插件管理', 'Plugins'),
       subtitle: const Text(
         'Google Antigravity 官方插件商店、GitHub 直装、凭据配置与启停管理',
       ),
@@ -952,7 +953,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             segments: [
               const PillSegment(0, '插件商店'),
               PillSegment(1, '已安装 (${installed.length})'),
-              const PillSegment(2, '自定义'),
+              PillSegment(2, tr('自定义', 'Custom')),
             ],
           ),
         ),

@@ -1,3 +1,5 @@
+import '../l10n/app_strings.dart';
+
 /// Lifecycle of the on-device Android Antigravity CLI runtime.
 enum RuntimePhase {
   notInstalled,
@@ -384,7 +386,7 @@ class RuntimeStatus {
   String get executionModeDisplayLabel => switch (executionMode) {
     'appine' => 'Appine Debian 13',
     'proot' => 'PRoot Ubuntu',
-    _ => '原生 Bionic',
+    _ => tr('原生 Bionic', 'Native Bionic'),
   };
 }
 

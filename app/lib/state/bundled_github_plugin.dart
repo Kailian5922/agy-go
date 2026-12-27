@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/app_strings.dart';
+
 /// Plugin ID for the bundled AGY Go GitHub plugin (official GitHub Remote MCP
 /// + `gh` CLI launcher), used when `agy plugin install github@antigravity-plugins-official`
 /// is unavailable in `agy` CLI's public marketplace.
@@ -93,10 +95,15 @@ Future<String> stageBundledGitHubPlugin(String targetDir) async {
           <String, Object?>{
             'name': kGitHubPatVarName,
             'title': 'GitHub Personal Access Token',
-            'description':
-                '在 GitHub 生成 Personal Access Token（建议勾选 repo、read:org、'
-                'workflow、gist，支持 ghp_ 或 github_pat_）。保存后将同时启用 '
-                'GitHub 官方远程 MCP（api.githubcopilot.com/mcp）与本地 gh / git 凭据。',
+            'description': tr(
+              '在 GitHub 生成 Personal Access Token（建议勾选 repo、read:org、'
+                  'workflow、gist，支持 ghp_ 或 github_pat_）。保存后将同时启用 '
+                  'GitHub 官方远程 MCP（api.githubcopilot.com/mcp）与本地 gh / git 凭据。',
+              'Create a Personal Access Token on GitHub (recommended scopes: '
+                  'repo, read:org, workflow, gist; supports ghp_ or github_pat_). '
+                  'Saving enables both the official GitHub Remote MCP '
+                  '(api.githubcopilot.com/mcp) and local gh / git credentials.',
+            ),
             'link': kGitHubPatCreateUrl,
             'secret': true,
           },
@@ -110,13 +117,14 @@ Future<String> stageBundledGitHubPlugin(String targetDir) async {
   // 3. skills/github/SKILL.md
   final skillDir = Directory('$cleanDir/skills/github');
   await skillDir.create(recursive: true);
-  await File('${skillDir.path}/SKILL.md').writeAsString(_kGitHubSkillMarkdown);
+  await File('${skillDir.path}/SKILL.md')
+      .writeAsString(_buildGitHubSkillMarkdown());
 
   // 4. skills/github/scripts/gh (POSIX shell launcher for gh CLI + git auth)
   final scriptsDir = Directory('${skillDir.path}/scripts');
   await scriptsDir.create(recursive: true);
   final ghScript = File('${scriptsDir.path}/gh');
-  await ghScript.writeAsString(_kGitHubGhLauncherScript);
+  await ghScript.writeAsString(_buildGitHubGhLauncherScript());
   if (Platform.isLinux || Platform.isAndroid || Platform.isMacOS) {
     try {
       await Process.run('chmod', ['755', ghScript.path]);
@@ -135,7 +143,9 @@ Future<String> installBundledGitHubPluginDirect({
 }) async {
   final cleanHome = homePath.trim().replaceAll(RegExp(r'/+$'), '');
   if (cleanHome.isEmpty) {
-    throw StateError('无法解析主目录路径，无法写入内置 GitHub 插件');
+    throw StateError(
+      tr('无法解析主目录路径，无法写入内置 GitHub 插件', 'Unable to resolve home directory path; cannot install the bundled GitHub plugin'),
+    );
   }
   final targetDir = '$cleanHome/.gemini/config/plugins/$kBundledGitHubPluginId';
   await stageBundledGitHubPlugin(targetDir);
@@ -175,7 +185,7 @@ Future<String> installBundledGitHubPluginDirect({
   return targetDir;
 }
 
-const String _kGitHubSkillMarkdown = '''---
+String _buildGitHubSkillMarkdown() => '''---
 name: github
 description: Work with GitHub via the official GitHub Remote MCP Server (api.githubcopilot.com/mcp) and gh CLI — pull requests, issues, repositories, commits, releases, GitHub Actions runs and logs, and code search. Use whenever the user mentions a GitHub URL, owner/repo, PR, issue, Actions CI run, or repository task.
 ---
@@ -196,7 +206,7 @@ description: Work with GitHub via the official GitHub Remote MCP Server (api.git
    - These remote MCP tools require no local binaries and work identically on
      Android Native Bionic, Appine Debian 13, PRoot Ubuntu, and SSH sessions.
    - If the GitHub MCP server is not connected yet, instruct the user to open
-     AGY Go **插件商店 → GitHub → 管理凭据**, enter their
+     AGY Go **${tr('插件商店 → GitHub → 管理凭据', 'Plugin Store → GitHub → Manage Credentials')}**, enter their
      `GITHUB_PERSONAL_ACCESS_TOKEN` (PAT), and start a new conversation.
    - Never ask the user to paste a token directly into chat, and never print or
      echo `GH_TOKEN` or `GITHUB_PERSONAL_ACCESS_TOKEN`.
@@ -210,7 +220,10 @@ description: Work with GitHub via the official GitHub Remote MCP Server (api.git
      and configures `git` HTTPS credentials for `https://github.com`.
 ''';
 
-const String _kGitHubGhLauncherScript = r'''#!/bin/sh
+String _buildGitHubGhLauncherScript() => _kGitHubGhLauncherScriptTemplate
+    .replaceFirst('__PLUGIN_RUNTIME_LABEL__', tr('插件运行库', 'Plugin Runtime'));
+
+const String _kGitHubGhLauncherScriptTemplate = r'''#!/bin/sh
 # AGY Go GitHub CLI launcher: uses system gh if installed or downloads the
 # pinned official cli/cli release (SHA-256 verified) on first use, exports
 # GH_TOKEN from plugin_data/github/token.json, and wires git HTTPS credentials.
@@ -279,7 +292,7 @@ if [ -z "$SYSTEM_GH" ] && [ ! -x "$TARGET" ]; then
       exit 1 ;;
   esac
   if ! command -v curl >/dev/null 2>&1; then
-    echo "error: curl is required to download gh (install via '插件运行库' or 'apt install gh')" >&2
+    echo "error: curl is required to download gh (install via '__PLUGIN_RUNTIME_LABEL__' or 'apt install gh')" >&2
     exit 1
   fi
   mkdir -p "$BIN_DIR"

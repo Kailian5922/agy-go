@@ -5,6 +5,7 @@ import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import 'settings_state.dart';
 
 /// Redacted presence flags for saved SSH host secrets (never carries plaintext).
@@ -39,9 +40,9 @@ class HostsState {
   }
 
   String activeLabel() {
-    if (active.isLocal) return '本机引擎';
+    if (active.isLocal) return tr('本机引擎', 'Local Engine');
     final ssh = sshById(active.id);
-    return ssh != null ? '${ssh.name} · SSH' : 'SSH 远程';
+    return ssh != null ? '${ssh.name} · SSH' : tr('SSH 远程', 'SSH Remote');
   }
 
   HostsState copyWith({

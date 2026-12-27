@@ -5,6 +5,7 @@
 import 'package:acp_client/acp_client.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../common/app_haptics.dart';
 import '../theme/theme.dart';
 import 'tool_format.dart';
@@ -26,12 +27,12 @@ class PermissionCard extends StatelessWidget {
   final VoidCallback onCancel;
   final void Function(String allowOptionId)? onAllowAllForChat;
 
-  String _title(AcpToolCall tc) => switch (tc.kind) {
-    AcpToolKind.execute => '允许运行这条命令？',
-    AcpToolKind.edit => '允许修改这个文件？',
-    AcpToolKind.delete => '允许删除文件？',
-    AcpToolKind.fetch => '允许访问外部网络？',
-    _ => '允许执行此操作？',
+  String _title(BuildContext context, AcpToolCall tc) => switch (tc.kind) {
+    AcpToolKind.execute => context.tr('允许运行这条命令？', 'Allow running this command?'),
+    AcpToolKind.edit => context.tr('允许修改这个文件？', 'Allow editing this file?'),
+    AcpToolKind.delete => context.tr('允许删除文件？', 'Allow deleting this file?'),
+    AcpToolKind.fetch => context.tr('允许访问外部网络？', 'Allow network access?'),
+    _ => context.tr('允许执行此操作？', 'Allow this action?'),
   };
 
   @override
@@ -48,7 +49,7 @@ class PermissionCard extends StatelessWidget {
     final formatted = formatToolSummary(tc, compact: false);
     final codeSummary = formatted.isNotEmpty
         ? formatted
-        : (tc.name ?? '执行工具调用');
+        : (tc.name ?? context.tr('执行工具调用', 'Run tool call'));
 
     return GlassSurface(
       tier: GlassTier.card,
@@ -69,7 +70,7 @@ class PermissionCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    _title(tc),
+                    _title(context, tc),
                     style: theme.textTheme.titleSmall?.copyWith(
                       color: colors.onSurface,
                     ),
@@ -131,7 +132,9 @@ class PermissionCard extends StatelessWidget {
                         color: colors.outline.withValues(alpha: 0.5),
                       ),
                     ),
-                    child: Text(rejectOpt?.name ?? '拒绝'),
+                    child: Text(
+                      rejectOpt?.name ?? context.tr('拒绝', 'Decline'),
+                    ),
                   ),
                 ),
                 if (allowOpt != null) ...[
@@ -165,7 +168,7 @@ class PermissionCard extends StatelessWidget {
                     foregroundColor: dsh.textTertiary,
                     textStyle: theme.textTheme.labelMedium,
                   ),
-                  child: const Text('本对话都允许'),
+                  child: Text(context.tr('本对话都允许', 'Allow all in chat')),
                 ),
               ),
             ],

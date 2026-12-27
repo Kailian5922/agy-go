@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/chat_state.dart';
 import '../../state/settings_state.dart';
 import '../common/app_dialog.dart';
@@ -21,9 +22,10 @@ Future<bool> confirmHighRiskAction(
   BuildContext context, {
   required String title,
   required String body,
-  String confirmLabel = '确认开启',
+  String? confirmLabel,
 }) async {
   final dsh = DshColors.of(context);
+  final resolvedConfirm = confirmLabel ?? context.tr('确认开启', 'Confirm');
   final ok = await showAppDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
@@ -36,7 +38,7 @@ Future<bool> confirmHighRiskAction(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialog).pop(false),
-          child: const Text('取消'),
+          child: Text(dialog.tr('取消', 'Cancel')),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -44,7 +46,7 @@ Future<bool> confirmHighRiskAction(
             foregroundColor: Theme.of(dialog).colorScheme.onError,
           ),
           onPressed: () => Navigator.of(dialog).pop(true),
-          child: Text(confirmLabel),
+          child: Text(resolvedConfirm),
         ),
       ],
     ),
@@ -102,32 +104,32 @@ class PermissionStatusPill extends ConsumerWidget {
 
     if (isPlan) {
       icon = AppIcons.planMode;
-      label = '计划模式';
+      label = context.tr('计划模式', 'Plan');
       tint = scheme.primary;
       quickReset = () => unawaited(
         ref.read(chatProvider.notifier).setExecutionMode(AgyAgentMode.standard),
       );
     } else if (isYolo) {
       icon = AppIcons.permissionRisky;
-      label = '完全放行';
+      label = context.tr('完全放行', 'Full Auto');
       tint = dsh.danger;
     } else if (isAllowAllChat) {
       icon = AppIcons.autoApprove;
-      label = '本对话放行';
+      label = context.tr('本对话放行', 'Chat Auto');
       tint = dsh.warning;
       quickReset = () =>
           ref.read(chatProvider.notifier).allowAllForCurrentSession(false);
     } else if (isStrict) {
       icon = AppIcons.safeMode;
-      label = '严格确认';
+      label = context.tr('严格确认', 'Strict');
       tint = scheme.onSurfaceVariant;
     } else if (isSandbox) {
       icon = AppIcons.verified;
-      label = '沙箱放行';
+      label = context.tr('沙箱放行', 'Sandbox');
       tint = dsh.success;
     } else {
       icon = AppIcons.folder;
-      label = '+${chat.extraDirs} 目录';
+      label = context.tr('+${chat.extraDirs} 目录', '+${chat.extraDirs} dirs');
       tint = scheme.primary;
     }
 
@@ -161,7 +163,7 @@ class PermissionStatusPill extends ConsumerWidget {
                   (isYolo || isAllowAllChat || isPlan || isStrict || isSandbox)) ...[
                 const SizedBox(width: 5),
                 Text(
-                  '· +${chat.extraDirs} 目录',
+                  context.tr('· +${chat.extraDirs} 目录', '· +${chat.extraDirs} dirs'),
                   style: Theme.of(context).textTheme.labelSmall
                       ?.copyWith(color: dsh.textTertiary),
                 ),
@@ -253,9 +255,9 @@ class ApprovalModeSheetBody extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHeader('权限层级'),
+            SheetHeader(context.tr('权限层级', 'Permissions')),
             SheetGroup(
-              title: 'Antigravity 官方权限预设',
+              title: context.tr('Antigravity 官方权限预设', 'Antigravity permission presets'),
               children: [
                 for (final perm in AgyToolPermission.values)
                   ListPageRow(
@@ -283,10 +285,9 @@ class ApprovalModeSheetBody extends ConsumerWidget {
                       if (perm.isHighRisk && activePerm != perm) {
                         final confirmed = await confirmHighRiskAction(
                           context,
-                          title: '开启「完全放行」？',
-                          body:
-                              '开启后 Antigravity CLI 将跳过命令执行、文件修改与工具调用的逐次确认（等同 --dangerously-skip-permissions）。仅建议在受控工作区内使用；手机操控的支付安全闸门仍独立拦截。',
-                          confirmLabel: '确认放行',
+                          title: context.tr('开启「完全放行」？', 'Enable Full Auto?'),
+                          body: context.tr('开启后 Antigravity CLI 将跳过命令执行、文件修改与工具调用的逐次确认（等同 --dangerously-skip-permissions）。仅建议在受控工作区内使用；手机操控的支付安全闸门仍独立拦截。', 'Antigravity CLI will skip per-action prompts for commands, edits, and tools (same as --dangerously-skip-permissions). Use only in trusted workspaces; phone payment safety gates remain active.'),
+                          confirmLabel: context.tr('确认放行', 'Enable'),
                         );
                         if (!confirmed) return;
                       }
@@ -294,20 +295,23 @@ class ApprovalModeSheetBody extends ConsumerWidget {
                           .read(chatProvider.notifier)
                           .setSessionToolPermission(perm);
                       if (context.mounted) {
-                        showBriefNotice(context, '权限已切换为「${perm.label}」');
+                        showBriefNotice(
+                          context,
+                          context.tr('权限已切换为「${perm.label}」', 'Permission set to "${perm.label}"'),
+                        );
                       }
                     },
                   ),
               ],
             ),
             SheetGroup(
-              title: '快捷选项',
+              title: context.tr('快捷选项', 'Quick options'),
               children: [
                 ListPageRow(
                   icon: AppIcons.planMode,
                   iconColor: isPlan ? scheme.primary : null,
-                  title: '计划模式（/plan）',
-                  subtitle: '只读调研并先输出方案，经你同意后再修改代码',
+                  title: context.tr('计划模式（/plan）', 'Plan mode (/plan)'),
+                  subtitle: context.tr('只读调研并先输出方案，经你同意后再修改代码', 'Read-only research and plan before editing code'),
                   trailing: LiquidToggle(
                     value: isPlan,
                     onChanged: (v) async {
@@ -329,8 +333,8 @@ class ApprovalModeSheetBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: AppIcons.setDefault,
-                  title: '将「${activePerm.label}」设为全局默认',
-                  subtitle: '同步写入 ~/.gemini/antigravity-cli/settings.json',
+                  title: context.tr('将「${activePerm.label}」设为全局默认', 'Set "${activePerm.label}" as default'),
+                  subtitle: context.tr('同步写入 ~/.gemini/antigravity-cli/settings.json', 'Writes to ~/.gemini/antigravity-cli/settings.json'),
                   chevron: false,
                   onTap: () async {
                     if (activePerm.isHighRisk &&
@@ -338,10 +342,9 @@ class ApprovalModeSheetBody extends ConsumerWidget {
                             AgyToolPermission.alwaysProceed) {
                       final confirmed = await confirmHighRiskAction(
                         context,
-                        title: '将「完全放行」设为全局默认？',
-                        body:
-                            '这会写入 settings.json，之后每次新建会话与重启引擎都会自动放行工具调用。',
-                        confirmLabel: '设为默认',
+                        title: context.tr('将「完全放行」设为全局默认？', 'Set Full Auto as global default?'),
+                        body: context.tr('这会写入 settings.json，之后每次新建会话与重启引擎都会自动放行工具调用。', 'Writes to settings.json so all new chats and engine restarts auto-approve tool calls.'),
+                        confirmLabel: context.tr('设为默认', 'Set default'),
                       );
                       if (!confirmed) return;
                     }
@@ -349,15 +352,18 @@ class ApprovalModeSheetBody extends ConsumerWidget {
                         .read(settingsProvider.notifier)
                         .setToolPermission(activePerm);
                     if (context.mounted) {
-                      showBriefNotice(context, '已保存为新对话默认权限');
+                      showBriefNotice(
+                        context,
+                        context.tr('已保存为新对话默认权限', 'Saved as default for new chats'),
+                      );
                       doneOrPop();
                     }
                   },
                 ),
                 ListPageRow(
                   icon: AppIcons.configure,
-                  title: '高级规则（allow / ask / deny）',
-                  subtitle: '按命令、路径与 MCP 服务器精细配置 settings.json',
+                  title: context.tr('高级规则（allow / ask / deny）', 'Advanced rules (allow / ask / deny)'),
+                  subtitle: context.tr('按命令、路径与 MCP 服务器精细配置 settings.json', 'Fine-tune settings.json by command, path, and MCP server'),
                   onTap: () {
                     Navigator.of(context).pop();
                     Navigator.of(context).push(

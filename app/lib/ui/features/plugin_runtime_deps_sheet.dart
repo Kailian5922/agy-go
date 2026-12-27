@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/agy_config_state.dart';
 import '../../state/plugin_preflight.dart';
 import '../../state/runtime_state.dart';
@@ -44,30 +45,51 @@ class _RuntimeToolItem {
     required this.tool,
     required this.label,
     required this.desc,
+    required this.descEn,
     this.badgeHint = '',
+    this.badgeHintEn = '',
   });
 
   final String tool;
   final String label;
   final String desc;
+  final String descEn;
   final String badgeHint;
+  final String badgeHintEn;
 }
 
 class _PluginRuntimeDepsSheetState
     extends ConsumerState<_PluginRuntimeDepsSheet> {
   static const _coreTools = <_RuntimeToolItem>[
-    _RuntimeToolItem(tool: 'curl', label: 'curl', desc: '网络下载与 HTTP 脚本'),
-    _RuntimeToolItem(tool: 'git', label: 'git', desc: 'Git 仓库与克隆工具'),
-    _RuntimeToolItem(tool: 'jq', label: 'jq', desc: 'JSON 命令行解析'),
+    _RuntimeToolItem(
+      tool: 'curl',
+      label: 'curl',
+      desc: '网络下载与 HTTP 脚本',
+      descEn: 'Network downloads & HTTP scripts',
+    ),
+    _RuntimeToolItem(
+      tool: 'git',
+      label: 'git',
+      desc: 'Git 仓库与克隆工具',
+      descEn: 'Git repositories & clone tool',
+    ),
+    _RuntimeToolItem(
+      tool: 'jq',
+      label: 'jq',
+      desc: 'JSON 命令行解析',
+      descEn: 'JSON CLI parser',
+    ),
     _RuntimeToolItem(
       tool: 'python3',
       label: 'python3',
       desc: 'Python 插件脚本运行环境',
+      descEn: 'Python plugin script runtime',
     ),
     _RuntimeToolItem(
       tool: 'node',
       label: 'node',
       desc: 'Node.js / npm（stdio MCP 插件）',
+      descEn: 'Node.js / npm (stdio MCP plugins)',
     ),
   ];
 
@@ -76,49 +98,63 @@ class _PluginRuntimeDepsSheetState
       tool: 'pip3',
       label: 'pip3',
       desc: 'Python 包管理与 venv 虚拟环境',
+      descEn: 'Python packages & venv',
       badgeHint: 'Python',
     ),
     _RuntimeToolItem(
       tool: 'uv',
       label: 'uv / uvx',
       desc: '高速 Python 与 uvx stdio MCP 运行器',
+      descEn: 'Fast Python & uvx stdio MCP runner',
       badgeHint: 'MCP',
     ),
     _RuntimeToolItem(
       tool: 'rg',
       label: 'rg',
       desc: 'ripgrep 超高速代码全文检索',
+      descEn: 'ripgrep fast full-text code search',
       badgeHint: '轻量',
+      badgeHintEn: 'Light',
     ),
     _RuntimeToolItem(
       tool: 'sqlite3',
       label: 'sqlite3',
       desc: 'SQLite 轻量数据库命令行工具',
+      descEn: 'SQLite lightweight DB CLI',
       badgeHint: '轻量',
+      badgeHintEn: 'Light',
     ),
     _RuntimeToolItem(
       tool: 'ffmpeg',
       label: 'ffmpeg',
       desc: '音视频转码与媒体处理工具链',
+      descEn: 'Audio/video transcoding & media tools',
       badgeHint: '媒体',
+      badgeHintEn: 'Media',
     ),
     _RuntimeToolItem(
       tool: 'gcc',
       label: 'gcc / cmake',
       desc: 'C/C++ 编译套件（build-essential / cmake）',
+      descEn: 'C/C++ toolchain (build-essential / cmake)',
       badgeHint: '编译',
+      badgeHintEn: 'Build',
     ),
     _RuntimeToolItem(
       tool: 'go',
       label: 'go',
       desc: 'Go 语言编译器与工具链',
+      descEn: 'Go compiler & toolchain',
       badgeHint: '编译',
+      badgeHintEn: 'Build',
     ),
     _RuntimeToolItem(
       tool: 'gh',
       label: 'gh',
       desc: 'GitHub CLI（可选；内置 GitHub 插件不强制依赖）',
+      descEn: 'GitHub CLI (optional; built-in GitHub plugin does not require it)',
       badgeHint: '可选',
+      badgeHintEn: 'Optional',
     ),
   ];
 
@@ -156,7 +192,7 @@ class _PluginRuntimeDepsSheetState
     if (!_installing || _cancelling) return;
     setState(() {
       _cancelling = true;
-      _logs.add('正在发送停止信号，终止安装进程…');
+      _logs.add(context.tr('正在发送停止信号，终止安装进程…', 'Sending stop signal, terminating installer…'));
     });
     _cancelToken?.cancel();
   }
@@ -205,20 +241,20 @@ class _PluginRuntimeDepsSheetState
       await ref.read(agyConfigProvider.notifier).refresh();
       if (!mounted) return;
       if (code == kRuntimeToolInstallCancelledExitCode) {
-        showBriefNotice(context, '已停止安装 $_installingLabel');
+        showBriefNotice(context, context.tr('已停止安装 $_installingLabel', 'Stopped installing $_installingLabel'));
       } else if (code == 0) {
         _installedAny = true;
-        showBriefNotice(context, '$_installingLabel 安装完成，已刷新运行库状态');
+        showBriefNotice(context, context.tr('$_installingLabel 安装完成，已刷新运行库状态', '$_installingLabel installed, status refreshed'));
       } else {
-        showBriefNotice(context, '安装退出码 $code，可查看下方日志或点击「在终端安装」');
+        showBriefNotice(context, context.tr('安装退出码 $code，可查看下方日志或点击「在终端安装」', 'Exit code $code. Check logs below or install in terminal'));
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _lastExitCode = -1;
-        _logs.add('安装失败：$e');
+        _logs.add(context.tr('安装失败：$e', 'Install failed: $e'));
       });
-      showBriefNotice(context, '安装失败：$e');
+      showBriefNotice(context, context.tr('安装失败：$e', 'Install failed: $e'));
     } finally {
       _elapsedTimer?.cancel();
       _elapsedTimer = null;
@@ -302,7 +338,9 @@ class _PluginRuntimeDepsSheetState
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
-                        item.badgeHint,
+                        item.badgeHintEn.isNotEmpty
+                            ? context.tr(item.badgeHint, item.badgeHintEn)
+                            : item.badgeHint,
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                           fontSize: 9.5,
@@ -314,7 +352,7 @@ class _PluginRuntimeDepsSheetState
               ),
               const SizedBox(height: 1),
               Text(
-                item.desc,
+                context.tr(item.desc, item.descEn),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -346,7 +384,7 @@ class _PluginRuntimeDepsSheetState
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  '安装中',
+                  context.tr('安装中', 'Installing'),
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: scheme.primary,
                     fontWeight: FontWeight.w600,
@@ -364,7 +402,7 @@ class _PluginRuntimeDepsSheetState
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
-              '检测中',
+              context.tr('检测中', 'Checking'),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: statusColor,
                 fontWeight: FontWeight.w600,
@@ -380,7 +418,7 @@ class _PluginRuntimeDepsSheetState
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
-              '已安装',
+              context.tr('已安装', 'Installed'),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: dsh.success,
                 fontWeight: FontWeight.w600,
@@ -406,7 +444,9 @@ class _PluginRuntimeDepsSheetState
               foregroundColor: highlighted ? dsh.warning : null,
             ),
             child: Text(
-              highlighted ? '当前缺少' : '安装',
+              highlighted
+                  ? context.tr('当前缺少', 'Missing')
+                  : context.tr('安装', 'Install'),
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
             ),
           )
@@ -418,7 +458,9 @@ class _PluginRuntimeDepsSheetState
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
-              highlighted ? '当前缺少' : '未安装',
+              highlighted
+                  ? context.tr('当前缺少', 'Missing')
+                  : context.tr('未安装', 'Not installed'),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: statusColor,
                 fontWeight: FontWeight.w600,
@@ -510,9 +552,11 @@ class _PluginRuntimeDepsSheetState
             children: [
               Row(
                 children: [
-                  const Expanded(child: SheetHeader('插件基础运行库')),
+                  Expanded(
+                    child: SheetHeader(context.tr('插件基础运行库', 'Plugin Runtime Libraries')),
+                  ),
                   IconButton(
-                    tooltip: '重新检测',
+                    tooltip: context.tr('重新检测', 'Re-check'),
                     onPressed: _installing
                         ? null
                         : () => unawaited(
@@ -526,8 +570,14 @@ class _PluginRuntimeDepsSheetState
               ),
               Text(
                 isLinux
-                    ? 'Appine Debian 13 与 PRoot 容器默认保持极简体积。核心 5 项可一键装齐；下方扩展运行库按需单项点击安装即可，避免白占空间。'
-                    : '当前处于原生 Android Bionic 模式，仅包含基础 POSIX 命令；切换为 Appine Debian 13 即可一键安装完整插件运行库。',
+                    ? context.tr(
+                        'Appine Debian 13 与 PRoot 容器默认保持极简体积。核心 5 项可一键装齐；下方扩展运行库按需单项点击安装即可，避免白占空间。',
+                        'Appine Debian 13 and PRoot stay minimal by default. Install all 5 core tools in one tap, or add optional runtimes below as needed.',
+                      )
+                    : context.tr(
+                        '当前处于原生 Android Bionic 模式，仅包含基础 POSIX 命令；切换为 Appine Debian 13 即可一键安装完整插件运行库。',
+                        'Running in native Android Bionic mode (basic POSIX commands only). Switch to Appine Debian 13 to install full plugin runtimes.',
+                      ),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                   height: 1.45,
@@ -539,7 +589,7 @@ class _PluginRuntimeDepsSheetState
               Row(
                 children: [
                   Text(
-                    '核心插件运行库（一键全齐）',
+                    context.tr('核心插件运行库（一键全齐）', 'Core Runtimes (One-Tap Bundle)'),
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: scheme.onSurface,
                       fontWeight: FontWeight.w700,
@@ -581,16 +631,19 @@ class _PluginRuntimeDepsSheetState
                             autoStartIfInstalled: true,
                           ),
                     );
-                    showBriefNotice(context, '正在切换至 Appine Debian 13 运行模式…');
+                    showBriefNotice(
+                      context,
+                      context.tr('正在切换至 Appine Debian 13 运行模式…', 'Switching to Appine Debian 13 mode…'),
+                    );
                   },
                   icon: const Icon(AppIcons.engine, size: 16),
-                  label: const Text('切换至 Appine Debian 13'),
+                  label: Text(context.tr('切换至 Appine Debian 13', 'Switch to Appine Debian 13')),
                 ),
               ] else if (!containerReady) ...[
                 FilledButton.tonalIcon(
                   onPressed: () => Navigator.of(context).pop(false),
                   icon: const Icon(AppIcons.info, size: 16),
-                  label: const Text('请先在「引擎」页完成容器安装'),
+                  label: Text(context.tr('请先在「引擎」页完成容器安装', 'Install the container in Engine first')),
                 ),
               ] else ...[
                 if (missingHighlighted.isNotEmpty) ...[
@@ -613,8 +666,11 @@ class _PluginRuntimeDepsSheetState
                         : const Icon(AppIcons.download, size: 16),
                     label: Text(
                       _installing
-                          ? '正在安装 $_installingLabel…'
-                          : '一键安装当前缺失依赖（${missingHighlighted.join(' / ')}）',
+                          ? context.tr('正在安装 $_installingLabel…', 'Installing $_installingLabel…')
+                          : context.tr(
+                              '一键安装当前缺失依赖（${missingHighlighted.join(' / ')}）',
+                              'Install missing (${missingHighlighted.join(' / ')})',
+                            ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -626,14 +682,20 @@ class _PluginRuntimeDepsSheetState
                       : () => unawaited(
                           _installTools(
                             kBasicPluginRuntimeTools,
-                            label: '基础运行库',
+                            label: context.tr('基础运行库', 'Basic runtimes'),
                           ),
                         ),
                   icon: const Icon(AppIcons.download, size: 16),
                   label: Text(
                     toolchain.hasBasicBundle
-                        ? '基础运行库已齐备（curl / git / jq / python3）'
-                        : '一键安装基础运行库（curl / git / jq / python3）',
+                        ? context.tr(
+                            '基础运行库已齐备（curl / git / jq / python3）',
+                            'Basic runtimes ready (curl / git / jq / python3)',
+                          )
+                        : context.tr(
+                            '一键安装基础运行库（curl / git / jq / python3）',
+                            'Install basic runtimes (curl / git / jq / python3)',
+                          ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -644,14 +706,20 @@ class _PluginRuntimeDepsSheetState
                       : () => unawaited(
                           _installTools(
                             kFullPluginRuntimeTools,
-                            label: '完整核心运行库',
+                            label: context.tr('完整核心运行库', 'Full core runtimes'),
                           ),
                         ),
                   icon: const Icon(AppIcons.plugin, size: 16),
                   label: Text(
                     toolchain.hasFullBundle
-                        ? '核心运行库已齐备（5/5 含 Node.js / npm）'
-                        : '一键安装完整核心运行库（5/5 含 Node.js / npm）',
+                        ? context.tr(
+                            '核心运行库已齐备（5/5 含 Node.js / npm）',
+                            'Core runtimes ready (5/5 incl. Node.js / npm)',
+                          )
+                        : context.tr(
+                            '一键安装完整核心运行库（5/5 含 Node.js / npm）',
+                            'Install full core runtimes (5/5 incl. Node.js / npm)',
+                          ),
                   ),
                 ),
               ],
@@ -693,14 +761,14 @@ class _PluginRuntimeDepsSheetState
                             child: Text(
                               _installing
                                   ? (_cancelling
-                                        ? '正在停止安装 $_installingLabel…'
-                                        : '正在安装 $_installingLabel · ${_formatElapsed()}')
+                                        ? context.tr('正在停止安装 $_installingLabel…', 'Stopping $_installingLabel…')
+                                        : context.tr('正在安装 $_installingLabel · ${_formatElapsed()}', 'Installing $_installingLabel · ${_formatElapsed()}'))
                                   : (_lastExitCode == 0
-                                        ? '安装完成 (exit 0)'
+                                        ? context.tr('安装完成 (exit 0)', 'Install complete (exit 0)')
                                         : (_lastExitCode ==
                                                   kRuntimeToolInstallCancelledExitCode
-                                              ? '已手动停止安装'
-                                              : '输出日志 (exit ${_lastExitCode ?? '?'})')),
+                                              ? context.tr('已手动停止安装', 'Install stopped manually')
+                                              : context.tr('输出日志 (exit ${_lastExitCode ?? '?'})', 'Output log (exit ${_lastExitCode ?? '?'})'))),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.labelMedium
@@ -740,7 +808,9 @@ class _PluginRuntimeDepsSheetState
                                 color: scheme.error,
                               ),
                               label: Text(
-                                _cancelling ? '停止中' : '停止安装',
+                                _cancelling
+                                    ? context.tr('停止中', 'Stopping')
+                                    : context.tr('停止安装', 'Stop'),
                                 style: const TextStyle(fontSize: 11.5),
                               ),
                             ),
@@ -784,7 +854,7 @@ class _PluginRuntimeDepsSheetState
               Row(
                 children: [
                   Text(
-                    '按需扩展运行库（点击单项安装）',
+                    context.tr('按需扩展运行库（点击单项安装）', 'Optional Runtimes (Tap to Install)'),
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: scheme.onSurface,
                       fontWeight: FontWeight.w700,
@@ -792,7 +862,10 @@ class _PluginRuntimeDepsSheetState
                   ),
                   const Spacer(),
                   Text(
-                    '已装 $optionalInstalledCount/${_optionalTools.length}',
+                    context.tr(
+                      '已装 $optionalInstalledCount/${_optionalTools.length}',
+                      'Installed $optionalInstalledCount/${_optionalTools.length}',
+                    ),
                     style: AppType.mono(
                       size: 11,
                       color: scheme.onSurfaceVariant,
@@ -802,7 +875,10 @@ class _PluginRuntimeDepsSheetState
               ),
               const SizedBox(height: 4),
               Text(
-                '日常对话与大多数插件无需全部安装；用到 Python pip / uvx MCP / 代码检索 / 音视频处理 / 编译环境时再点对应项安装即可。',
+                context.tr(
+                  '日常对话与大多数插件无需全部安装；用到 Python pip / uvx MCP / 代码检索 / 音视频处理 / 编译环境时再点对应项安装即可。',
+                  'Most chats and plugins do not need all of these; install items individually when you need pip, uvx MCP, code search, media, or compilers.',
+                ),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                   fontSize: 11.5,
@@ -830,7 +906,7 @@ class _PluginRuntimeDepsSheetState
                               : kFullPluginRuntimeTools,
                         ),
                   icon: const Icon(AppIcons.terminal, size: 15),
-                  label: const Text('改为在内置终端交互安装'),
+                  label: Text(context.tr('改为在内置终端交互安装', 'Install interactively in terminal')),
                 ),
               ],
             ],

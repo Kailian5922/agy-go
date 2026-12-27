@@ -1,6 +1,7 @@
 import 'package:acp_client/acp_client.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../theme/theme.dart';
 
 /// Parsed subagent / swarm invocation extracted from ACP tool calls.
@@ -204,8 +205,11 @@ class _SubagentLineageCardState extends State<SubagentLineageCard> {
                 Expanded(
                   child: Text(
                     active > 0
-                        ? '子代理协作 · 运行中 $active / 共 $total'
-                        : '子代理协作 · 已完成 $done / $total${failed > 0 ? '（失败 $failed）' : ''}',
+                        ? context.tr('子代理协作 · 运行中 $active / 共 $total', 'Subagents · $active running / $total')
+                        : context.tr(
+                            '子代理协作 · 已完成 $done / $total${failed > 0 ? tr('（失败 $failed）', '(failed $failed)') : ''}',
+                            'Subagents · $done / $total done${failed > 0 ? ' ($failed failed)' : ''}',
+                          ),
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -261,12 +265,12 @@ class _SubagentTreeRow extends StatelessWidget {
       AcpToolStatus.completed => dsh.success,
     };
     final statusText = switch (node.status) {
-      AcpToolStatus.inProgress => '运行中',
-      AcpToolStatus.paused => '待确认',
-      AcpToolStatus.pending => '等待中',
-      AcpToolStatus.failed => '失败',
-      AcpToolStatus.cancelled => '已取消',
-      AcpToolStatus.completed => '完成',
+      AcpToolStatus.inProgress => context.tr('运行中', 'Running'),
+      AcpToolStatus.paused => context.tr('待确认', 'Pending'),
+      AcpToolStatus.pending => context.tr('等待中', 'Queued'),
+      AcpToolStatus.failed => context.tr('失败', 'Failed'),
+      AcpToolStatus.cancelled => context.tr('已取消', 'Cancelled'),
+      AcpToolStatus.completed => context.tr('完成', 'Done'),
     };
 
     return Padding(

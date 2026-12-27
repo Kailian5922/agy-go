@@ -10,6 +10,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import io.github.kailian5922.agy_go.notify.LiveActivity
 import io.github.kailian5922.agy_go.pet.PetPlugin
 import io.github.kailian5922.agy_go.phone.PhoneController
@@ -30,6 +31,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLocale.syncFromPrefs(applicationContext)
         val prefs = getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
         hideStatusBar = prefs.getBoolean(KEY_HIDE_STATUS_BAR, true)
         configureEdgeToEdge()

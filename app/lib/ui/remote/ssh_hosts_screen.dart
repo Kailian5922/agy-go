@@ -6,6 +6,7 @@ import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/hosts_state.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
@@ -23,12 +24,17 @@ class SshHostsScreen extends ConsumerWidget {
     final hosts = ref.watch(hostsProvider);
 
     return AppPage.list(
-      title: 'SSH 远程主机',
-      subtitle: const Text('通过 SSH exec 通道直接连接电脑或服务器上的 agy acp'),
+      title: context.tr('SSH 远程主机', 'SSH Hosts'),
+      subtitle: Text(
+        context.tr(
+          '通过 SSH exec 通道直接连接电脑或服务器上的 agy acp',
+          'Connect directly to remote agy acp over SSH exec',
+        ),
+      ),
       actions: [
         GlassIconButton(
           icon: AppIcons.add,
-          tooltip: '添加主机',
+          tooltip: context.tr('添加主机', 'Add host'),
           onPressed: () => _openEditor(context),
         ),
       ],
@@ -36,12 +42,15 @@ class SshHostsScreen extends ConsumerWidget {
         if (hosts.sshHosts.isEmpty)
           EmptyView(
             icon: AppIcons.sshHost,
-            title: '还没有远程主机',
-            message: '添加 Mac、Linux 电脑或云服务器后，即可随时切换连接远端 Antigravity CLI',
+            title: context.tr('还没有远程主机', 'No remote hosts yet'),
+            message: context.tr(
+              '添加 Mac、Linux 电脑或云服务器后，即可随时切换连接远端 Antigravity CLI',
+              'Add a Mac, Linux box, or server to connect to remote Antigravity CLI',
+            ),
             action: FilledButton.icon(
               onPressed: () => _openEditor(context),
               icon: const Icon(AppIcons.add, size: 18),
-              label: const Text('添加 SSH 主机'),
+              label: Text(context.tr('添加 SSH 主机', 'Add SSH host')),
             ),
           )
         else
@@ -56,13 +65,16 @@ class SshHostsScreen extends ConsumerWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (!hosts.active.isLocal && hosts.active.id == h.id)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 6),
-                          child: StatusChip(tone: StatusTone.ok, label: '当前'),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: StatusChip(
+                            tone: StatusTone.ok,
+                            label: context.tr('当前', 'Active'),
+                          ),
                         ),
                       IconButton(
                         icon: const Icon(AppIcons.edit, size: 18),
-                        tooltip: '编辑',
+                        tooltip: context.tr('编辑', 'Edit'),
                         onPressed: () => _openEditor(context, existing: h),
                       ),
                       IconButton(
@@ -71,21 +83,26 @@ class SshHostsScreen extends ConsumerWidget {
                           size: 18,
                           color: DshColors.of(context).danger,
                         ),
-                        tooltip: '删除',
+                        tooltip: context.tr('删除', 'Delete'),
                         onPressed: () async {
                           final confirmed = await showDialog<bool>(
                             context: context,
                             builder: (ctx) => AlertDialog(
-                              title: const Text('删除 SSH 主机'),
-                              content: Text('确定删除「${h.name}」（${h.authority}）及已保存的凭据吗？'),
+                              title: Text(ctx.tr('删除 SSH 主机', 'Delete SSH host')),
+                              content: Text(
+                                ctx.tr(
+                                  '确定删除「${h.name}」（${h.authority}）及已保存的凭据吗？',
+                                  'Delete "${h.name}" (${h.authority}) and saved credentials?',
+                                ),
+                              ),
                               actions: [
                                 TextButton(
                                   onPressed: () => Navigator.of(ctx).pop(false),
-                                  child: const Text('取消'),
+                                  child: Text(ctx.tr('取消', 'Cancel')),
                                 ),
                                 FilledButton(
                                   onPressed: () => Navigator.of(ctx).pop(true),
-                                  child: const Text('删除'),
+                                  child: Text(ctx.tr('删除', 'Delete')),
                                 ),
                               ],
                             ),
@@ -204,7 +221,12 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
           const SizedBox(width: 4),
           Expanded(
             child: Text(
-              markedClear ? '保存后将清除已存凭据' : '已安全保存（留空保留不变，不回显明文）',
+              markedClear
+                  ? context.tr('保存后将清除已存凭据', 'Saved credential will be cleared')
+                  : context.tr(
+                      '已安全保存（留空保留不变，不回显明文）',
+                      'Saved securely (leave blank to keep)',
+                    ),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: markedClear ? dsh.danger : dsh.textTertiary,
               ),
@@ -216,7 +238,11 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             onPressed: onToggleClear,
-            child: Text(markedClear ? '撤销清除' : '清除'),
+            child: Text(
+              markedClear
+                  ? context.tr('撤销清除', 'Undo')
+                  : context.tr('清除', 'Clear'),
+            ),
           ),
         ],
       ),
@@ -236,13 +262,17 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SheetHeader(widget.existing == null ? '添加 SSH 主机' : '编辑 SSH 主机'),
+              SheetHeader(
+                widget.existing == null
+                    ? context.tr('添加 SSH 主机', 'Add SSH host')
+                    : context.tr('编辑 SSH 主机', 'Edit SSH host'),
+              ),
               const SizedBox(height: 8),
               TextField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: '名称',
-                  hintText: '例如：家里 Mac / 实验室服务器',
+                decoration: InputDecoration(
+                  labelText: context.tr('名称', 'Name'),
+                  hintText: context.tr('例如：家里 Mac / 实验室服务器', 'e.g. Home Mac / Lab server'),
                 ),
               ),
               const SizedBox(height: 10),
@@ -252,9 +282,9 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
                     flex: 3,
                     child: TextField(
                       controller: _hostCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '主机地址',
-                        hintText: '192.168.1.10 或域名',
+                      decoration: InputDecoration(
+                        labelText: context.tr('主机地址', 'Host'),
+                        hintText: context.tr('192.168.1.10 或域名', '192.168.1.10 or domain'),
                       ),
                     ),
                   ),
@@ -263,7 +293,7 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
                     child: TextField(
                       controller: _portCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: '端口'),
+                      decoration: InputDecoration(labelText: context.tr('端口', 'Port')),
                     ),
                   ),
                 ],
@@ -271,14 +301,14 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
               const SizedBox(height: 10),
               TextField(
                 controller: _userCtrl,
-                decoration: const InputDecoration(labelText: '用户名'),
+                decoration: InputDecoration(labelText: context.tr('用户名', 'Username')),
               ),
               const SizedBox(height: 12),
               SegmentedPill<SshAuthMethod>(
                 expand: true,
-                segments: const [
-                  PillSegment(SshAuthMethod.password, '密码认证'),
-                  PillSegment(SshAuthMethod.privateKey, '私钥 PEM'),
+                segments: [
+                  PillSegment(SshAuthMethod.password, context.tr('密码认证', 'Password')),
+                  PillSegment(SshAuthMethod.privateKey, context.tr('私钥 PEM', 'Private key')),
                 ],
                 selected: _authMethod,
                 onChanged: (m) => setState(() => _authMethod = m),
@@ -295,10 +325,10 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
                   },
                   decoration: InputDecoration(
                     labelText: _savedSecrets.hasPassword
-                        ? '密码（留空保持不变）'
-                        : '密码',
+                        ? context.tr('密码（留空保持不变）', 'Password (leave blank to keep)')
+                        : context.tr('密码', 'Password'),
                     hintText: _savedSecrets.hasPassword
-                        ? '输入新密码以覆盖'
+                        ? context.tr('输入新密码以覆盖', 'Enter new password to replace')
                         : null,
                   ),
                 ),
@@ -321,10 +351,10 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
                   },
                   decoration: InputDecoration(
                     labelText: _savedSecrets.hasPrivateKey
-                        ? 'SSH 私钥（留空保持不变）'
-                        : 'SSH 私钥 (OpenSSH / PEM)',
+                        ? context.tr('SSH 私钥（留空保持不变）', 'SSH key (leave blank to keep)')
+                        : context.tr('SSH 私钥 (OpenSSH / PEM)', 'SSH key (OpenSSH / PEM)'),
                     hintText: _savedSecrets.hasPrivateKey
-                        ? '粘贴新私钥以替换已存私钥'
+                        ? context.tr('粘贴新私钥以替换已存私钥', 'Paste new key to replace saved key')
                         : '-----BEGIN OPENSSH PRIVATE KEY-----',
                   ),
                 ),
@@ -347,10 +377,10 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
                   },
                   decoration: InputDecoration(
                     labelText: _savedSecrets.hasPassphrase
-                        ? '私钥口令（留空保持不变）'
-                        : '私钥口令（可选）',
+                        ? context.tr('私钥口令（留空保持不变）', 'Passphrase (leave blank to keep)')
+                        : context.tr('私钥口令（可选）', 'Passphrase (optional)'),
                     hintText: _savedSecrets.hasPassphrase
-                        ? '输入新口令以覆盖'
+                        ? context.tr('输入新口令以覆盖', 'Enter new passphrase to replace')
                         : null,
                   ),
                 ),
@@ -366,16 +396,16 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
               const SizedBox(height: 10),
               TextField(
                 controller: _cwdCtrl,
-                decoration: const InputDecoration(
-                  labelText: '默认工作目录（可选）',
-                  hintText: '留空自动使用远端 \$HOME',
+                decoration: InputDecoration(
+                  labelText: context.tr('默认工作目录（可选）', 'Default directory (optional)'),
+                  hintText: context.tr('留空自动使用远端 \$HOME', 'Leave blank for remote \$HOME'),
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _agyCmdCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'agy 命令路径',
+                decoration: InputDecoration(
+                  labelText: context.tr('agy 命令路径', 'agy command path'),
                   hintText: 'agy',
                 ),
               ),
@@ -383,7 +413,7 @@ class _SshHostEditorSheetState extends ConsumerState<_SshHostEditorSheet> {
               FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
                 onPressed: _save,
-                child: const Text('保存主机'),
+                child: Text(context.tr('保存主机', 'Save host')),
               ),
             ],
           ),

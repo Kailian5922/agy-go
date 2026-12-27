@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">AGY Go 手机操控服务：仅在你主动开启手机操控开关并通过安全确认门后，允许本机 Antigravity CLI 读取屏幕元素与执行点按操作。</string>
+    <string name="accessibility_service_label">AGY Go Phone Control</string>
+    <string name="accessibility_service_description">AGY Go Phone Control Service: allows the local Antigravity CLI to inspect screen elements and perform taps only after you explicitly enable Phone Control and approve via the safety gate.</string>
+    <string name="phone_ime_label">AGY Go Helper IME</string>
+    <string name="phone_ime_subtype_label">AGY Go AI Input</string>
 </resources>

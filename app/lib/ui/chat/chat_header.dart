@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../theme/theme.dart';
@@ -114,7 +115,7 @@ class ChatHeader extends StatelessWidget {
                       grouped: true,
                       onTap: onOpenDrawer,
                       child: Tooltip(
-                        message: '对话与导航',
+                        message: context.tr('对话与导航', 'Chats & navigation'),
                         child: Center(
                           child: Icon(
                             AppIcons.menu,
@@ -210,7 +211,7 @@ class ChatHeader extends StatelessWidget {
                                 grouped: true,
                                 onTap: onNewChat,
                                 child: Tooltip(
-                                  message: '新对话',
+                                  message: context.tr('新对话', 'New chat'),
                                   child: Center(
                                     child: Icon(
                                       AppIcons.newChat,

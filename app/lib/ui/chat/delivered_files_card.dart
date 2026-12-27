@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/system_state.dart';
 import '../common/brief_notice.dart';
 import '../theme/theme.dart';
@@ -245,7 +246,7 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
     try {
       await action();
     } catch (e) {
-      if (mounted) showBriefNotice(context, '操作失败：$e');
+      if (mounted) showBriefNotice(context, context.tr('操作失败：$e', 'Action failed: $e'));
     } finally {
       if (mounted) setState(() => _busyKeys.remove(key));
     }
@@ -271,8 +272,8 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
               const SizedBox(width: 8),
               Text(
                 widget.files.length == 1
-                    ? '交付文件'
-                    : '交付文件 (${widget.files.length})',
+                    ? context.tr('交付文件', 'Delivered file')
+                    : context.tr('交付文件 (${widget.files.length})', 'Delivered files (${widget.files.length})'),
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
@@ -371,7 +372,7 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
                   if (savedPath != null && savedPath.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '已存至：$savedPath',
+                      context.tr('已存至：$savedPath', 'Saved to: $savedPath'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppType.monoSmall(
@@ -408,7 +409,7 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
                         }),
                       ),
                 icon: const Icon(AppIcons.download, size: 15),
-                label: const Text('安装 APK'),
+                label: Text(context.tr('安装 APK', 'Install APK')),
               ),
             if (file.isPreviewable)
               FilledButton.tonalIcon(
@@ -424,7 +425,7 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
                   title: file.filename,
                 ),
                 icon: const Icon(AppIcons.preview, size: 15),
-                label: const Text('预览'),
+                label: Text(context.tr('预览', 'Preview')),
               ),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -449,7 +450,7 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
                       }),
                     ),
               icon: const Icon(AppIcons.openExternal, size: 14),
-              label: const Text('打开'),
+              label: Text(context.tr('打开', 'Open')),
             ),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -473,12 +474,15 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
                           setState(() => _savedPaths[file.effectivePath] = dst);
                         }
                         if (context.mounted && dst != null) {
-                          showBriefNotice(context, '已保存至下载目录');
+                          showBriefNotice(
+                            context,
+                            context.tr('已保存至下载目录', 'Saved to Downloads'),
+                          );
                         }
                       }),
                     ),
               icon: const Icon(AppIcons.download, size: 14),
-              label: const Text('存到下载'),
+              label: Text(context.tr('存到下载', 'Save')),
             ),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -499,12 +503,12 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
                               mimeType: file.mimeType.isEmpty
                                   ? null
                                   : file.mimeType,
-                              title: '分享 ${file.filename}',
+                              title: context.tr('分享 ${file.filename}', 'Share ${file.filename}'),
                             );
                       }),
                     ),
               icon: const Icon(AppIcons.share, size: 14),
-              label: const Text('分享'),
+              label: Text(context.tr('分享', 'Share')),
             ),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -516,10 +520,10 @@ class _DeliveredFilesCardState extends ConsumerState<DeliveredFilesCard> {
               ),
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: file.displayPath));
-                showBriefNotice(context, '已复制路径');
+                showBriefNotice(context, context.tr('已复制路径', 'Path copied'));
               },
               icon: const Icon(AppIcons.copy, size: 14),
-              label: const Text('复制路径'),
+              label: Text(context.tr('复制路径', 'Copy path')),
             ),
           ],
         ),

@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../runtime/runtime_models.dart';
 import '../../state/acp_diagnostics.dart';
 import '../../state/chat_state.dart';
@@ -337,19 +338,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('一键安全清理损坏插件 / MCP'),
-        content: const Text(
-          '检测到插件或 MCP 预加载超时，将先备份到 ~/backups/extensions-...，然后重置插件与 MCP 配置。\n\n'
-          '不会影响 Google 登录态、对话历史、工作区文件或容器系统，清理后自动恢复引擎。',
+        title: Text(
+          ctx.tr('一键安全清理损坏插件 / MCP', 'Safe cleanup: plugins / MCP'),
+        ),
+        content: Text(
+          ctx.tr(
+            '检测到插件或 MCP 预加载超时，将先备份到 ~/backups/extensions-...，然后重置插件与 MCP 配置。\n\n'
+            '不会影响 Google 登录态、对话历史、工作区文件或容器系统，清理后自动恢复引擎。',
+            'Plugin or MCP preload timed out. Configs will be backed up to ~/backups/extensions-... and reset.\n\n'
+            'Google login, chat history, workspace files, and the container OS are unaffected. The engine will restart automatically.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(ctx.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('备份并清理'),
+            child: Text(ctx.tr('备份并清理', 'Backup & clean')),
           ),
         ],
       ),
@@ -362,10 +369,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           .repairExtensionsConfig(clearPlugins: true, clearMcp: true);
       if (!mounted) return;
       setState(() => _dismissedDiagnosticSignature = signature);
-      showBriefNotice(context, '已备份并清理插件 / MCP 配置，正在恢复引擎');
+      showBriefNotice(
+        context,
+        context.tr('已备份并清理插件 / MCP 配置，正在恢复引擎', 'Backed up & cleaned plugins / MCP, restarting engine'),
+      );
     } catch (e) {
       if (mounted) {
-        showBriefNotice(context, '清理失败：$e');
+        showBriefNotice(
+          context,
+          context.tr('清理失败：$e', 'Cleanup failed: $e'),
+        );
       }
     } finally {
       if (mounted) {
@@ -473,7 +486,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ? chat.title!
               : (currentSession != null
                     ? sessions.displayTitle(currentSession)
-                    : '当前对话'))
+                    : context.tr('当前对话', 'Current Chat')))
         : 'AGY Go';
 
     return PetStage(
@@ -573,7 +586,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         ),
                                         const SizedBox(width: 4),
                                         Text(
-                                          '新内容',
+                                          context.tr('新内容', 'New'),
                                           style: Theme.of(context)
                                               .textTheme
                                               .labelMedium
@@ -741,7 +754,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                                               const EngineScreen(),
                                                         ),
                                                       ),
-                                                  child: const Text('去认证'),
+                                                  child: Text(
+                                                    context.tr('去认证', 'Sign in'),
+                                                  ),
                                                 ),
                                             ],
                                           ),
@@ -967,7 +982,10 @@ class _LiveChatHeaderState extends ConsumerState<_LiveChatHeader> {
 
     final HeaderStatus headerStatus;
     if (hasPendingApproval) {
-      headerStatus = const HeaderStatus(StatusTone.warn, '等你确认');
+      headerStatus = HeaderStatus(
+        StatusTone.warn,
+        context.tr('等你确认', 'Approval'),
+      );
     } else if (chat.isBusy) {
       final health = deriveTurnHealth(
         startedAt: chat.startedAt,
@@ -1015,25 +1033,34 @@ class _LiveChatHeaderState extends ConsumerState<_LiveChatHeader> {
       headerStatus = HeaderStatus(
         StatusTone.warn,
         chat.bgPendingCount == 1
-            ? '后台有待确认'
-            : '后台 ${chat.bgPendingCount} 个待确认',
+            ? context.tr('后台有待确认', 'Pending in bg')
+            : context.tr('后台 ${chat.bgPendingCount} 个待确认', '${chat.bgPendingCount} pending in bg'),
       );
     } else if (chat.bgRunningCount > 0) {
       final single = chat.bgSingleSummary;
       final bgLabel = chat.bgRunningCount == 1 &&
               single != null &&
               single.activeToolLabel != null
-          ? '后台 · ${single.activeToolLabel}'
-          : '后台 ${chat.bgRunningCount} 个运行中';
+          ? context.tr('后台 · ${single.activeToolLabel}', 'BG · ${single.activeToolLabel}')
+          : context.tr('后台 ${chat.bgRunningCount} 个运行中', '${chat.bgRunningCount} running in bg');
       headerStatus = HeaderStatus(StatusTone.busy, bgLabel);
     } else if (connected) {
       headerStatus = HeaderStatus(StatusTone.ok, hosts.activeLabel());
     } else if (connAsync.isLoading || runtime.phase == RuntimePhase.starting) {
-      headerStatus = const HeaderStatus(StatusTone.busy, '连接中');
+      headerStatus = HeaderStatus(
+        StatusTone.busy,
+        context.tr('连接中', 'Connecting'),
+      );
     } else if (connAsync.hasError || runtime.phase == RuntimePhase.error) {
-      headerStatus = const HeaderStatus(StatusTone.error, '连接异常');
+      headerStatus = HeaderStatus(
+        StatusTone.error,
+        context.tr('连接异常', 'Error'),
+      );
     } else {
-      headerStatus = const HeaderStatus(StatusTone.idle, '未连接');
+      headerStatus = HeaderStatus(
+        StatusTone.idle,
+        context.tr('未连接', 'Disconnected'),
+      );
     }
 
     final activeMainAgent = ref.watch(
@@ -1198,7 +1225,7 @@ class _ActiveVirtualDisplayStrip extends ConsumerWidget {
           ? latestAudit.summary
           : (d.foregroundPackage != null && d.foregroundPackage!.isNotEmpty)
           ? d.foregroundPackage!
-          : '点击查看实时画面 / 接管';
+          : context.tr('点击查看实时画面 / 接管', 'Tap for live view / takeover');
       return GlassSurface(
         key: ValueKey('chat-vdisplay-pill-${d.displayId}'),
         tier: GlassTier.chrome,
@@ -1222,7 +1249,7 @@ class _ActiveVirtualDisplayStrip extends ConsumerWidget {
               Icon(AppIcons.thisPhone, size: 14, color: scheme.primary),
               const SizedBox(width: 5),
               Text(
-                '虚拟屏 #${d.displayId}',
+                context.tr('虚拟屏 #${d.displayId}', 'Display #${d.displayId}'),
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: scheme.onSurface,
                   fontWeight: FontWeight.w600,
@@ -1249,7 +1276,7 @@ class _ActiveVirtualDisplayStrip extends ConsumerWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                '查看',
+                context.tr('查看', 'View'),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.primary,
                   fontWeight: FontWeight.w600,
@@ -1319,7 +1346,7 @@ class _ActiveVirtualDisplayStrip extends ConsumerWidget {
                                   ),
                                   const SizedBox(width: 5),
                                   Text(
-                                    '虚拟屏 #${displays[i].displayId}',
+                                    context.tr('虚拟屏 #${displays[i].displayId}', 'Display #${displays[i].displayId}'),
                                     style: theme.textTheme.labelMedium
                                         ?.copyWith(
                                           color: scheme.onSurface,
@@ -1370,9 +1397,11 @@ class _AcpDiagnosticBanner extends StatelessWidget {
     final isDanger = hint.kind == AcpDiagnosticKind.processCrash;
     final accent = isDanger ? dsh.danger : dsh.warning;
     final actionLabel = switch (hint.kind) {
-      AcpDiagnosticKind.pluginOrMcpTimeout => busy ? '清理中…' : '一键安全清理',
-      AcpDiagnosticKind.oauthExpired => '去重新登录',
-      AcpDiagnosticKind.processCrash => '查看引擎日志',
+      AcpDiagnosticKind.pluginOrMcpTimeout => busy
+          ? context.tr('清理中…', 'Cleaning…')
+          : context.tr('一键安全清理', 'Safe cleanup'),
+      AcpDiagnosticKind.oauthExpired => context.tr('去重新登录', 'Re-authenticate'),
+      AcpDiagnosticKind.processCrash => context.tr('查看引擎日志', 'View engine logs'),
     };
 
     return GlassSurface(
@@ -1439,7 +1468,7 @@ class _AcpDiagnosticBanner extends StatelessWidget {
             ),
             IconButton(
               icon: const Icon(AppIcons.close, size: 16),
-              tooltip: '关闭提示',
+              tooltip: context.tr('关闭提示', 'Dismiss'),
               visualDensity: VisualDensity.compact,
               onPressed: onDismiss,
             ),

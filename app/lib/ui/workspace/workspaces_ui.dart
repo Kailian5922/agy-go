@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../runtime/runtime_models.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
@@ -36,7 +37,7 @@ Future<String?> showTextPromptDialog(
   String? caption,
   String initial = '',
   String? hint,
-  String confirmLabel = '确定',
+  String? confirmLabel,
   bool mono = false,
   String? Function(String)? validate,
 }) {
@@ -47,7 +48,7 @@ Future<String?> showTextPromptDialog(
       caption: caption,
       initial: initial,
       hint: hint,
-      confirmLabel: confirmLabel,
+      confirmLabel: confirmLabel ?? context.tr('确定', 'OK'),
       mono: mono,
       validate: validate,
     ),
@@ -131,7 +132,7 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.tr('取消', 'Cancel')),
         ),
         FilledButton(
           onPressed: _submit,
@@ -169,15 +170,27 @@ Future<bool> ensurePhoneStorageMounted(
       showBriefNotice(
         context,
         opened
-            ? '请在系统设置开启「所有文件访问权限」后返回，将自动完成挂载'
-            : '请先在系统设置中授予手机存储访问权限',
+            ? context.tr(
+                '请在系统设置开启「所有文件访问权限」后返回，将自动完成挂载',
+                'Enable "All files access" in Settings and return to mount',
+              )
+            : context.tr(
+                '请先在系统设置中授予手机存储访问权限',
+                'Grant storage permission in Settings first',
+              ),
       );
     }
     return false;
   }
   if (!storage.granted) {
     if (context.mounted) {
-      showBriefNotice(context, '未获取手机存储权限，无法挂载本机目录');
+      showBriefNotice(
+        context,
+        context.tr(
+          '未获取手机存储权限，无法挂载本机目录',
+          'Storage permission denied; cannot mount directory',
+        ),
+      );
     }
     return false;
   }
@@ -192,28 +205,33 @@ Future<bool> ensurePhoneStorageMounted(
 Future<WorkspaceItem?> addWorkspaceFlow(BuildContext context, WidgetRef ref) async {
   final path = await showDirectoryPicker(
     context,
-    title: '添加工作区',
-    confirmLabel: '添加',
+    title: context.tr('添加工作区', 'Add workspace'),
+    confirmLabel: context.tr('添加', 'Add'),
   );
   if (path == null || !context.mounted) return null;
   final ws = await ref.read(workspacesProvider.notifier).add(path);
   if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)?.showBriefNotice('已添加工作区「${ws.displayTitle}」');
+    ScaffoldMessenger.maybeOf(context)?.showBriefNotice(
+      context.tr(
+        '已添加工作区「${ws.displayTitle}」',
+        'Added workspace "${ws.displayTitle}"',
+      ),
+    );
   }
   return ws;
 }
 
 Future<String?> showDirectoryPicker(
   BuildContext context, {
-  String title = '选择文件夹',
-  String confirmLabel = '选择',
+  String? title,
+  String? confirmLabel,
 }) {
   return showAppSheet<String>(
     context,
     isScrollControlled: true,
     builder: (_) => _DirectoryLocationsSheet(
-      title: title,
-      confirmLabel: confirmLabel,
+      title: title ?? context.tr('选择文件夹', 'Choose folder'),
+      confirmLabel: confirmLabel ?? context.tr('选择', 'Select'),
     ),
   );
 }
@@ -304,11 +322,13 @@ class _DirectoryLocationsSheetState
   Future<void> _enterPath(String defaultDir) async {
     final typed = await showTextPromptDialog(
       context,
-      title: '输入文件夹路径',
+      title: context.tr('输入文件夹路径', 'Enter folder path'),
       hint: defaultDir,
-      confirmLabel: '前往',
+      confirmLabel: context.tr('前往', 'Go'),
       mono: true,
-      validate: (v) => v.startsWith('/') ? null : '请输入以 / 开头的绝对路径',
+      validate: (v) => v.startsWith('/')
+          ? null
+          : context.tr('请输入以 / 开头的绝对路径', 'Enter an absolute path starting with /'),
     );
     if (typed == null || !mounted) return;
     await _browse(typed);
@@ -327,16 +347,28 @@ class _DirectoryLocationsSheetState
           (e.message?.toLowerCase().contains('activitynotfound') ?? false) ||
           (e.message?.toLowerCase().contains('no activity found') ?? false);
       if (unavailable) {
-        showBriefNotice(context, '当前系统未提供目录选择器，已切换为手动输入路径');
+        showBriefNotice(
+          context,
+          context.tr(
+            '当前系统未提供目录选择器，已切换为手动输入路径',
+            'System folder picker unavailable; enter path manually',
+          ),
+        );
         final fallbackDir =
             ref.read(localRuntimeProvider).status.phoneStoragePath;
         await _enterPath(fallbackDir);
         return;
       }
-      showBriefNotice(context, e.message ?? '添加外部应用目录失败');
+      showBriefNotice(
+        context,
+        e.message ?? context.tr('添加外部应用目录失败', 'Failed to add external folder'),
+      );
     } catch (e) {
       if (!mounted) return;
-      showBriefNotice(context, '添加外部应用目录失败：$e');
+      showBriefNotice(
+        context,
+        context.tr('添加外部应用目录失败：$e', 'Failed to add external folder: $e'),
+      );
     }
   }
 
@@ -344,18 +376,21 @@ class _DirectoryLocationsSheetState
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('移除外部目录挂载？'),
+        title: Text(ctx.tr('移除外部目录挂载？', 'Remove external mount?')),
         content: Text(
-          '将解除「${mount.displayName}」（${mount.guestPath}）的 SAF 挂载授权，不会删除原应用中的任何文件。',
+          ctx.tr(
+            '将解除「${mount.displayName}」（${mount.guestPath}）的 SAF 挂载授权，不会删除原应用中的任何文件。',
+            'Revoke SAF access for "${mount.displayName}" (${mount.guestPath})? Original files will not be deleted.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(ctx.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('移除'),
+            child: Text(ctx.tr('移除', 'Remove')),
           ),
         ],
       ),
@@ -364,7 +399,13 @@ class _DirectoryLocationsSheetState
     final removed =
         await ref.read(localRuntimeProvider.notifier).removeSafMount(mount.id);
     if (mounted && removed) {
-      showBriefNotice(context, '已移除外部目录「${mount.displayName}」');
+      showBriefNotice(
+        context,
+        context.tr(
+          '已移除外部目录「${mount.displayName}」',
+          'Removed "${mount.displayName}"',
+        ),
+      );
     }
   }
 
@@ -390,11 +431,11 @@ class _DirectoryLocationsSheetState
 
     final baseShortcuts = <(IconData, String, String, String?)>[
       if (local) ...[
-        (AppIcons.defaultFolder, '默认工作区', defaultDir, '~/workspace'),
-        if (homePath != null) (AppIcons.home, '主目录', homePath, '~'),
+        (AppIcons.defaultFolder, context.tr('默认工作区', 'Default workspace'), defaultDir, '~/workspace'),
+        if (homePath != null) (AppIcons.home, context.tr('主目录', 'Home'), homePath, '~'),
       ] else ...[
-        (AppIcons.defaultFolder, '远程默认目录', defaultDir, defaultDir),
-        (AppIcons.home, '根目录 /', '/', '/'),
+        (AppIcons.defaultFolder, context.tr('远程默认目录', 'Remote default'), defaultDir, defaultDir),
+        (AppIcons.home, context.tr('根目录 /', 'Root /'), '/', '/'),
       ],
     ];
 
@@ -418,7 +459,7 @@ class _DirectoryLocationsSheetState
             children: [
               SheetTitleBar(widget.title),
               SheetGroup(
-                title: '位置',
+                title: context.tr('位置', 'Locations'),
                 margin: margin,
                 children: [
                   for (final (icon, label, path, sub) in baseShortcuts)
@@ -432,7 +473,9 @@ class _DirectoryLocationsSheetState
               ),
               if (local)
                 SheetGroup(
-                  title: storageReady ? '手机存储（已挂载）' : '手机存储（点击授权挂载）',
+                  title: storageReady
+                      ? context.tr('手机存储（已挂载）', 'Phone Storage (Mounted)')
+                      : context.tr('手机存储（点击授权挂载）', 'Phone Storage (Tap to grant)'),
                   margin: margin,
                   children: [
                     for (final preset in phoneStoragePresets)
@@ -443,7 +486,10 @@ class _DirectoryLocationsSheetState
                             : '${preset.title} (${preset.relativePath})',
                         subtitle: storageReady
                             ? preset.subtitle
-                            : '${preset.subtitle} · 需授予手机文件访问权限',
+                            : context.tr(
+                                '${preset.subtitle} · 需授予手机文件访问权限',
+                                '${preset.subtitle} · Storage access required',
+                              ),
                         onTap: () => unawaited(
                           _openPhoneStoragePath(preset.pathFor(storageRoot)),
                         ),
@@ -453,21 +499,27 @@ class _DirectoryLocationsSheetState
               if (local)
                 SheetGroup(
                   title: isAppine
-                      ? '外部应用目录（SAF 零拷贝直挂）'
-                      : '外部应用目录（SAF · 建议切至 Appine 引擎）',
+                      ? context.tr('外部应用目录（SAF 零拷贝直挂）', 'External Folders (SAF Direct)')
+                      : context.tr(
+                          '外部应用目录（SAF · 建议切至 Appine 引擎）',
+                          'External Folders (SAF · Appine recommended)',
+                        ),
                   margin: margin,
                   children: [
                     for (final mount in safMounts)
                       ListPageRow(
                         icon: AppIcons.sharedStorage,
                         title: mount.displayName,
-                        titleNote: mount.readOnly ? '只读' : null,
+                        titleNote: mount.readOnly ? context.tr('只读', 'Read-only') : null,
                         subtitle: isAppine
                             ? mount.guestPath
-                            : '${mount.guestPath} · 浏览可用，agy/终端直挂需 Appine',
+                            : context.tr(
+                                '${mount.guestPath} · 浏览可用，agy/终端直挂需 Appine',
+                                '${mount.guestPath} · Browse ok; direct mount needs Appine',
+                              ),
                         trailing: IconButton(
                           icon: const Icon(AppIcons.remove, size: 18),
-                          tooltip: '移除外部目录挂载',
+                          tooltip: context.tr('移除外部目录挂载', 'Remove mount'),
                           onPressed: () =>
                               unawaited(_confirmRemoveSafMount(mount)),
                         ),
@@ -475,8 +527,11 @@ class _DirectoryLocationsSheetState
                       ),
                     ListPageRow(
                       icon: AppIcons.add,
-                      title: '从系统侧边栏添加目录（SAF）',
-                      subtitle: '挂载 /0 之外的应用目录（如 DroidDeck、Haven、Surfboard、云盘/U盘）',
+                      title: context.tr('从系统侧边栏添加目录（SAF）', 'Add folder via SAF'),
+                      subtitle: context.tr(
+                        '挂载 /0 之外的应用目录（如 DroidDeck、Haven、Surfboard、云盘/U盘）',
+                        'Mount external app, cloud, or USB directories',
+                      ),
                       subtitleMaxLines: 2,
                       onTap: () => unawaited(_pickSafDirectory()),
                     ),
@@ -484,7 +539,7 @@ class _DirectoryLocationsSheetState
                 ),
               if (recent.isNotEmpty)
                 SheetGroup(
-                  title: '最近访问',
+                  title: context.tr('最近访问', 'Recent'),
                   margin: margin,
                   children: [
                     for (final p in recent)
@@ -506,7 +561,7 @@ class _DirectoryLocationsSheetState
                 children: [
                   ListPageRow(
                     icon: AppIcons.enterPath,
-                    title: '手动输入路径',
+                    title: context.tr('手动输入路径', 'Enter path manually'),
                     chevron: false,
                     onTap: () => unawaited(_enterPath(defaultDir)),
                   ),
@@ -526,11 +581,11 @@ class DirectoryBrowserPage extends ConsumerStatefulWidget {
   const DirectoryBrowserPage({
     super.key,
     required this.startPath,
-    this.confirmLabel = '选择',
+    this.confirmLabel,
   });
 
   final String startPath;
-  final String confirmLabel;
+  final String? confirmLabel;
 
   @override
   ConsumerState<DirectoryBrowserPage> createState() =>
@@ -582,13 +637,13 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
   Future<void> _newFolder() async {
     final name = await showTextPromptDialog(
       context,
-      title: '新建文件夹',
-      caption: '位于 $_currentPath',
-      hint: '文件夹名称',
-      confirmLabel: '创建',
+      title: context.tr('新建文件夹', 'New folder'),
+      caption: context.tr('位于 $_currentPath', 'In $_currentPath'),
+      hint: context.tr('文件夹名称', 'Folder name'),
+      confirmLabel: context.tr('创建', 'Create'),
       validate: (v) {
-        if (v.isEmpty) return '请输入名称';
-        if (v.contains('/')) return '名称不能包含 /';
+        if (v.isEmpty) return context.tr('请输入名称', 'Enter a name');
+        if (v.contains('/')) return context.tr('名称不能包含 /', 'Name cannot contain /');
         return null;
       },
     );
@@ -602,7 +657,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('创建失败：$e')),
+        SnackBar(content: Text(context.tr('创建失败：$e', 'Create failed: $e'))),
       );
     }
   }
@@ -637,7 +692,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
       final storageIdx = raw.indexWhere((c) => c.path == storageRoot);
       if (storageIdx >= 0) {
         return [
-          (label: '手机存储', path: storageRoot),
+          (label: context.tr('手机存储', 'Storage'), path: storageRoot),
           ...raw.sublist(storageIdx + 1),
         ];
       }
@@ -677,7 +732,7 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
             actions: [
               GlassIconButton(
                 icon: AppIcons.newFolder,
-                tooltip: '新建文件夹',
+                tooltip: context.tr('新建文件夹', 'New folder'),
                 onPressed: _loading || isVirtualSafRoot ? null : _newFolder,
               ),
             ],
@@ -698,16 +753,19 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
                   else if (_error != null)
                     EmptyView(
                       icon: AppIcons.noFolder,
-                      title: '无法读取目录',
+                      title: context.tr('无法读取目录', 'Cannot read directory'),
                       message: '$_error',
-                      actionLabel: '重试',
+                      actionLabel: context.tr('重试', 'Retry'),
                       onAction: () => unawaited(_load(_currentPath, recordHistory: false)),
                     )
                   else if (shown.isEmpty)
-                    const EmptyView(
+                    EmptyView(
                       icon: AppIcons.folderOpen,
-                      title: '没有子文件夹',
-                      message: '可以直接选择当前目录作为工作区，或点击右上角新建文件夹。',
+                      title: context.tr('没有子文件夹', 'No subfolders'),
+                      message: context.tr(
+                        '可以直接选择当前目录作为工作区，或点击右上角新建文件夹。',
+                        'Select this folder directly or tap + to create a subfolder.',
+                      ),
                     )
                   else
                     ListPageCard(
@@ -734,8 +792,11 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
                               setState(() => _showHidden = !_showHidden),
                           child: Text(
                             _showHidden
-                                ? '隐藏点文件夹'
-                                : '显示 $hiddenCount 个隐藏文件夹',
+                                ? context.tr('隐藏点文件夹', 'Hide dotfiles')
+                                : context.tr(
+                                    '显示 $hiddenCount 个隐藏文件夹',
+                                    'Show $hiddenCount hidden',
+                                  ),
                           ),
                         ),
                       ),
@@ -759,8 +820,8 @@ class _DirectoryBrowserPageState extends ConsumerState<DirectoryBrowserPage> {
                     : () => Navigator.of(context).pop(_currentPath),
                 child: Text(
                   isVirtualSafRoot
-                      ? '请先点进已挂载的外部目录'
-                      : '${widget.confirmLabel}「$title」',
+                      ? context.tr('请先点进已挂载的外部目录', 'Open a mounted folder first')
+                      : '${widget.confirmLabel ?? context.tr('选择', 'Select')}「$title」',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -785,7 +846,9 @@ class WorkspaceSwitcher extends ConsumerWidget {
     final selected = ref.watch(selectedWorkspaceProvider);
     final theme = Theme.of(context);
     final tertiary = DshColors.of(context).textTertiary;
-    final label = selected == null ? '全部对话' : selected.displayTitle;
+    final label = selected == null
+        ? context.tr('全部对话', 'All chats')
+        : selected.displayTitle;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
@@ -892,13 +955,13 @@ class _WorkspaceSheet extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SheetTitleBar('工作区'),
+              SheetTitleBar(context.tr('工作区', 'Workspaces')),
               SheetGroup(
                 margin: margin,
                 children: [
                   ListPageRow(
                     icon: AppIcons.conversations,
-                    title: '全部对话',
+                    title: context.tr('全部对话', 'All chats'),
                     meta: total == 0 ? null : '$total',
                     trailing: RowCheck(visible: wsState.selectedId == null),
                     onTap: () => pick(null),
@@ -935,13 +998,13 @@ class _WorkspaceSheet extends ConsumerWidget {
                 children: [
                   ListPageRow(
                     icon: AppIcons.newFolder,
-                    title: '添加工作区',
+                    title: context.tr('添加工作区', 'Add workspace'),
                     chevron: false,
                     onTap: () => Navigator.of(context).pop(_WsSheetAction.add),
                   ),
                   ListPageRow(
                     icon: AppIcons.configure,
-                    title: '管理工作区',
+                    title: context.tr('管理工作区', 'Manage workspaces'),
                     onTap: () =>
                         Navigator.of(context).pop(_WsSheetAction.manage),
                   ),
@@ -994,7 +1057,10 @@ class _WorkspaceActionsBody extends ConsumerWidget {
     final local = ref.watch(hostsProvider.select((h) => h.active.isLocal));
     final runtime = ref.watch(localRuntimeProvider).status;
     if (w == null) {
-      return const SafeArea(top: false, child: SheetTitleBar('工作区'));
+      return SafeArea(
+        top: false,
+        child: SheetTitleBar(context.tr('工作区', 'Workspace')),
+      );
     }
     final pinned = wsState.pinnedIds.contains(w.id);
     final group = wsState.groups[w.id];
@@ -1037,7 +1103,7 @@ class _WorkspaceActionsBody extends ConsumerWidget {
               children: [
                 ListPageRow(
                   icon: AppIcons.newChat,
-                  title: '在此开始新对话',
+                  title: context.tr('在此开始新对话', 'New chat here'),
                   chevron: false,
                   onTap: () {
                     unawaited(ref.read(workspacesProvider.notifier).select(w.id));
@@ -1049,7 +1115,7 @@ class _WorkspaceActionsBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: AppIcons.files,
-                  title: '浏览工作区文件',
+                  title: context.tr('浏览工作区文件', 'Browse files'),
                   chevron: false,
                   onTap: () {
                     unawaited(ref.read(workspacesProvider.notifier).select(w.id));
@@ -1063,17 +1129,18 @@ class _WorkspaceActionsBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: AppIcons.rename,
-                  title: '重命名',
+                  title: context.tr('重命名', 'Rename'),
                   chevron: false,
                   onTap: () async {
                     final wsCtrl = ref.read(workspacesProvider.notifier);
                     onClose();
                     final next = await showTextPromptDialog(
                       context,
-                      title: '重命名工作区',
+                      title: context.tr('重命名工作区', 'Rename workspace'),
                       initial: w.displayTitle,
-                      hint: '工作区名称',
-                      validate: (v) => v.isEmpty ? '请输入名称' : null,
+                      hint: context.tr('工作区名称', 'Workspace name'),
+                      validate: (v) =>
+                          v.isEmpty ? context.tr('请输入名称', 'Enter a name') : null,
                     );
                     if (next != null && next.isNotEmpty) {
                       await wsCtrl.rename(w.id, next);
@@ -1082,7 +1149,9 @@ class _WorkspaceActionsBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: pinned ? AppIcons.pinActive : AppIcons.pin,
-                  title: pinned ? '取消置顶' : '置顶',
+                  title: pinned
+                      ? context.tr('取消置顶', 'Unpin')
+                      : context.tr('置顶', 'Pin'),
                   chevron: false,
                   onTap: () => unawaited(
                     ref.read(workspacesProvider.notifier).setPinned(w.id, !pinned),
@@ -1090,8 +1159,8 @@ class _WorkspaceActionsBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: AppIcons.workspaceGroup,
-                  title: '分组',
-                  value: group ?? '未分组',
+                  title: context.tr('分组', 'Group'),
+                  value: group ?? context.tr('未分组', 'Ungrouped'),
                   onTap: () => SheetNavigator.of(context).push(
                     (_) => _WorkspaceGroupPicker(workspaceId: w.id),
                   ),
@@ -1103,8 +1172,11 @@ class _WorkspaceActionsBody extends ConsumerWidget {
               children: [
                 ListPageRow(
                   icon: AppIcons.remove,
-                  title: '移出工作区列表',
-                  subtitle: '保留原有对话，不会删除手机或服务器上的原文件',
+                  title: context.tr('移出工作区列表', 'Remove from list'),
+                  subtitle: context.tr(
+                    '保留原有对话，不会删除手机或服务器上的原文件',
+                    'Keeps chats and never deletes files on disk',
+                  ),
                   danger: true,
                   chevron: false,
                   onTap: () async {
@@ -1112,14 +1184,22 @@ class _WorkspaceActionsBody extends ConsumerWidget {
                     final ok = await showAppDialog<bool>(
                       context: context,
                       builder: (d) => AlertDialog(
-                        title: Text('移出「${w.displayTitle}」？'),
-                        content: const Text(
-                          '仅从工作区列表移出，原有对话保留在「全部对话」中，不会删除手机或服务器上的文件。',
+                        title: Text(
+                          d.tr(
+                            '移出「${w.displayTitle}」？',
+                            'Remove "${w.displayTitle}"?',
+                          ),
+                        ),
+                        content: Text(
+                          d.tr(
+                            '仅从工作区列表移出，原有对话保留在「全部对话」中，不会删除手机或服务器上的文件。',
+                            'Removes from this list only. Existing chats stay in All Chats and files are untouched.',
+                          ),
                         ),
                         actions: [
                           TextButton(
                             onPressed: () => Navigator.pop(d, false),
-                            child: const Text('取消'),
+                            child: Text(d.tr('取消', 'Cancel')),
                           ),
                           FilledButton(
                             style: FilledButton.styleFrom(
@@ -1127,7 +1207,7 @@ class _WorkspaceActionsBody extends ConsumerWidget {
                               foregroundColor: DshColors.of(d).onDanger,
                             ),
                             onPressed: () => Navigator.pop(d, true),
-                            child: const Text('移出'),
+                            child: Text(d.tr('移出', 'Remove')),
                           ),
                         ],
                       ),
@@ -1177,13 +1257,13 @@ class _WorkspaceGroupPicker extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetTitleBar('分组'),
+            SheetTitleBar(context.tr('分组', 'Group')),
             SheetGroup(
               margin: margin,
               children: [
                 ListPageRow(
                   icon: AppIcons.workspace,
-                  title: '未分组',
+                  title: context.tr('未分组', 'Ungrouped'),
                   trailing: RowCheck(visible: current == null),
                   onTap: () => unawaited(pick(null)),
                 ),
@@ -1201,15 +1281,16 @@ class _WorkspaceGroupPicker extends ConsumerWidget {
               children: [
                 ListPageRow(
                   icon: AppIcons.add,
-                  title: '新建分组',
+                  title: context.tr('新建分组', 'New group'),
                   chevron: false,
                   onTap: () async {
                     final name = await showTextPromptDialog(
                       context,
-                      title: '新建分组',
-                      hint: '例如：工作项目 / 学习',
-                      confirmLabel: '创建',
-                      validate: (v) => v.isEmpty ? '请输入分组名' : null,
+                      title: context.tr('新建分组', 'New group'),
+                      hint: context.tr('例如：工作项目 / 学习', 'e.g. Work / Study'),
+                      confirmLabel: context.tr('创建', 'Create'),
+                      validate: (v) =>
+                          v.isEmpty ? context.tr('请输入分组名', 'Enter a group name') : null,
                     );
                     if (name != null && name.isNotEmpty) {
                       await pick(name);
@@ -1288,7 +1369,10 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     } else if (browse) {
       await _browsePhoneStorageDirect();
     } else if (enableOnly) {
-      showBriefNotice(context, '已授权并开启手机存储挂载');
+      showBriefNotice(
+        context,
+        context.tr('已授权并开启手机存储挂载', 'Phone storage access granted & mounted'),
+      );
     }
   }
 
@@ -1296,7 +1380,12 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     if (!enabled) {
       _pendingEnableStorage = false;
       await ref.read(localRuntimeProvider.notifier).setPhoneStorage(false);
-      if (mounted) showBriefNotice(context, '已关闭手机存储挂载');
+      if (mounted) {
+        showBriefNotice(
+          context,
+          context.tr('已关闭手机存储挂载', 'Phone storage unmounted'),
+        );
+      }
       return;
     }
     _pendingEnableStorage = true;
@@ -1304,7 +1393,10 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     if (!mounted) return;
     if (ok) {
       _pendingEnableStorage = false;
-      showBriefNotice(context, '已开启手机存储挂载（~/手机存储）');
+      showBriefNotice(
+        context,
+        context.tr('已开启手机存储挂载（~/手机存储）', 'Phone storage mounted (~/手机存储)'),
+      );
     }
   }
 
@@ -1315,7 +1407,13 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
         .read(workspacesProvider.notifier)
         .add(path, title: preset.title);
     if (mounted) {
-      showBriefNotice(context, '已挂载工作区「${ws.displayTitle}」');
+      showBriefNotice(
+        context,
+        context.tr(
+          '已挂载工作区「${ws.displayTitle}」',
+          'Mounted "${ws.displayTitle}"',
+        ),
+      );
     }
   }
 
@@ -1355,14 +1453,20 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
       MaterialPageRoute<String>(
         builder: (_) => DirectoryBrowserPage(
           startPath: storageRoot,
-          confirmLabel: '挂载',
+          confirmLabel: context.tr('挂载', 'Mount'),
         ),
       ),
     );
     if (picked == null || !mounted) return;
     final ws = await ref.read(workspacesProvider.notifier).add(picked);
     if (mounted) {
-      showBriefNotice(context, '已挂载工作区「${ws.displayTitle}」');
+      showBriefNotice(
+        context,
+        context.tr(
+          '已挂载工作区「${ws.displayTitle}」',
+          'Mounted "${ws.displayTitle}"',
+        ),
+      );
     }
   }
 
@@ -1412,14 +1516,17 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
     final sections = wsState.sections;
 
     return AppPage.list(
-      title: '工作区',
+      title: context.tr('工作区', 'Workspaces'),
       subtitle: Text(
-        '${wsState.workspaces.length} 个已挂载目录 · 新对话将自动进入所选工作区',
+        context.tr(
+          '${wsState.workspaces.length} 个已挂载目录 · 新对话将自动进入所选工作区',
+          '${wsState.workspaces.length} mounted · New chats open in active workspace',
+        ),
       ),
       actions: [
         GlassIconButton(
           icon: AppIcons.add,
-          tooltip: '添加工作区',
+          tooltip: context.tr('添加工作区', 'Add workspace'),
           onPressed: () => unawaited(addWorkspaceFlow(context, ref)),
         ),
       ],
@@ -1461,16 +1568,22 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
           Padding(
             padding: const EdgeInsets.only(bottom: 24),
             child: ListPageCard(
-              title: '手机存储与快捷挂载',
+              title: context.tr('手机存储与快捷挂载', 'Phone Storage & Quick Mount'),
               children: [
                 ListPageRow(
                   icon: AppIcons.fileAccess,
-                  title: '允许 agy 访问手机存储',
+                  title: context.tr('允许 agy 访问手机存储', 'Allow agy storage access'),
                   subtitle: storageMounted
-                      ? '已挂载 $storageRoot · 快捷入口 ~/手机存储'
+                      ? context.tr(
+                          '已挂载 $storageRoot · 快捷入口 ~/手机存储',
+                          'Mounted $storageRoot · shortcut ~/手机存储',
+                        )
                       : storageGranted
-                      ? '系统权限已就绪，开启即可挂载手机存储'
-                      : '点击授权并挂载手机存储',
+                      ? context.tr(
+                          '系统权限已就绪，开启即可挂载手机存储',
+                          'Permission granted; toggle on to mount',
+                        )
+                      : context.tr('点击授权并挂载手机存储', 'Tap to grant and mount'),
                   chevron: false,
                   trailing: LiquidToggle(
                     value: storageMounted,
@@ -1494,8 +1607,10 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                             : '${preset.title} (${preset.relativePath})',
                         subtitle: preset.subtitle,
                         value: isMounted
-                            ? '已挂载'
-                            : (storageMounted ? '点击挂载' : '授权并挂载'),
+                            ? context.tr('已挂载', 'Mounted')
+                            : (storageMounted
+                                  ? context.tr('点击挂载', 'Tap to mount')
+                                  : context.tr('授权并挂载', 'Grant & mount')),
                         trailing: isMounted
                             ? const RowCheck(visible: true)
                             : null,
@@ -1507,8 +1622,11 @@ class _WorkspacesPageState extends ConsumerState<WorkspacesPage> {
                   ),
                 ListPageRow(
                   icon: AppIcons.folderOpen,
-                  title: '浏览手机存储选择其他目录',
-                  subtitle: '进入 $storageRoot 浏览并挂载任意子文件夹',
+                  title: context.tr('浏览手机存储选择其他目录', 'Browse phone storage'),
+                  subtitle: context.tr(
+                    '进入 $storageRoot 浏览并挂载任意子文件夹',
+                    'Open $storageRoot to mount any subfolder',
+                  ),
                   onTap: () => unawaited(_onTapBrowsePhoneStorage()),
                 ),
               ],

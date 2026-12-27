@@ -1,3 +1,4 @@
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -88,7 +89,7 @@ Future<bool> openLocalHubWebUiFlow(
           );
   if (!context.mounted) return false;
   if (!entry.ok) {
-    showBriefNotice(context, entry.error ?? '启动本地官方网页版失败');
+    showBriefNotice(context, entry.error ?? tr('启动本地官方网页版失败', 'Failed to start the local official web app'));
     return false;
   }
 
@@ -198,7 +199,7 @@ class RemoteControlPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppPage.list(
-      title: '官方网页版',
+      title: tr('官方网页版', 'Official web app'),
       subtitle: const Text('本地 agy --hub 原生网页版，及跨设备云端远程控制'),
       children: const [
         _RemoteControlBody(
@@ -229,7 +230,7 @@ class _RemoteControlSheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           SheetTitleBar(
-            '官方网页版',
+            tr('官方网页版', 'Official web app'),
             actions: [
               SheetIconButton(
                 icon: AppIcons.close,
@@ -365,7 +366,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               );
       if (!mounted) return;
       if (!entry.ok) {
-        showBriefNotice(context, entry.error ?? '启动本地官方网页版失败');
+        showBriefNotice(context, entry.error ?? tr('启动本地官方网页版失败', 'Failed to start the local official web app'));
         return;
       }
       final targetUrl = entry.url!;
@@ -693,7 +694,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
               icon: AppIcons.warning,
               iconColor: colors.warning,
               message: warn,
-              actionLabel: hub.isLocal ? '前往本机引擎' : null,
+              actionLabel: hub.isLocal ? tr('前往本机引擎', 'Go to Local Engine') : null,
               onAction: hub.isLocal ? _openEngineSettings : null,
             ),
           ),
@@ -1078,7 +1079,7 @@ class _LogsCard extends StatelessWidget {
                       showBriefNotice(context, '已复制$title');
                     }
                   },
-                  child: const Text('复制'),
+                  child: Text(tr('复制', 'Copy')),
                 ),
               ],
             ),

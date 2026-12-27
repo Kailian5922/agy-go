@@ -5,6 +5,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/chat_state.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../common/capsule_chip.dart';
@@ -68,7 +69,7 @@ class DrawerFilterBar extends ConsumerWidget {
             for (final (i, f) in DrawerFilter.values.indexed) ...[
               if (i > 0) const SizedBox(width: gap),
               Semantics(
-                label: '筛选：${label(f)}',
+                label: context.tr('筛选：${label(f)}', 'Filter: ${label(f)}'),
                 selected: f == filter,
                 excludeSemantics: true,
                 button: true,
@@ -99,11 +100,12 @@ class DrawerViewButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final label = context.tr('对话列表', 'Chat List');
     return Tooltip(
-      message: '对话列表',
+      message: label,
       child: Semantics(
         button: true,
-        label: '对话列表',
+        label: label,
         onTap: onTap,
         excludeSemantics: true,
         child: Material(

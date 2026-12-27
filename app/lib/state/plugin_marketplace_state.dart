@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -33,9 +34,9 @@ enum MarketplacePublisher {
   community;
 
   String get label => switch (this) {
-    MarketplacePublisher.google => 'Google 官方',
-    MarketplacePublisher.partner => '合作伙伴',
-    MarketplacePublisher.community => '社区 / 自定义',
+    MarketplacePublisher.google => tr('Google 官方', 'Google official'),
+    MarketplacePublisher.partner => tr('合作伙伴', 'Partner'),
+    MarketplacePublisher.community => tr('社区 / 自定义', 'Community / Custom'),
   };
 
   String get badge => switch (this) {
@@ -68,12 +69,12 @@ enum MarketplaceShelf {
   String get label => switch (this) {
     MarketplaceShelf.buildWithGoogle => 'Build with Google',
     MarketplaceShelf.workspace => 'Google Workspace',
-    MarketplaceShelf.devTools => '开发工具',
-    MarketplaceShelf.cloudHosting => '云与部署',
-    MarketplaceShelf.productivity => '效率协作',
-    MarketplaceShelf.designMedia => '设计创意',
-    MarketplaceShelf.science => '科研计算',
-    MarketplaceShelf.business => '商业与数据',
+    MarketplaceShelf.devTools => tr('开发工具', 'Dev tools'),
+    MarketplaceShelf.cloudHosting => tr('云与部署', 'Cloud & deploy'),
+    MarketplaceShelf.productivity => tr('效率协作', 'Productivity'),
+    MarketplaceShelf.designMedia => tr('设计创意', 'Design & creative'),
+    MarketplaceShelf.science => tr('科研计算', 'Science & compute'),
+    MarketplaceShelf.business => tr('商业与数据', 'Business & data'),
   };
 
   static MarketplaceShelf fromWire(String? raw, {String? marketplace}) {
@@ -123,21 +124,21 @@ enum PluginMobileCompat {
   desktopNote;
 
   String get badge => switch (this) {
-    PluginMobileCompat.full => '手机直用',
-    PluginMobileCompat.apiKey => '需配密钥',
-    PluginMobileCompat.oauth => '需 OAuth',
-    PluginMobileCompat.desktopNote => '含桌面依赖',
+    PluginMobileCompat.full => tr('手机直用', 'Phone-ready'),
+    PluginMobileCompat.apiKey => tr('需配密钥', 'Needs key'),
+    PluginMobileCompat.oauth => tr('需 OAuth', 'Needs OAuth'),
+    PluginMobileCompat.desktopNote => tr('含桌面依赖', 'Desktop deps'),
   };
 
   String get detailHint => switch (this) {
     PluginMobileCompat.full =>
-      '纯技能 / 规则 / 免密远程 MCP，安装后在手机端 AGY CLI 即可直接使用。',
+      tr('纯技能 / 规则 / 免密远程 MCP，安装后在手机端 AGY CLI 即可直接使用。', 'Pure skills / rules / no-key remote MCP; usable right away in AGY CLI on the phone after install.'),
     PluginMobileCompat.apiKey =>
-      '安装后可在 AGY Go 内点击「配置凭据」填写 API Key 或服务地址，保存后立即启用。',
+      tr('安装后可在 AGY Go 内点击「配置凭据」填写 API Key 或服务地址，保存后立即启用。', 'After install, tap "Configure credentials" in AGY Go to enter an API key or service URL; it takes effect once saved.'),
     PluginMobileCompat.oauth =>
-      '远程 MCP / OAuth 插件，安装后点击「登录授权 OAuth」即可通过系统浏览器一键授权并自动挂载至聊天会话。',
+      tr('远程 MCP / OAuth 插件，安装后点击「登录授权 OAuth」即可通过系统浏览器一键授权并自动挂载至聊天会话。', 'Remote MCP / OAuth plugin: after install, tap "Sign in (OAuth)" to authorize via the system browser and auto-mount it in chats.'),
     PluginMobileCompat.desktopNote =>
-      '包含桌面端工具或侧边栏 Sidecar；在手机端仍可正常加载其 Skills 与 Rules 指导能力。',
+      tr('包含桌面端工具或侧边栏 Sidecar；在手机端仍可正常加载其 Skills 与 Rules 指导能力。', 'Includes desktop tools or a sidebar sidecar; its Skills and Rules guidance still loads fine on the phone.'),
   };
 
   static PluginMobileCompat fromWire(String? raw) => switch ((raw ?? '').trim()) {
@@ -177,6 +178,11 @@ class MarketplacePluginEntry {
   final String displayName;
   final String zhSubtitle;
   final String description;
+
+  /// Localized subtitle: English uses the official English [description],
+  /// Chinese uses [zhSubtitle] falling back to [description].
+  String get displaySubtitle =>
+      isEnLocale ? description : (zhSubtitle.isNotEmpty ? zhSubtitle : description);
   final MarketplacePublisher publisher;
   final MarketplaceShelf shelf;
   final PluginMobileCompat mobileCompat;
@@ -360,9 +366,9 @@ class CliInstalledPlugin {
     if (source == kOfficialMarketplace) return 'Google 官方商店';
     if (source == kPartnersMarketplace) return '合作伙伴商店';
     if (source.startsWith('http://') || source.startsWith('https://')) {
-      return 'GitHub / 远端';
+      return tr('GitHub / 远端', 'GitHub / Remote');
     }
-    return source.isEmpty ? '本地' : source;
+    return source.isEmpty ? tr('本地', 'Local') : source;
   }
 
   List<String> get componentBadges => [
@@ -665,8 +671,8 @@ List<MarketplacePluginEntry> parseOfficialMarketplaceApiJson(
     } else {
       byKey[key] = parsed.copyWith(
         zhSubtitle: parsed.publisher == MarketplacePublisher.google
-            ? 'Google 官方新增插件'
-            : '官方商店合作伙伴插件',
+            ? tr('Google 官方新增插件', 'New Google official plugins')
+            : tr('官方商店合作伙伴插件', 'Official store partner plugins'),
         docsUrl: parsed.docsUrl.isNotEmpty
             ? parsed.docsUrl
             : kOfficialMarketplaceDocsUrl,
@@ -1768,15 +1774,15 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     if (lower.contains('cloning') ||
         lower.contains('downloading') ||
         lower.contains('fetching')) {
-      return '正在下载插件仓库与资源…';
+      return tr('正在下载插件仓库与资源…', 'Downloading plugin repo and resources…');
     }
     if (lower.contains('unpack') ||
         lower.contains('extract') ||
         lower.contains('installing')) {
-      return '正在解压并写入插件目录…';
+      return tr('正在解压并写入插件目录…', 'Extracting and writing to the plugin directory…');
     }
     if (lower.contains('verif') || lower.contains('validat')) {
-      return '正在校验插件清单与配置…';
+      return tr('正在校验插件清单与配置…', 'Verifying plugin manifest and config…');
     }
     return null;
   }
@@ -1842,9 +1848,9 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     _cancelledOpIds.add(opId);
     _updateInstallProgress(
       target.key,
-      stage: '正在停止安装…',
+      stage: tr('正在停止安装…', 'Stopping install…'),
       cancelling: true,
-      appendLog: '正在停止安装进程…',
+      appendLog: tr('正在停止安装进程…', 'Stopping install process…'),
     );
     await _runtimeChannel.cancelPluginCommand(opId: opId);
   }
@@ -1957,7 +1963,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       if (ref.mounted) {
         state = state.copyWith(
           syncingCatalog: false,
-          lastSyncError: force ? '在线同步官方目录失败（已保留内置目录）：$e' : null,
+          lastSyncError: force ? tr('在线同步官方目录失败（已保留内置目录）：$e', 'Failed to sync the official catalog online (built-in catalog kept): $e') : null,
         );
       }
       return false;
@@ -2007,9 +2013,9 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   }) async {
     final target = normalizePluginInstallTarget(rawTarget);
     if (target.isEmpty) {
-      return const PluginActionResult(
+      return PluginActionResult(
         ok: false,
-        message: '请输入有效的插件 ID、GitHub 链接或本地目录',
+        message: tr('请输入有效的插件 ID、GitHub 链接或本地目录', 'Enter a valid plugin ID, GitHub link or local directory'),
       );
     }
 
@@ -2035,10 +2041,10 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     if (isOfficial &&
         !isBundledGitHub &&
         settings.authMode == LocalAuthMode.geminiApiKey) {
-      return const PluginActionResult(
+      return PluginActionResult(
         ok: false,
         message:
-            '官方插件商店需要 Google 账号 OAuth 登录（当前为 API Key 模式，请先切换登录方式，或改用 GitHub 链接安装）',
+            tr('官方插件商店需要 Google 账号 OAuth 登录（当前为 API Key 模式，请先切换登录方式，或改用 GitHub 链接安装）', 'The official plugin store requires Google OAuth sign-in (currently in API key mode). Switch sign-in method first, or install from a GitHub link.'),
       );
     }
 
@@ -2054,7 +2060,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         pluginKey: busyKey,
         displayName: label,
         target: target,
-        stage: '正在连接并调用 agy plugin install…',
+        stage: tr('正在连接并调用 agy plugin install…', 'Connecting and running agy plugin install…'),
         startedAt: DateTime.now(),
         stepIndex: 1,
         totalSteps: 4,
@@ -2072,7 +2078,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           settings.authMode == LocalAuthMode.geminiApiKey)) {
         _updateInstallProgress(
           busyKey,
-          stage: '正在下载并安装插件包…',
+          stage: tr('正在下载并安装插件包…', 'Downloading and installing plugin package…'),
           stepIndex: 2,
         );
         var res = await _runtimeChannel.runPluginCommand(
@@ -2084,14 +2090,14 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           return PluginActionResult(
             ok: false,
             cancelled: true,
-            message: '已停止安装「$label」',
+            message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
             pluginId: busyKey,
           );
         }
         if (res['unsupported'] == true && !isBundledGitHub) {
-          return const PluginActionResult(
+          return PluginActionResult(
             ok: false,
-            message: '当前平台不支持调用本地 agy CLI 安装插件',
+            message: tr('当前平台不支持调用本地 agy CLI 安装插件', 'This platform can\'t run the local agy CLI to install plugins'),
           );
         }
         if (res['unsupported'] != true) {
@@ -2116,7 +2122,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
               if (bareId.isNotEmpty) {
                 _updateInstallProgress(
                   busyKey,
-                  stage: '目录未命中，正在尝试短 ID 重试安装…',
+                  stage: tr('目录未命中，正在尝试短 ID 重试安装…', 'Not found in catalog, retrying with the short ID…'),
                   stepIndex: 2,
                   appendLog: '尝试使用短 ID 重试：agy plugin install $bareId',
                 );
@@ -2129,7 +2135,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
                   return PluginActionResult(
                     ok: false,
                     cancelled: true,
-                    message: '已停止安装「$label」',
+                    message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
                     pluginId: busyKey,
                   );
                 }
@@ -2153,7 +2159,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         return PluginActionResult(
           ok: false,
           cancelled: true,
-          message: '已停止安装「$label」',
+          message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
           pluginId: busyKey,
         );
       }
@@ -2185,9 +2191,9 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
                 '$homePath/.gemini/tmp/agy-go-bundled-plugins/$kBundledGitHubPluginId';
             _updateInstallProgress(
               busyKey,
-              stage: '正在部署 AGY Go 内置 GitHub 插件…',
+              stage: tr('正在部署 AGY Go 内置 GitHub 插件…', 'Deploying the AGY Go built-in GitHub plugin…'),
               stepIndex: 2,
-              appendLog: '正在释放内置 GitHub Remote MCP 插件清单…',
+              appendLog: tr('正在释放内置 GitHub Remote MCP 插件清单…', 'Extracting the built-in GitHub Remote MCP plugin manifest…'),
             );
             try {
               await stageBundledGitHubPlugin(stagingDir);
@@ -2195,7 +2201,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
                 return PluginActionResult(
                   ok: false,
                   cancelled: true,
-                  message: '已停止安装「$label」',
+                  message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
                   pluginId: busyKey,
                 );
               }
@@ -2208,7 +2214,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
                 return PluginActionResult(
                   ok: false,
                   cancelled: true,
-                  message: '已停止安装「$label」',
+                  message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
                   pluginId: busyKey,
                 );
               }
@@ -2252,7 +2258,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         return PluginActionResult(
           ok: false,
           cancelled: true,
-          message: '已停止安装「$label」',
+          message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
           pluginId: busyKey,
         );
       }
@@ -2262,7 +2268,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           ok: false,
           message: _summarizeCliError(
             combined,
-            fallback: '插件安装失败（退出码 $exitCode）',
+            fallback: tr('插件安装失败（退出码 $exitCode）', 'Plugin install failed (exit code $exitCode)'),
           ),
           stdout: stdout,
           stderr: stderr,
@@ -2271,7 +2277,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
 
       _updateInstallProgress(
         busyKey,
-        stage: '正在刷新已安装插件清单…',
+        stage: tr('正在刷新已安装插件清单…', 'Refreshing the installed plugin list…'),
         stepIndex: 3,
       );
       await Future.wait([
@@ -2293,7 +2299,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       // so OAuth / API-key plugins immediately prompt configuration after install.
       _updateInstallProgress(
         busyKey,
-        stage: '正在校验插件凭据与 MCP 依赖…',
+        stage: tr('正在校验插件凭据与 MCP 依赖…', 'Verifying plugin credentials and MCP dependencies…'),
         stepIndex: 4,
       );
       final catalogMatch = state.catalog.cast<MarketplacePluginEntry?>().firstWhere(
@@ -2326,13 +2332,13 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
 
       final message = installedViaBundledGitHub
           ? (needsCreds
-                ? '已安装内置 GitHub 插件，请填写 GitHub Token 以启用远程 MCP 与 gh CLI'
-                : '已安装内置 GitHub 插件（远程 MCP 与 gh CLI 已就绪）')
+                ? tr('已安装内置 GitHub 插件，请填写 GitHub Token 以启用远程 MCP 与 gh CLI', 'Built-in GitHub plugin installed. Enter a GitHub token to enable remote MCP and the gh CLI.')
+                : tr('已安装内置 GitHub 插件（远程 MCP 与 gh CLI 已就绪）', 'Built-in GitHub plugin installed (remote MCP and gh CLI ready)'))
           : (needsOAuth
-                ? '已安装「$resolvedId」，请完成 OAuth 授权登录以启用远程服务'
+                ? tr('已安装「$resolvedId」，请完成 OAuth 授权登录以启用远程服务', 'Installed "$resolvedId". Complete OAuth sign-in to enable the remote service.')
                 : (needsCreds
-                      ? '已安装「$resolvedId」，需要填写凭据变量后才能启用'
-                      : '已安装插件「$resolvedId」'));
+                      ? tr('已安装「$resolvedId」，需要填写凭据变量后才能启用', 'Installed "$resolvedId". Enter the credential variables to enable it.')
+                      : tr('已安装插件「$resolvedId」', 'Installed plugin "$resolvedId"')));
 
       return PluginActionResult(
         ok: true,
@@ -2347,11 +2353,11 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         return PluginActionResult(
           ok: false,
           cancelled: true,
-          message: '已停止安装「$label」',
+          message: tr('已停止安装「$label」', 'Stopped installing "$label"'),
           pluginId: busyKey,
         );
       }
-      return PluginActionResult(ok: false, message: '安装失败：$e', stderr: '$e');
+      return PluginActionResult(ok: false, message: tr('安装失败：$e', 'Install failed: $e'), stderr: '$e');
     } finally {
       _cancelledOpIds.remove(opId);
       _clearInstallProgress(busyKey);
@@ -2365,7 +2371,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   }) async {
     final cleanId = pluginId.trim();
     if (cleanId.isEmpty) {
-      return const PluginActionResult(ok: false, message: '插件名称为空');
+      return PluginActionResult(ok: false, message: tr('插件名称为空', 'Plugin name is empty'));
     }
     _setBusy(cleanId.toLowerCase(), true);
     try {
@@ -2386,7 +2392,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
         await refreshInstalledFromCli();
         return PluginActionResult(
           ok: true,
-          message: '已移除本地插件「${localPlugin.name}」',
+          message: tr('已移除本地插件「${localPlugin.name}」', 'Removed local plugin "${localPlugin.name}"'),
           pluginId: cleanId,
         );
       }
@@ -2396,7 +2402,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           ok: false,
           message: _summarizeCliError(
             '$stdout\n$stderr',
-            fallback: '卸载插件失败（退出码 $exitCode）',
+            fallback: tr('卸载插件失败（退出码 $exitCode）', 'Failed to uninstall plugin (exit code $exitCode)'),
           ),
           stdout: stdout,
           stderr: stderr,
@@ -2413,12 +2419,12 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
       ]).timeout(const Duration(seconds: 15), onTimeout: () => const []);
       return PluginActionResult(
         ok: true,
-        message: '已卸载插件「$cleanId」',
+        message: tr('已卸载插件「$cleanId」', 'Uninstalled plugin "$cleanId"'),
         stdout: stdout,
         pluginId: cleanId,
       );
     } catch (e) {
-      return PluginActionResult(ok: false, message: '卸载失败：$e');
+      return PluginActionResult(ok: false, message: tr('卸载失败：$e', 'Uninstall failed: $e'));
     } finally {
       _setBusy(cleanId.toLowerCase(), false);
     }
@@ -2450,7 +2456,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   }) async {
     final cleanId = pluginId.trim();
     if (cleanId.isEmpty) {
-      return const PluginActionResult(ok: false, message: '插件名称为空');
+      return PluginActionResult(ok: false, message: tr('插件名称为空', 'Plugin name is empty'));
     }
     _setBusy(cleanId.toLowerCase(), true);
     try {
@@ -2479,7 +2485,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
           ok: false,
           message: _summarizeCliError(
             combined,
-            fallback: enabled ? '启用插件失败' : '停用插件失败',
+            fallback: enabled ? tr('启用插件失败', 'Failed to enable plugin') : tr('停用插件失败', 'Failed to disable plugin'),
           ),
           needsCredentialSetup: needsCreds,
           pluginId: cleanId,
@@ -2488,7 +2494,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
 
       return PluginActionResult(
         ok: true,
-        message: enabled ? '已启用插件「$cleanId」' : '已停用插件「$cleanId」',
+        message: enabled ? tr('已启用插件「$cleanId」', 'Enabled plugin "$cleanId"') : tr('已停用插件「$cleanId」', 'Disabled plugin "$cleanId"'),
         pluginId: cleanId,
       );
     } catch (e) {
@@ -2498,11 +2504,11 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
             .setPluginEnabled(localPlugin, enabled);
         return PluginActionResult(
           ok: true,
-          message: enabled ? '已写入启用状态' : '已写入停用状态',
+          message: enabled ? tr('已写入启用状态', 'Enabled state written') : tr('已写入停用状态', 'Disabled state written'),
           pluginId: cleanId,
         );
       }
-      return PluginActionResult(ok: false, message: '切换失败：$e');
+      return PluginActionResult(ok: false, message: tr('切换失败：$e', 'Toggle failed: $e'));
     } finally {
       _setBusy(cleanId.toLowerCase(), false);
     }
@@ -2554,8 +2560,8 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     return PluginActionResult(
       ok: true,
       message: toggleRes.ok
-          ? '凭据已保存并启用「$pluginId」（下次会话生效）'
-          : '凭据已写入配置与 MCP 覆盖（重连会话即可生效）',
+          ? tr('凭据已保存并启用「$pluginId」（下次会话生效）', 'Credentials saved and "$pluginId" enabled (takes effect next session)')
+          : tr('凭据已写入配置与 MCP 覆盖（重连会话即可生效）', 'Credentials written to config and MCP overrides (reconnect the session to apply)'),
       pluginId: pluginId,
     );
   }
@@ -2588,7 +2594,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     await setPluginEnabled(pluginId, true, localPlugin: localPlugin);
     return PluginActionResult(
       ok: true,
-      message: '已完成「$serverKey」OAuth 授权并挂载至 MCP（新开对话立即生效）',
+      message: tr('已完成「$serverKey」OAuth 授权并挂载至 MCP（新开对话立即生效）', 'Finished OAuth for "$serverKey" and mounted it to MCP (effective in new chats)'),
       pluginId: pluginId,
     );
   }
@@ -2605,7 +2611,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
   }) async {
     final trimmed = rawToken.trim();
     if (trimmed.isEmpty) {
-      return const PluginActionResult(ok: false, message: '请输入有效的 API Token');
+      return PluginActionResult(ok: false, message: tr('请输入有效的 API Token', 'Enter a valid API token'));
     }
     final authHeader = trimmed.toLowerCase().startsWith('bearer ')
         ? trimmed
@@ -2624,7 +2630,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     await setPluginEnabled(pluginId, true, localPlugin: localPlugin);
     return PluginActionResult(
       ok: true,
-      message: '已保存「$serverKey」API Token 并挂载至 MCP（新开对话立即生效）',
+      message: tr('已保存「$serverKey」API Token 并挂载至 MCP（新开对话立即生效）', 'Saved API token for "$serverKey" and mounted it to MCP (effective in new chats)'),
       pluginId: pluginId,
     );
   }
@@ -2648,7 +2654,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     await ref.read(agyConfigProvider.notifier).refresh();
     return PluginActionResult(
       ok: true,
-      message: '已清除「$serverKey」的本地 OAuth 授权',
+      message: tr('已清除「$serverKey」的本地 OAuth 授权', 'Cleared local OAuth authorization for "$serverKey"'),
       pluginId: pluginId,
     );
   }
@@ -2685,7 +2691,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     await ref.read(agyConfigProvider.notifier).refresh();
     return PluginActionResult(
       ok: true,
-      message: '已保存「$pluginId」访问令牌至 plugin_data/$pluginDirName/token.json',
+      message: tr('已保存「$pluginId」访问令牌至 plugin_data/$pluginDirName/token.json', 'Saved access token for "$pluginId" to plugin_data/$pluginDirName/token.json'),
       pluginId: pluginId,
     );
   }
@@ -2706,7 +2712,7 @@ class PluginMarketplaceNotifier extends Notifier<PluginMarketplaceState> {
     await ref.read(agyConfigProvider.notifier).refresh();
     return PluginActionResult(
       ok: true,
-      message: '已清除「${displayName ?? pluginId}」的本地授权',
+      message: tr('已清除「${displayName ?? pluginId}」的本地授权', 'Cleared local authorization for "${displayName ?? pluginId}"'),
       pluginId: pluginId,
     );
   }

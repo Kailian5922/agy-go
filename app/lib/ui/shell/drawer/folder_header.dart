@@ -4,6 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../theme/theme.dart';
@@ -42,8 +43,11 @@ class DrawerFolderHeader extends StatelessWidget {
       button: true,
       expanded: open,
       label: count == 0
-          ? '文件夹 ${folder.name}'
-          : '文件夹 ${folder.name}，$count 个对话',
+          ? context.tr('文件夹 ${folder.name}', 'Folder ${folder.name}')
+          : context.tr(
+              '文件夹 ${folder.name}，$count 个对话',
+              'Folder ${folder.name}, $count chats',
+            ),
       onTap: onTap,
       onLongPress: onLongPress,
       excludeSemantics: true,
@@ -151,7 +155,7 @@ class _EmptyFolderLine extends StatelessWidget {
         child: Align(
           alignment: Alignment.centerLeft,
           child: Text(
-            '还没有对话',
+            context.tr('还没有对话', 'No chats yet'),
             style: theme.textTheme.bodySmall?.copyWith(
               color: DshColors.of(context).textTertiary,
             ),

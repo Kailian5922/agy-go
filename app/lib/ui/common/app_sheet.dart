@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../theme/glass.dart';
 import '../theme/motion.dart';
 import '../theme/semantic_colors.dart';
@@ -288,7 +289,7 @@ class SheetDragHandle extends StatelessWidget {
     if (onDismiss == null) return mark;
     return Semantics(
       button: true,
-      label: '关闭',
+      label: context.tr('关闭', 'Close'),
       onTap: onDismiss,
       onDismiss: onDismiss,
       excludeSemantics: true,

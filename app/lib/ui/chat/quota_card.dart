@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/quota_state.dart';
 import '../common/app_sheet.dart';
 import '../theme/theme.dart';
@@ -59,8 +60,8 @@ class ModelQuotaCard extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     matched.length == 1
-                        ? '${matched.first.displayName} · 剩余额度'
-                        : '订阅剩余额度',
+                        ? context.tr('${matched.first.displayName} · 剩余额度', '${matched.first.displayName} · Quota')
+                        : context.tr('订阅剩余额度', 'Subscription quota'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium?.copyWith(
@@ -97,19 +98,20 @@ class ModelQuotaCard extends ConsumerWidget {
             const SizedBox(height: 8),
             switch (quota.status) {
               QuotaLoadStatus.idle || QuotaLoadStatus.loading => Text(
-                '正在查询 5 小时与周额度…',
+                context.tr('正在查询 5 小时与周额度…', 'Loading 5h & weekly quota…'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: dsh.textTertiary,
                 ),
               ),
               QuotaLoadStatus.apiKeyMode => Text(
-                '当前使用 API Key 按量计费，无 5 小时 / 周订阅额度限制',
+                context.tr('当前使用 API Key 按量计费，无 5 小时 / 周订阅额度限制', 'Using API key billing — no 5h / weekly quota limits'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: dsh.textTertiary,
                 ),
               ),
               QuotaLoadStatus.notSignedIn => Text(
-                quota.errorMessage ?? '未登录 Google 账号，登录后可查看 5 小时与周额度',
+                quota.errorMessage ??
+                    context.tr('未登录 Google 账号，登录后可查看 5 小时与周额度', 'Sign in to Google to view 5h & weekly quota'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: dsh.warning,
                 ),
@@ -118,7 +120,8 @@ class ModelQuotaCard extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      quota.errorMessage ?? '暂无法获取 5 小时与周额度',
+                      quota.errorMessage ??
+                          context.tr('暂无法获取 5 小时与周额度', 'Unable to load 5h & weekly quota'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -132,7 +135,7 @@ class ModelQuotaCard extends ConsumerWidget {
                       ref.read(quotaProvider.notifier).ensureLoaded(force: true),
                     ),
                     child: Text(
-                      '重试',
+                      context.tr('重试', 'Retry'),
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: colors.primary,
                         fontWeight: FontWeight.w600,
@@ -195,7 +198,7 @@ class QuotaOverviewSection extends ConsumerWidget {
           child: Row(
             children: [
               Text(
-                '订阅额度（5 小时 / 周额度）',
+                context.tr('订阅额度（5 小时 / 周额度）', 'Subscription quota (5h / weekly)'),
                 style: groupTitleStyle(context)?.copyWith(
                   color: dsh.textTertiary,
                 ),
@@ -222,7 +225,7 @@ class QuotaOverviewSection extends ConsumerWidget {
                   onPressed: () => unawaited(
                     ref.read(quotaProvider.notifier).ensureLoaded(force: true),
                   ),
-                  child: const Text('刷新额度'),
+                  child: Text(context.tr('刷新额度', 'Refresh')),
                 ),
             ],
           ),
@@ -243,7 +246,7 @@ class QuotaOverviewSection extends ConsumerWidget {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      '正在查询 Antigravity 5 小时与周额度…',
+                      context.tr('正在查询 Antigravity 5 小时与周额度…', 'Loading Antigravity 5h & weekly quota…'),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: dsh.textTertiary,
                       ),
@@ -254,7 +257,7 @@ class QuotaOverviewSection extends ConsumerWidget {
               QuotaLoadStatus.apiKeyMode => Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  '当前使用 Gemini API Key 按量计费，无 5 小时 / 周订阅额度限制。',
+                  context.tr('当前使用 Gemini API Key 按量计费，无 5 小时 / 周订阅额度限制。', 'Using Gemini API key billing — no 5h / weekly quota limits.'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: dsh.textTertiary,
                   ),
@@ -263,7 +266,8 @@ class QuotaOverviewSection extends ConsumerWidget {
               QuotaLoadStatus.notSignedIn => Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  quota.errorMessage ?? '尚未登录 Google 账号，登录后可查看 5 小时与周额度。',
+                  quota.errorMessage ??
+                      context.tr('尚未登录 Google 账号，登录后可查看 5 小时与周额度。', 'Not signed in to Google. Sign in to view 5h & weekly quota.'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: dsh.warning,
                   ),
@@ -272,7 +276,8 @@ class QuotaOverviewSection extends ConsumerWidget {
               QuotaLoadStatus.unavailable when quota.groups.isEmpty => Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  quota.errorMessage ?? '暂无法获取订阅额度，请点击右上角「刷新额度」重试。',
+                  quota.errorMessage ??
+                      context.tr('暂无法获取订阅额度，请点击右上角「刷新额度」重试。', 'Unable to load quota. Tap Refresh to retry.'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: dsh.textTertiary,
                   ),
@@ -341,11 +346,17 @@ class _QuotaGroupMeters extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: _QuotaBucketMeter(label: '5 小时额度', bucket: fiveHour),
+            child: _QuotaBucketMeter(
+              label: context.tr('5 小时额度', '5h quota'),
+              bucket: fiveHour,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: _QuotaBucketMeter(label: '周额度', bucket: weekly),
+            child: _QuotaBucketMeter(
+              label: context.tr('周额度', 'Weekly'),
+              bucket: weekly,
+            ),
           ),
         ],
       );
@@ -366,7 +377,7 @@ class _QuotaGroupMeters extends StatelessWidget {
           if (i > 0) const SizedBox(height: 8),
           _QuotaBucketMeter(
             label: b.windowKind == QuotaWindowKind.other
-                ? (b.name.isNotEmpty ? b.name : '剩余额度')
+                ? (b.name.isNotEmpty ? b.name : context.tr('剩余额度', 'Quota'))
                 : b.windowKind.shortLabel,
             bucket: b,
           ),

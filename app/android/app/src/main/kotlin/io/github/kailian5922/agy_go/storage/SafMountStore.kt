@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -107,7 +108,13 @@ class SafMountStore(private val context: Context) {
     fun registerTreeUri(treeUri: Uri, intentFlags: Int): SafMount {
         val authority = treeUri.authority.orEmpty()
         if (authority == AgyDocumentsProvider.authorityFor(context)) {
-            throw IllegalArgumentException("不能将 AGY Go 自身目录挂载为外部 SAF 目录，请直接添加默认工作区")
+            throw IllegalArgumentException(
+                AppLocale.tr(
+                    "不能将 AGY Go 自身目录挂载为外部 SAF 目录，请直接添加默认工作区",
+                    "Cannot mount AGY Go's own directory as an external SAF folder; add the default workspace directly instead",
+                    context,
+                ),
+            )
         }
 
         val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION

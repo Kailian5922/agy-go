@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import 'agy_config_state.dart';
 import 'plugin_marketplace_state.dart';
 
@@ -14,9 +15,9 @@ enum PluginPermissionLevel {
   elevated;
 
   String get badge => switch (this) {
-    PluginPermissionLevel.info => '常规能力',
-    PluginPermissionLevel.account => '账号 / 凭据',
-    PluginPermissionLevel.elevated => '高权限执行',
+    PluginPermissionLevel.info => tr('常规能力', 'Standard'),
+    PluginPermissionLevel.account => tr('账号 / 凭据', 'Account / Credentials'),
+    PluginPermissionLevel.elevated => tr('高权限执行', 'Elevated Execution'),
   };
 }
 
@@ -74,7 +75,9 @@ class PluginMcpServerDetail {
   final List<String> oauthScopes;
   final List<PluginCredentialVar> variables;
 
-  String get transportLabel => isRemoteHttps ? 'HTTPS 远程 MCP' : '本地 stdio 进程';
+  String get transportLabel => isRemoteHttps
+      ? tr('HTTPS 远程 MCP', 'Remote HTTPS MCP')
+      : tr('本地 stdio 进程', 'Local stdio Process');
 }
 
 class PluginHookSummary {
@@ -881,22 +884,22 @@ List<PluginPermissionItem> buildPermissionDisclosures({
     if (server.isRemoteHttps) {
       addItem(
         PluginPermissionItem(
-          category: '网络 / 远程 MCP',
-          title: '连接远程服务：${server.key}',
+          category: tr('网络 / 远程 MCP', 'Network / Remote MCP'),
+          title: tr('连接远程服务：${server.key}', 'Connect remote service: ${server.key}'),
           detail: server.target.isNotEmpty
-              ? '通过 HTTPS 调用远程 MCP 端点：${server.target}'
-              : '通过 HTTPS 连接远程托管 MCP 工具服务。',
+              ? tr('通过 HTTPS 调用远程 MCP 端点：${server.target}', 'Calls remote MCP endpoint over HTTPS: ${server.target}')
+              : tr('通过 HTTPS 连接远程托管 MCP 工具服务。', 'Connects to a remote hosted MCP tool server over HTTPS.'),
           level: PluginPermissionLevel.info,
         ),
       );
     } else {
       addItem(
         PluginPermissionItem(
-          category: '本地进程执行',
-          title: '启动本地 stdio 服务：${server.key}',
+          category: tr('本地进程执行', 'Local Process Execution'),
+          title: tr('启动本地 stdio 服务：${server.key}', 'Launch local stdio server: ${server.key}'),
           detail: server.target.isNotEmpty
-              ? '将在运行环境内执行命令：${server.target}'
-              : '将在本地运行环境启动子进程以提供工具能力。',
+              ? tr('将在运行环境内执行命令：${server.target}', 'Runs command in the runtime environment: ${server.target}')
+              : tr('将在本地运行环境启动子进程以提供工具能力。', 'Spawns a local subprocess in the runtime to provide tool capabilities.'),
           level: PluginPermissionLevel.elevated,
         ),
       );
@@ -904,22 +907,25 @@ List<PluginPermissionItem> buildPermissionDisclosures({
     if (server.requiresOAuth) {
       addItem(
         PluginPermissionItem(
-          category: 'OAuth 账号授权',
-          title: '需要 OAuth 授权登录 (${server.key})',
+          category: tr('OAuth 账号授权', 'OAuth Authorization'),
+          title: tr('需要 OAuth 授权登录 (${server.key})', 'OAuth sign-in required (${server.key})'),
           detail: server.oauthScopes.isNotEmpty
-              ? '请求授权范围：${server.oauthScopes.join(', ')}'
-              : '首次调用该服务时需通过浏览器完成 OAuth 授权，授权范围可在登录页确认。',
+              ? tr(
+                  '请求授权范围：${server.oauthScopes.join(', ')}',
+                  'Requested scopes: ${server.oauthScopes.join(', ')}',
+                )
+              : tr('首次调用该服务时需通过浏览器完成 OAuth 授权，授权范围可在登录页确认。', 'Requires browser OAuth sign-in on first use; review requested scopes on the sign-in page.'),
           level: PluginPermissionLevel.account,
         ),
       );
     }
     if (server.variables.isNotEmpty) {
-      final names = server.variables.map((v) => v.name).join('、');
+      final names = server.variables.map((v) => v.name).join(tr('、', ', '));
       addItem(
         PluginPermissionItem(
-          category: 'API 密钥 / 环境变量',
-          title: '需要配置 ${server.variables.length} 项凭据变量',
-          detail: '涉及变量：$names（仅保存在本机 ~/.gemini/config 配置文件中，可随时修改或移除）。',
+          category: tr('API 密钥 / 环境变量', 'API Key / Environment Variables'),
+          title: tr('需要配置 ${server.variables.length} 项凭据变量', 'Requires ${server.variables.length} credential variable(s)'),
+          detail: tr('涉及变量：$names（仅保存在本机 ~/.gemini/config 配置文件中，可随时修改或移除）。', 'Variables: $names (stored locally in ~/.gemini/config and editable or removable anytime).'),
           level: PluginPermissionLevel.account,
         ),
       );
@@ -929,12 +935,12 @@ List<PluginPermissionItem> buildPermissionDisclosures({
   for (final hook in hooks) {
     addItem(
       PluginPermissionItem(
-        category: '生命周期 Hook',
+        category: tr('生命周期 Hook', 'Lifecycle Hook'),
         title: hook.isShellCommand
-            ? '拦截 ${hook.event} 并执行命令'
-            : '拦截 ${hook.event} 触发提示词检查',
+            ? tr('拦截 ${hook.event} 并执行命令', 'Intercept ${hook.event} and run command')
+            : tr('拦截 ${hook.event} 触发提示词检查', 'Intercept ${hook.event} for prompt check'),
         detail: hook.matcher.isNotEmpty
-            ? '匹配器 ${hook.matcher} → ${hook.action}'
+            ? tr('匹配器 ${hook.matcher} → ${hook.action}', 'Matcher ${hook.matcher} → ${hook.action}')
             : hook.action,
         level: hook.isShellCommand
             ? PluginPermissionLevel.elevated
@@ -944,24 +950,32 @@ List<PluginPermissionItem> buildPermissionDisclosures({
   }
 
   for (final p in entry.permissions) {
-    final parts = p.split('：');
-    final title = parts.length >= 2 ? parts.first.trim() : '访问说明';
-    final detail = parts.length >= 2 ? parts.sublist(1).join('：').trim() : p;
+    final sep = p.contains('：') ? '：' : ': ';
+    final parts = p.split(sep);
+    final title = parts.length >= 2 ? parts.first.trim() : tr('访问说明', 'Access Details');
+    final detail = parts.length >= 2 ? parts.sublist(1).join(sep).trim() : p;
     final lower = p.toLowerCase();
     final level = lower.contains('stdio') ||
             lower.contains('进程') ||
+            lower.contains('process') ||
             lower.contains('hook') ||
             lower.contains('shell')
         ? PluginPermissionLevel.elevated
         : (lower.contains('oauth') ||
                 lower.contains('账号') ||
+                lower.contains('account') ||
                 lower.contains('密钥') ||
+                lower.contains('token') ||
+                lower.contains('key') ||
+                lower.contains('credential') ||
                 lower.contains('api'))
             ? PluginPermissionLevel.account
             : PluginPermissionLevel.info;
     addItem(
       PluginPermissionItem(
-        category: level == PluginPermissionLevel.account ? '账号 / 凭据' : '权限说明',
+        category: level == PluginPermissionLevel.account
+            ? tr('账号 / 凭据', 'Account / Credentials')
+            : tr('权限说明', 'Permission Info'),
         title: title,
         detail: detail,
         level: level,
@@ -973,37 +987,37 @@ List<PluginPermissionItem> buildPermissionDisclosures({
     switch (entry.mobileCompat) {
       case PluginMobileCompat.oauth:
         addItem(
-          const PluginPermissionItem(
-            category: 'OAuth 账号授权',
-            title: '远程 MCP 需要浏览器 OAuth 授权',
-            detail: '安装后首次连接需在内置终端执行 /mcp 完成账号登录授权；不会向第三方暴露你的本地源码目录。',
+          PluginPermissionItem(
+            category: tr('OAuth 账号授权', 'OAuth Authorization'),
+            title: tr('远程 MCP 需要浏览器 OAuth 授权', 'Remote MCP requires browser OAuth sign-in'),
+            detail: tr('安装后首次连接需在内置终端执行 /mcp 完成账号登录授权；不会向第三方暴露你的本地源码目录。', 'On first use after installation, sign in via OAuth (or /mcp in Terminal). Your local source directories are not exposed to third parties.'),
             level: PluginPermissionLevel.account,
           ),
         );
       case PluginMobileCompat.apiKey:
         addItem(
-          const PluginPermissionItem(
-            category: 'API 密钥 / 凭据',
-            title: '需要配置服务 API Key 或令牌',
-            detail: '安装后可在 AGY Go 内通过「配置凭据」安全填入所需变量，并保存在本机配置目录。',
+          PluginPermissionItem(
+            category: tr('API 密钥 / 凭据', 'API Key / Credentials'),
+            title: tr('需要配置服务 API Key 或令牌', 'Requires service API key or token'),
+            detail: tr('安装后可在 AGY Go 内通过「配置凭据」安全填入所需变量，并保存在本机配置目录。', 'After installing, tap "Configure Credentials" in AGY Go to enter required variables, saved locally.'),
             level: PluginPermissionLevel.account,
           ),
         );
       case PluginMobileCompat.desktopNote:
         addItem(
-          const PluginPermissionItem(
-            category: '桌面 / 本地工具依赖',
-            title: '部分组件依赖桌面端或本地 CLI 工具',
-            detail: '插件包含本地工具链或交互式视图组件；在手机端可安全使用其 Skills 与 Rules 指导能力。',
+          PluginPermissionItem(
+            category: tr('桌面 / 本地工具依赖', 'Desktop / Local Tool Dependency'),
+            title: tr('部分组件依赖桌面端或本地 CLI 工具', 'Some components require desktop or local CLI tools'),
+            detail: tr('插件包含本地工具链或交互式视图组件；在手机端可安全使用其 Skills 与 Rules 指导能力。', 'Includes local toolchains or desktop interactive views; its Skills and Rules remain usable on mobile.'),
             level: PluginPermissionLevel.elevated,
           ),
         );
       case PluginMobileCompat.full:
         addItem(
-          const PluginPermissionItem(
-            category: '技能与规则注入',
-            title: '按需加载上下文指令（低权限）',
-            detail: '主要提供专业领域 Skills、工作流指南或只读公开文档检索，无需额外敏感账号授权。',
+          PluginPermissionItem(
+            category: tr('技能与规则注入', 'Skills & Rules Injection'),
+            title: tr('按需加载上下文指令（低权限）', 'On-demand context instructions (low privilege)'),
+            detail: tr('主要提供专业领域 Skills、工作流指南或只读公开文档检索，无需额外敏感账号授权。', 'Provides domain Skills, workflow guidance, or read-only public doc lookups without sensitive account access.'),
             level: PluginPermissionLevel.info,
           ),
         );
@@ -1012,10 +1026,10 @@ List<PluginPermissionItem> buildPermissionDisclosures({
 
   if (rules.any((r) => r.isAlwaysOn)) {
     addItem(
-      const PluginPermissionItem(
-        category: '常驻上下文规则',
-        title: '包含常驻生效的 Rules / AGENTS.md',
-        detail: '启用后会自动向会话系统指令注入编码规范或工作流约束，关闭插件开关即可停用。',
+      PluginPermissionItem(
+        category: tr('常驻上下文规则', 'Always-On Context Rules'),
+        title: tr('包含常驻生效的 Rules / AGENTS.md', 'Includes always-on Rules / AGENTS.md'),
+        detail: tr('启用后会自动向会话系统指令注入编码规范或工作流约束，关闭插件开关即可停用。', 'Automatically injects coding standards or workflow rules into sessions when enabled; toggle off to disable.'),
         level: PluginPermissionLevel.info,
       ),
     );
@@ -1090,7 +1104,12 @@ PluginDetailBundle buildCatalogDetailBundle(
       .map((r) => PluginAgentOrRuleSummary(name: r))
       .toList();
   final cliHooks = (cliPlugin?.hooks ?? const <String>[])
-      .map((h) => PluginHookSummary(event: h, action: '已注册生命周期钩子'))
+      .map(
+        (h) => PluginHookSummary(
+          event: h,
+          action: tr('已注册生命周期钩子', 'Registered lifecycle hook'),
+        ),
+      )
       .toList();
 
   return PluginDetailBundle(

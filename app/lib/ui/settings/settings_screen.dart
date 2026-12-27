@@ -73,11 +73,11 @@ String _maskKey(String key) {
 }
 
 (StatusTone, String) _engineBadge(RuntimeStatus status) => switch (status.phase) {
-  RuntimePhase.running => (StatusTone.ok, '运行中'),
+  RuntimePhase.running => (StatusTone.ok, tr('运行中', 'Running')),
   RuntimePhase.starting || RuntimePhase.installing => (StatusTone.busy, '准备中'),
   RuntimePhase.error => (StatusTone.error, '异常'),
   RuntimePhase.installed => (StatusTone.idle, '已停止'),
-  RuntimePhase.stopping => (StatusTone.idle, '停止中'),
+  RuntimePhase.stopping => (StatusTone.idle, tr('停止中', 'Stopping')),
   RuntimePhase.notInstalled => (StatusTone.warn, '未安装'),
 };
 
@@ -374,17 +374,17 @@ class SettingsScreen extends ConsumerWidget {
               tint: SettingsHues.general,
               title: s.systemAccess,
               subtitle: s.tr('存储、无障碍、悬浮窗与省电策略', 'Storage, accessibility, overlay & battery'),
-              onTap: () => _push(context, const SystemAccessPage()),
+              onTap: () => _push(context, SystemAccessPage()),
             ),
           ],
         ),
         SettingsSection(
-          title: '主机',
+          title: tr('主机', 'Host'),
           children: [
             SettingsTile(
               icon: AppIcons.engine,
               tint: SettingsHues.hosts,
-              title: '本机引擎',
+              title: tr('本机引擎', 'Local Engine'),
               value: StatusChip(tone: engineTone, label: engineLabel),
               onTap: () => _push(context, const EngineScreen()),
             ),
@@ -479,7 +479,7 @@ class SettingsOverview extends ConsumerWidget {
       footer: OverviewFooter(
         tone: tone,
         text: [
-          hosts.active.isLocal ? '本机引擎' : hosts.activeLabel(),
+          hosts.active.isLocal ? tr('本机引擎', 'Local Engine') : hosts.activeLabel(),
           label,
           if (st.installedVersion != null) 'agy ${st.installedVersion}',
         ].join(' · '),
@@ -639,7 +639,7 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
           children: [
             InfoRow(label: '手机共享存储', value: storage.hostPath, mono: true),
             InfoRow(
-              label: '默认工作区',
+              label: tr('默认工作区', 'Default workspace'),
               value: st.workspacePath ?? '~/workspace',
               mono: true,
             ),
@@ -1930,13 +1930,13 @@ class PermissionPage extends ConsumerWidget {
     final isPlan = settings.agentMode == AgyAgentMode.plan;
 
     return AppPage.list(
-      title: '权限层级',
+      title: tr('权限层级', 'Permission level'),
       subtitle: const Text(
         '遵循 Antigravity 官方四级权限预设，同步写入 ~/.gemini/antigravity-cli/settings.json',
       ),
       children: [
         SettingsSection(
-          title: 'Antigravity 官方权限预设',
+          title: tr('Antigravity 官方权限预设', 'Antigravity official permission presets'),
           footer: const Text(
             '「完全放行」会在启动本机 agy 时附加 --dangerously-skip-permissions 并跳过常规工具审批；手机操控的银行/支付安全闸门仍独立强制生效。',
           ),
@@ -2014,7 +2014,7 @@ class PermissionPage extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.configure,
               tint: SettingsHues.ai,
-              title: '高级规则（allow / ask / deny）',
+              title: tr('高级规则（allow / ask / deny）', 'Advanced rules (allow / ask / deny)'),
               subtitle: '按命令、文件路径、域名与 MCP 工具精细控制 settings.json',
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -2397,7 +2397,7 @@ class VoiceSettingsPage extends ConsumerWidget {
 
 /// Unified system permissions overview mirroring DSH Go's SystemAccessPage.
 class SystemAccessPage extends ConsumerStatefulWidget {
-  const SystemAccessPage({super.key});
+  SystemAccessPage({super.key});
 
   @override
   ConsumerState<SystemAccessPage> createState() => _SystemAccessPageState();
@@ -2538,7 +2538,7 @@ class DiagnosticsPage extends ConsumerWidget {
             InfoRow(label: '阶段', value: runtime.status.phase.name, mono: true),
             InfoRow(label: '架构', value: runtime.status.abi, mono: true),
             InfoRow(
-              label: '模式',
+              label: tr('模式', 'Mode'),
               value: runtime.status.executionMode,
               mono: true,
             ),

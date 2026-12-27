@@ -37,7 +37,7 @@ enum DrawerDestination {
     DrawerDestination.settingsSearch => AppIcons.search,
   };
 
-  String get label => localizedLabel(const AppStrings(isEn: false));
+  String get label => localizedLabel(AppStrings.current);
 
   String localizedLabel(AppStrings s) => switch (this) {
     DrawerDestination.engine => s.localEngine,

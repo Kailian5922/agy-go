@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import 'phone_state.dart';
 
 /// A single recorded phone-control MCP step inside a reusable automation script.
@@ -78,7 +79,7 @@ class PhoneControlScript {
       PhoneControlScript(
         id: map['id'] as String? ??
             'script_${DateTime.now().microsecondsSinceEpoch}',
-        name: map['name'] as String? ?? '未命名操控脚本',
+        name: map['name'] as String? ?? tr('未命名操控脚本', 'Untitled automation script'),
         description: map['description'] as String? ?? '',
         steps: [
           if (map['steps'] is List)
@@ -98,18 +99,30 @@ class PhoneControlScript {
   /// through the live `phone_*` MCP tools and SafetyGate without bypassing checks.
   String buildReplayPrompt() {
     final buf = StringBuffer()
-      ..writeln('请按顺序回放已录制的手机操控脚本「$name」：');
+      ..writeln(
+        tr(
+          '请按顺序回放已录制的手机操控脚本「$name」：',
+          'Please replay the recorded phone-control script "$name" in order:',
+        ),
+      );
     if (description.trim().isNotEmpty) {
-      buf.writeln('说明：${description.trim()}');
+      buf.writeln(
+        tr('说明：${description.trim()}', 'Description: ${description.trim()}'),
+      );
     }
     for (var i = 0; i < steps.length; i++) {
       final step = steps[i];
       final argPart = step.args.isNotEmpty
-          ? ' 参数=${jsonEncode(step.args)}'
+          ? tr(' 参数=${jsonEncode(step.args)}', ' args=${jsonEncode(step.args)}')
           : '';
       buf.writeln('${i + 1}. [${step.tool}] ${step.summary}$argPart');
     }
-    buf.writeln('每一步均严格遵守 SafetyGate 安全确认规则；若遇异常请立即停止并汇报。');
+    buf.writeln(
+      tr(
+        '每一步均严格遵守 SafetyGate 安全确认规则；若遇异常请立即停止并汇报。',
+        'Follow SafetyGate confirmation rules for every step; stop immediately and report if any error occurs.',
+      ),
+    );
     return buf.toString().trim();
   }
 }
@@ -201,8 +214,13 @@ class PhoneScriptsController extends Notifier<PhoneScriptsState> {
     final now = DateTime.now();
     final script = PhoneControlScript(
       id: 'script_${now.microsecondsSinceEpoch}',
-      name: name.trim().isEmpty ? '录制的操控脚本' : name.trim(),
-      description: '从近期操控审计日志录制（共 ${valid.length} 步）',
+      name: name.trim().isEmpty
+          ? tr('录制的操控脚本', 'Recorded script')
+          : name.trim(),
+      description: tr(
+        '从近期操控审计日志录制（共 ${valid.length} 步）',
+        'Recorded from recent phone-control audit log (${valid.length} steps)',
+      ),
       steps: [
         for (final e in valid)
           PhoneScriptStep(tool: e.tool, summary: e.summary),

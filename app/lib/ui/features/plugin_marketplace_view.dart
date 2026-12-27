@@ -1,3 +1,4 @@
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -509,7 +510,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                     const SizedBox(height: 5),
                     Text(
                       installProgress!.cancelling
-                          ? '正在停止安装…'
+                          ? tr('正在停止安装…', 'Stopping install…')
                           : '步骤 ${installProgress!.stepIndex}/${installProgress!.totalSteps} · ${installProgress!.stage}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -532,7 +533,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                       ),
                     ),
                   ] else ...[
-                    if (entry.zhSubtitle.isNotEmpty) ...[
+                    if (!context.isEn && entry.zhSubtitle.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(
                         entry.zhSubtitle,
@@ -576,7 +577,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                   ),
                   icon: Icon(AppIcons.stop, size: 13, color: scheme.error),
                   label: Text(
-                    installProgress!.cancelling ? '停止中' : '停止',
+                    installProgress!.cancelling ? tr('停止中', 'Stopping') : '停止',
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
@@ -1386,7 +1387,7 @@ class _PluginCredentialsSheetState
                   ),
                 ),
                 _TinyTag(
-                  label: srv.authorized ? '已授权' : '需登录',
+                  label: srv.authorized ? '已授权' : tr('需登录', 'Sign-in required'),
                   color: srv.authorized ? dsh.success : dsh.warning,
                 ),
               ],
@@ -2200,7 +2201,7 @@ class _PluginInstallProgressCardState extends State<PluginInstallProgressCard> {
                 ),
                 icon: Icon(AppIcons.stop, size: 14, color: scheme.error),
                 label: Text(
-                  p.cancelling ? '正在停止…' : '停止安装',
+                  p.cancelling ? tr('正在停止…', 'Stopping…') : '停止安装',
                   style: const TextStyle(fontSize: 12.5),
                 ),
               ),

@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:acp_client/acp_client.dart';
@@ -402,27 +403,27 @@ class PetController extends Notifier<PetSettingsState> {
         activeToolCount: activeTools.length,
       );
       statusText = hasPendingApproval
-          ? '$nativeStatus（请返回 AGY Go 确认）'
-          : '$nativeStatus（可点「新对话」并发提问或点停止）';
+          ? tr('$nativeStatus（请返回 AGY Go 确认）', '$nativeStatus (return to AGY Go to confirm)')
+          : tr('$nativeStatus（可点「新对话」并发提问或点停止）', '$nativeStatus (tap "New chat" to ask in parallel, or tap stop)');
     } else if (chat.backgroundPendingPermissionIds.isNotEmpty) {
       statusText =
-          '后台有 ${chat.backgroundPendingPermissionIds.length} 个对话等你确认';
+          tr('后台有 ${chat.backgroundPendingPermissionIds.length} 个对话等你确认', '${chat.backgroundPendingPermissionIds.length} background chats waiting for your confirmation');
     } else if (chat.backgroundRunningIds.isNotEmpty) {
       final firstSummary =
           chat.backgroundSummaries[chat.backgroundRunningIds.first];
       if (chat.backgroundRunningIds.length == 1 &&
           firstSummary?.activeToolLabel != null &&
           firstSummary!.activeToolLabel!.trim().isNotEmpty) {
-        statusText = '后台运行中 · ${firstSummary.activeToolLabel!.trim()}';
+        statusText = tr('后台运行中 · ${firstSummary.activeToolLabel!.trim()}', 'Running in background · ${firstSummary.activeToolLabel!.trim()}');
       } else {
-        statusText = '后台 ${chat.backgroundRunningIds.length} 个对话运行中';
+        statusText = tr('后台 ${chat.backgroundRunningIds.length} 个对话运行中', '${chat.backgroundRunningIds.length} background chats running');
       }
     }
 
     return {
       if (chat.sessionId != null && currentLine != null)
         'current': {'sessionId': chat.sessionId, 'line': currentLine},
-      'fresh': {'line': '新对话 · $wsLabel'},
+      'fresh': {'line': tr('新对话 · $wsLabel', 'New chat · $wsLabel')},
       if (conn == null) 'problem': '引擎未连接，请先打开 AGY Go 启动本机引擎或连接主机',
       'isBusy': chat.isBusy,
       'statusText': ?statusText,
@@ -433,10 +434,10 @@ class PetController extends Notifier<PetSettingsState> {
   Future<Map<String, Object?>> _handleAskSend(Map<dynamic, dynamic> args) async {
     final text = (args['text'] as String?)?.trim() ?? '';
     final fresh = args['fresh'] == true;
-    if (text.isEmpty) return {'problem': '请输入提问内容'};
+    if (text.isEmpty) return {'problem': tr('请输入提问内容', 'Please enter your question')};
     final conn = ref.read(activeConnectionProvider).value;
     if (conn == null) {
-      return {'problem': '引擎未连接，请先启动本机引擎或连接主机'};
+      return {'problem': tr('引擎未连接，请先启动本机引擎或连接主机', 'Engine not connected. Start the local engine or connect a host first.')};
     }
     try {
       final chatCtrl = ref.read(chatProvider.notifier);
@@ -447,7 +448,7 @@ class PetController extends Notifier<PetSettingsState> {
       unawaited(chatCtrl.send(text));
       return {'sent': true};
     } catch (e) {
-      return {'problem': '发送失败：$e'};
+      return {'problem': tr('发送失败：$e', 'Send failed: $e')};
     }
   }
 
@@ -1113,7 +1114,7 @@ class PetActionMachine {
       _idleAutoMood = null;
       _idleAutoUntil = null;
       if (prevBase.isAgentBusyMood || prevBase == PetMood.waitingApproval) {
-        _emitBubble('好哒，已经停下来了~');
+        _emitBubble(tr('好哒，已经停下来了~', 'Okay, stopped~'));
       }
     } else if (turnCompletedCleanly &&
         (prevBase.isAgentBusyMood || prevBase == PetMood.waitingApproval)) {
@@ -1153,10 +1154,10 @@ class PetActionMachine {
     _touchActivity(t);
     if (startSlowFall) {
       _isFalling = true;
-      _emitBubble('飘呀飘~ 慢慢落地啦~');
+      _emitBubble(tr('飘呀飘~ 慢慢落地啦~', 'Floating down~ landing slowly~'));
     } else {
       _isFalling = false;
-      _emitBubble('稳稳落地啦~ ✨');
+      _emitBubble(tr('稳稳落地啦~ ✨', 'Landed safely~ ✨'));
     }
     return _snapshot();
   }
@@ -1171,7 +1172,7 @@ class PetActionMachine {
     _isDragging = false;
     _isFalling = false;
     _touchActivity(t);
-    _emitBubble('稳稳落地啦~ ✨');
+    _emitBubble(tr('稳稳落地啦~ ✨', 'Landed safely~ ✨'));
     return _snapshot();
   }
 
@@ -1213,15 +1214,15 @@ class PetActionMachine {
         _celebrationUntil = null;
         _emitBubble(PetMood.pout.defaultBubble);
       } else {
-        _emitBubble('别戳啦~ 人家还在忙正事呢！');
+        _emitBubble(tr('别戳啦~ 人家还在忙正事呢！', 'Stop poking~ I\'m busy with important stuff!'));
       }
       return _snapshot();
     }
 
     if (wasAutoSleeping) {
-      _emitBubble('唔…醒啦！有什么要帮忙的吗？');
+      _emitBubble(tr('唔…醒啦！有什么要帮忙的吗？', 'Hmm… I\'m awake! Need any help?'));
     } else if (_recentTaps.length >= 3 && !_baseMood.isUrgentAgentMood) {
-      _emitBubble('再一直戳我就要委屈给你看啦！');
+      _emitBubble(tr('再一直戳我就要委屈给你看啦！', 'Keep poking and I\'ll act all wronged!'));
     }
     return _snapshot();
   }
@@ -1430,7 +1431,7 @@ final petOverlayBridgeProvider = Provider<void>((ref) {
         id: '${c.sessionId ?? "chat"}:${last.id}',
         title: c.transcript.title?.trim().isNotEmpty == true
             ? c.transcript.title!.trim()
-            : 'AGY Go 回复',
+            : tr('AGY Go 回复', 'AGY Go reply'),
         body: clean.length > 120 ? '${clean.substring(0, 120)}…' : clean,
       );
     }),

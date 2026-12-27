@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/connection_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/workspaces_state.dart';
@@ -156,7 +157,12 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     String? initialCommand,
   }) {
     if (_tabs.length >= _maxTabs) {
-      if (mounted) showBriefNotice(context, '最多同时打开 $_maxTabs 个终端标签');
+      if (mounted) {
+        showBriefNotice(
+          context,
+          context.tr('最多同时打开 $_maxTabs 个终端标签', 'Max $_maxTabs terminal tabs'),
+        );
+      }
       return;
     }
     final targetMode = mode ?? _activeTab.mode;
@@ -189,7 +195,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     if (tab.mode == next) return;
     setState(() => tab.mode = next);
     await tab.detach();
-    tab.terminal.write('\r\n--- 切换终端会话 ---\r\n');
+    tab.terminal.write(
+      context.tr('\r\n--- 切换终端会话 ---\r\n', '\r\n--- Switching session ---\r\n'),
+    );
     await _attach(tab, next);
   }
 
@@ -234,7 +242,12 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final gen = ++tab.attachGen;
     final conn = ref.read(activeConnectionProvider).value;
     if (mode == _TerminalMode.ssh && conn != null && conn.sshConnection != null) {
-      tab.terminal.write('正在连接 SSH 终端 (${conn.label})...\r\n');
+      tab.terminal.write(
+        tr(
+          '正在连接 SSH 终端 (${conn.label})...\r\n',
+          'Connecting SSH terminal (${conn.label})...\r\n',
+        ),
+      );
       try {
         final shell = await conn.sshConnection!.openShell();
         if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
@@ -266,7 +279,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         return;
       } catch (e) {
         if (mounted && gen == tab.attachGen) {
-          tab.terminal.write('SSH 终端启动失败：$e\r\n');
+          tab.terminal.write(
+            tr('SSH 终端启动失败：$e\r\n', 'SSH terminal failed: $e\r\n'),
+          );
         }
         return;
       }
@@ -293,8 +308,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                   (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
           ? cwd
           : '/root/workspace';
-      tab.terminal.write('Appine Debian 13 终端 · 工作区: $guestCwd\r\n');
-      tab.terminal.write('已启用用户态 Linux 内核（GNU bash / apt 与 Linux 版 agy）。\r\n');
+      tab.terminal.write(
+        tr(
+          'Appine Debian 13 终端 · 工作区: $guestCwd\r\n',
+          'Appine Debian 13 · cwd: $guestCwd\r\n',
+        ),
+      );
+      tab.terminal.write(
+        tr(
+          '已启用用户态 Linux 内核（GNU bash / apt 与 Linux 版 agy）。\r\n',
+          'User-space Linux kernel ready (GNU bash / apt & Linux agy).\r\n',
+        ),
+      );
       try {
         try {
           await Directory('$home/.cache/tmp').create(recursive: true);
@@ -413,13 +438,23 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
             if (!mounted || gen != tab.attachGen || !_tabs.contains(tab)) {
               return;
             }
-            tab.terminal.write('\r\n[会话已结束，退出码 $code · 点击右上角重启]\r\n');
+            tab.terminal.write(
+              tr(
+                '\r\n[会话已结束，退出码 $code · 点击右上角重启]\r\n',
+                '\r\n[Session exited with code $code · tap restart above]\r\n',
+              ),
+            );
           }),
         );
         return;
       } catch (e) {
         if (!mounted || gen != tab.attachGen) return;
-        tab.terminal.write('Appine 终端启动失败，回退至本机 Shell：$e\r\n');
+        tab.terminal.write(
+          tr(
+            'Appine 终端启动失败，回退至本机 Shell：$e\r\n',
+            'Appine failed, falling back to local shell: $e\r\n',
+          ),
+        );
       }
     }
 
@@ -436,8 +471,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                   (cwd.startsWith('/storage/') || cwd.startsWith('/sdcard')))
           ? cwd
           : '/root/workspace';
-      tab.terminal.write('PRoot Ubuntu 24.04 终端 · 工作区: $guestCwd\r\n');
-      tab.terminal.write('已启用 GNU bash / apt 与 Linux 版 agy。\r\n');
+      tab.terminal.write(
+        tr(
+          'PRoot Ubuntu 24.04 终端 · 工作区: $guestCwd\r\n',
+          'PRoot Ubuntu 24.04 · cwd: $guestCwd\r\n',
+        ),
+      );
+      tab.terminal.write(
+        tr(
+          '已启用 GNU bash / apt 与 Linux 版 agy。\r\n',
+          'GNU bash / apt & Linux agy ready.\r\n',
+        ),
+      );
       try {
         final l2sDir = '$rootfs/.l2s';
         final prootTmp = '$home/.cache/proot-tmp';
@@ -536,13 +581,25 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         return;
       } catch (e) {
         if (!mounted || gen != tab.attachGen) return;
-        tab.terminal.write('PRoot 终端启动失败，回退至本机 Shell：$e\r\n');
+        tab.terminal.write(
+          tr(
+            'PRoot 终端启动失败，回退至本机 Shell：$e\r\n',
+            'PRoot failed, falling back to local shell: $e\r\n',
+          ),
+        );
       }
     }
 
-    tab.terminal.write('本机 Shell · 工作区: $cwd\r\n');
+    tab.terminal.write(
+      tr('本机 Shell · 工作区: $cwd\r\n', 'Local shell · cwd: $cwd\r\n'),
+    );
     if (runtime.binPath != null && runtime.binPath!.isNotEmpty) {
-      tab.terminal.write('已将 agy 加入 PATH，可直接输入 agy --version 等命令。\r\n');
+      tab.terminal.write(
+        tr(
+          '已将 agy 加入 PATH，可直接输入 agy --version 等命令。\r\n',
+          'agy added to PATH. Try running agy --version.\r\n',
+        ),
+      );
     }
     try {
       final shellBin = await File('/system/bin/sh').exists()
@@ -620,7 +677,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       _scheduleInitialCommand(tab, gen, initialCommand);
     } catch (e) {
       if (mounted && gen == tab.attachGen) {
-        tab.terminal.write('无法启动本机 Shell：$e\r\n');
+        tab.terminal.write(
+          tr('无法启动本机 Shell：$e\r\n', 'Cannot start local shell: $e\r\n'),
+        );
       }
     }
   }
@@ -676,14 +735,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       text = lines.join('\n').trim();
     }
     if (text.isEmpty) {
-      if (mounted) showBriefNotice(context, '终端暂无可复制内容');
+      if (mounted) showBriefNotice(context, context.tr('终端暂无可复制内容', 'Nothing to copy'));
       return;
     }
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
       showBriefNotice(
         context,
-        selection != null ? '已复制选中内容' : '已复制最近终端输出',
+        selection != null
+            ? context.tr('已复制选中内容', 'Selection copied')
+            : context.tr('已复制最近终端输出', 'Recent output copied'),
       );
     }
   }
@@ -692,7 +753,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
     final text = clip?.text;
     if (text == null || text.isEmpty) {
-      if (mounted) showBriefNotice(context, '剪贴板为空');
+      if (mounted) showBriefNotice(context, context.tr('剪贴板为空', 'Clipboard is empty'));
       return;
     }
     AppHaptics.tick();
@@ -848,13 +909,13 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                       padding: const EdgeInsets.only(right: 4),
                       child: _TermKeyChip(
                         key: const ValueKey('term-key-copy'),
-                        label: '复制',
+                        label: context.tr('复制', 'Copy'),
                         onTap: () => unawaited(_copySelection()),
                       ),
                     ),
                     _TermKeyChip(
                       key: const ValueKey('term-key-paste'),
-                      label: '粘贴',
+                      label: context.tr('粘贴', 'Paste'),
                       onTap: () => unawaited(_pasteClipboard()),
                     ),
                   ],
@@ -876,7 +937,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                         children: [
                           GlassIconButton(
                             icon: AppIcons.back,
-                            tooltip: '返回',
+                            tooltip: context.tr('返回', 'Back'),
                             onPressed: () => Navigator.of(context).maybePop(),
                           ),
                           const SizedBox(width: 8),
@@ -889,20 +950,23 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                         selected: activeTab.mode,
                                         onChanged: (m) =>
                                             unawaited(_switchMode(m)),
-                                        segments: const [
+                                        segments: [
                                           PillSegment(
                                             _TerminalMode.local,
-                                            '本机 Shell',
+                                            context.tr('本机 Shell', 'Local'),
                                           ),
                                           PillSegment(
                                             _TerminalMode.ssh,
-                                            'SSH 终端',
+                                            context.tr('SSH 终端', 'SSH'),
                                           ),
                                         ],
                                       ),
                                     )
                                   : Text(
-                                      '终端（${_tabs.length}）',
+                                      context.tr(
+                                        '终端（${_tabs.length}）',
+                                        'Terminal (${_tabs.length})',
+                                      ),
                                       style: Theme.of(context)
                                           .textTheme
                                           .titleMedium
@@ -922,11 +986,16 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                           const SizedBox(width: 6),
                           GlassIconButton(
                             icon: AppIcons.restart,
-                            tooltip: '重启当前标签终端',
+                            tooltip: context.tr('重启当前标签终端', 'Restart tab'),
                             onPressed: () async {
                               final tab = _activeTab;
                               await tab.detach();
-                              tab.terminal.write('\r\n--- 已重启终端 ---\r\n');
+                              tab.terminal.write(
+                                tr(
+                                  '\r\n--- 已重启终端 ---\r\n',
+                                  '\r\n--- Terminal restarted ---\r\n',
+                                ),
+                              );
                               await _attach(tab, tab.mode);
                             },
                           ),
@@ -983,7 +1052,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                   ),
                                   const SizedBox(width: 2),
                                   Text(
-                                    '新标签',
+                                    context.tr('新标签', 'New'),
                                     style: Theme.of(context)
                                         .textTheme
                                         .labelSmall

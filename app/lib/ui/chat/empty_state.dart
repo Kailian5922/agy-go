@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../common/expand_reveal.dart';
 import '../common/fade_in.dart';
 import '../common/pressable.dart';
@@ -29,53 +30,53 @@ class ChatSuggestion {
   final SuggestionTint tint;
 }
 
-const defaultAgySuggestions = <ChatSuggestion>[
+List<ChatSuggestion> get defaultAgySuggestions => <ChatSuggestion>[
   ChatSuggestion(
     icon: AppIcons.folderOpen,
-    label: '看看工作区',
-    detail: '列出当前目录与文件结构',
-    prompt: '帮我检查当前工作区的目录结构和主要文件。',
+    label: tr('看看工作区', 'Explore workspace'),
+    detail: tr('列出当前目录与文件结构', 'List directory & file layout'),
+    prompt: tr('帮我检查当前工作区的目录结构和主要文件。', 'Inspect the directory structure and main files in the current workspace.'),
     tint: SuggestionTint.teal,
   ),
   ChatSuggestion(
     icon: AppIcons.search,
-    label: '检索文件内容',
-    detail: '搜索代码或文档并总结要点',
-    prompt: '帮我搜索当前工作区里的主要文本或代码文件，简要总结它们的用途。',
+    label: tr('检索文件内容', 'Search files'),
+    detail: tr('搜索代码或文档并总结要点', 'Find code or docs and summarize'),
+    prompt: tr('帮我搜索当前工作区里的主要文本或代码文件，简要总结它们的用途。', 'Search the main text and code files in the current workspace and briefly summarize them.'),
     tint: SuggestionTint.violet,
   ),
   ChatSuggestion(
     icon: AppIcons.files,
-    label: '梳理工作区',
-    detail: '统计当前目录分类与体积',
-    prompt: '帮我梳理当前工作区里的文件分类和大小分布，只分析当前工作区不要改动原文件。',
+    label: tr('梳理工作区', 'Analyze workspace'),
+    detail: tr('统计当前目录分类与体积', 'Count file types and sizes'),
+    prompt: tr('帮我梳理当前工作区里的文件分类和大小分布，只分析当前工作区不要改动原文件。', 'Analyze file categories and size distribution in the current workspace without modifying any files.'),
     tint: SuggestionTint.amber,
   ),
   ChatSuggestion(
     icon: AppIcons.code,
-    label: '写个 Shell 脚本',
-    detail: '在本机终端实测运行 POSIX 脚本',
-    prompt: '帮我写一个统计当前工作区文件数量和大小的 POSIX sh 脚本，并直接运行验证。',
+    label: tr('写个 Shell 脚本', 'Write a shell script'),
+    detail: tr('在本机终端实测运行 POSIX 脚本', 'Write & run a POSIX script locally'),
+    prompt: tr('帮我写一个统计当前工作区文件数量和大小的 POSIX sh 脚本，并直接运行验证。', 'Write a POSIX sh script that counts files and sizes in the current workspace, then run it to verify.'),
     tint: SuggestionTint.blue,
   ),
 ];
 
-const defaultAgyTips = <String>[
-  '输入 / 打开斜杠命令面板，输入 @ 引用当前工作区里的文件',
-  '点右上角模型按钮切换模型与思考深度，并查看 5 小时与周剩余额度',
-  '对话中点顶部标题可查看工具轨迹、Diff 与详情；输入 /usage 查看完整额度',
-  '左滑屏幕打开快捷面板，随时查看额度、文件、工作区或操控手机',
-  '在左侧抽屉切换工作区或用文件夹整理对话，授权手机存储后直接访问 /storage/emulated/0',
-  '长按自己发的消息可复制、自由选字、引用追问或编辑重发',
+List<String> get defaultAgyTips => <String>[
+  tr('输入 / 打开斜杠命令面板，输入 @ 引用当前工作区里的文件', 'Type / for commands or @ to reference workspace files'),
+  tr('点右上角模型按钮切换模型与思考深度，并查看 5 小时与周剩余额度', 'Tap the top-right model button to switch models, effort & check quotas'),
+  tr('对话中点顶部标题可查看工具轨迹、Diff 与详情；输入 /usage 查看完整额度', 'Tap the header title for tool trace, diff & details; type /usage for quotas'),
+  tr('左滑屏幕打开快捷面板，随时查看额度、文件、工作区或操控手机', 'Swipe left for the quick panel: quotas, files, workspaces & phone control'),
+  tr('在左侧抽屉切换工作区或用文件夹整理对话，授权手机存储后直接访问 /storage/emulated/0', 'Switch workspaces or organize chats in folders from the left drawer'),
+  tr('长按自己发的消息可复制、自由选字、引用追问或编辑重发', 'Long-press your messages to copy, select text, quote or edit & resend'),
 ];
 
 String greetingFor(DateTime now) {
   final h = now.hour;
-  if (h >= 5 && h < 11) return '上午好';
-  if (h >= 11 && h < 13) return '中午好';
-  if (h >= 13 && h < 18) return '下午好';
-  if (h >= 18 && h < 23) return '晚上好';
-  return '夜深了';
+  if (h >= 5 && h < 11) return tr('上午好', 'Good morning');
+  if (h >= 11 && h < 13) return tr('中午好', 'Good afternoon');
+  if (h >= 13 && h < 18) return tr('下午好', 'Good afternoon');
+  if (h >= 18 && h < 23) return tr('晚上好', 'Good evening');
+  return tr('夜深了', 'Good night');
 }
 
 class ChatIdleAction {
@@ -110,8 +111,8 @@ class ChatEmptyState extends StatelessWidget {
     this.workspace,
     this.onWorkspace,
     this.options,
-    this.suggestions = defaultAgySuggestions,
-    this.tips = defaultAgyTips,
+    this.suggestions,
+    this.tips,
     this.now,
     this.tipStart,
   });
@@ -126,8 +127,8 @@ class ChatEmptyState extends StatelessWidget {
   final String? workspace;
   final VoidCallback? onWorkspace;
   final Widget? options;
-  final List<ChatSuggestion> suggestions;
-  final List<String> tips;
+  final List<ChatSuggestion>? suggestions;
+  final List<String>? tips;
   final DateTime? now;
   final int? tipStart;
 
@@ -135,19 +136,22 @@ class ChatEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
+    final _ = context.isEn;
+    final effectiveSuggestions = suggestions ?? defaultAgySuggestions;
+    final effectiveTips = tips ?? defaultAgyTips;
     final retry = connected ? null : onReconnect;
     final idleAction = connected || retry != null ? null : idle;
     final subtitle = connected
-        ? '今天想做点什么？'
+        ? context.tr('今天想做点什么？', 'What would you like to build?')
         : retry != null
-        ? '暂时连不上引擎，点击下方重试'
+        ? context.tr('暂时连不上引擎，点击下方重试', 'Unable to reach engine. Tap to retry.')
         : idleAction != null
         ? idleAction.message
         : starting
-        ? '正在启动本机 Antigravity CLI…'
+        ? context.tr('正在启动本机 Antigravity CLI…', 'Starting local Antigravity CLI…')
         : connecting
-        ? '正在连接引擎…'
-        : '本机引擎未连接';
+        ? context.tr('正在连接引擎…', 'Connecting to engine…')
+        : context.tr('本机引擎未连接', 'Local engine disconnected');
 
     var order = 0;
     Widget enter(Widget child) => FadeSlideIn(index: order++, child: child);
@@ -155,7 +159,7 @@ class ChatEmptyState extends StatelessWidget {
     final Widget? slot = retry != null
         ? EmptyPrimaryPill(
             key: const ValueKey('reconnect'),
-            label: '重新连接',
+            label: context.tr('重新连接', 'Reconnect'),
             onTap: retry,
           )
         : idleAction != null
@@ -170,7 +174,7 @@ class ChatEmptyState extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 280),
             child: QuietChip(
               icon: AppIcons.workspace,
-              label: '在「$workspace」中',
+              label: context.tr('在「$workspace」中', 'In "$workspace"'),
               trailing: onWorkspace == null ? null : AppIcons.expand,
               onTap: onWorkspace,
             ),
@@ -266,7 +270,7 @@ class ChatEmptyState extends StatelessWidget {
                 const SizedBox(height: 8),
                 enter(Center(child: options!)),
               ],
-              if (suggestions.isNotEmpty || tips.isNotEmpty)
+              if (effectiveSuggestions.isNotEmpty || effectiveTips.isNotEmpty)
                 ExpandReveal(
                   open: connected,
                   child: Padding(
@@ -275,18 +279,18 @@ class ChatEmptyState extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (suggestions.isNotEmpty)
+                        if (effectiveSuggestions.isNotEmpty)
                           SuggestionCards(
-                            suggestions: suggestions,
+                            suggestions: effectiveSuggestions,
                             enabled: connected,
                             onSuggestion: onSuggestion,
                             firstIndex: order,
                           ),
-                        if (connected && tips.isNotEmpty) ...[
+                        if (connected && effectiveTips.isNotEmpty) ...[
                           const SizedBox(height: 6),
                           FadeSlideIn(
-                            index: order + suggestions.length,
-                            child: TipLine(tips: tips, start: tipStart),
+                            index: order + effectiveSuggestions.length,
+                            child: TipLine(tips: effectiveTips, start: tipStart),
                           ),
                         ],
                       ],

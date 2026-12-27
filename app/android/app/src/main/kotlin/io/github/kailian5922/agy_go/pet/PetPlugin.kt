@@ -9,6 +9,7 @@ import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.github.kailian5922.agy_go.i18n.AppLocale
 
 /**
  * Bidirectional platform channel bridge (`agy/pet`) powering the out-of-app floating Starling orb,
@@ -140,7 +141,11 @@ class PetPlugin(
                     if (!PetOverlayService.canHostOverlay(context)) {
                         result.error(
                             "NO_OVERLAY_PERMISSION",
-                            "请先授予「显示在其他应用上层」权限或开启手机操控无障碍服务。",
+                            AppLocale.tr(
+                                "请先授予「显示在其他应用上层」权限或开启手机操控无障碍服务。",
+                                "Please grant \"Display over other apps\" permission or enable the Phone Control accessibility service first.",
+                                context,
+                            ),
                             null,
                         )
                         return
@@ -187,7 +192,11 @@ class PetPlugin(
                     PetOverlayService.PendingApprovalBanner(
                         id = id,
                         tool = (m["tool"] as? String) ?: "phone",
-                        summary = (m["summary"] as? String) ?: "需要确认手机操控操作",
+                        summary = (m["summary"] as? String) ?: AppLocale.tr(
+                            "需要确认手机操控操作",
+                            "Phone control action requires approval",
+                            context,
+                        ),
                         highRisk = m["highRisk"] == true,
                     )
                 }
@@ -198,7 +207,7 @@ class PetPlugin(
                     if (body.isEmpty()) return@let null
                     PetOverlayService.ReplyBubbleNotice(
                         id = id,
-                        title = (m["title"] as? String) ?: "AGY Go 回复",
+                        title = (m["title"] as? String) ?: AppLocale.tr("AGY Go 回复", "AGY Go Reply", context),
                         body = body,
                     )
                 }

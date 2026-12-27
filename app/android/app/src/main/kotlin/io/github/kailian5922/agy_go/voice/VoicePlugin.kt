@@ -18,6 +18,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
@@ -137,15 +138,31 @@ class VoicePlugin(
             val activity = activityRef?.get()
             if (activity != null) {
                 activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
-                result.error("PERMISSION_REQUIRED", "已请求麦克风权限，允许后请再次点击语音按钮。", null)
+                result.error(
+                    "PERMISSION_REQUIRED",
+                    AppLocale.tr(
+                        "已请求麦克风权限，允许后请再次点击语音按钮。",
+                        "Microphone permission requested. Please tap the voice button again after allowing.",
+                        context,
+                    ),
+                    null,
+                )
             } else {
-                result.error("PERMISSION_DENIED", "缺少麦克风权限 (RECORD_AUDIO)。", null)
+                result.error(
+                    "PERMISSION_DENIED",
+                    AppLocale.tr("缺少麦克风权限 (RECORD_AUDIO)。", "Missing microphone permission (RECORD_AUDIO).", context),
+                    null,
+                )
             }
             return
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            result.error("STT_UNAVAILABLE", "当前系统未安装可用的语音识别服务。", null)
+            result.error(
+                "STT_UNAVAILABLE",
+                AppLocale.tr("当前系统未安装可用的语音识别服务。", "No speech recognition service is installed on this device.", context),
+                null,
+            )
             return
         }
 
@@ -248,7 +265,7 @@ class VoicePlugin(
     private fun speakInternal(text: String, localeTag: String?) {
         if (disposed || text.isBlank()) return
         val clean = text
-            .replace(CODE_BLOCK_REGEX, "（代码块略）")
+            .replace(CODE_BLOCK_REGEX, AppLocale.tr("（代码块略）", " (code block omitted) ", context))
             .replace(MARKDOWN_SYNTAX_REGEX, "")
             .take(3500)
 
@@ -385,12 +402,13 @@ class VoicePlugin(
     }
 
     private fun errorMessage(code: Int): String = when (code) {
-        SpeechRecognizer.ERROR_AUDIO -> "音频录制失败"
-        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "语音识别网络超时"
-        SpeechRecognizer.ERROR_NO_MATCH -> "未识别到清晰语音"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "长时间未检测到说话"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "缺少麦克风权限"
-        else -> "语音识别错误 ($code)"
+        SpeechRecognizer.ERROR_AUDIO -> AppLocale.tr("音频录制失败", "Audio recording failed", context)
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+            AppLocale.tr("语音识别网络超时", "Speech recognition network timeout", context)
+        SpeechRecognizer.ERROR_NO_MATCH -> AppLocale.tr("未识别到清晰语音", "No clear speech recognized", context)
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> AppLocale.tr("长时间未检测到说话", "No speech detected for too long", context)
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> AppLocale.tr("缺少麦克风权限", "Missing microphone permission", context)
+        else -> AppLocale.tr("语音识别错误 ($code)", "Speech recognition error ($code)", context)
     }
 
     fun dispose() {

@@ -4,6 +4,7 @@ import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../l10n/app_strings.dart';
 import '../runtime/runtime_models.dart';
 import 'agy_config_state.dart';
 import 'connection_state.dart';
@@ -67,7 +68,7 @@ String? detectRemoteControlCliError(String raw) {
       lower.contains('not logged into antigravity') ||
       lower.contains('you are not logged in') ||
       lower.contains('no oauth token')) {
-    return '尚未登录 Google 账号，请先完成 agy Google 账号登录后再启用网页版。';
+    return tr('尚未登录 Google 账号，请先完成 agy Google 账号登录后再启用网页版。', 'Not signed in to Google. Complete agy Google sign-in before enabling Web UI.');
   }
   if (lower.contains('remotecontrolenabled value: false') ||
       lower.contains('remote-control-setting-enabled') ||
@@ -75,16 +76,16 @@ String? detectRemoteControlCliError(String raw) {
       lower.contains('not enabled for the account') ||
       lower.contains('remote control is not enabled') ||
       lower.contains('remote control is disabled')) {
-    return '当前 Google 账号暂未开通 Antigravity Remote Control 权限（部分企业/Workspace 账号默认关闭）。';
+    return tr('当前 Google 账号暂未开通 Antigravity Remote Control 权限（部分企业/Workspace 账号默认关闭）。', 'Antigravity Remote Control is not enabled for this Google account (some Workspace accounts disable it by default).');
   }
   if (lower.contains('gemini_api_key') &&
       (lower.contains('not supported') ||
           lower.contains('unsupported') ||
           lower.contains('cannot'))) {
-    return 'Remote Control 仅支持 Google 账号登录，不支持仅 API Key 模式。';
+    return tr('Remote Control 仅支持 Google 账号登录，不支持仅 API Key 模式。', 'Remote Control requires Google account sign-in and does not support API key-only mode.');
   }
   if (lower.contains('unknown command') && lower.contains('remote-control')) {
-    return '当前主机上的 agy CLI 版本暂不支持 remote-control，请先升级 agy CLI。';
+    return tr('当前主机上的 agy CLI 版本暂不支持 remote-control，请先升级 agy CLI。', 'The agy CLI on this host does not support remote-control. Please update agy CLI.');
   }
   return null;
 }
@@ -139,10 +140,10 @@ class RemoteControlState {
     this.warning,
     this.logs = const [],
     this.isLocal = true,
-    this.hostLabel = '本机引擎',
+    String? hostLabel,
     this.usedFallbackDaemon = false,
     this.checking = false,
-  });
+  }) : _hostLabel = hostLabel;
 
   final RemoteControlPhase phase;
   final bool confirmed;
@@ -152,7 +153,8 @@ class RemoteControlState {
   final String? warning;
   final List<String> logs;
   final bool isLocal;
-  final String hostLabel;
+  final String? _hostLabel;
+  String get hostLabel => _hostLabel ?? tr('本机引擎', 'Local Engine');
   final bool usedFallbackDaemon;
   final bool checking;
 
@@ -187,7 +189,7 @@ class RemoteControlState {
     warning: clearWarning ? null : (warning ?? this.warning),
     logs: logs ?? this.logs,
     isLocal: isLocal ?? this.isLocal,
-    hostLabel: hostLabel ?? this.hostLabel,
+    hostLabel: hostLabel ?? _hostLabel,
     usedFallbackDaemon: usedFallbackDaemon ?? this.usedFallbackDaemon,
     checking: checking ?? this.checking,
   );
@@ -283,7 +285,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
   }) async {
     await stop();
     if (!ref.mounted) {
-      return const RemoteControlStartResult.fail('已取消');
+      return RemoteControlStartResult.fail(tr('已取消', 'Cancelled'));
     }
     return ensureStarted(timeout: timeout);
   }
@@ -293,14 +295,13 @@ class RemoteControlController extends Notifier<RemoteControlState> {
   }) async {
     final settings = ref.read(settingsProvider);
     if (settings.authMode == LocalAuthMode.geminiApiKey) {
-      const msg =
-          'Remote Control 仅支持 Google 账号登录，请先在「本机引擎」切换为 Google 账号认证。';
+      final msg = tr('Remote Control 仅支持 Google 账号登录，请先在「本机引擎」切换为 Google 账号认证。', 'Remote Control requires Google sign-in. Switch to Google account auth in Local Engine.');
       state = state.copyWith(
         phase: RemoteControlPhase.error,
         confirmed: false,
         error: msg,
       );
-      return const RemoteControlStartResult.fail(msg, needsEngineSetup: true);
+      return RemoteControlStartResult.fail(msg, needsEngineSetup: true);
     }
 
     final status = ref.read(localRuntimeProvider).status;
@@ -311,13 +312,13 @@ class RemoteControlController extends Notifier<RemoteControlState> {
           _ => status.nativeInstalled,
         };
     if (!hasInstalled) {
-      const msg = '本机 Antigravity CLI 尚未安装，请先在「本机引擎」完成安装与 Google 登录。';
+      final msg = tr('本机 Antigravity CLI 尚未安装，请先在「本机引擎」完成安装与 Google 登录。', 'Local Antigravity CLI is not installed. Install it and sign in with Google in Local Engine.');
       state = state.copyWith(
         phase: RemoteControlPhase.error,
         confirmed: false,
         error: msg,
       );
-      return const RemoteControlStartResult.fail(msg, needsEngineSetup: true);
+      return RemoteControlStartResult.fail(msg, needsEngineSetup: true);
     }
 
     if (status.remoteControlPhase == RemoteControlPhase.running) {
@@ -343,7 +344,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
           case RemoteControlPhase.error:
             completer.complete(
               RemoteControlStartResult.fail(
-                next.remoteControlError ?? 'Remote Control 启动失败',
+                next.remoteControlError ??
+                    tr('Remote Control 启动失败', 'Failed to start Remote Control'),
                 needsEngineSetup: true,
               ),
             );
@@ -364,7 +366,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
 
       // Re-check immediately in case status already transitioned synchronously.
       if (!ref.mounted) {
-        return const RemoteControlStartResult.fail('已取消');
+        return RemoteControlStartResult.fail(tr('已取消', 'Cancelled'));
       }
       final current = ref.read(localRuntimeProvider).status;
       if (current.remoteControlPhase == RemoteControlPhase.running) {
@@ -375,7 +377,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       }
       if (current.remoteControlPhase == RemoteControlPhase.error) {
         return RemoteControlStartResult.fail(
-          current.remoteControlError ?? 'Remote Control 启动失败',
+          current.remoteControlError ??
+              tr('Remote Control 启动失败', 'Failed to start Remote Control'),
           needsEngineSetup: true,
         );
       }
@@ -390,8 +393,8 @@ class RemoteControlController extends Notifier<RemoteControlState> {
               confirmed: latest.remoteControlConfirmed,
             );
           }
-          const msg = '启动本机 Remote Control 超时，请检查网络连接或在「本机引擎」日志中查看详情。';
-          return const RemoteControlStartResult.fail(msg);
+          final msg = tr('启动本机 Remote Control 超时，请检查网络连接或在「本机引擎」日志中查看详情。', 'Timed out starting local Remote Control. Check your network or inspect Local Engine logs.');
+          return RemoteControlStartResult.fail(msg);
         },
       );
     } finally {
@@ -406,13 +409,13 @@ class RemoteControlController extends Notifier<RemoteControlState> {
     final conn = ref.read(activeConnectionProvider).value;
     final ssh = conn?.sshConnection;
     if (conn == null || conn.host != expectedHost || ssh == null) {
-      const msg = 'SSH 主机尚未连接，请先等待连接就绪后再切换网页版。';
+      final msg = tr('SSH 主机尚未连接，请先等待连接就绪后再切换网页版。', 'SSH host is not connected. Wait for the connection before opening Web UI.');
       state = state.copyWith(
         phase: RemoteControlPhase.error,
         confirmed: false,
         error: msg,
       );
-      return const RemoteControlStartResult.fail(msg);
+      return RemoteControlStartResult.fail(msg);
     }
     if (state.phase == RemoteControlPhase.running) {
       return RemoteControlStartResult.ok(
@@ -432,7 +435,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       if (!ref.mounted ||
           op != _sshOpSeq ||
           ref.read(hostsProvider).active != expectedHost) {
-        return const RemoteControlStartResult.fail('主机已切换');
+        return RemoteControlStartResult.fail(tr('主机已切换', 'Host switched'));
       }
       final combined = '${out.stdout}\n${out.stderr}'.trim();
       final knownErr = detectRemoteControlCliError(combined);
@@ -447,7 +450,7 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       }
       if (out.exitCode != 0) {
         final detail = combined.isEmpty
-            ? '远端 agy remote-control start 退出（code=${out.exitCode}）'
+            ? tr('远端 agy remote-control start 退出（code=${out.exitCode}）', 'Remote agy remote-control start exited (code=${out.exitCode})')
             : combined.split('\n').last.trim();
         state = state.copyWith(
           phase: RemoteControlPhase.error,
@@ -473,9 +476,9 @@ class RemoteControlController extends Notifier<RemoteControlState> {
       return RemoteControlStartResult.ok(url);
     } catch (e) {
       if (!ref.mounted || op != _sshOpSeq) {
-        return const RemoteControlStartResult.fail('操作已取消');
+        return RemoteControlStartResult.fail(tr('操作已取消', 'Operation cancelled'));
       }
-      final msg = '启动远端 Remote Control 失败：$e';
+      final msg = tr('启动远端 Remote Control 失败：$e', 'Failed to start remote Remote Control: $e');
       state = state.copyWith(
         phase: RemoteControlPhase.error,
         confirmed: false,

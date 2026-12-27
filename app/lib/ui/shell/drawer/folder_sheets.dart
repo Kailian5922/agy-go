@@ -5,6 +5,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/list_page_row.dart';
@@ -45,7 +46,7 @@ class DrawerViewSheet extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SheetTitleBar('对话列表'),
+          SheetTitleBar(context.tr('对话列表', 'Chat List')),
           Padding(
             padding: const EdgeInsets.fromLTRB(
               SheetTitleBar.inset + 8,
@@ -55,15 +56,24 @@ class DrawerViewSheet extends ConsumerWidget {
             ),
             child: Semantics(
               header: true,
-              child: Text('排序', style: groupTitleStyle(context)),
+              child: Text(
+                context.tr('排序', 'Sort'),
+                style: groupTitleStyle(context),
+              ),
             ),
           ),
           Padding(
             padding: _groupMargin.copyWith(bottom: 16),
             child: SegmentedPill<DrawerSort>(
-              segments: const [
-                PillSegment(DrawerSort.activity, '最近活跃'),
-                PillSegment(DrawerSort.created, '创建时间'),
+              segments: [
+                PillSegment(
+                  DrawerSort.activity,
+                  context.tr('最近活跃', 'Recent Activity'),
+                ),
+                PillSegment(
+                  DrawerSort.created,
+                  context.tr('创建时间', 'Created'),
+                ),
               ],
               selected: sort,
               onChanged: (value) =>
@@ -75,7 +85,7 @@ class DrawerViewSheet extends ConsumerWidget {
             children: [
               ListPageRow(
                 icon: AppIcons.newFolder,
-                title: '新建文件夹',
+                title: context.tr('新建文件夹', 'New Folder'),
                 chevron: false,
                 onTap: () =>
                     Navigator.of(context).pop(DrawerViewAction.newFolder),
@@ -83,27 +93,30 @@ class DrawerViewSheet extends ConsumerWidget {
               if (hasFolders)
                 ListPageRow(
                   icon: AppIcons.manageFolders,
-                  title: '管理文件夹',
+                  title: context.tr('管理文件夹', 'Manage Folders'),
                   onTap: () =>
                       Navigator.of(context).pop(DrawerViewAction.manageFolders),
                 ),
               ListPageRow(
                 icon: AppIcons.archive,
-                title: '已归档',
+                title: context.tr('已归档', 'Archived'),
                 onTap: () =>
                     Navigator.of(context).pop(DrawerViewAction.archived),
               ),
               ListPageRow(
                 icon: AppIcons.clearAll,
-                title: '清理空对话',
-                subtitle: '一键清除未发消息的 Untitled 空会话',
+                title: context.tr('清理空对话', 'Clean Empty Chats'),
+                subtitle: context.tr(
+                  '一键清除未发消息的 Untitled 空会话',
+                  'Remove empty Untitled chats with no messages',
+                ),
                 chevron: false,
                 onTap: () =>
                     Navigator.of(context).pop(DrawerViewAction.cleanEmpty),
               ),
               ListPageRow(
                 icon: AppIcons.multiSelect,
-                title: '多选',
+                title: context.tr('多选', 'Select'),
                 chevron: false,
                 onTap: () => Navigator.of(context).pop(DrawerViewAction.select),
               ),
@@ -165,7 +178,7 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
     final name = _name.text.trim();
     if (name.isEmpty) return;
     if (name != widget.initial?.name && widget.takenNames.contains(name)) {
-      setState(() => _problem = '已有同名文件夹');
+      setState(() => _problem = context.tr('已有同名文件夹', 'Folder name already exists'));
       return;
     }
     Navigator.of(context).pop<FolderDraft>((
@@ -188,7 +201,11 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SheetTitleBar(editing ? '编辑文件夹' : '新建文件夹'),
+              SheetTitleBar(
+                editing
+                    ? context.tr('编辑文件夹', 'Edit Folder')
+                    : context.tr('新建文件夹', 'New Folder'),
+              ),
               SheetGroup(
                 margin: _groupMargin,
                 children: [
@@ -201,7 +218,7 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
                       textInputAction: TextInputAction.done,
                       style: theme.textTheme.bodyLarge?.copyWith(fontSize: 15),
                       decoration: InputDecoration(
-                        hintText: '名称',
+                        hintText: context.tr('名称', 'Name'),
                         counterText: '',
                         errorText: _problem,
                         border: InputBorder.none,
@@ -219,7 +236,7 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
                 ],
               ),
               SheetGroup(
-                title: '图标',
+                title: context.tr('图标', 'Icon'),
                 margin: _groupMargin,
                 children: [
                   Padding(
@@ -232,7 +249,7 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
                         _MarkRow(
                           children: [
                             _MarkKey(
-                              label: '默认',
+                              label: context.tr('默认', 'Default'),
                               selected: _tint == null && _emoji == null,
                               onTap: () => setState(() {
                                 _tint = null;
@@ -242,7 +259,7 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
                             ),
                             for (var i = 0; i < DrawerFolder.markTints; i++)
                               _MarkKey(
-                                label: '颜色 ${i + 1}',
+                                label: context.tr('颜色 ${i + 1}', 'Color ${i + 1}'),
                                 selected: _emoji == null && _tint == i,
                                 onTap: () => setState(() {
                                   _tint = i;
@@ -280,7 +297,11 @@ class _FolderEditorSheetState extends State<FolderEditorSheet> {
                   listenable: _name,
                   builder: (context, _) => FilledButton(
                     onPressed: _name.text.trim().isEmpty ? null : _submit,
-                    child: Text(editing ? '保存' : '创建'),
+                    child: Text(
+                      editing
+                          ? context.tr('保存', 'Save')
+                          : context.tr('创建', 'Create'),
+                    ),
                   ),
                 ),
               ),
@@ -404,7 +425,7 @@ Future<FolderPick?> showMoveToFolderSheet(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SheetTitleBar(title ?? '移到文件夹'),
+              SheetTitleBar(title ?? sheet.tr('移到文件夹', 'Move to Folder')),
               if (folders.isNotEmpty)
                 SheetGroup(
                   margin: _groupMargin,
@@ -434,7 +455,7 @@ Future<FolderPick?> showMoveToFolderSheet(
                     if (allowCreate)
                       ListPageRow(
                         icon: AppIcons.newFolder,
-                        title: '新建文件夹',
+                        title: sheet.tr('新建文件夹', 'New Folder'),
                         chevron: false,
                         onTap: () =>
                             Navigator.of(sheet).pop(const PickNewFolder()),
@@ -442,7 +463,7 @@ Future<FolderPick?> showMoveToFolderSheet(
                     if (anyFiled)
                       ListPageRow(
                         icon: AppIcons.noFolder,
-                        title: '移出文件夹',
+                        title: sheet.tr('移出文件夹', 'Remove from Folder'),
                         chevron: false,
                         onTap: () =>
                             Navigator.of(sheet).pop(const PickNoFolder()),
@@ -479,19 +500,19 @@ Future<FolderAction?> showFolderActionSheet(
           children: [
             ListPageRow(
               icon: AppIcons.newChat,
-              title: '新对话',
+              title: sheet.tr('新对话', 'New Chat'),
               chevron: false,
               onTap: () => Navigator.of(sheet).pop(FolderAction.newChat),
             ),
             ListPageRow(
               icon: AppIcons.edit,
-              title: '编辑',
+              title: sheet.tr('编辑', 'Edit'),
               chevron: false,
               onTap: () => Navigator.of(sheet).pop(FolderAction.edit),
             ),
             ListPageRow(
               icon: AppIcons.delete,
-              title: '删除文件夹',
+              title: sheet.tr('删除文件夹', 'Delete Folder'),
               danger: true,
               chevron: false,
               onTap: () => Navigator.of(sheet).pop(FolderAction.delete),
@@ -532,7 +553,7 @@ class ManageFoldersSheet extends ConsumerWidget {
       trailing: ReorderableDragStartListener(
         index: index,
         child: Semantics(
-          label: '拖动排序',
+          label: context.tr('拖动排序', 'Drag to reorder'),
           child: SizedBox.square(
             dimension: 32,
             child: Icon(
@@ -555,7 +576,7 @@ class ManageFoldersSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetTitleBar('管理文件夹'),
+            SheetTitleBar(context.tr('管理文件夹', 'Manage Folders')),
             Flexible(
               child: Padding(
                 padding: _groupMargin,

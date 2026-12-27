@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -330,7 +331,7 @@ Future<McpOAuthMetadata> discoverMcpOAuthMetadata(
   if (serverUri == null ||
       !serverUri.hasAuthority ||
       !_isAllowedOAuthEndpoint(serverUri, allowLoopbackHttp: allowLoopbackHttp)) {
-    throw const McpOAuthException('无效的远程 MCP 地址（仅支持 HTTPS 或本机回环地址）。');
+    throw McpOAuthException(tr('无效的远程 MCP 地址（仅支持 HTTPS 或本机回环地址）。', 'Invalid remote MCP URL (HTTPS or loopback only).'));
   }
 
   final client = (httpClientFactory ?? HttpClient.new)()
@@ -472,8 +473,8 @@ Future<McpOAuthMetadata> discoverMcpOAuthMetadata(
       }
     }
 
-    throw const McpOAuthException(
-      '该远程 MCP 服务未公开标准 OAuth 2.1 元数据，请展开下方「手动输入 API Token」或前往终端使用 agy 授权。',
+    throw McpOAuthException(
+      tr('该远程 MCP 服务未公开标准 OAuth 2.1 元数据，请展开下方「手动输入 API Token」或前往终端使用 agy 授权。', 'This remote MCP server does not publish standard OAuth 2.1 metadata. Expand "Enter API token manually" below or authorize with agy in the terminal.'),
     );
   } finally {
     client.close(force: true);
@@ -490,7 +491,7 @@ Future<({String clientId, String clientSecret})> registerMcpOAuthClient({
   final uri = Uri.tryParse(registrationEndpoint.trim());
   if (uri == null ||
       !_isAllowedOAuthEndpoint(uri, allowLoopbackHttp: allowLoopbackHttp)) {
-    throw const McpOAuthException('无效的 OAuth 客户端注册地址。');
+    throw McpOAuthException(tr('无效的 OAuth 客户端注册地址。', 'Invalid OAuth client registration URL.'));
   }
   final client = (httpClientFactory ?? HttpClient.new)()
     ..connectionTimeout = const Duration(seconds: 15);
@@ -512,23 +513,23 @@ Future<({String clientId, String clientSecret})> registerMcpOAuthClient({
     final bodyText = await utf8.decoder.bind(resp).join();
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw McpOAuthException(
-        'OAuth 动态注册客户端失败（HTTP ${resp.statusCode}）：${_summarizeHttpError(bodyText)}',
+        tr('OAuth 动态注册客户端失败（HTTP ${resp.statusCode}）：${_summarizeHttpError(bodyText)}', 'OAuth dynamic client registration failed (HTTP ${resp.statusCode}): ${_summarizeHttpError(bodyText)}'),
       );
     }
     final decoded = jsonDecode(bodyText);
     if (decoded is! Map) {
-      throw const McpOAuthException('OAuth 动态注册返回格式无效。');
+      throw McpOAuthException(tr('OAuth 动态注册返回格式无效。', 'OAuth dynamic registration returned an invalid format.'));
     }
     final clientId = (decoded['client_id'] as String? ?? '').trim();
     if (clientId.isEmpty) {
-      throw const McpOAuthException('OAuth 动态注册响应缺少 client_id。');
+      throw McpOAuthException(tr('OAuth 动态注册响应缺少 client_id。', 'OAuth dynamic registration response is missing client_id.'));
     }
     final clientSecret = (decoded['client_secret'] as String? ?? '').trim();
     return (clientId: clientId, clientSecret: clientSecret);
   } on McpOAuthException {
     rethrow;
   } catch (e) {
-    throw McpOAuthException('OAuth 动态注册客户端异常：$e');
+    throw McpOAuthException(tr('OAuth 动态注册客户端异常：$e', 'OAuth dynamic registration error: $e'));
   } finally {
     client.close(force: true);
   }
@@ -594,8 +595,8 @@ class McpOAuthSession {
       var resolvedClientSecret = clientSecret.trim();
       if (resolvedClientId.isEmpty) {
         if (metadata.registrationEndpoint.isEmpty) {
-          throw const McpOAuthException(
-            '该服务未开放 OAuth 动态客户端注册且未配置 clientId，请改用手动 API Token 或终端授权。',
+          throw McpOAuthException(
+            tr('该服务未开放 OAuth 动态客户端注册且未配置 clientId，请改用手动 API Token 或终端授权。', 'This service does not allow OAuth dynamic client registration and no clientId is configured. Use a manual API token or terminal authorization.'),
           );
         }
         final reg = await registerMcpOAuthClient(
@@ -618,7 +619,7 @@ class McpOAuthSession {
             baseAuthUri,
             allowLoopbackHttp: allowLoopbackHttp,
           )) {
-        throw const McpOAuthException('服务返回的 OAuth 授权地址无效。');
+        throw McpOAuthException(tr('服务返回的 OAuth 授权地址无效。', 'The OAuth authorization URL returned by the service is invalid.'));
       }
 
       final params = Map<String, String>.from(baseAuthUri.queryParameters);
@@ -671,11 +672,11 @@ class McpOAuthSession {
             await _sendCallbackHtml(
               req.response,
               statusCode: HttpStatus.badRequest,
-              title: '授权未完成',
-              body: '服务端返回错误：$msg。请返回 AGY Go 重试。',
+              title: tr('授权未完成', 'Authorization incomplete'),
+              body: tr('服务端返回错误：$msg。请返回 AGY Go 重试。', 'Server returned an error: $msg. Return to AGY Go and retry.'),
             );
             if (!_codeCompleter.isCompleted) {
-              _codeCompleter.completeError(McpOAuthException('OAuth 授权失败：$msg'));
+              _codeCompleter.completeError(McpOAuthException(tr('OAuth 授权失败：$msg', 'OAuth authorization failed: $msg')));
             }
             continue;
           }
@@ -685,8 +686,8 @@ class McpOAuthSession {
             await _sendCallbackHtml(
               req.response,
               statusCode: HttpStatus.badRequest,
-              title: '缺少授权码',
-              body: '回调请求中未包含 code 参数，请返回 AGY Go 重试。',
+              title: tr('缺少授权码', 'Missing authorization code'),
+              body: tr('回调请求中未包含 code 参数，请返回 AGY Go 重试。', 'The callback request had no code parameter. Return to AGY Go and retry.'),
             );
             continue;
           }
@@ -694,16 +695,16 @@ class McpOAuthSession {
             await _sendCallbackHtml(
               req.response,
               statusCode: HttpStatus.badRequest,
-              title: '状态校验失败',
-              body: 'OAuth state 参数不匹配，已拒绝本次回调。',
+              title: tr('状态校验失败', 'State check failed'),
+              body: tr('OAuth state 参数不匹配，已拒绝本次回调。', 'OAuth state parameter mismatch; this callback was rejected.'),
             );
             continue;
           }
           await _sendCallbackHtml(
             req.response,
             statusCode: HttpStatus.ok,
-            title: '授权成功',
-            body: '已收到 OAuth 授权码，请切回 AGY Go 应用完成配置。',
+            title: tr('授权成功', 'Authorization successful'),
+            body: tr('已收到 OAuth 授权码，请切回 AGY Go 应用完成配置。', 'OAuth authorization code received. Switch back to AGY Go to finish setup.'),
           );
           if (!_codeCompleter.isCompleted) {
             _codeCompleter.complete(code);
@@ -718,7 +719,7 @@ class McpOAuthSession {
   void submitManualCallback(String rawInput) {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) {
-      throw const McpOAuthException('请粘贴完整的回调链接或授权码。');
+      throw McpOAuthException(tr('请粘贴完整的回调链接或授权码。', 'Please paste the full callback URL or authorization code.'));
     }
     if (_codeCompleter.isCompleted) return;
     if (trimmed.startsWith('http://') ||
@@ -729,7 +730,7 @@ class McpOAuthSession {
           : 'http://127.0.0.1/callback?${trimmed.replaceFirst(RegExp(r'^[?&]+'), '')}';
       final uri = Uri.tryParse(normalized);
       if (uri == null) {
-        throw const McpOAuthException('无法解析该回调链接，请确认已完整复制。');
+        throw McpOAuthException(tr('无法解析该回调链接，请确认已完整复制。', 'Cannot parse this callback URL. Make sure it was copied completely.'));
       }
       final error = (uri.queryParameters['error'] ?? '').trim();
       if (error.isNotEmpty) {
@@ -740,11 +741,11 @@ class McpOAuthSession {
       }
       final state = (uri.queryParameters['state'] ?? '').trim();
       if (state.isNotEmpty && state != expectedState) {
-        throw const McpOAuthException('回调链接的 state 与当前授权会话不匹配，请重新发起授权。');
+        throw McpOAuthException(tr('回调链接的 state 与当前授权会话不匹配，请重新发起授权。', 'The callback URL\'s state does not match the current authorization session. Start again.'));
       }
       final code = (uri.queryParameters['code'] ?? '').trim();
       if (code.isEmpty) {
-        throw const McpOAuthException('回调链接中未找到 code 参数。');
+        throw McpOAuthException(tr('回调链接中未找到 code 参数。', 'No code parameter found in the callback URL.'));
       }
       _codeCompleter.complete(code);
       return;
@@ -760,7 +761,7 @@ class McpOAuthSession {
     try {
       final code = await _codeCompleter.future.timeout(
         timeout,
-        onTimeout: () => throw const McpOAuthException('等待浏览器授权回调超时，请重新点击登录。'),
+        onTimeout: () => throw McpOAuthException(tr('等待浏览器授权回调超时，请重新点击登录。', 'Timed out waiting for the browser callback. Tap sign in again.')),
       );
       return await _exchangeCode(code);
     } finally {
@@ -775,7 +776,7 @@ class McpOAuthSession {
           tokenUri,
           allowLoopbackHttp: _allowLoopbackHttp,
         )) {
-      throw const McpOAuthException('无效的 OAuth Token 交换地址。');
+      throw McpOAuthException(tr('无效的 OAuth Token 交换地址。', 'Invalid OAuth token exchange URL.'));
     }
 
     final form = <String, String>{
@@ -800,7 +801,7 @@ class McpOAuthSession {
 
   Future<void> cancel() async {
     if (!_codeCompleter.isCompleted) {
-      _codeCompleter.completeError(const McpOAuthException('已取消 OAuth 授权。'));
+      _codeCompleter.completeError(McpOAuthException(tr('已取消 OAuth 授权。', 'OAuth authorization cancelled.')));
     }
     await _closeServer();
   }
@@ -821,7 +822,7 @@ Future<McpOAuthTokenRecord> refreshMcpOAuthToken(
   bool allowLoopbackHttp = false,
 }) async {
   if (!record.hasRefreshToken) {
-    throw const McpOAuthException('当前凭据未包含 refresh_token，请重新完成 OAuth 登录。');
+    throw McpOAuthException(tr('当前凭据未包含 refresh_token，请重新完成 OAuth 登录。', 'Current credentials have no refresh_token. Please complete OAuth sign-in again.'));
   }
   var tokenUrl = record.tokenUrl.trim();
   var resource = record.resource.trim();
@@ -837,7 +838,7 @@ Future<McpOAuthTokenRecord> refreshMcpOAuthToken(
   final tokenUri = Uri.tryParse(tokenUrl);
   if (tokenUri == null ||
       !_isAllowedOAuthEndpoint(tokenUri, allowLoopbackHttp: allowLoopbackHttp)) {
-    throw const McpOAuthException('无效的 OAuth 刷新地址。');
+    throw McpOAuthException(tr('无效的 OAuth 刷新地址。', 'Invalid OAuth refresh URL.'));
   }
   final form = <String, String>{
     'grant_type': 'refresh_token',
@@ -1137,16 +1138,16 @@ Future<McpOAuthTokenRecord> _postTokenForm({
     final bodyText = await utf8.decoder.bind(resp).join();
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw McpOAuthException(
-        '换取 OAuth Token 失败（HTTP ${resp.statusCode}）：${_summarizeHttpError(bodyText)}',
+        tr('换取 OAuth Token 失败（HTTP ${resp.statusCode}）：${_summarizeHttpError(bodyText)}', 'OAuth token exchange failed (HTTP ${resp.statusCode}): ${_summarizeHttpError(bodyText)}'),
       );
     }
     final decoded = jsonDecode(bodyText);
     if (decoded is! Map) {
-      throw const McpOAuthException('OAuth Token 响应格式无效。');
+      throw McpOAuthException(tr('OAuth Token 响应格式无效。', 'Invalid OAuth token response format.'));
     }
     final accessToken = (decoded['access_token'] as String? ?? '').trim();
     if (accessToken.isEmpty) {
-      throw const McpOAuthException('OAuth Token 响应缺少 access_token。');
+      throw McpOAuthException(tr('OAuth Token 响应缺少 access_token。', 'OAuth token response is missing access_token.'));
     }
     final refreshToken = (decoded['refresh_token'] as String? ?? '').trim();
     final tokenType = (decoded['token_type'] as String? ?? 'Bearer').trim();
@@ -1172,7 +1173,7 @@ Future<McpOAuthTokenRecord> _postTokenForm({
   } on McpOAuthException {
     rethrow;
   } catch (e) {
-    throw McpOAuthException('OAuth Token 请求失败：$e');
+    throw McpOAuthException(tr('OAuth Token 请求失败：$e', 'OAuth token request failed: $e'));
   } finally {
     client.close(force: true);
   }
@@ -1238,7 +1239,7 @@ Future<void> _sendCallbackHtml(
 
 String _summarizeHttpError(String body) {
   final trimmed = body.trim();
-  if (trimmed.isEmpty) return '空响应';
+  if (trimmed.isEmpty) return tr('空响应', 'Empty response');
   try {
     final decoded = jsonDecode(trimmed);
     if (decoded is Map) {

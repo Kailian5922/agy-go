@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -218,7 +219,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
     }
 
     if (!widget.enabled) {
-      showBriefNotice(context, '引擎未连接，请先启动本机引擎或选择 SSH 主机');
+      showBriefNotice(context, tr('引擎未连接，请先启动本机引擎或选择 SSH 主机', 'Engine not connected. Start the local engine or choose an SSH host first'));
       return;
     }
     AppHaptics.tap();
@@ -245,7 +246,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
     switch (name) {
       case 'new' || 'clear':
         ref.read(chatProvider.notifier).startNewChat();
-        if (mounted) showBriefNotice(context, '已开启新对话');
+        if (mounted) showBriefNotice(context, tr('已开启新对话', 'Started a new chat'));
       case 'permissions' || 'mode':
         await showApprovalModeSheet(context, ref);
       case 'model':
@@ -257,12 +258,12 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
       case 'add-dir':
         final dir = await showDirectoryPicker(
           context,
-          title: '选择额外挂载目录',
-          confirmLabel: '挂载到本对话',
+          title: tr('选择额外挂载目录', 'Choose extra folder to mount'),
+          confirmLabel: tr('挂载到本对话', 'Mount to this chat'),
         );
         if (dir != null && dir.isNotEmpty && mounted) {
           ref.read(chatProvider.notifier).addAdditionalDirectory(dir);
-          showBriefNotice(context, '已挂载额外目录：$dir');
+          showBriefNotice(context, tr('已挂载额外目录：$dir', 'Mounted extra folder: $dir'));
         }
       case 'diff':
         final transcript = ref.read(chatProvider).transcript;
@@ -326,15 +327,15 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
             .where((i) => i.text.trim().isNotEmpty)
             .lastOrNull;
         if (lastReply == null) {
-          if (mounted) showBriefNotice(context, '当前对话还没有可复制的 AI 回复');
+          if (mounted) showBriefNotice(context, tr('当前对话还没有可复制的 AI 回复', 'This chat has no AI reply to copy yet'));
         } else {
           await Clipboard.setData(ClipboardData(text: lastReply.text));
-          if (mounted) showBriefNotice(context, '已复制上一条回复');
+          if (mounted) showBriefNotice(context, tr('已复制上一条回复', 'Copied the previous reply'));
         }
       case 'rename':
         final sid = ref.read(chatProvider).sessionId;
         if (sid == null) {
-          if (mounted) showBriefNotice(context, '请先发送消息创建对话后再重命名');
+          if (mounted) showBriefNotice(context, tr('请先发送消息创建对话后再重命名', 'Send a message to create the chat before renaming'));
           return;
         }
         var nextTitle = args.trim();
@@ -345,17 +346,17 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
               : '';
           nextTitle = (await showTextPromptDialog(
                     context,
-                    title: '重命名对话',
+                    title: tr('重命名对话', 'Rename chat'),
                     initial: currentTitle,
-                    hint: '输入新标题',
-                    confirmLabel: '保存',
+                    hint: tr('输入新标题', 'Enter a new title'),
+                    confirmLabel: tr('保存', 'Save'),
                   ))
                   ?.trim() ??
               '';
         }
         if (nextTitle.isNotEmpty) {
           await ref.read(sessionsProvider.notifier).renameSession(sid, nextTitle);
-          if (mounted) showBriefNotice(context, '已重命名为「$nextTitle」');
+          if (mounted) showBriefNotice(context, tr('已重命名为「$nextTitle」', 'Renamed to "$nextTitle"'));
         }
       case 'remote-control' || 'web' || 'rc':
         if (!mounted) return;
@@ -373,7 +374,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
         widget.onOpenDestination?.call(DrawerDestination.features);
       case 'logout':
         final ok = await ref.read(chatProvider.notifier).logoutAgent();
-        if (mounted && ok) showBriefNotice(context, '已断开当前账号登录态');
+        if (mounted && ok) showBriefNotice(context, tr('已断开当前账号登录态', 'Signed out of the current account'));
     }
   }
 
@@ -633,7 +634,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                             ? Padding(
                                 padding: const EdgeInsets.all(14),
                                 child: Text(
-                                  '没有匹配的指令（输入 / 查看全部 agy 指令与 Skill）',
+                                  tr('没有匹配的指令（输入 / 查看全部 agy 指令与 Skill）', 'No matching commands (type / to see all agy commands and Skills)'),
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: dsh.textTertiary,
                                   ),
@@ -752,7 +753,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                           ? Padding(
                               padding: const EdgeInsets.all(14),
                               child: Text(
-                                '正在扫描当前工作区文件…',
+                                tr('正在扫描当前工作区文件…', 'Scanning workspace files…'),
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: dsh.textTertiary,
                                 ),
@@ -762,7 +763,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                           ? Padding(
                               padding: const EdgeInsets.all(14),
                               child: Text(
-                                '当前工作区暂无匹配文件',
+                                tr('当前工作区暂无匹配文件', 'No matching files in the workspace'),
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: dsh.textTertiary,
                                 ),
@@ -821,7 +822,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                               child: Text(
                                 voice.partialTranscript.isNotEmpty
                                     ? voice.partialTranscript
-                                    : '正在聆听语音输入…',
+                                    : tr('正在聆听语音输入…', 'Listening for voice input…'),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall,
@@ -861,7 +862,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
-                                      '排队 #${idx + 1}',
+                                      tr('排队 #${idx + 1}', 'Queue #${idx + 1}'),
                                       style: theme.textTheme.labelSmall
                                           ?.copyWith(
                                             color: scheme.primary,
@@ -899,7 +900,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                           shape: const StadiumBorder(),
                                         ),
                                         child: Text(
-                                          '立即发送',
+                                          tr('立即发送', 'Send now'),
                                           style: theme.textTheme.labelSmall
                                               ?.copyWith(
                                                 color: scheme.primary,
@@ -1028,16 +1029,16 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                   hintText:
                                       widget.hintText ??
                                       (voice.isListening
-                                          ? '正在聆听…'
+                                          ? tr('正在聆听…', 'Listening…')
                                           : widget.enabled
                                           ? (widget.isBusy
                                                 ? (queuedBehavior ==
                                                           AgyQueuedMessageBehavior
                                                               .steer
-                                                      ? '生成中… 发送将立即中断并发送'
-                                                      : '生成中… 可排队或切换立即发送')
-                                                : '给 Antigravity 发消息，或输入 / 与 @…')
-                                          : '连接引擎后发送消息…'),
+                                                      ? tr('生成中… 发送将立即中断并发送', 'Generating… sending will interrupt and send immediately')
+                                                      : tr('生成中… 可排队或切换立即发送', 'Generating… queue it or switch to send now'))
+                                                : tr('给 Antigravity 发消息，或输入 / 与 @…', 'Message Antigravity, or type / and @…'))
+                                          : tr('连接引擎后发送消息…', 'Connect the engine to send messages…')),
                                   hintMaxLines: 1,
                                   hintStyle: theme.textTheme.bodyLarge
                                       ?.copyWith(
@@ -1060,7 +1061,7 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                             if (isMidTurnSend) ...[
                               const SizedBox(width: 6),
                               Tooltip(
-                                message: '点击切换「排队」或「立即发送」',
+                                message: tr('点击切换「排队」或「立即发送」', 'Tap to switch between "Queue" and "Send now"'),
                                 child: GestureDetector(
                                   onTap: () {
                                     AppHaptics.tick();
@@ -1096,8 +1097,8 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
                                     child: Text(
                                       queuedBehavior ==
                                               AgyQueuedMessageBehavior.steer
-                                          ? '立即'
-                                          : '排队',
+                                          ? tr('立即', 'Now')
+                                          : tr('排队', 'Queue'),
                                       style: theme.textTheme.labelMedium
                                           ?.copyWith(
                                             color:
@@ -1398,20 +1399,20 @@ class _PlusPanelBody extends ConsumerWidget {
     final activePerm = chat.sessionToolPermission ?? settings.toolPermission;
     final planOn = activeMode == AgyAgentMode.plan;
     final modeSummary = planOn
-        ? '计划模式 · ${activePerm.label}'
+        ? tr('计划模式 · ${activePerm.label}', 'Plan mode · ${activePerm.label}')
         : activePerm.label;
 
     final primaryTiles = [
-      ('gallery', AppIcons.gallery, '相册', 1),
-      ('camera', AppIcons.camera, '拍照', 3),
-      ('pick_file', AppIcons.fileNew, '附件', 4),
-      ('slash', AppIcons.command, '指令 /', 0),
+      ('gallery', AppIcons.gallery, tr('相册', 'Gallery'), 1),
+      ('camera', AppIcons.camera, tr('拍照', 'Camera'), 3),
+      ('pick_file', AppIcons.fileNew, tr('附件', 'Attach'), 4),
+      ('slash', AppIcons.command, tr('指令 /', 'Commands /'), 0),
     ];
 
     final secondaryTiles = [
-      ('mention', AppIcons.mention, '引用 @', 2),
-      ('files', AppIcons.files, '工作区文件', 5),
-      ('terminal', AppIcons.terminal, '终端', 6),
+      ('mention', AppIcons.mention, tr('引用 @', 'Mention @'), 2),
+      ('files', AppIcons.files, tr('工作区文件', 'Workspace files'), 5),
+      ('terminal', AppIcons.terminal, tr('终端', 'Terminal'), 6),
     ];
 
     return SafeArea(
@@ -1458,14 +1459,14 @@ class _PlusPanelBody extends ConsumerWidget {
               ),
             ),
             SheetGroup(
-              title: '本对话',
+              title: tr('本对话', 'This chat'),
               children: [
                 ListPageRow(
                   icon: activePerm.isHighRisk
                       ? AppIcons.permissionRisky
                       : AppIcons.permissions,
                   iconColor: activePerm.isHighRisk ? dsh.danger : null,
-                  title: '权限层级',
+                  title: tr('权限层级', 'Permission level'),
                   subtitle: modeSummary,
                   subtitleColor: activePerm.isHighRisk ? dsh.danger : null,
                   onTap: () => SheetNavigator.of(context).push(
@@ -1474,8 +1475,8 @@ class _PlusPanelBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: AppIcons.planMode,
-                  title: '计划模式 (Plan)',
-                  subtitle: planOn ? '已开启：只读调研，先出方案再执行' : '先调研并生成可审核的实施方案',
+                  title: tr('计划模式 (Plan)', 'Plan mode'),
+                  subtitle: planOn ? tr('已开启：只读调研，先出方案再执行', 'On: read-only research, plan first then execute') : tr('先调研并生成可审核的实施方案', 'Research first and produce a reviewable plan'),
                   trailing: LiquidToggle(
                     value: planOn,
                     onChanged: (v) => unawaited(
@@ -1496,32 +1497,32 @@ class _PlusPanelBody extends ConsumerWidget {
                 ),
                 ListPageRow(
                   icon: AppIcons.workspace,
-                  title: '工作区目录',
-                  value: selectedWs?.displayTitle ?? '默认工作区',
+                  title: tr('工作区目录', 'Workspace folders'),
+                  value: selectedWs?.displayTitle ?? tr('默认工作区', 'Default workspace'),
                   onTap: () => Navigator.of(context).pop('workspace'),
                 ),
                 ListPageRow(
                   icon: AppIcons.newFolder,
-                  title: '挂载额外目录 (--add-dir)',
+                  title: tr('挂载额外目录 (--add-dir)', 'Mount extra folder (--add-dir)'),
                   value: chat.additionalDirectories.isEmpty
                       ? null
-                      : '${chat.additionalDirectories.length} 个',
+                      : tr('${chat.additionalDirectories.length} 个', '${chat.additionalDirectories.length}'),
                   onTap: () => Navigator.of(context).pop('add_dir'),
                 ),
                 ListPageRow(
                   icon: AppIcons.diagnostics,
-                  title: '订阅额度与上下文 (/usage)',
-                  subtitle: '查看 5 小时 / 周剩余额度与上下文占用',
+                  title: tr('订阅额度与上下文 (/usage)', 'Subscription quota & context (/usage)'),
+                  subtitle: tr('查看 5 小时 / 周剩余额度与上下文占用', 'View remaining 5-hour / weekly quota and context usage'),
                   onTap: () => Navigator.of(context).pop('usage'),
                 ),
                 ListPageRow(
                   icon: AppIcons.phoneControl,
-                  title: '手机操控 (MCP)',
+                  title: tr('手机操控 (MCP)', 'Phone Control (MCP)'),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        phoneOn ? '已开启' : '未开启',
+                        phoneOn ? tr('已开启', 'On') : tr('未开启', 'Off'),
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: phoneOn ? dsh.success : dsh.textTertiary,
                         ),

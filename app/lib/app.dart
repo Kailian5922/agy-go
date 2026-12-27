@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'l10n/app_strings.dart';
 import 'runtime/runtime_models.dart';
 import 'state/chat_state.dart';
 import 'state/connection_state.dart';
@@ -168,6 +169,8 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
   bool? _fluid;
   bool? _hideStatusBar;
   bool? _keepScreenOn;
+  Locale? _glyphLocale;
+  bool? _lastIsEn;
   late ThemeData _light;
   late ThemeData _dark;
   bool _settled = false;
@@ -214,6 +217,28 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     }
   }
 
+  void _rebuildAll() {
+    void visit(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(visit);
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      (context as Element).visitChildren(visit);
+    });
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    final code = ref.read(settingsProvider).localeCode;
+    AppStrings.syncLocaleCode(code);
+    if (code == 'system') {
+      ref.invalidate(appStringsProvider);
+      setState(() {});
+    }
+  }
+
   @override
   void didChangeAccessibilityFeatures() => setState(() {});
 
@@ -251,6 +276,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     required double glassTransparency,
     required bool liquidDispersion,
     required double liquidIntensity,
+    required Locale glyphLocale,
     required bool instantPages,
     required bool fluid,
   }) {
@@ -259,6 +285,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
         glassTransparency == _glassTransparency &&
         liquidDispersion == _liquidDispersion &&
         liquidIntensity == _liquidIntensity &&
+        glyphLocale == _glyphLocale &&
         instantPages == _instantPages &&
         fluid == _fluid) {
       return;
@@ -273,6 +300,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _glassTransparency = glassTransparency;
     _liquidDispersion = liquidDispersion;
     _liquidIntensity = liquidIntensity;
+    _glyphLocale = glyphLocale;
     _instantPages = instantPages;
     _fluid = fluid;
     _light = buildLightTheme(
@@ -281,7 +309,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       glassTransparency: glassTransparency,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
-      glyphLocale: const Locale('zh', 'CN'),
+      glyphLocale: glyphLocale,
       instantPages: instantPages,
       fluid: fluid,
     );
@@ -291,7 +319,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       glassTransparency: glassTransparency,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
-      glyphLocale: const Locale('zh', 'CN'),
+      glyphLocale: glyphLocale,
       instantPages: instantPages,
       fluid: fluid,
     );
@@ -304,6 +332,10 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     ref.watch(backgroundKeepAliveBridgeProvider);
     ref.watch(autoShizukuKeepAliveBridgeProvider);
     final settings = ref.watch(settingsProvider);
+    final appStrings = ref.watch(appStringsProvider);
+    if (_lastIsEn != null && _lastIsEn != appStrings.isEn) _rebuildAll();
+    _lastIsEn = appStrings.isEn;
+    final resolvedLocale = AppStrings.resolveLocale(settings.localeCode);
     final foreground = ref.watch(appForegroundProvider);
     final chatBusy = ref.watch(
       chatProvider.select((c) => c.hasAnyRunningSession),
@@ -324,7 +356,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
           ? AppAccent.fromSeedColor(
               Color(settings.customAccentColor!),
               id: settings.wallpaperDynamicColor ? 'wallpaper' : 'custom',
-              label: settings.wallpaperDynamicColor ? '壁纸取色' : '自定义',
+              label: settings.wallpaperDynamicColor ? tr('壁纸取色', 'Wallpaper') : tr('自定义', 'Custom'),
               labelEn: settings.wallpaperDynamicColor ? 'Wallpaper' : 'Custom',
             )
           : AppAccent.fromId(settings.accent),
@@ -332,6 +364,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       glassTransparency: settings.glassTransparency,
       liquidDispersion: settings.liquidDispersion,
       liquidIntensity: settings.liquidIntensity,
+      glyphLocale: resolvedLocale,
       instantPages: reduced,
       fluid: fluid,
     );
@@ -352,16 +385,19 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
               curve: AppMotion.std,
             )
           : const AnimationStyle(duration: Duration.zero),
-      locale: settings.locale ?? const Locale('zh', 'CN'),
+      locale: resolvedLocale,
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      builder: (context, child) => AppWallpaperScope(
-        path: settings.wallpaperPath,
-        opacity: settings.wallpaperOpacity,
-        child: AppMotionScope(
-          key: _layersKey,
-          fluid: fluid,
-          child: MirroredSideInsets(child: child!),
+      builder: (context, child) => AppStringsScope(
+        strings: appStrings,
+        child: AppWallpaperScope(
+          path: settings.wallpaperPath,
+          opacity: settings.wallpaperOpacity,
+          child: AppMotionScope(
+            key: _layersKey,
+            fluid: fluid,
+            child: MirroredSideInsets(child: child!),
+          ),
         ),
       ),
       home: widget.home ?? const HomeShell(),

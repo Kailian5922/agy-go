@@ -1,5 +1,6 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -202,7 +203,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             RuntimePhase.installed => '已安装（未运行）',
             RuntimePhase.starting => '正在启动本机引擎…',
             RuntimePhase.running => '运行中 (127.0.0.1:${st.port ?? '-'})',
-            RuntimePhase.stopping => '正在停止…',
+            RuntimePhase.stopping => tr('正在停止…', 'Stopping…'),
             RuntimePhase.error => st.error ?? '引擎启动异常',
           };
 
@@ -220,7 +221,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
     );
 
     return AppPage.list(
-      title: '本机引擎',
+      title: tr('本机引擎', 'Local Engine'),
       subtitle: const Text('直接在本机运行官方 Google Antigravity CLI（免 Root）'),
       actions: [
         GlassIconButton(
@@ -354,7 +355,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                               .read(localRuntimeProvider.notifier)
                               .reset(keepHome: true),
                     icon: const Icon(AppIcons.restart, size: 16),
-                    label: singleLineLabel('重置'),
+                    label: singleLineLabel(tr('重置', 'Reset')),
                   ),
                 ),
             ],
@@ -391,9 +392,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               icon: AppIcons.terminal,
               tint: 5,
               title: '运行模式',
-              segments: const [
+              segments: [
                 PillSegment(LocalRuntimeMode.appine, 'Appine Debian'),
-                PillSegment(LocalRuntimeMode.nativeBionic, '原生运行'),
+                PillSegment(LocalRuntimeMode.nativeBionic, tr('原生运行', 'Native')),
                 PillSegment(LocalRuntimeMode.proot, 'PRoot Ubuntu'),
               ],
               selected: settings.localRuntimeMode,
@@ -689,7 +690,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             ),
             InfoRow(label: '设备架构', value: st.abi, mono: true),
             if (st.workspacePath != null)
-              InfoRow(label: '默认工作区', value: st.workspacePath!, mono: true),
+              InfoRow(label: tr('默认工作区', 'Default workspace'), value: st.workspacePath!, mono: true),
           ],
         ),
 
@@ -741,7 +742,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                           showBriefNotice(context, '已复制日志');
                         },
                         child: Text(
-                          '复制',
+                          tr('复制', 'Copy'),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: theme.colorScheme.primary,
                           ),
