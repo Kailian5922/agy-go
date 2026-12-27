@@ -217,6 +217,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     double glassTransparency = 1.0,
     bool liquidDispersion = false,
     double liquidIntensity = 0.7,
+    bool reducedGlass = false,
   }) {
     final style =
         glassStyle ??
@@ -258,6 +259,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       glassTransparency: t,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
+      reducedGlass: reducedGlass,
       chrome: liquid
           ? GlassStyle(
               fill: white.withValues(alpha: chromeAlpha),
@@ -417,6 +419,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     double glassTransparency = 1.0,
     bool liquidDispersion = false,
     double liquidIntensity = 0.7,
+    bool reducedGlass = false,
   }) {
     final style =
         glassStyle ??
@@ -459,6 +462,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       glassTransparency: t,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
+      reducedGlass: reducedGlass,
       chrome: liquid
           ? GlassStyle(
               fill: smoke.withValues(alpha: chromeAlpha),

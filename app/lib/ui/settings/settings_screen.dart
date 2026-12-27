@@ -2066,15 +2066,11 @@ class PermissionPage extends ConsumerWidget {
 
     return AppPage.list(
       title: tr('权限层级', 'Permission level'),
-      subtitle: const Text(
-        '遵循 Antigravity 官方四级权限预设，同步写入 ~/.gemini/antigravity-cli/settings.json',
-      ),
+      subtitle: Text(context.tr('遵循 Antigravity 官方四级权限预设，同步写入 ~/.gemini/antigravity-cli/settings.json', 'Follows the 4 official Antigravity presets, synced to ~/.gemini/antigravity-cli/settings.json')),
       children: [
         SettingsSection(
           title: tr('Antigravity 官方权限预设', 'Antigravity official permission presets'),
-          footer: const Text(
-            '「完全放行」会在启动本机 agy 时附加 --dangerously-skip-permissions 并跳过常规工具审批；手机操控的银行/支付安全闸门仍独立强制生效。',
-          ),
+          footer: Text(context.tr('「完全放行」会在启动本机 agy 时附加 --dangerously-skip-permissions 并跳过常规工具审批；手机操控的银行/支付安全闸门仍独立强制生效。', '"Full Allow" passes --dangerously-skip-permissions to local agy and skips normal tool prompts; banking/payment SafetyGate remains enforced.')),
           children: [
             for (final perm in AgyToolPermission.values)
               ListPageRow(
@@ -2100,10 +2096,10 @@ class PermissionPage extends ConsumerWidget {
                   if (perm.isHighRisk && settings.toolPermission != perm) {
                     final confirmed = await confirmHighRiskAction(
                       context,
-                      title: '将「完全放行」设为默认？',
+                      title: context.tr('将「完全放行」设为默认？', 'Set "Full Allow" as default?'),
                       body:
-                          '开启后每次启动本机 Antigravity CLI 与新建对话都将跳过命令、改文件、联网和 MCP 的逐次确认。仅建议在受控工作区内启用。',
-                      confirmLabel: '确认开启',
+                          context.tr('开启后每次启动本机 Antigravity CLI 与新建对话都将跳过命令、改文件、联网和 MCP 的逐次确认。仅建议在受控工作区内启用。', 'Local agy and new chats will skip confirmation for commands, file edits, network, and MCP. Only recommended in trusted workspaces.'),
+                      confirmLabel: context.tr('确认开启', 'Enable'),
                     );
                     if (!confirmed) return;
                   }
@@ -2113,13 +2109,13 @@ class PermissionPage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '工作流与细粒度规则',
+          title: context.tr('工作流与细粒度规则', 'Workflow & Fine-Grained Rules'),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.planMode,
               tint: SettingsHues.ai,
-              title: '默认开启计划模式（/plan）',
-              subtitle: '只读调研并先输出实施方案，经你同意后再修改代码',
+              title: context.tr('默认开启计划模式（/plan）', 'Start in Plan Mode (/plan)'),
+              subtitle: context.tr('只读调研并先输出实施方案，经你同意后再修改代码', 'Read-only analysis & plan before editing code'),
               value: isPlan,
               onChanged: (v) => unawaited(
                 notifier.setAgentMode(
@@ -2130,10 +2126,10 @@ class PermissionPage extends ConsumerWidget {
             SettingsSegmentTile<AgyQueuedMessageBehavior>(
               icon: AppIcons.queued,
               tint: SettingsHues.ai,
-              title: '生成中再发消息',
-              segments: const [
-                PillSegment(AgyQueuedMessageBehavior.queue, '排队等本轮完'),
-                PillSegment(AgyQueuedMessageBehavior.steer, '立即中断发送'),
+              title: context.tr('生成中再发消息', 'Send While Generating'),
+              segments: [
+                PillSegment(AgyQueuedMessageBehavior.queue, context.tr('排队等本轮完', 'Queue')),
+                PillSegment(AgyQueuedMessageBehavior.steer, context.tr('立即中断发送', 'Interrupt & send')),
               ],
               selected: settings.queuedBehavior,
               onChanged: (v) => unawaited(notifier.setQueuedBehavior(v)),
@@ -2141,8 +2137,8 @@ class PermissionPage extends ConsumerWidget {
             SettingsSwitchTile(
               icon: AppIcons.folderOpen,
               tint: SettingsHues.ai,
-              title: '允许访问工作区外目录',
-              subtitle: '对应 settings.json 的 allowNonWorkspaceAccess',
+              title: context.tr('允许访问工作区外目录', 'Allow Access Outside Workspace'),
+              subtitle: context.tr('对应 settings.json 的 allowNonWorkspaceAccess', 'Maps to allowNonWorkspaceAccess in settings.json'),
               value: settings.allowNonWorkspaceAccess,
               onChanged: (v) => unawaited(notifier.setAllowNonWorkspaceAccess(v)),
             ),
@@ -2150,7 +2146,7 @@ class PermissionPage extends ConsumerWidget {
               icon: AppIcons.configure,
               tint: SettingsHues.ai,
               title: tr('高级规则（allow / ask / deny）', 'Advanced rules (allow / ask / deny)'),
-              subtitle: '按命令、文件路径、域名与 MCP 工具精细控制 settings.json',
+              subtitle: context.tr('按命令、文件路径、域名与 MCP 工具精细控制 settings.json', 'Fine-grained command, path, domain & MCP rules in settings.json'),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const AgyEngineParamsPage(),
@@ -2160,13 +2156,13 @@ class PermissionPage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '手机操控安全闸门',
+          title: context.tr('手机操控安全闸门', 'Phone Control SafetyGate'),
           children: [
             SettingsTile(
               icon: AppIcons.phoneControl,
               tint: SettingsHues.abilities,
-              title: '手机操控 SafetyGate 三档规则',
-              subtitle: '银行/支付/密码应用强制拦截设置',
+              title: context.tr('手机操控 SafetyGate 三档规则', 'Phone Control SafetyGate Modes'),
+              subtitle: context.tr('银行/支付/密码应用强制拦截设置', 'Banking, payment & password protection rules'),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PhoneControlScreen(),
@@ -2219,7 +2215,7 @@ class _NotificationSettingsPageState
         .read(liveActivityChannelProvider)
         .openLiveSettings();
     if (mounted && !opened) {
-      showBriefNotice(context, '无法直接打开系统页面，请在系统设置中手动开启实时活动');
+      showBriefNotice(context, context.tr('无法直接打开系统页面，请在系统设置中手动开启实时活动', 'Cannot open system page — enable Live Updates manually in Settings'));
     }
   }
 
@@ -2228,7 +2224,7 @@ class _NotificationSettingsPageState
         .read(liveActivityChannelProvider)
         .openNotificationSettings();
     if (mounted && !opened) {
-      showBriefNotice(context, '无法打开系统通知设置');
+      showBriefNotice(context, context.tr('无法打开系统通知设置', 'Cannot open system notification settings'));
     }
   }
 
@@ -2252,38 +2248,42 @@ class _NotificationSettingsPageState
         live != null && !live.unknown && live.blockedBySystemNotifications;
 
     return AppPage.list(
-      title: '通知与胶囊提醒',
-      subtitle: const Text('实时活动胶囊、灵动岛 / 流体云进度展示，以及后台完成与审批提醒'),
+      title: context.tr('通知与胶囊提醒', 'Notifications & Live Capsule'),
+      subtitle: Text(context.tr('实时活动胶囊、灵动岛 / 流体云进度展示，以及后台完成与审批提醒', 'Live Activity capsule, progress updates & background alerts')),
       children: [
         if (systemNotifOff)
           _NotificationBanner(
             icon: AppIcons.notificationsOff,
-            title: '系统通知已被关闭',
-            text: '请先在系统设置中允许 AGY Go 发送通知，否则后台提醒与状态栏胶囊均无法显示。',
-            actionLabel: '前往开启',
+            title: context.tr('系统通知已被关闭', 'Notifications Are Disabled'),
+            text: context.tr('请先在系统设置中允许 AGY Go 发送通知，否则后台提醒与状态栏胶囊均无法显示。', 'Allow notifications for AGY Go in system settings to receive alerts and live capsules.'),
+            actionLabel: context.tr('前往开启', 'Open Settings'),
             onAction: () => unawaited(_openNotificationSettings()),
           ),
         if (liveBlocked)
           _NotificationBanner(
             icon: AppIcons.notificationsOff,
-            title: '系统没有允许实时活动',
-            text: '请在系统设置里为 AGY Go 打开「实时活动」（部分机型叫「在流体云中显示」或「超级岛通知」）。',
-            actionLabel: '前往开启',
+            title: context.tr('系统没有允许实时活动', 'Live Updates Not Allowed'),
+            text: context.tr('请在系统设置里为 AGY Go 打开「实时活动」（部分机型叫「在流体云中显示」或「超级岛通知」）。', 'Enable "Live Updates" (or Fluid Cloud / HyperIsland) for AGY Go in system settings.'),
+            actionLabel: context.tr('前往开启', 'Open Settings'),
             onAction: () => unawaited(_openLiveSettings()),
           ),
         SettingsSection(
-          title: '实时活动（胶囊通知）',
-          footer: const Text(
-            'Android 16 实时活动（Live Updates）：小米 HyperOS 3.1+（超级岛）、OPPO / 一加 ColorOS 16（流体云）、荣耀 MagicOS 10（灵动胶囊）和 Pixel 会自动放进状态栏胶囊或灵动岛；vivo 原子岛和三星 Now Bar 目前仅对厂商合作应用开放。',
-          ),
+          title: context.tr('实时活动（胶囊通知）', 'Live Updates (Capsule)'),
+          footer: Text(context.tr('Android 16 实时活动（Live Updates）：小米 HyperOS 3.1+（超级岛）、OPPO / 一加 ColorOS 16（流体云）、荣耀 MagicOS 10（灵动胶囊）和 Pixel 会自动放进状态栏胶囊或灵动岛；vivo 原子岛和三星 Now Bar 目前仅对厂商合作应用开放。', 'Android 16 Live Updates appear as status bar capsules on Pixel, HyperOS 3.1+, ColorOS 16, and MagicOS 10.')),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.providers,
               tint: SettingsHues.ai,
-              title: '显示实时活动',
+              title: context.tr('显示实时活动', 'Show Live Updates'),
               subtitle: liveSupported
-                  ? '干活、等你确认、操作手机时，显示在状态栏胶囊和锁屏上；支持的手机会自动进入灵动岛'
-                  : '这台手机的系统还不支持 Android 16 实时活动（当前 API ${live.sdk}）',
+                  ? context.tr(
+                      '干活、等你确认、操作手机时，显示在状态栏胶囊和锁屏上；支持的手机会自动进入灵动岛',
+                      'Shows running tasks, approvals & phone control on status bar / lock screen',
+                    )
+                  : context.tr(
+                      '这台手机的系统还不支持 Android 16 实时活动（当前 API ${live.sdk}）',
+                      'Android 16 Live Updates not supported on API ${live.sdk}',
+                    ),
               value: settings.liveActivityEnabled && liveSupported,
               onChanged: liveSupported
                   ? (v) => unawaited(notifier.setLiveActivityEnabled(v))
@@ -2297,15 +2297,15 @@ class _NotificationSettingsPageState
                     ? AppIcons.warning
                     : AppIcons.info,
                 tint: live.allowed ? 4 : SettingsHues.general,
-                title: '系统胶囊状态',
+                title: context.tr('系统胶囊状态', 'Live Capsule Status'),
                 value: Text(
                   live.allowed
                       ? (live.xiaomiFocus
-                            ? '已就绪（HyperOS 焦点）'
-                            : '已就绪（Live Updates）')
+                            ? context.tr('已就绪（HyperOS 焦点）', 'Ready (HyperOS)')
+                            : context.tr('已就绪（Live Updates）', 'Ready (Live Updates)'))
                       : live.supported
-                      ? '待系统开启'
-                      : '暂不支持',
+                      ? context.tr('待系统开启', 'Needs permission')
+                      : context.tr('暂不支持', 'Unsupported'),
                   style: TextStyle(
                     color: live.allowed
                         ? dsh.success
@@ -2321,55 +2321,53 @@ class _NotificationSettingsPageState
           ],
         ),
         SettingsSection(
-          title: '后台通知事件',
-          footer: const Text(
-            '仅在 AGY Go 退到后台或锁屏时推送常规系统提醒；前台聊天时不会打扰。',
-          ),
+          title: context.tr('后台通知事件', 'Background Events'),
+          footer: Text(context.tr('仅在 AGY Go 退到后台或锁屏时推送常规系统提醒；前台聊天时不会打扰。', 'Normal notifications are only sent when AGY Go is in the background or locked.')),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.approval,
               tint: 3,
-              title: '等待审批确认时高优提醒',
-              subtitle: '工具执行或命令需要你点击允许时发出高优先级通知',
+              title: context.tr('等待审批确认时高优提醒', 'Urgent Approval Alerts'),
+              subtitle: context.tr('工具执行或命令需要你点击允许时发出高优先级通知', 'High-priority alert when a tool or command needs approval'),
               value: settings.notifyOnApproval,
               onChanged: (v) => unawaited(notifier.setNotifyOnApproval(v)),
             ),
             SettingsSwitchTile(
               icon: AppIcons.notificationsOn,
               tint: SettingsHues.general,
-              title: '长任务回复完成提醒',
-              subtitle: '一轮生成结束后推送完成通知',
+              title: context.tr('长任务回复完成提醒', 'Turn Complete Alerts'),
+              subtitle: context.tr('一轮生成结束后推送完成通知', 'Notify when a long response finishes'),
               value: settings.notifyOnTurnComplete,
               onChanged: (v) => unawaited(notifier.setNotifyOnTurnComplete(v)),
             ),
           ],
         ),
         SettingsSection(
-          title: '系统设置与调试',
+          title: context.tr('系统设置与调试', 'System Settings & Test'),
           footer: Text(
-            '锁屏隐藏敏感内容时，系统只显示脱敏摘要（如「AGY Go 正在干活」），不会暴露对话标题与内容。',
+            context.tr('锁屏隐藏敏感内容时，系统只显示脱敏摘要（如「AGY Go 正在干活」），不会暴露对话标题与内容。', 'When lock screen redaction is on, only a generic summary is shown without chat titles or text.'),
             style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
           ),
           children: [
             SettingsTile(
               icon: AppIcons.configure,
               tint: SettingsHues.general,
-              title: '打开系统实时活动设置',
-              subtitle: '在系统设置中放行「实时活动 / 流体云 / 超级岛」开关',
+              title: context.tr('打开系统实时活动设置', 'Open Live Updates Settings'),
+              subtitle: context.tr('在系统设置中放行「实时活动 / 流体云 / 超级岛」开关', 'Allow Live Updates / Fluid Cloud / HyperIsland'),
               onTap: () => unawaited(_openLiveSettings()),
             ),
             SettingsTile(
               icon: AppIcons.notifications,
               tint: SettingsHues.general,
-              title: '打开系统通知设置',
-              subtitle: '管理通知渠道、横幅和锁屏显示方式',
+              title: context.tr('打开系统通知设置', 'Open Notification Settings'),
+              subtitle: context.tr('管理通知渠道、横幅和锁屏显示方式', 'Manage channels, banners & lock screen display'),
               onTap: () => unawaited(_openNotificationSettings()),
             ),
             SettingsTile(
               icon: AppIcons.providers,
               tint: SettingsHues.ai,
-              title: '发送测试胶囊通知（10 秒）',
-              subtitle: '立即在状态栏胶囊 / 灵动岛预览实时活动效果',
+              title: context.tr('发送测试胶囊通知（10 秒）', 'Send Test Live Capsule (10s)'),
+              subtitle: context.tr('立即在状态栏胶囊 / 灵动岛预览实时活动效果', 'Preview a Live Update capsule right now'),
               onTap: () async {
                 final accentColor =
                     AppAccent.fromId(settings.accent).seed.toARGB32();
@@ -2378,13 +2376,13 @@ class _NotificationSettingsPageState
                     .preview(accentColor: accentColor);
                 if (!context.mounted) return;
                 if (ok) {
-                  showBriefNotice(context, '已发送 10 秒实时活动胶囊，可下拉或切回桌面查看');
+                  showBriefNotice(context, context.tr('已发送 10 秒实时活动胶囊，可下拉或切回桌面查看', 'Sent 10s test live capsule'));
                 } else {
                   showBriefNotice(
                     context,
                     live?.supported == true
-                        ? '系统尚未允许实时活动，请先点击上方「前往开启」'
-                        : '当前系统不支持实时活动胶囊（需 Android 16+ 或 HyperOS 焦点权限）',
+                        ? context.tr('系统尚未允许实时活动，请先点击上方「前往开启」', 'Live Updates not permitted yet — tap Open Settings above')
+                        : context.tr('当前系统不支持实时活动胶囊（需 Android 16+ 或 HyperOS 焦点权限）', 'Live capsules require Android 16+ or HyperOS'),
                   );
                 }
               },
@@ -2392,15 +2390,15 @@ class _NotificationSettingsPageState
             SettingsTile(
               icon: AppIcons.notificationsOn,
               tint: SettingsHues.general,
-              title: '发送测试普通通知',
-              subtitle: '检查常规通知栏提醒与权限是否正常放行',
+              title: context.tr('发送测试普通通知', 'Send Test Notification'),
+              subtitle: context.tr('检查常规通知栏提醒与权限是否正常放行', 'Verify standard notification delivery'),
               onTap: () async {
                 await ref.read(systemToolsProvider.notifier).notifyTurnEvent(
-                  title: 'AGY Go 通知测试',
-                  body: '当后台任务完成或等待审批时，你将收到类似提醒。',
+                  title: context.tr('AGY Go 通知测试', 'AGY Go Test Notification'),
+                  body: context.tr('当后台任务完成或等待审批时，你将收到类似提醒。', 'You will receive alerts like this when tasks finish or need approval.'),
                   urgent: false,
                 );
-                if (context.mounted) showBriefNotice(context, '已发送测试通知');
+                if (context.mounted) showBriefNotice(context, context.tr('已发送测试通知', 'Test notification sent'));
               },
             ),
           ],
@@ -2496,31 +2494,31 @@ class VoiceSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final voice = ref.watch(voiceProvider);
     return AppPage.list(
-      title: '语音与朗读',
-      subtitle: const Text('调用 Android 系统语音识别听写与系统 TTS 朗读'),
+      title: context.tr('语音与朗读', 'Voice & Read Aloud'),
+      subtitle: Text(context.tr('调用 Android 系统语音识别听写与系统 TTS 朗读', 'Uses Android speech recognition and TTS')),
       children: [
         SettingsSection(
-          title: '语音测试',
+          title: context.tr('语音测试', 'Voice Test'),
           children: [
             SettingsTile(
               icon: AppIcons.readAloud,
               tint: SettingsHues.abilities,
-              title: voice.isSpeaking ? '停止测试朗读' : '试听语音朗读',
-              subtitle: '验证 Android 系统 TTS 引擎是否就绪',
+              title: voice.isSpeaking ? context.tr('停止测试朗读', 'Stop Test Speech') : context.tr('试听语音朗读', 'Test Read Aloud'),
+              subtitle: context.tr('验证 Android 系统 TTS 引擎是否就绪', 'Check if Android TTS engine is ready'),
               onTap: () {
                 final ctrl = ref.read(voiceProvider.notifier);
                 if (voice.isSpeaking) {
                   ctrl.stopSpeaking();
                 } else {
-                  ctrl.speak('你好，AGY Go 语音朗读已准备就绪。');
+                  ctrl.speak(context.tr('你好，AGY Go 语音朗读已准备就绪。', 'Hello, AGY Go read aloud is ready.'));
                 }
               },
             ),
             SettingsTile(
               icon: AppIcons.voice,
               tint: SettingsHues.abilities,
-              title: voice.isListening ? '停止语音听写' : '测试语音听写',
-              subtitle: voice.error ?? '在聊天输入框右侧直接点击麦克风即可听写',
+              title: voice.isListening ? context.tr('停止语音听写', 'Stop Dictation') : context.tr('测试语音听写', 'Test Dictation'),
+              subtitle: voice.error ?? context.tr('在聊天输入框右侧直接点击麦克风即可听写', 'Tap the mic icon in chat input to dictate'),
               onTap: () => ref.read(voiceProvider.notifier).toggleListening(),
             ),
           ],
@@ -2679,38 +2677,38 @@ class DiagnosticsPage extends ConsumerWidget {
     final logs = runtime.logs.join('\n');
 
     return AppPage.list(
-      title: '诊断与日志',
-      subtitle: const Text('所有引擎输出均已自动脱敏凭据与密钥'),
+      title: context.tr('诊断与日志', 'Diagnostics & Logs'),
+      subtitle: Text(context.tr('所有引擎输出均已自动脱敏凭据与密钥', 'All engine output automatically redacts tokens & keys')),
       actions: [
         GlassIconButton(
           icon: AppIcons.copy,
-          tooltip: '复制日志',
+          tooltip: context.tr('复制日志', 'Copy logs'),
           onPressed: logs.isEmpty
               ? null
               : () {
                   Clipboard.setData(ClipboardData(text: logs));
-                  showBriefNotice(context, '已复制脱敏日志');
+                  showBriefNotice(context, context.tr('已复制脱敏日志', 'Copied redacted logs'));
                 },
         ),
       ],
       children: [
         SettingsSection(
-          title: '本机运行摘要',
+          title: context.tr('本机运行摘要', 'Local Runtime Summary'),
           children: [
-            InfoRow(label: '阶段', value: runtime.status.phase.name, mono: true),
-            InfoRow(label: '架构', value: runtime.status.abi, mono: true),
+            InfoRow(label: context.tr('阶段', 'Phase'), value: runtime.status.phase.name, mono: true),
+            InfoRow(label: context.tr('架构', 'ABI'), value: runtime.status.abi, mono: true),
             InfoRow(
               label: tr('模式', 'Mode'),
               value: runtime.status.executionMode,
               mono: true,
             ),
             InfoRow(
-              label: 'agy 版本',
-              value: runtime.status.installedVersion ?? '未安装',
+              label: context.tr('agy 版本', 'agy version'),
+              value: runtime.status.installedVersion ?? context.tr('未安装', 'Not installed'),
               mono: true,
             ),
             InfoRow(
-              label: '存储权限',
+              label: context.tr('存储权限', 'Storage access'),
               value: runtime.storage.granted ? 'granted' : 'denied',
               mono: true,
             ),
@@ -2727,7 +2725,7 @@ class DiagnosticsPage extends ConsumerWidget {
               padding: const EdgeInsets.all(14),
               child: logs.isEmpty
                   ? Text(
-                      '暂无日志输出。启动或安装本机引擎后将在此实时显示。',
+                      context.tr('暂无日志输出。启动或安装本机引擎后将在此实时显示。', 'No logs yet. Output will appear here when the local engine runs.'),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: dsh.textTertiary,
                       ),
@@ -2757,7 +2755,7 @@ class AboutPage extends ConsumerWidget {
     final dsh = DshColors.of(context);
 
     return AppPage.list(
-      title: '关于 AGY Go',
+      title: context.tr('关于 AGY Go', 'About AGY Go'),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
@@ -2775,7 +2773,7 @@ class AboutPage extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                '面向 Google Antigravity CLI 的手机本机 & SSH 远程原生客户端。直连官方二进制与官方 ACP 协议，零反代、零转发。',
+                context.tr('面向 Google Antigravity CLI 的手机本机 & SSH 远程原生客户端。直连官方二进制与官方 ACP 协议，零反代、零转发。', 'Native Android on-device & SSH client for Google Antigravity CLI (agy). Connects directly via official ACP with zero proxy.'),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: dsh.textTertiary,
@@ -2786,16 +2784,16 @@ class AboutPage extends ConsumerWidget {
           ),
         ),
         SettingsSection(
-          title: '开源与致谢',
+          title: context.tr('开源与致谢', 'Open Source & Credits'),
           children: [
-            const InfoRow(label: '开源协议', value: 'GNU AGPL-3.0'),
-            const InfoRow(label: 'Linux 用户态运行时', value: 'Appine (AGPL-3.0-or-later)'),
-            const InfoRow(label: 'UI 与工作区参考', value: 'DSH Go (AGPL-3.0)'),
-            const InfoRow(label: '图标与等宽字体', value: 'Phosphor (MIT) · JetBrains Mono'),
+            InfoRow(label: context.tr('开源协议', 'License'), value: 'GNU AGPL-3.0'),
+            InfoRow(label: context.tr('Linux 用户态运行时', 'Linux Runtime'), value: 'Appine (AGPL-3.0-or-later)'),
+            InfoRow(label: context.tr('UI 与工作区参考', 'UI Reference'), value: 'DSH Go (AGPL-3.0)'),
+            InfoRow(label: context.tr('图标与等宽字体', 'Icons & Font'), value: 'Phosphor (MIT) · JetBrains Mono'),
             SettingsTile(
               icon: AppIcons.openLink,
               tint: SettingsHues.help,
-              title: 'GitHub 仓库',
+              title: context.tr('GitHub 仓库', 'GitHub Repository'),
               subtitle: 'Kailian5922/agy-go',
               onTap: () => unawaited(
                 launchUrl(
@@ -2807,8 +2805,8 @@ class AboutPage extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.checkUpdate,
               tint: SettingsHues.help,
-              title: '检查应用更新',
-              subtitle: '查询最新版本并在应用内下载安装',
+              title: context.tr('检查应用更新', 'Check for Updates'),
+              subtitle: context.tr('查询最新版本并在应用内下载安装', 'Check latest release and install in-app'),
               onTap: () => unawaited(showUpdateSheet(context, ref)),
             ),
           ],
@@ -2846,14 +2844,17 @@ class _UpdateSheetBody extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHeader('检查应用更新'),
+            SheetHeader(context.tr('检查应用更新', 'Check for Updates')),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '当前版本：v${sys.device.versionName} (build ${sys.device.versionCode})',
+                    context.tr(
+                      '当前版本：v${sys.device.versionName} (build ${sys.device.versionCode})',
+                      'Current version: v${sys.device.versionName} (build ${sys.device.versionCode})',
+                    ),
                     style: AppType.monoLabel(color: dsh.textTertiary),
                   ),
                   const SizedBox(height: 12),
@@ -2866,8 +2867,8 @@ class _UpdateSheetBody extends ConsumerWidget {
                     if (sys.updateError != null) ...[
                       Text(
                         rel != null
-                            ? '操作失败：${sys.updateError}'
-                            : '检查失败：${sys.updateError}',
+                            ? context.tr('操作失败：${sys.updateError}', 'Action failed: ${sys.updateError}')
+                            : context.tr('检查失败：${sys.updateError}', 'Check failed: ${sys.updateError}'),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: dsh.danger,
                         ),
@@ -2876,7 +2877,9 @@ class _UpdateSheetBody extends ConsumerWidget {
                     ],
                     if (rel != null) ...[
                       Text(
-                        rel.isNewer ? '发现新版本 ${rel.tagName}' : '当前已是最新版本',
+                        rel.isNewer
+                            ? context.tr('发现新版本 ${rel.tagName}', 'Update available: ${rel.tagName}')
+                            : context.tr('当前已是最新版本', 'You are up to date'),
                         style: theme.textTheme.titleMedium,
                       ),
                       if (rel.releaseNotes.isNotEmpty) ...[
@@ -2901,7 +2904,7 @@ class _UpdateSheetBody extends ConsumerWidget {
                                 )
                               : const Icon(AppIcons.download, size: 18),
                           label: Text(
-                            sys.installingUpdate ? '下载安装中…' : '下载并安装更新',
+                            sys.installingUpdate ? context.tr('下载安装中…', 'Downloading…') : context.tr('下载并安装更新', 'Download & Install'),
                           ),
                           onPressed: sys.installingUpdate
                               ? null
@@ -2914,7 +2917,7 @@ class _UpdateSheetBody extends ConsumerWidget {
                       else
                         OutlinedButton.icon(
                           icon: const Icon(AppIcons.refresh, size: 17),
-                          label: const Text('重新检查'),
+                          label: Text(context.tr('重新检查', 'Check Again')),
                           onPressed: () => unawaited(
                             ref
                                 .read(systemToolsProvider.notifier)
@@ -2924,7 +2927,7 @@ class _UpdateSheetBody extends ConsumerWidget {
                     ] else if (sys.updateError != null)
                       OutlinedButton.icon(
                         icon: const Icon(AppIcons.refresh, size: 17),
-                        label: const Text('重新检查'),
+                        label: Text(context.tr('重新检查', 'Check Again')),
                         onPressed: () => unawaited(
                           ref
                               .read(systemToolsProvider.notifier)

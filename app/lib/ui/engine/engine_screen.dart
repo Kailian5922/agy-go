@@ -59,7 +59,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('安全清理损坏插件 / MCP'),
+          title: Text(context.tr('安全清理损坏插件 / MCP', 'Clean Broken Plugins / MCP')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -73,28 +73,28 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                 value: clearPlugins,
                 onChanged: (v) =>
                     setDialogState(() => clearPlugins = v ?? true),
-                title: const Text('清理已安装插件配置（推荐）'),
-                subtitle: const Text('备份并重置 plugins 目录与 config.json 插件项'),
+                title: Text(context.tr('清理已安装插件配置（推荐）', 'Reset installed plugins (Recommended)')),
+                subtitle: Text(context.tr('备份并重置 plugins 目录与 config.json 插件项', 'Backs up and resets plugins dir & config.json entries')),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: clearMcp,
                 onChanged: (v) => setDialogState(() => clearMcp = v ?? false),
-                title: const Text('同时重置自定义 MCP 配置'),
-                subtitle: const Text('备份并清空 mcp_config.json'),
+                title: Text(context.tr('同时重置自定义 MCP 配置', 'Also reset custom MCP config')),
+                subtitle: Text(context.tr('备份并清空 mcp_config.json', 'Backs up and clears mcp_config.json')),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(context.tr('取消', 'Cancel')),
             ),
             FilledButton(
               onPressed: (!clearPlugins && !clearMcp)
                   ? null
                   : () => Navigator.pop(ctx, true),
-              child: const Text('备份并清理'),
+              child: Text(context.tr('备份并清理', 'Backup & Clean')),
             ),
           ],
         ),
@@ -130,18 +130,18 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
       final confirmed = await showAppDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('开启根目录维护模式？'),
+          title: Text(context.tr('开启根目录维护模式？', 'Enable Root Maintenance Mode?')),
           content: const Text(
             '开启后将立即停止本机引擎并锁定启动入口，同时通过 Android 系统文件框架（DocumentsProvider）临时向 MT 管理器 / Material Files 等外部文件管理器开放完整配置与容器目录（files/），用于抢修坏掉的配置或文件。\n\n抢修完成后请务必关闭开关以收回外部访问授权。',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(context.tr('取消', 'Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('停机并开启'),
+              child: Text(context.tr('停机并开启', 'Stop & Enable')),
             ),
           ],
         ),
@@ -196,15 +196,15 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
     };
 
     final phaseText = st.maintenanceModeEnabled
-        ? '维护模式已开启（引擎已锁定停机）'
+        ? context.tr('维护模式已开启（引擎已锁定停机）', 'Maintenance mode active (engine locked)')
         : switch (st.phase) {
-            RuntimePhase.notInstalled => '未安装官方 agy',
-            RuntimePhase.installing => '正在安装本机引擎…',
-            RuntimePhase.installed => '已安装（未运行）',
-            RuntimePhase.starting => '正在启动本机引擎…',
+            RuntimePhase.notInstalled => context.tr('未安装官方 agy', 'Official agy not installed'),
+            RuntimePhase.installing => context.tr('正在安装本机引擎…', 'Installing local engine…'),
+            RuntimePhase.installed => context.tr('已安装（未运行）', 'Installed (stopped)'),
+            RuntimePhase.starting => context.tr('正在启动本机引擎…', 'Starting local engine…'),
             RuntimePhase.running => '运行中 (127.0.0.1:${st.port ?? '-'})',
             RuntimePhase.stopping => tr('正在停止…', 'Stopping…'),
-            RuntimePhase.error => st.error ?? '引擎启动异常',
+            RuntimePhase.error => st.error ?? context.tr('引擎启动异常', 'Engine error'),
           };
 
     Widget singleLineLabel(String text) => FittedBox(
@@ -222,11 +222,11 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
 
     return AppPage.list(
       title: tr('本机引擎', 'Local Engine'),
-      subtitle: const Text('直接在本机运行官方 Google Antigravity CLI（免 Root）'),
+      subtitle: Text(context.tr('直接在本机运行官方 Google Antigravity CLI（免 Root）', 'Run official Google Antigravity CLI on-device (rootless)')),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '检查 agy 更新',
+          tooltip: context.tr('检查 agy 更新', 'Check agy updates'),
           onPressed: runtime.checkingUpdate
               ? null
               : () => ref.read(localRuntimeProvider.notifier).checkUpdate(),
@@ -291,7 +291,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                         onPressed: () =>
                             ref.read(localRuntimeProvider.notifier).stop(),
                         icon: const Icon(AppIcons.stop, size: 16),
-                        label: singleLineLabel('停止'),
+                        label: singleLineLabel(context.tr('停止', 'Stop')),
                       )
                     : FilledButton.icon(
                         style: compactFilled,
@@ -316,14 +316,14 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                         ),
                         label: singleLineLabel(
                           st.maintenanceModeEnabled
-                              ? '维护锁定'
+                              ? context.tr('维护锁定', 'Locked')
                               : st.installedVersion == null
                               ? switch (settings.localRuntimeMode) {
-                                  LocalRuntimeMode.appine => '安装 Appine',
-                                  LocalRuntimeMode.proot => '安装 PRoot',
-                                  LocalRuntimeMode.nativeBionic => '安装 agy',
+                                  LocalRuntimeMode.appine => context.tr('安装 Appine', 'Install Appine'),
+                                  LocalRuntimeMode.proot => context.tr('安装 PRoot', 'Install PRoot'),
+                                  LocalRuntimeMode.nativeBionic => context.tr('安装 agy', 'Install agy'),
                                 }
-                              : '启动',
+                              : context.tr('启动', 'Start'),
                         ),
                       ),
               ),
@@ -338,10 +338,10 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                   icon: const Icon(AppIcons.download, size: 16),
                   label: singleLineLabel(
                     st.installedVersion == null
-                        ? '下载安装'
+                        ? context.tr('下载安装', 'Install')
                         : runtime.updateCheck?.updateAvailable == true
-                        ? '升级 agy'
-                        : '更新 CLI',
+                        ? context.tr('升级 agy', 'Update agy')
+                        : context.tr('更新 CLI', 'Update CLI'),
                   ),
                 ),
               ),
@@ -386,12 +386,12 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
           ),
 
         SettingsSection(
-          title: '启动与挂载',
+          title: context.tr('启动与挂载', 'Startup & Storage'),
           children: [
             SettingsSegmentTile<LocalRuntimeMode>(
               icon: AppIcons.terminal,
               tint: 5,
-              title: '运行模式',
+              title: context.tr('运行模式', 'Runtime Mode'),
               segments: [
                 PillSegment(LocalRuntimeMode.appine, 'Appine Debian'),
                 PillSegment(LocalRuntimeMode.nativeBionic, tr('原生运行', 'Native')),
@@ -409,7 +409,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             SettingsTile(
               icon: AppIcons.engine,
               tint: 0,
-              title: '运行环境对比与切换',
+              title: context.tr('运行环境对比与切换', 'Compare & Switch Runtimes'),
               subtitle: switch (settings.localRuntimeMode) {
                 LocalRuntimeMode.appine => st.appineInstalled
                     ? 'Debian 13 (trixie) 用户态内核已就绪，遇兼容问题可一键切回 PRoot'
@@ -427,7 +427,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               key: const ValueKey('engine-plugin-runtime-deps-tile'),
               icon: AppIcons.plugin,
               tint: 2,
-              title: '插件基础运行库',
+              title: context.tr('插件基础运行库', 'Plugin Runtime Dependencies'),
               subtitle:
                   settings.localRuntimeMode == LocalRuntimeMode.appine ||
                       settings.localRuntimeMode == LocalRuntimeMode.proot
@@ -435,9 +435,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                   : '当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装运行库',
               value: Text(
                 toolchain.probing && !toolchain.probed
-                    ? '检测中'
+                    ? context.tr('检测中', 'Checking')
                     : (toolchain.hasFullBundle
-                          ? '已齐备'
+                          ? context.tr('已齐备', 'Ready')
                           : '${toolchain.installedCoreCount}/5 已装'),
               ),
               onTap: () => unawaited(showPluginRuntimeDepsSheet(context, ref)),
@@ -445,7 +445,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             SettingsSwitchTile(
               icon: AppIcons.running,
               tint: 0,
-              title: '打开 App 时自动启动本机引擎',
+              title: context.tr('打开 App 时自动启动本机引擎', 'Auto-start local engine on launch'),
               value: settings.autoStartLocalEngine,
               onChanged: (v) => unawaited(
                 ref.read(settingsProvider.notifier).setAutoStartLocalEngine(v),
@@ -454,9 +454,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             SettingsTile(
               icon: AppIcons.phoneStorage,
               tint: 4,
-              title: '手机存储挂载',
+              title: context.tr('手机存储挂载', 'Phone Storage Mount'),
               value: Text(
-                settings.phoneStorage && runtime.storage.granted ? '已挂载' : '未挂载',
+                settings.phoneStorage && runtime.storage.granted ? context.tr('已挂载', 'Mounted') : context.tr('未挂载', 'Not mounted'),
               ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -467,7 +467,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             SettingsTile(
               icon: AppIcons.keepAlive,
               tint: 5,
-              title: '后台保活引导',
+              title: context.tr('后台保活引导', 'Keep-Alive Setup'),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const KeepAliveScreen(),
@@ -479,15 +479,15 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
 
         // Authentication section
         SettingsSection(
-          title: '账号与认证',
+          title: context.tr('账号与认证', 'Account & Auth'),
           children: [
             SettingsSegmentTile<LocalAuthMode>(
               icon: AppIcons.apiKey,
               tint: 0,
-              title: '认证方式',
-              segments: const [
-                PillSegment(LocalAuthMode.oauth, 'Google 账号'),
-                PillSegment(LocalAuthMode.geminiApiKey, 'API Key'),
+              title: context.tr('认证方式', 'Auth Method'),
+              segments: [
+                PillSegment(LocalAuthMode.oauth, context.tr('Google 账号', 'Google Account')),
+                const PillSegment(LocalAuthMode.geminiApiKey, 'API Key'),
               ],
               selected: _draftAuthMode,
               onChanged: (mode) => setState(() => _draftAuthMode = mode),
@@ -510,8 +510,8 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                             Expanded(
                               child: Text(
                                 isGoogleSignedIn
-                                    ? '已登录 Google 账号'
-                                    : '尚未登录 Google 账号',
+                                    ? context.tr('已登录 Google 账号', 'Signed in with Google')
+                                    : context.tr('尚未登录 Google 账号', 'Not signed in'),
                                 style: theme.textTheme.titleSmall?.copyWith(
                                   color: isGoogleSignedIn
                                       ? dsh.success
@@ -688,7 +688,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                   ? null
                   : () => ref.read(localRuntimeProvider.notifier).checkUpdate(),
             ),
-            InfoRow(label: '设备架构', value: st.abi, mono: true),
+            InfoRow(label: context.tr('设备架构', 'ABI'), value: st.abi, mono: true),
             if (st.workspacePath != null)
               InfoRow(label: tr('默认工作区', 'Default workspace'), value: st.workspacePath!, mono: true),
           ],
@@ -696,7 +696,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
 
         // Recovery & Maintenance section (borrowed from DSH Go v1.8.0+)
         SettingsSection(
-          title: '故障抢修与维护',
+          title: context.tr('故障抢修与维护', 'Recovery & Maintenance'),
           children: [
             SettingsTile(
               icon: AppIcons.restart,
@@ -708,7 +708,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             SettingsSwitchTile(
               icon: AppIcons.folder,
               tint: 5,
-              title: '根目录维护模式（高危）',
+              title: context.tr('根目录维护模式（高危）', 'Root Maintenance Mode (Advanced)'),
               subtitle: st.maintenanceModeEnabled
                   ? '已停机锁定引擎，外部文件管理器可读写 AGY Go 完整配置与容器目录；抢修完请立即关闭'
                   : '停机并临时通过系统文件框架开放完整 files/ 目录给 MT 管理器等外部工具抢修',
@@ -729,7 +729,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                 child: Row(
                   children: [
                     Text(
-                      '引擎日志（已脱敏）',
+                      context.tr('引擎日志（已脱敏）', 'Engine Logs (redacted)'),
                       style: SettingsSection.titleStyle(context),
                     ),
                     const Spacer(),
@@ -739,7 +739,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                           Clipboard.setData(
                             ClipboardData(text: runtime.logs.join('\n')),
                           );
-                          showBriefNotice(context, '已复制日志');
+                          showBriefNotice(context, context.tr('已复制日志', 'Logs copied'));
                         },
                         child: Text(
                           tr('复制', 'Copy'),
@@ -764,7 +764,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                   padding: const EdgeInsets.all(12),
                   child: runtime.logs.isEmpty
                       ? Text(
-                          '暂无日志输出。',
+                          context.tr('暂无日志输出。', 'No logs yet.'),
                           style: AppType.monoSmall(color: dsh.textTertiary),
                         )
                       : SingleChildScrollView(

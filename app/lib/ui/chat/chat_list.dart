@@ -256,9 +256,10 @@ class ChatList extends ConsumerWidget {
         final item = items[index];
         final isHighlighted = highlightedItemId == item.id;
         final scheme = Theme.of(context).colorScheme;
-        return Center(
+        return RepaintBoundary(
           key: itemKeyFor?.call(item.id) ?? ValueKey(item.id),
-          child: ConstrainedBox(
+          child: Center(
+            child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: AppSpace.readingWidth),
             child: AnimatedContainer(
               duration: AppMotion.of(context, AppMotion.standard),
@@ -286,6 +287,7 @@ class ChatList extends ConsumerWidget {
                 ),
               },
             ),
+          ),
           ),
         );
       },

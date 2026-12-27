@@ -122,7 +122,10 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
                         title: 'Appine Linux（Debian 13）',
                         badgeLabel: status.appineInstalled
                             ? sheet.tr(
-                                '已安装${status.appineVersion != null ? ' v${status.appineVersion}' : ''}',
+                                context.tr(
+                                  '已安装${status.appineVersion != null ? ' v${status.appineVersion}' : ''}',
+                                  'Installed${status.appineVersion != null ? ' v${status.appineVersion}' : ''}',
+                                ),
                                 'Installed${status.appineVersion != null ? ' v${status.appineVersion}' : ''}',
                               )
                             : sheet.tr('推荐 · 默认', 'Recommended · Default'),
@@ -161,7 +164,10 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
                         title: sheet.tr('原生运行（Android Bionic）', 'Native (Android Bionic)'),
                         badgeLabel: status.nativeInstalled
                             ? sheet.tr(
-                                '已安装${status.nativeVersion != null ? ' v${status.nativeVersion}' : ''}',
+                                context.tr(
+                                  '已安装${status.nativeVersion != null ? ' v${status.nativeVersion}' : ''}',
+                                  'Installed${status.nativeVersion != null ? ' v${status.nativeVersion}' : ''}',
+                                ),
                                 'Installed${status.nativeVersion != null ? ' v${status.nativeVersion}' : ''}',
                               )
                             : sheet.tr('最轻体积', 'Smallest'),
@@ -201,7 +207,10 @@ Future<LocalRuntimeMode?> showRuntimeModePickerSheet(
                         title: 'PRoot Linux（Ubuntu 24.04）',
                         badgeLabel: status.prootInstalled
                             ? sheet.tr(
-                                '已安装${status.prootVersion != null ? ' v${status.prootVersion}' : ''}',
+                                context.tr(
+                                  '已安装${status.prootVersion != null ? ' v${status.prootVersion}' : ''}',
+                                  'Installed${status.prootVersion != null ? ' v${status.prootVersion}' : ''}',
+                                ),
                                 'Installed${status.prootVersion != null ? ' v${status.prootVersion}' : ''}',
                               )
                             : status.prootBundled

@@ -42,7 +42,7 @@ String? _activeWorkspaceUri(WidgetRef ref) {
 Future<bool> openLocalHubWebUiFlow(
   BuildContext context,
   WidgetRef ref, {
-  String title = '官方本地网页版',
+  String title = 'Official Local Web App',
   String? route,
   String? bannerHint,
   bool preferBrowser = false,
@@ -100,7 +100,7 @@ Future<bool> openLocalHubWebUiFlow(
         .read(hubProvider.notifier)
         .openInBrowser(url: targetUrl, external: false);
     if (!opened && context.mounted) {
-      showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome 或浏览器应用');
+      showBriefNotice(context, context.tr('未能打开浏览器，请检查系统是否已安装 Chrome 或浏览器应用', 'Could not open browser — check Chrome is installed'));
     }
     return opened;
   }
@@ -155,7 +155,7 @@ Future<void> openOfficialWebUiFlow(
     onBeforeOpen?.call();
     final opened = await ref.read(remoteControlProvider.notifier).openWebUi();
     if (!opened && context.mounted) {
-      showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome 或浏览器应用');
+      showBriefNotice(context, context.tr('未能打开浏览器，请检查系统是否已安装 Chrome 或浏览器应用', 'Could not open browser — check Chrome is installed'));
     }
     return;
   }
@@ -200,7 +200,7 @@ class RemoteControlPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppPage.list(
       title: tr('官方网页版', 'Official web app'),
-      subtitle: const Text('本地 agy --hub 原生网页版，及跨设备云端远程控制'),
+      subtitle: Text(context.tr('本地 agy --hub 原生网页版，及跨设备云端远程控制', 'Local agy --hub web UI & cloud remote control')),
       children: const [
         _RemoteControlBody(
           autoStartAndOpen: false,
@@ -234,7 +234,7 @@ class _RemoteControlSheet extends StatelessWidget {
             actions: [
               SheetIconButton(
                 icon: AppIcons.close,
-                tooltip: '关闭',
+                tooltip: context.tr('关闭', 'Close'),
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
             ],
@@ -378,7 +378,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
             );
         if (!mounted) return;
         if (!opened) {
-          showBriefNotice(context, '未能打开浏览器，请先复制下方链接手动打开');
+          showBriefNotice(context, context.tr('未能打开浏览器，请先复制下方链接手动打开', 'Could not open browser — copy link below'));
           return;
         }
         if (widget.inSheet) {
@@ -435,7 +435,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     final text = fresh ?? ref.read(hubProvider).displayAddress;
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
-      showBriefNotice(context, '已复制本地官方网页版入口链接');
+      showBriefNotice(context, context.tr('已复制本地官方网页版入口链接', 'Copied local web Hub link'));
     }
   }
 
@@ -445,7 +445,7 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     try {
       await ref.read(hubProvider.notifier).stop();
       if (mounted) {
-        showBriefNotice(context, '已停止本地官方网页版并释放内存');
+        showBriefNotice(context, context.tr('已停止本地官方网页版并释放内存', 'Stopped local web Hub'));
       }
     } finally {
       if (mounted) setState(() => _stoppingHub = false);
@@ -510,14 +510,14 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
     final rc = ref.read(remoteControlProvider);
     await Clipboard.setData(ClipboardData(text: rc.effectiveUrl));
     if (mounted) {
-      showBriefNotice(context, '已复制网页版链接，可在手机或电脑浏览器打开');
+      showBriefNotice(context, context.tr('已复制网页版链接，可在手机或电脑浏览器打开', 'Copied web link'));
     }
   }
 
   Future<void> _stopCloudTunnel() async {
     await ref.read(remoteControlProvider.notifier).stop();
     if (mounted) {
-      showBriefNotice(context, '已停止 Remote Control 远程隧道');
+      showBriefNotice(context, context.tr('已停止 Remote Control 远程隧道', 'Stopped Remote Control tunnel'));
     }
   }
 
@@ -571,10 +571,10 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
         rc.warning != null;
 
     final (hubTone, hubHeadline) = switch (hub.phase) {
-      HubPhase.running => (StatusTone.ok, '本地官方网页版已就绪'),
-      HubPhase.starting => (StatusTone.busy, '正在启动 agy --hub…'),
-      HubPhase.error => (StatusTone.error, '本地网页版未就绪'),
-      HubPhase.stopped => (StatusTone.idle, '本地网页版未启动（按需启动省内存）'),
+      HubPhase.running => (StatusTone.ok, tr('本地官方网页版已就绪', 'Local web Hub ready')),
+      HubPhase.starting => (StatusTone.busy, tr('正在启动 agy --hub…', 'Starting agy --hub…')),
+      HubPhase.error => (StatusTone.error, tr('本地网页版未就绪', 'Local web Hub unavailable')),
+      HubPhase.stopped => (StatusTone.idle, tr('本地网页版未启动（按需启动省内存）', 'Stopped (starts on demand)')),
     };
     final hubHostDesc = hub.isLocal
         ? '本机监听 · agy --hub（零云端中继，与原生共享登录与插件）'
@@ -586,11 +586,11 @@ class _RemoteControlBodyState extends ConsumerState<_RemoteControlBody> {
 
     final (rcTone, rcHeadline) = switch (rc.phase) {
       RemoteControlPhase.running => rc.confirmed
-          ? (StatusTone.ok, '远程隧道已连接')
-          : (StatusTone.busy, '进程已启动，等待云端注册…'),
-      RemoteControlPhase.starting => (StatusTone.busy, '正在建立云端隧道…'),
-      RemoteControlPhase.error => (StatusTone.error, '远程隧道未就绪'),
-      RemoteControlPhase.stopped => (StatusTone.idle, '远程隧道未启动'),
+          ? (StatusTone.ok, tr('远程隧道已连接', 'Tunnel connected'))
+          : (StatusTone.busy, tr('进程已启动，等待云端注册…', 'Started, awaiting registration…')),
+      RemoteControlPhase.starting => (StatusTone.busy, tr('正在建立云端隧道…', 'Connecting tunnel…')),
+      RemoteControlPhase.error => (StatusTone.error, tr('远程隧道未就绪', 'Tunnel error')),
+      RemoteControlPhase.stopped => (StatusTone.idle, tr('远程隧道未启动', 'Tunnel stopped')),
     };
     final rcHostDesc = rc.isLocal
         ? '本机托管 · agy remote-control serve（供电脑远程连手机）'

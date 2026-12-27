@@ -1415,12 +1415,20 @@ class _PlusPanelBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedWs = ref.watch(selectedWorkspaceProvider);
     final settings = ref.watch(settingsProvider);
-    final chat = ref.watch(chatProvider);
+    final (sessionAgentMode, sessionToolPermission, extraDirCount) = ref.watch(
+      chatProvider.select(
+        (c) => (
+          c.sessionAgentMode,
+          c.sessionToolPermission,
+          c.additionalDirectories.length,
+        ),
+      ),
+    );
     final phoneOn = ref.watch(phoneControlProvider.select((p) => p.enabled));
     final dsh = DshColors.of(context);
 
-    final activeMode = chat.sessionAgentMode ?? settings.agentMode;
-    final activePerm = chat.sessionToolPermission ?? settings.toolPermission;
+    final activeMode = sessionAgentMode ?? settings.agentMode;
+    final activePerm = sessionToolPermission ?? settings.toolPermission;
     final planOn = activeMode == AgyAgentMode.plan;
     final modeSummary = planOn
         ? tr('计划模式 · ${activePerm.label}', 'Plan mode · ${activePerm.label}')
@@ -1528,9 +1536,9 @@ class _PlusPanelBody extends ConsumerWidget {
                 ListPageRow(
                   icon: AppIcons.newFolder,
                   title: tr('挂载额外目录 (--add-dir)', 'Mount extra folder (--add-dir)'),
-                  value: chat.additionalDirectories.isEmpty
+                  value: extraDirCount == 0
                       ? null
-                      : tr('${chat.additionalDirectories.length} 个', '${chat.additionalDirectories.length}'),
+                      : tr('$extraDirCount 个', '$extraDirCount'),
                   onTap: () => Navigator.of(context).pop('add_dir'),
                 ),
                 ListPageRow(
