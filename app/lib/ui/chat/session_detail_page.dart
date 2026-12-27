@@ -50,7 +50,9 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
     final settings = ref.watch(settingsProvider);
     final runtime = ref.watch(localRuntimeProvider).status;
     final current = sessions.currentSession;
-    final title = current != null ? sessions.displayTitle(current) : '对话详情';
+    final title = current != null
+        ? sessions.displayTitle(current)
+        : context.tr('对话详情', 'Chat Details');
     final toolCalls = <AcpToolCall>[
       for (final item in chat.transcript.items)
         if (item is AssistantTranscriptItem) ...item.toolCalls,
@@ -344,8 +346,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
                           rec.call,
                           workspaceCwd: chat.sessionCwd,
                         ),
-                        subtitle:
-                            '第 ${rec.turnNumber} 轮 · ${hhmm(rec.timestamp)} · ${rec.call.locations.isNotEmpty ? rec.call.locations.map((l) => displayToolPath(l.path, workspaceCwd: chat.sessionCwd)).join(', ') : formatToolSummary(rec.call, workspaceCwd: chat.sessionCwd)}',
+                        subtitle: context.tr(
+                          '第 ${rec.turnNumber} 轮 · ${hhmm(rec.timestamp)} · ${rec.call.locations.isNotEmpty ? rec.call.locations.map((l) => displayToolPath(l.path, workspaceCwd: chat.sessionCwd)).join(', ') : formatToolSummary(rec.call, workspaceCwd: chat.sessionCwd)}',
+                          'Turn ${rec.turnNumber} · ${hhmm(rec.timestamp)} · ${rec.call.locations.isNotEmpty ? rec.call.locations.map((l) => displayToolPath(l.path, workspaceCwd: chat.sessionCwd)).join(', ') : formatToolSummary(rec.call, workspaceCwd: chat.sessionCwd)}',
+                        ),
                         meta: _toolStatusLabel(rec.call.status),
                         onTap: () {
                           ref

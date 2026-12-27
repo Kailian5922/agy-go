@@ -30,11 +30,11 @@ class MenuTextPreview extends StatelessWidget {
   MenuTextPreview({
     super.key,
     required this.text,
-    this.label = '消息内容',
+    this.label,
   });
 
   final String text;
-  final String label;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +48,7 @@ class MenuTextPreview extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            label,
+            label ?? context.tr('消息内容', 'Message'),
             style: theme.textTheme.labelSmall?.copyWith(
               color: dsh.textTertiary,
             ),
@@ -74,17 +74,17 @@ class SelectTextPage extends StatelessWidget {
   SelectTextPage({
     super.key,
     required this.text,
-    this.title = '自由选字',
+    this.title,
   });
 
   final String text;
-  final String title;
+  final String? title;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AppPage.list(
-      title: title,
+      title: title ?? context.tr('自由选字', 'Select Text'),
       subtitle: Text(tr('长按或拖动可自由选择局部片段复制', 'Long-press or drag to select and copy part of the text')),
       actions: [
         GlassIconButton(
@@ -352,6 +352,66 @@ List<String> takeFirstLines(String? text, int maxLines) {
   return out;
 }
 
+/// Computes actual added/removed line counts between [oldText] and [newText]
+/// using O(n) common prefix/suffix trimming + line-multiset delta so whole-file
+/// ACP diff payloads report real edit sizes instead of full file lengths.
+({int added, int removed}) computeChangedLineCounts(
+  String? oldText,
+  String newText,
+) {
+  final oldLines = (oldText == null || oldText.isEmpty)
+      ? const <String>[]
+      : oldText.split('\n');
+  final newLines = newText.isEmpty ? const <String>[] : newText.split('\n');
+  if (oldLines.isEmpty) return (added: newLines.length, removed: 0);
+  if (newLines.isEmpty) return (added: 0, removed: oldLines.length);
+
+  var prefix = 0;
+  final minLen =
+      oldLines.length < newLines.length ? oldLines.length : newLines.length;
+  while (prefix < minLen && oldLines[prefix] == newLines[prefix]) {
+    prefix++;
+  }
+  if (prefix == oldLines.length && prefix == newLines.length) {
+    return (added: 0, removed: 0);
+  }
+
+  var oldEnd = oldLines.length;
+  var newEnd = newLines.length;
+  while (oldEnd > prefix &&
+      newEnd > prefix &&
+      oldLines[oldEnd - 1] == newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  final oldSliceLen = oldEnd - prefix;
+  final newSliceLen = newEnd - prefix;
+  if (oldSliceLen == 0) return (added: newSliceLen, removed: 0);
+  if (newSliceLen == 0) return (added: 0, removed: oldSliceLen);
+
+  // Use a line-frequency multiset for the trimmed middle region so moved or
+  // unchanged interior lines don't inflate the counter.
+  final counts = <String, int>{};
+  for (var i = prefix; i < oldEnd; i++) {
+    final l = oldLines[i];
+    counts[l] = (counts[l] ?? 0) + 1;
+  }
+  var common = 0;
+  for (var i = prefix; i < newEnd; i++) {
+    final l = newLines[i];
+    final c = counts[l];
+    if (c != null && c > 0) {
+      common++;
+      counts[l] = c - 1;
+    }
+  }
+  return (
+    added: newSliceLen - common,
+    removed: oldSliceLen - common,
+  );
+}
+
 /// A collected file diff item shown in [DiffViewerPage].
 class DiffEntry {
   const DiffEntry({
@@ -366,8 +426,8 @@ class DiffEntry {
   final String newText;
   final String? toolTitle;
 
-  int get addedLines => countDiffLines(newText);
-  int get removedLines => countDiffLines(oldText);
+  int get addedLines => computeChangedLineCounts(oldText, newText).added;
+  int get removedLines => computeChangedLineCounts(oldText, newText).removed;
 
   String toUnifiedText() {
     final buf = StringBuffer()
@@ -557,8 +617,8 @@ class DiffViewerPage extends StatefulWidget {
   DiffViewerPage({
     super.key,
     required this.entries,
-    this.title = '变更 Diff',
-  });
+    String? title,
+  }) : title = title ?? tr('变更 Diff', 'Changes Diff');
 
   factory DiffViewerPage.fromToolCall(
     AcpToolCall tc, {

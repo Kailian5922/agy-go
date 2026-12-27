@@ -374,6 +374,7 @@ class AppSettings {
     this.glassStyle = GlassMaterialStyle.liquid,
     this.glassTransparency = 1.0,
     this.liquidDispersion = false,
+    this.reducedGlass = false,
     this.liquidIntensity = 0.7,
     this.fluidMotion = true,
     this.hapticPreference = HapticPreference.auto,
@@ -418,6 +419,7 @@ class AppSettings {
   final GlassMaterialStyle glassStyle;
   final double glassTransparency; // 0.0 (milky frosted) .. 1.0 (crystal clear)
   final bool liquidDispersion;
+  final bool reducedGlass;
   final double liquidIntensity;
   final bool fluidMotion;
   final HapticPreference hapticPreference;
@@ -478,6 +480,7 @@ class AppSettings {
     bool? glassBlur,
     double? glassTransparency,
     bool? liquidDispersion,
+    bool? reducedGlass,
     double? liquidIntensity,
     bool? fluidMotion,
     HapticPreference? hapticPreference,
@@ -530,6 +533,7 @@ class AppSettings {
                   : GlassMaterialStyle.solid)),
     glassTransparency: glassTransparency ?? this.glassTransparency,
     liquidDispersion: liquidDispersion ?? this.liquidDispersion,
+    reducedGlass: reducedGlass ?? this.reducedGlass,
     liquidIntensity: liquidIntensity ?? this.liquidIntensity,
     fluidMotion: fluidMotion ?? this.fluidMotion,
     hapticPreference: hapticPreference ?? this.hapticPreference,
@@ -587,6 +591,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kGlassStyle = 'agy.glassStyle';
   static const _kGlassTransparency = 'agy.glassTransparency';
   static const _kLiquidDispersion = 'agy.liquidDispersion';
+  static const _kReducedGlass = 'agy.reducedGlass';
   static const _kLiquidIntensity = 'agy.liquidIntensity';
   static const _kFluidMotion = 'agy.fluidMotion';
   static const _kHapticPreference = 'agy.hapticPreference';
@@ -698,6 +703,7 @@ class SettingsController extends Notifier<AppSettings> {
           1.0,
         ),
         liquidDispersion: prefs.getBool(_kLiquidDispersion) ?? false,
+        reducedGlass: prefs.getBool(_kReducedGlass) ?? false,
         liquidIntensity: (prefs.getDouble(_kLiquidIntensity) ?? 0.7).clamp(
           0.4,
           1.6,
@@ -878,6 +884,12 @@ class SettingsController extends Notifier<AppSettings> {
     state = state.copyWith(liquidDispersion: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kLiquidDispersion, enabled);
+  }
+
+  Future<void> setReducedGlass(bool enabled) async {
+    state = state.copyWith(reducedGlass: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kReducedGlass, enabled);
   }
 
   Future<void> setLiquidIntensity(

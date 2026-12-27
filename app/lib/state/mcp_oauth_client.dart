@@ -736,7 +736,10 @@ class McpOAuthSession {
       if (error.isNotEmpty) {
         final desc = (uri.queryParameters['error_description'] ?? '').trim();
         throw McpOAuthException(
-          'OAuth 授权失败：${desc.isNotEmpty ? '$error: $desc' : error}',
+          tr(
+            'OAuth 授权失败：${desc.isNotEmpty ? '$error: $desc' : error}',
+            'OAuth authorization failed: ${desc.isNotEmpty ? '$error: $desc' : error}',
+          ),
         );
       }
       final state = (uri.queryParameters['state'] ?? '').trim();

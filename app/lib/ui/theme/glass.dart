@@ -73,7 +73,7 @@ class GlassSurface extends StatelessWidget {
     final surfaces = DshSurfaces.of(context);
     final s = style ?? surfaces.glass(tier);
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
-    final reduce = !surfaces.blurEnabled || highContrast;
+    final reduce = !surfaces.blurEnabled || surfaces.reducedGlass || highContrast;
     final useBlur = !reduce && (blur ?? s.blurs);
     final settleFactor = (settled ?? 1.0).clamp(0.0, 1.0);
     final fill = useBlur

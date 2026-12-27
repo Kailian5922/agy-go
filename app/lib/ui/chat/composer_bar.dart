@@ -237,7 +237,9 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
     if (mounted) {
       showBriefNotice(
         context,
-        next == AgyAgentMode.plan ? '已切换到计划模式（只读规划）' : '已退出计划模式',
+        next == AgyAgentMode.plan
+            ? context.tr('已切换到计划模式（只读规划）', 'Switched to Plan mode (read-only planning)')
+            : context.tr('已退出计划模式', 'Exited Plan mode'),
       );
     }
   }
@@ -427,6 +429,28 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
     );
   }
 
+  Future<void> _attachManyFrom(
+    Future<List<PickedMediaItem>> Function() picker,
+  ) async {
+    final items = await picker();
+    if (!mounted || items.isEmpty) return;
+    final baseTs = DateTime.now().microsecondsSinceEpoch;
+    final notifier = ref.read(chatProvider.notifier);
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      notifier.addAttachment(
+        ChatAttachment(
+          id: '$baseTs-$i-${item.name}',
+          name: item.name,
+          path: item.path,
+          mimeType: item.mimeType,
+          sizeBytes: item.sizeBytes,
+          bytes: item.bytes,
+        ),
+      );
+    }
+  }
+
   Future<void> _openPlusPanel() async {
     _focusNode.unfocus();
     final choice = await showAppSheet<String>(
@@ -439,11 +463,11 @@ class _ComposerBarState extends ConsumerState<ComposerBar> {
     if (!mounted || choice == null) return;
     switch (choice) {
       case 'gallery':
-        await _attachFrom(ref.read(systemToolsProvider.notifier).pickImage);
+        await _attachManyFrom(ref.read(systemToolsProvider.notifier).pickImages);
       case 'camera':
         await _attachFrom(ref.read(systemToolsProvider.notifier).capturePhoto);
       case 'pick_file':
-        await _attachFrom(ref.read(systemToolsProvider.notifier).pickFile);
+        await _attachManyFrom(ref.read(systemToolsProvider.notifier).pickFiles);
       case 'mention':
         final cur = _ctrl.text;
         final next = cur.isEmpty || cur.endsWith(' ') ? '$cur@' : '$cur @';

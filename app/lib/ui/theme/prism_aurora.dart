@@ -96,7 +96,7 @@ class PrismAuroraLayer extends StatefulWidget {
 class _PrismAuroraLayerState extends State<PrismAuroraLayer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   // ~30 fps budget matching horizon-bg.js (34ms interval).
-  static const _minTickInterval = Duration(milliseconds: 34);
+  static const _minTickInterval = Duration(milliseconds: 66);
 
   late final Ticker _ticker;
   final ValueNotifier<double> _flowSec = ValueNotifier<double>(0.0);

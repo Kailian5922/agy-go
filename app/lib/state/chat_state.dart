@@ -3647,7 +3647,10 @@ class ChatController extends Notifier<ChatState> {
       final now = DateTime.now();
       ChatState applyTraj(ChatState cur) {
         if (traj.clear) {
-          if (cur.liveStatusLabel != '等待后台任务') return cur;
+          if (cur.liveStatusLabel != '等待后台任务' &&
+              cur.liveStatusLabel != 'Waiting for background tasks') {
+            return cur;
+          }
           return cur.copyWith(
             lastActivityAt: () => now,
             liveStatusLabel: () => null,

@@ -165,6 +165,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
   double? _glassTransparency;
   bool? _liquidDispersion;
   double? _liquidIntensity;
+  bool? _reducedGlass;
   bool? _instantPages;
   bool? _fluid;
   bool? _hideStatusBar;
@@ -276,6 +277,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     required double glassTransparency,
     required bool liquidDispersion,
     required double liquidIntensity,
+    required bool reducedGlass,
     required Locale glyphLocale,
     required bool instantPages,
     required bool fluid,
@@ -285,6 +287,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
         glassTransparency == _glassTransparency &&
         liquidDispersion == _liquidDispersion &&
         liquidIntensity == _liquidIntensity &&
+        reducedGlass == _reducedGlass &&
         glyphLocale == _glyphLocale &&
         instantPages == _instantPages &&
         fluid == _fluid) {
@@ -300,6 +303,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
     _glassTransparency = glassTransparency;
     _liquidDispersion = liquidDispersion;
     _liquidIntensity = liquidIntensity;
+    _reducedGlass = reducedGlass;
     _glyphLocale = glyphLocale;
     _instantPages = instantPages;
     _fluid = fluid;
@@ -309,6 +313,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       glassTransparency: glassTransparency,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
+      reducedGlass: reducedGlass,
       glyphLocale: glyphLocale,
       instantPages: instantPages,
       fluid: fluid,
@@ -319,6 +324,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       glassTransparency: glassTransparency,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
+      reducedGlass: reducedGlass,
       glyphLocale: glyphLocale,
       instantPages: instantPages,
       fluid: fluid,
@@ -364,6 +370,7 @@ class _AgyGoAppState extends ConsumerState<AgyGoApp>
       glassTransparency: settings.glassTransparency,
       liquidDispersion: settings.liquidDispersion,
       liquidIntensity: settings.liquidIntensity,
+      reducedGlass: settings.reducedGlass,
       glyphLocale: resolvedLocale,
       instantPages: reduced,
       fluid: fluid,

@@ -103,7 +103,12 @@ class SystemPlugin(
                 result.success(true)
             }
             "pickImage" -> launchDocumentPicker("image/*", REQ_PICK_IMAGE, result)
+            "pickImages" -> {
+                val maxItems = (call.argument<Any>("maxItems") as? Number)?.toInt() ?: 20
+                launchMultiImagePicker(maxItems, result)
+            }
             "pickFile" -> launchDocumentPicker("*/*", REQ_PICK_FILE, result)
+            "pickFiles" -> launchDocumentPicker("*/*", REQ_PICK_FILES, result, allowMultiple = true)
             "capturePhoto" -> launchCameraCapture(result)
             "notifyTurnEvent" -> {
                 val title = call.argument<String>("title") ?: "AGY Go"
@@ -646,7 +651,12 @@ class SystemPlugin(
     }
 
     @Suppress("DEPRECATION")
-    private fun launchDocumentPicker(mime: String, requestCode: Int, result: MethodChannel.Result) {
+    private fun launchDocumentPicker(
+        mime: String,
+        requestCode: Int,
+        result: MethodChannel.Result,
+        allowMultiple: Boolean = false,
+    ) {
         val activity = activityProvider()
         if (activity == null) {
             result.error("NO_ACTIVITY", "No foreground activity", null)
@@ -659,10 +669,60 @@ class SystemPlugin(
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
+            if (allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
             activity.startActivityForResult(intent, requestCode)
+        } catch (e: Throwable) {
+            pendingPickerResult = null
+            pendingPickerKind = 0
+            result.error("PICKER_UNAVAILABLE", e.message, null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchMultiImagePicker(maxItems: Int, result: MethodChannel.Result) {
+        val activity = activityProvider()
+        if (activity == null) {
+            result.error("NO_ACTIVITY", "No foreground activity", null)
+            return
+        }
+        pendingPickerResult?.success(null)
+        pendingPickerResult = result
+        pendingPickerKind = REQ_PICK_IMAGES
+        pendingCameraFile = null
+
+        val primaryIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val limit = maxItems.coerceIn(2, MediaStore.getPickImagesMaxLimit())
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+                putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            null
+        }
+
+        if (primaryIntent != null && primaryIntent.resolveActivity(context.packageManager) != null) {
+            try {
+                activity.startActivityForResult(primaryIntent, REQ_PICK_IMAGES)
+                return
+            } catch (_: Throwable) {
+                // Fall back to ACTION_OPEN_DOCUMENT with EXTRA_ALLOW_MULTIPLE below.
+            }
+        }
+
+        val fallback = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            activity.startActivityForResult(fallback, REQ_PICK_IMAGES)
         } catch (e: Throwable) {
             pendingPickerResult = null
             pendingPickerKind = 0
@@ -705,7 +765,9 @@ class SystemPlugin(
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != REQ_PICK_IMAGE &&
+            requestCode != REQ_PICK_IMAGES &&
             requestCode != REQ_PICK_FILE &&
+            requestCode != REQ_PICK_FILES &&
             requestCode != REQ_CAPTURE_PHOTO
         ) {
             return false
@@ -744,6 +806,31 @@ class SystemPlugin(
             return true
         }
 
+        if (requestCode == REQ_PICK_IMAGES || requestCode == REQ_PICK_FILES) {
+            val uris = extractResultUris(data)
+            if (uris.isEmpty()) {
+                callback.success(emptyList<Map<String, Any?>>())
+                return true
+            }
+            val includeBytes = requestCode == REQ_PICK_IMAGES
+            thread(name = "agy-doc-copy-multi", isDaemon = true) {
+                val outDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+                pruneCacheDir(outDir, maxFiles = 50, maxAgeMs = 48L * 3600 * 1000)
+                val items = uris.mapIndexedNotNull { idx, uri ->
+                    runCatching {
+                        copyPickedUri(
+                            uri = uri,
+                            includeBytes = includeBytes,
+                            batchIndex = idx,
+                            pruneBeforeWrite = false,
+                        )
+                    }.getOrNull()
+                }
+                mainHandler.post { callback.success(items) }
+            }
+            return true
+        }
+
         val uri = data?.data
         if (uri == null) {
             callback.success(null)
@@ -757,7 +844,28 @@ class SystemPlugin(
         return true
     }
 
-    private fun copyPickedUri(uri: Uri, includeBytes: Boolean): Map<String, Any?>? {
+    private fun extractResultUris(data: Intent?): List<Uri> {
+        if (data == null) return emptyList()
+        val results = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                val uri = clip.getItemAt(i)?.uri
+                if (uri != null) results.add(uri)
+            }
+        }
+        if (results.isEmpty()) {
+            data.data?.let { results.add(it) }
+        }
+        return results
+    }
+
+    private fun copyPickedUri(
+        uri: Uri,
+        includeBytes: Boolean,
+        batchIndex: Int? = null,
+        pruneBeforeWrite: Boolean = true,
+    ): Map<String, Any?>? {
         val resolver = context.contentResolver
         val mime = resolver.getType(uri) ?: if (includeBytes) "image/jpeg" else "application/octet-stream"
         var displayName = "attachment_${System.currentTimeMillis()}"
@@ -771,8 +879,11 @@ class SystemPlugin(
         }
         val safeName = sanitizeSafeFileName(displayName, maxUtf8Bytes = 160, fallbackPrefix = "attachment")
         val outDir = File(context.cacheDir, "attachments").apply { mkdirs() }
-        pruneCacheDir(outDir, maxFiles = 30, maxAgeMs = 48L * 3600 * 1000)
-        val outFile = File(outDir, "${System.currentTimeMillis()}_$safeName")
+        if (pruneBeforeWrite) {
+            pruneCacheDir(outDir, maxFiles = 50, maxAgeMs = 48L * 3600 * 1000)
+        }
+        val prefix = if (batchIndex != null) "${System.currentTimeMillis()}_${batchIndex}_" else "${System.currentTimeMillis()}_"
+        val outFile = File(outDir, "$prefix$safeName")
         val copied = try {
             resolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(outFile).use { out ->
@@ -1263,6 +1374,8 @@ class SystemPlugin(
         private const val REQ_PICK_IMAGE = 0x601
         private const val REQ_PICK_FILE = 0x602
         private const val REQ_CAPTURE_PHOTO = 0x603
+        private const val REQ_PICK_IMAGES = 0x604
+        private const val REQ_PICK_FILES = 0x605
         private const val MAX_INLINE_BYTES = 6L * 1024 * 1024
         private const val MAX_STAGED_BYTES = 40L * 1024 * 1024
         private const val MAX_OPEN_FILE_BYTES = 100L * 1024 * 1024

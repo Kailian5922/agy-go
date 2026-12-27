@@ -59,11 +59,11 @@ abstract final class SettingsHues {
   static const help = 7;
 }
 
-const _chatTextScales = <(double, String)>[
-  (0.9, '小'),
-  (1.0, '标准'),
-  (1.1, '大'),
-  (1.2, '特大'),
+const _chatTextScales = <(double, String, String)>[
+  (0.9, '小', 'S'),
+  (1.0, '标准', 'M'),
+  (1.1, '大', 'L'),
+  (1.2, '特大', 'XL'),
 ];
 
 String _maskKey(String key) {
@@ -74,11 +74,11 @@ String _maskKey(String key) {
 
 (StatusTone, String) _engineBadge(RuntimeStatus status) => switch (status.phase) {
   RuntimePhase.running => (StatusTone.ok, tr('运行中', 'Running')),
-  RuntimePhase.starting || RuntimePhase.installing => (StatusTone.busy, '准备中'),
-  RuntimePhase.error => (StatusTone.error, '异常'),
-  RuntimePhase.installed => (StatusTone.idle, '已停止'),
+  RuntimePhase.starting || RuntimePhase.installing => (StatusTone.busy, tr('准备中', 'Preparing')),
+  RuntimePhase.error => (StatusTone.error, tr('异常', 'Error')),
+  RuntimePhase.installed => (StatusTone.idle, tr('已停止', 'Stopped')),
   RuntimePhase.stopping => (StatusTone.idle, tr('停止中', 'Stopping')),
-  RuntimePhase.notInstalled => (StatusTone.warn, '未安装'),
+  RuntimePhase.notInstalled => (StatusTone.warn, tr('未安装', 'Not installed')),
 };
 
 /// Settings hub mirroring DSH Go's exact information architecture:
@@ -270,8 +270,8 @@ class SettingsScreen extends ConsumerWidget {
               tint: SettingsHues.appearance,
               title: s.chatTextSize,
               segments: [
-                for (final (scale, label) in _chatTextScales)
-                  PillSegment(scale, label),
+                for (final (scale, labelZh, labelEn) in _chatTextScales)
+                  PillSegment(scale, s.tr(labelZh, labelEn)),
               ],
               selected: settings.chatTextScale,
               onChanged: (scale) => unawaited(notifier.setChatTextScale(scale)),
@@ -391,7 +391,7 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.terminal,
               tint: SettingsHues.hosts,
-              title: '本机运行模式',
+              title: s.tr('本机运行模式', 'Local Runtime Mode'),
               subtitle: settings.localRuntimeMode.description,
               value: Text(settings.localRuntimeMode.shortLabel),
               onTap: () => unawaited(showRuntimeModePickerSheet(context, ref)),
@@ -399,27 +399,27 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.remoteHosts,
               tint: SettingsHues.hosts,
-              title: 'SSH 远程主机',
+              title: s.sshHosts,
               value: hosts.sshHosts.isEmpty
                   ? null
-                  : Text('${hosts.sshHosts.length} 台主机'),
+                  : Text(s.tr('${hosts.sshHosts.length} 台主机', '${hosts.sshHosts.length} hosts')),
               onTap: () => _push(context, const SshHostsScreen()),
             ),
           ],
         ),
         SettingsSection(
-          title: '帮助与关于',
+          title: s.sectionHelp,
           children: [
             SettingsTile(
               icon: AppIcons.diagnostics,
               tint: SettingsHues.help,
-              title: '诊断与日志',
+              title: s.tr('诊断与日志', 'Diagnostics & Logs'),
               onTap: () => _push(context, const DiagnosticsPage()),
             ),
             SettingsTile(
               icon: AppIcons.info,
               tint: SettingsHues.help,
-              title: '关于 AGY Go',
+              title: s.tr('关于 AGY Go', 'About AGY Go'),
               value: Text(
                 'v${sys.device.versionName}',
                 style: AppType.tabular(Theme.of(context).textTheme.bodyMedium!),
@@ -453,11 +453,13 @@ class SettingsOverview extends ConsumerWidget {
 
     final isKey = settings.authMode == LocalAuthMode.geminiApiKey;
     final title = isKey
-        ? (settings.hasApiKey ? 'Gemini API Key' : '未配置 API Key')
-        : 'Google 账号登录';
+        ? (settings.hasApiKey ? 'Gemini API Key' : context.tr('未配置 API Key', 'API Key Not Set'))
+        : context.tr('Google 账号登录', 'Google Sign-In');
     final subtitle = isKey
-        ? (settings.hasApiKey ? _maskKey(settings.apiKey) : '点击配置 Gemini API Key 或切回 OAuth')
-        : '通过官方 agy acp --login 在本机安全授权';
+        ? (settings.hasApiKey
+              ? _maskKey(settings.apiKey)
+              : context.tr('点击配置 Gemini API Key 或切回 OAuth', 'Tap to set Gemini API Key or switch back to OAuth'))
+        : context.tr('通过官方 agy acp --login 在本机安全授权', 'Secure local sign-in via official agy acp --login');
 
     return OverviewCard(
       leading: OverviewGlyph(
@@ -530,7 +532,12 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
     if (_pendingEnable && granted) {
       _pendingEnable = false;
       await ref.read(localRuntimeProvider.notifier).setPhoneStorage(true);
-      if (mounted) showBriefNotice(context, '已授权并开启手机存储挂载');
+      if (mounted) {
+        showBriefNotice(
+          context,
+          context.tr('已授权并开启手机存储挂载', 'Permission granted & phone storage mounted'),
+        );
+      }
     }
   }
 
@@ -545,21 +552,39 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
     final mountedNow = settings.phoneStorage && storage.granted;
 
     return AppPage.list(
-      title: '手机存储挂载',
-      subtitle: const Text('把手机共享存储挂载给本机 Antigravity CLI，参考 DSH Go 挂载机制'),
+      title: context.tr('手机存储挂载', 'Phone Storage Mount'),
+      subtitle: Text(
+        context.tr(
+          '把手机共享存储挂载给本机 Antigravity CLI，参考 DSH Go 挂载机制',
+          'Mount shared phone storage into the local Antigravity CLI',
+        ),
+      ),
       children: [
         OverviewCard(
           leading: OverviewGlyph(
             AppIcons.phoneStorage,
             tint: mountedNow ? 4 : 7,
           ),
-          title: Text(mountedNow ? '手机存储已挂载' : '手机存储未挂载'),
+          title: Text(
+            mountedNow
+                ? context.tr('手机存储已挂载', 'Phone Storage Mounted')
+                : context.tr('手机存储未挂载', 'Phone Storage Not Mounted'),
+          ),
           subtitle: Text(
             mountedNow
-                ? 'agy 可直接访问 /storage/emulated/0 与 ~/手机存储'
+                ? context.tr(
+                    'agy 可直接访问 /storage/emulated/0 与 ~/手机存储',
+                    'agy can directly access /storage/emulated/0 and ~/手机存储',
+                  )
                 : storage.granted
-                ? '已获系统文件权限，开启下方开关即可挂载'
-                : '需先向系统申请读写手机文件的权限',
+                ? context.tr(
+                    '已获系统文件权限，开启下方开关即可挂载',
+                    'Storage permission granted — enable the switch below to mount',
+                  )
+                : context.tr(
+                    '需先向系统申请读写手机文件的权限',
+                    'System file access permission is required first',
+                  ),
           ),
           footer: OverviewFooter(
             tone: mountedNow
@@ -567,20 +592,28 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
                 : storage.granted
                 ? StatusTone.idle
                 : StatusTone.warn,
-            text: storage.granted ? '系统文件权限：已授权' : '系统文件权限：未授权',
+            text: storage.granted
+                ? context.tr('系统文件权限：已授权', 'System file permission: Granted')
+                : context.tr('系统文件权限：未授权', 'System file permission: Not granted'),
           ),
         ),
         SettingsSection(
-          title: '挂载开关',
-          footer: const Text(
-            '开启后本机原生 Bionic 与 PRoot Ubuntu 都会同步创建「~/手机存储」快捷入口，并在「工作区管理」中允许直接挂载手机存储。',
+          title: context.tr('挂载开关', 'Mount Switch'),
+          footer: Text(
+            context.tr(
+              '开启后本机原生 Bionic 与 PRoot Ubuntu 都会同步创建「~/手机存储」快捷入口，并在「工作区管理」中允许直接挂载手机存储。',
+              'When enabled, a ~/手机存储 shortcut is created in the local runtime and phone folders can be mounted directly in Workspace Management.',
+            ),
           ),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.fileAccess,
               tint: SettingsHues.ai,
-              title: '允许 agy 访问手机文件',
-              subtitle: '挂载 /storage/emulated/0 与 ~/手机存储',
+              title: context.tr('允许 agy 访问手机文件', 'Allow agy to access phone files'),
+              subtitle: context.tr(
+                '挂载 /storage/emulated/0 与 ~/手机存储',
+                'Mount /storage/emulated/0 and ~/手机存储',
+              ),
               value: mountedNow,
               onChanged: (enabled) async {
                 if (!enabled) {
@@ -589,7 +622,10 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
                       .read(localRuntimeProvider.notifier)
                       .setPhoneStorage(false);
                   if (context.mounted) {
-                    showBriefNotice(context, '已关闭手机存储挂载');
+                    showBriefNotice(
+                      context,
+                      context.tr('已关闭手机存储挂载', 'Phone storage mount disabled'),
+                    );
                   }
                   return;
                 }
@@ -597,16 +633,23 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
                 final ok = await ensurePhoneStorageMounted(context, ref);
                 if (context.mounted && ok) {
                   _pendingEnable = false;
-                  showBriefNotice(context, '已开启手机存储挂载');
+                  showBriefNotice(
+                    context,
+                    context.tr('已开启手机存储挂载', 'Phone storage mount enabled'),
+                  );
                 }
               },
             ),
             SettingsTile(
               icon: AppIcons.systemAccess,
               tint: SettingsHues.general,
-              title: storage.granted ? '重新检查存储权限' : '请求系统存储权限',
+              title: storage.granted
+                  ? context.tr('重新检查存储权限', 'Re-check storage permission')
+                  : context.tr('请求系统存储权限', 'Request storage permission'),
               value: Text(
-                storage.granted ? '已授权' : '未授权',
+                storage.granted
+                    ? context.tr('已授权', 'Granted')
+                    : context.tr('未授权', 'Not granted'),
                 style: TextStyle(
                   color: storage.granted ? dsh.success : dsh.warning,
                 ),
@@ -618,7 +661,12 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
                 if (context.mounted) {
                   showBriefNotice(
                     context,
-                    res.granted ? '已获取手机存储权限' : '权限未授予，可尝试下方的「所有文件访问」',
+                    res.granted
+                        ? context.tr('已获取手机存储权限', 'Phone storage permission granted')
+                        : context.tr(
+                            '权限未授予，可尝试下方的「所有文件访问」',
+                            'Permission not granted — try "All Files Access" below',
+                          ),
                   );
                 }
               },
@@ -626,8 +674,11 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
             SettingsTile(
               icon: AppIcons.openExternal,
               tint: SettingsHues.general,
-              title: 'Android 11+ 所有文件访问设置',
-              subtitle: '若系统拦截非媒体文件，在此开启「所有文件访问权限」',
+              title: context.tr('Android 11+ 所有文件访问设置', 'Android 11+ All Files Access'),
+              subtitle: context.tr(
+                '若系统拦截非媒体文件，在此开启「所有文件访问权限」',
+                'Enable "All files access" here if Android blocks non-media files',
+              ),
               onTap: () => unawaited(
                 ref.read(localRuntimeProvider.notifier).openAllFilesAccess(),
               ),
@@ -635,28 +686,38 @@ class _PhoneStoragePageState extends ConsumerState<PhoneStoragePage> {
           ],
         ),
         SettingsSection(
-          title: '挂载路径映射',
+          title: context.tr('挂载路径映射', 'Mount Path Mapping'),
           children: [
-            InfoRow(label: '手机共享存储', value: storage.hostPath, mono: true),
             InfoRow(
-              label: tr('默认工作区', 'Default workspace'),
+              label: context.tr('手机共享存储', 'Shared phone storage'),
+              value: storage.hostPath,
+              mono: true,
+            ),
+            InfoRow(
+              label: context.tr('默认工作区', 'Default workspace'),
               value: st.workspacePath ?? '~/workspace',
               mono: true,
             ),
             InfoRow(
-              label: '运行模式',
+              label: context.tr('运行模式', 'Runtime mode'),
               value: switch (st.executionMode) {
                 'appine' =>
                   'Appine Host-FUSE (${storage.hostPath} → ${storage.guestPath})',
                 'proot' => 'PRoot (-b ${storage.hostPath}:${storage.guestPath})',
-                _ => 'Android 原生 Bionic (直通 + ~/手机存储)',
+                _ => context.tr(
+                  'Android 原生 Bionic (直通 + ~/手机存储)',
+                  'Android Native Bionic (passthrough + ~/手机存储)',
+                ),
               },
             ),
             SettingsTile(
               icon: AppIcons.workspace,
               tint: SettingsHues.ai,
-              title: '管理已挂载的工作区目录',
-              subtitle: '选择任意子文件夹作为对话工作区',
+              title: context.tr('管理已挂载的工作区目录', 'Manage mounted workspaces'),
+              subtitle: context.tr(
+                '选择任意子文件夹作为对话工作区',
+                'Choose any subfolder as your chat workspace',
+              ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const WorkspacesPage()),
               ),
@@ -679,25 +740,30 @@ class AppearancePage extends ConsumerWidget {
     final brightness = Theme.of(context).brightness;
 
     return AppPage.list(
-      title: '外观与液态玻璃',
-      subtitle: const Text('光学透镜折射、棱镜色散、OKLCH 主题色与动效'),
+      title: context.tr('外观与液态玻璃', 'Appearance & Liquid Glass'),
+      subtitle: Text(
+        context.tr(
+          '光学透镜折射、棱镜色散、OKLCH 主题色与动效',
+          'Optical lens refraction, chromatic dispersion, OKLCH accents & motion',
+        ),
+      ),
       children: [
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 20),
           child: _LiquidGlassPreviewStage(),
         ),
         SettingsSection(
-          title: '玻璃材质与光学（Liquid Glass）',
+          title: context.tr('玻璃材质与光学（Liquid Glass）', 'Glass Material & Optics'),
           footer: Text(settings.glassStyle.description),
           children: [
             SettingsSegmentTile<GlassMaterialStyle>(
               icon: AppIcons.edgeGlow,
               tint: SettingsHues.appearance,
-              title: '玻璃质感',
-              segments: const [
-                PillSegment(GlassMaterialStyle.liquid, '液态玻璃'),
-                PillSegment(GlassMaterialStyle.frosted, '柔雾磨砂'),
-                PillSegment(GlassMaterialStyle.solid, '纯色省电'),
+              title: context.tr('玻璃质感', 'Glass Style'),
+              segments: [
+                PillSegment(GlassMaterialStyle.liquid, context.tr('液态玻璃', 'Liquid')),
+                PillSegment(GlassMaterialStyle.frosted, context.tr('柔雾磨砂', 'Frosted')),
+                PillSegment(GlassMaterialStyle.solid, context.tr('纯色省电', 'Solid')),
               ],
               selected: settings.glassStyle,
               onChanged: (style) => unawaited(notifier.setGlassStyle(style)),
@@ -711,12 +777,12 @@ class AppearancePage extends ConsumerWidget {
                     Row(
                       children: [
                         Text(
-                          '玻璃通透度',
+                          context.tr('玻璃通透度', 'Glass Transparency'),
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                         const Spacer(),
                         Text(
-                          '${(settings.glassTransparency * 100).round()}% · ${settings.glassTransparency >= 0.78 ? '极透水晶' : settings.glassTransparency <= 0.25 ? '浓雾遮盖' : '均衡通透'}',
+                          '${(settings.glassTransparency * 100).round()}% · ${settings.glassTransparency >= 0.78 ? context.tr('极透水晶', 'Crystal clear') : settings.glassTransparency <= 0.25 ? context.tr('浓雾遮盖', 'Heavy frost') : context.tr('均衡通透', 'Balanced')}',
                           style: AppType.monoLabel(
                             color: DshColors.of(context).textTertiary,
                           ),
@@ -726,7 +792,7 @@ class AppearancePage extends ConsumerWidget {
                     Row(
                       children: [
                         Text(
-                          '浓雾',
+                          context.tr('浓雾', 'Dense'),
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
                                 color: DshColors.of(context).textTertiary,
@@ -748,7 +814,7 @@ class AppearancePage extends ConsumerWidget {
                           ),
                         ),
                         Text(
-                          '极透',
+                          context.tr('极透', 'Clear'),
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
                                 color: DshColors.of(context).textTertiary,
@@ -763,8 +829,11 @@ class AppearancePage extends ConsumerWidget {
               SettingsSwitchTile(
                 icon: AppIcons.theme,
                 tint: SettingsHues.appearance,
-                title: '边缘棱镜色散',
-                subtitle: '在曲面玻璃边沿呈现柔和 7 段红蓝光谱色散（参考 AndroidLiquidGlass）',
+                title: context.tr('边缘棱镜色散', 'Edge Chromatic Dispersion'),
+                subtitle: context.tr(
+                  '在曲面玻璃边沿呈现柔和 7 段红蓝光谱色散（参考 AndroidLiquidGlass）',
+                  'Subtle prismatic dispersion along curved glass edges',
+                ),
                 value: settings.liquidDispersion,
                 onChanged: (v) => unawaited(notifier.setLiquidDispersion(v)),
               ),
@@ -773,7 +842,7 @@ class AppearancePage extends ConsumerWidget {
                 child: Row(
                   children: [
                     Text(
-                      '折射与高光强度',
+                      context.tr('折射与高光强度', 'Refraction & Specular'),
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(width: 10),
@@ -805,16 +874,16 @@ class AppearancePage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '浅色与深色',
+          title: context.tr('浅色与深色', 'Light & Dark'),
           children: [
             SettingsSegmentTile<ThemeMode>(
               icon: AppIcons.theme,
               tint: SettingsHues.appearance,
-              title: '界面主题',
-              segments: const [
-                PillSegment(ThemeMode.system, '跟随系统'),
-                PillSegment(ThemeMode.light, '浅色'),
-                PillSegment(ThemeMode.dark, '深色'),
+              title: context.tr('界面主题', 'Theme'),
+              segments: [
+                PillSegment(ThemeMode.system, context.tr('跟随系统', 'System')),
+                PillSegment(ThemeMode.light, context.tr('浅色', 'Light')),
+                PillSegment(ThemeMode.dark, context.tr('深色', 'Dark')),
               ],
               selected: settings.themeMode,
               onChanged: (m) => unawaited(notifier.setThemeMode(m)),
@@ -822,7 +891,7 @@ class AppearancePage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '主题配色与动态取色',
+          title: context.tr('主题配色与动态取色', 'Accent & Dynamic Colors'),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
@@ -850,7 +919,7 @@ class AppearancePage extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '自定义色盘',
+                    context.tr('自定义色盘', 'Custom Palette'),
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: DshColors.of(context).textTertiary,
                     ),
@@ -860,18 +929,18 @@ class AppearancePage extends ConsumerWidget {
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      for (final (label, color) in const <(String, Color)>[
-                        ('玫瑰红', Color(0xFFD6336C)),
-                        ('翡翠绿', Color(0xFF1E8E6E)),
-                        ('樱花粉', Color(0xFFC25E8A)),
-                        ('电光蓝', Color(0xFF2563EB)),
-                        ('日落橙', Color(0xFFD96B27)),
-                        ('紫罗兰', Color(0xFF7C3AED)),
-                        ('赤陶红', Color(0xFFB4533C)),
-                        ('青柠绿', Color(0xFF5C8A2F)),
+                      for (final (labelZh, labelEn, color) in const <(String, String, Color)>[
+                        ('玫瑰红', 'Rose', Color(0xFFD6336C)),
+                        ('翡翠绿', 'Emerald', Color(0xFF1E8E6E)),
+                        ('樱花粉', 'Sakura', Color(0xFFC25E8A)),
+                        ('电光蓝', 'Electric', Color(0xFF2563EB)),
+                        ('日落橙', 'Sunset', Color(0xFFD96B27)),
+                        ('紫罗兰', 'Violet', Color(0xFF7C3AED)),
+                        ('赤陶红', 'Terracotta', Color(0xFFB4533C)),
+                        ('青柠绿', 'Lime', Color(0xFF5C8A2F)),
                       ])
                         _CustomColorDot(
-                          label: label,
+                          label: context.tr(labelZh, labelEn),
                           color: color,
                           selected:
                               !settings.wallpaperDynamicColor &&
@@ -888,18 +957,26 @@ class AppearancePage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '全局背景壁纸',
-          footer: const Text(
-            '无壁纸模式下主页自动启用棱镜流光背景；设置自定义图片后会在主页、设置及全部子页面全局生效，液态玻璃会实时折射并柔化壁纸色彩。',
+          title: context.tr('全局背景壁纸', 'Global Wallpaper'),
+          footer: Text(
+            context.tr(
+              '无壁纸模式下主页自动启用棱镜流光背景；设置自定义图片后会在主页、设置及全部子页面全局生效，液态玻璃会实时折射并柔化壁纸色彩。',
+              'Without a wallpaper, the home screen uses Prism Aurora; a custom wallpaper applies across all pages with real-time glass refraction.',
+            ),
           ),
           children: [
             SettingsTile(
               icon: AppIcons.image,
               tint: SettingsHues.appearance,
-              title: settings.wallpaperPath != null ? '更换背景壁纸' : '选择背景壁纸',
+              title: settings.wallpaperPath != null
+                  ? context.tr('更换背景壁纸', 'Change Wallpaper')
+                  : context.tr('选择背景壁纸', 'Choose Wallpaper'),
               subtitle: settings.wallpaperPath != null
                   ? settings.wallpaperPath!.split('/').last
-                  : '当前为无壁纸模式（主页已启用棱镜流光）；点此选择图片',
+                  : context.tr(
+                      '当前为无壁纸模式（主页已启用棱镜流光）；点此选择图片',
+                      'No wallpaper set (Prism Aurora active) — tap to pick an image',
+                    ),
               onTap: () async {
                 final picked = await ref
                     .read(systemToolsProvider.notifier)
@@ -907,7 +984,10 @@ class AppearancePage extends ConsumerWidget {
                 if (picked != null && picked.path.isNotEmpty) {
                   await notifier.setWallpaperPath(picked.path);
                   if (context.mounted) {
-                    showBriefNotice(context, '已应用全局背景壁纸');
+                    showBriefNotice(
+                      context,
+                      context.tr('已应用全局背景壁纸', 'Global wallpaper applied'),
+                    );
                   }
                 }
               },
@@ -915,15 +995,24 @@ class AppearancePage extends ConsumerWidget {
             SettingsSwitchTile(
               icon: AppIcons.color,
               tint: SettingsHues.appearance,
-              title: '随壁纸动态取色',
+              title: context.tr('随壁纸动态取色', 'Dynamic Wallpaper Color'),
               subtitle: settings.wallpaperPath != null
-                  ? '自动从当前壁纸提取主色并生成浅/深色主题色盘'
-                  : '选择壁纸后自动提取主色并应用主题色盘',
+                  ? context.tr(
+                      '自动从当前壁纸提取主色并生成浅/深色主题色盘',
+                      'Extract dominant colors from wallpaper for light/dark accents',
+                    )
+                  : context.tr(
+                      '选择壁纸后自动提取主色并应用主题色盘',
+                      'Choose a wallpaper to extract dynamic accent colors',
+                    ),
               value: settings.wallpaperDynamicColor,
               onChanged: (v) async {
                 final applied = await notifier.setWallpaperDynamicColor(v);
                 if (context.mounted && v && applied) {
-                  showBriefNotice(context, '已从壁纸提取动态主题色');
+                  showBriefNotice(
+                    context,
+                    context.tr('已从壁纸提取动态主题色', 'Dynamic accent extracted from wallpaper'),
+                  );
                 }
               },
             ),
@@ -933,7 +1022,7 @@ class AppearancePage extends ConsumerWidget {
                 child: Row(
                   children: [
                     Text(
-                      '壁纸透明度',
+                      context.tr('壁纸透明度', 'Wallpaper Opacity'),
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(width: 12),
@@ -963,19 +1052,27 @@ class AppearancePage extends ConsumerWidget {
               SettingsTile(
                 icon: AppIcons.delete,
                 tint: 3,
-                title: '清除壁纸',
+                title: context.tr('清除壁纸', 'Clear Wallpaper'),
                 onTap: () async {
                   await notifier.setWallpaperPath(null);
-                  if (context.mounted) showBriefNotice(context, '已恢复默认背景');
+                  if (context.mounted) {
+                    showBriefNotice(
+                      context,
+                      context.tr('已恢复默认背景', 'Restored default background'),
+                    );
+                  }
                 },
               ),
             ],
           ],
         ),
         SettingsSection(
-          title: '桌面应用图标',
-          footer: const Text(
-            '每套图标均独立配对前景与背景，支持 Android 13+ 单色主题；切换后系统桌面可能需要 1–3 秒刷新缓存，不会清除任何数据。',
+          title: context.tr('桌面应用图标', 'App Launcher Icon'),
+          footer: Text(
+            context.tr(
+              '每套图标均独立配对前景与背景，支持 Android 13+ 单色主题；切换后系统桌面可能需要 1–3 秒刷新缓存，不会清除任何数据。',
+              'Each icon supports Android 13+ themed icons. Your launcher may take 1–3s to refresh without clearing any data.',
+            ),
           ),
           children: [
             Padding(
@@ -1008,8 +1105,14 @@ class AppearancePage extends ConsumerWidget {
                                 showBriefNotice(
                                   context,
                                   ok
-                                      ? '已切换桌面图标为「${spec.label}」'
-                                      : '已保存图标偏好「${spec.label}」',
+                                      ? context.tr(
+                                          '已切换桌面图标为「${spec.label}」',
+                                          'Switched launcher icon to "${spec.label}"',
+                                        )
+                                      : context.tr(
+                                          '已保存图标偏好「${spec.label}」',
+                                          'Saved icon preference "${spec.label}"',
+                                        ),
                                 );
                               }
                             },
@@ -1023,23 +1126,40 @@ class AppearancePage extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '视觉与性能',
+          title: context.tr('视觉与性能', 'Visuals & Performance'),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.systemIsland,
               tint: SettingsHues.appearance,
-              title: '隐藏顶部状态栏',
-              subtitle: '沉浸隐藏顶部系统状态栏，从屏幕顶部下滑可临时呼出',
+              title: context.tr('隐藏顶部状态栏', 'Hide Status Bar'),
+              subtitle: context.tr(
+                '沉浸隐藏顶部系统状态栏，从屏幕顶部下滑可临时呼出',
+                'Immersive fullscreen mode; swipe down from top to peek',
+              ),
               value: settings.hideStatusBar,
               onChanged: (v) => unawaited(notifier.setHideStatusBar(v)),
             ),
             SettingsSwitchTile(
               icon: AppIcons.running,
               tint: SettingsHues.appearance,
-              title: '流式灵动动效',
-              subtitle: '抽屉视差、按压弹簧与页面跟随手势',
+              title: context.tr('流式灵动动效', 'Fluid Motion'),
+              subtitle: context.tr(
+                '抽屉视差、按压弹簧与页面跟随手势',
+                'Drawer parallax, spring press physics & swipe-follow gestures',
+              ),
               value: settings.fluidMotion,
               onChanged: (v) => unawaited(notifier.setFluidMotion(v)),
+            ),
+            SettingsSwitchTile(
+              icon: AppIcons.edgeGlow,
+              tint: SettingsHues.appearance,
+              title: context.tr('精简玻璃特效（高帧率）', 'Reduced Glass (Higher FPS)'),
+              subtitle: context.tr(
+                '跳过实时模糊与折射着色器，保留玻璃质感高光与描边以显著提升帧率',
+                'Skips live blur & refraction shaders while keeping glass sheen and edges for smoother FPS',
+              ),
+              value: settings.reducedGlass,
+              onChanged: (v) => unawaited(notifier.setReducedGlass(v)),
             ),
             Builder(
               builder: (context) {
@@ -1047,21 +1167,23 @@ class AppearancePage extends ConsumerWidget {
                   systemToolsProvider.select((s) => s.device.hapticMotorTier),
                 );
                 final detectedLabel = switch (detectedTier) {
-                  HapticMotorTier.linear => '线性马达',
-                  HapticMotorTier.rotor => '转子马达',
-                  HapticMotorTier.none => '无振动硬件',
+                  HapticMotorTier.linear => context.tr('线性马达', 'Linear motor'),
+                  HapticMotorTier.rotor => context.tr('转子马达', 'Rotor motor'),
+                  HapticMotorTier.none => context.tr('无振动硬件', 'No vibrator'),
                 };
                 return SettingsSegmentTile<HapticPreference>(
                   icon: AppIcons.configure,
                   tint: SettingsHues.appearance,
-                  title: '马达分级触感',
-                  subtitle:
-                      '当前识别：$detectedLabel · ${settings.hapticPreference.description}',
-                  segments: const [
-                    PillSegment(HapticPreference.auto, '自动'),
-                    PillSegment(HapticPreference.linear, '线性'),
-                    PillSegment(HapticPreference.rotor, '转子'),
-                    PillSegment(HapticPreference.off, '关闭'),
+                  title: context.tr('马达分级触感', 'Haptic Feedback'),
+                  subtitle: context.tr(
+                    '当前识别：$detectedLabel · ${settings.hapticPreference.description}',
+                    'Detected: $detectedLabel · ${settings.hapticPreference.description}',
+                  ),
+                  segments: [
+                    PillSegment(HapticPreference.auto, context.tr('自动', 'Auto')),
+                    PillSegment(HapticPreference.linear, context.tr('线性', 'Linear')),
+                    PillSegment(HapticPreference.rotor, context.tr('转子', 'Rotor')),
+                    PillSegment(HapticPreference.off, context.tr('关闭', 'Off')),
                   ],
                   selected: settings.hapticPreference,
                   onChanged: (pref) =>
@@ -1219,14 +1341,17 @@ class _LiquidGlassPreviewStageState extends State<_LiquidGlassPreviewStage> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            '${surfaces.glassStyle.label} · 通透 ${(surfaces.glassTransparency * 100).round()}%',
+                                            context.tr(
+                                              '${surfaces.glassStyle.label} · 通透 ${(surfaces.glassTransparency * 100).round()}%',
+                                              '${surfaces.glassStyle.label} · ${(surfaces.glassTransparency * 100).round()}% clear',
+                                            ),
                                             style: theme.textTheme.titleSmall
                                                 ?.copyWith(
                                                   fontWeight: FontWeight.w600,
                                                 ),
                                           ),
                                           Text(
-                                            '拖动胶囊体验实时透镜折射',
+                                            context.tr('拖动胶囊体验实时透镜折射', 'Drag pill to test live lens refraction'),
                                             style: theme.textTheme.labelSmall
                                                 ?.copyWith(
                                                   color: DshColors.of(
@@ -1489,44 +1614,54 @@ class _CustomColorDot extends StatelessWidget {
 class _LauncherIconSpec {
   const _LauncherIconSpec({
     required this.id,
-    required this.label,
+    required this.labelZh,
+    required this.labelEn,
     required this.subtitle,
   });
 
   final String id;
-  final String label;
+  final String labelZh;
+  final String labelEn;
   final String subtitle;
+
+  String get label => tr(labelZh, labelEn);
 }
 
 const _kLauncherIconSpecs = <_LauncherIconSpec>[
   _LauncherIconSpec(
     id: 'default',
-    label: '经典雾蓝',
+    labelZh: '经典雾蓝',
+    labelEn: 'Classic Mist',
     subtitle: 'Original Mist',
   ),
   _LauncherIconSpec(
     id: 'mallow',
-    label: '柔光糖霜',
+    labelZh: '柔光糖霜',
+    labelEn: 'Agymallow',
     subtitle: 'Agymallow',
   ),
   _LauncherIconSpec(
     id: 'gradient_dark',
-    label: '幻彩黑',
+    labelZh: '幻彩黑',
+    labelEn: 'Gradient Dark',
     subtitle: 'Gradient Dark',
   ),
   _LauncherIconSpec(
     id: 'gradient_light',
-    label: '幻彩白',
+    labelZh: '幻彩白',
+    labelEn: 'Gradient Light',
     subtitle: 'Gradient Light',
   ),
   _LauncherIconSpec(
     id: 'zenith_dark',
-    label: '极简纯黑',
+    labelZh: '极简纯黑',
+    labelEn: 'Zenith Dark',
     subtitle: 'Zenith Dark',
   ),
   _LauncherIconSpec(
     id: 'zenith_light',
-    label: '极简纯白',
+    labelZh: '极简纯白',
+    labelEn: 'Zenith Light',
     subtitle: 'Zenith Light',
   ),
 ];
@@ -2436,24 +2571,38 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
     final dev = ref.watch(systemToolsProvider.select((s) => s.device));
     final dsh = DshColors.of(context);
 
-    Widget badge(bool ok, {String on = '已开启', String off = '未开启'}) => Text(
-      ok ? on : off,
+    Widget badge(bool ok, {String? on, String? off}) => Text(
+      ok
+          ? (on ?? context.tr('已开启', 'On'))
+          : (off ?? context.tr('未开启', 'Off')),
       style: TextStyle(color: ok ? dsh.success : dsh.warning),
     );
 
     return AppPage.list(
-      title: '系统权限',
-      subtitle: const Text('各项本机功能所需的 Android 系统授权状态'),
+      title: context.tr('系统权限', 'System Permissions'),
+      subtitle: Text(
+        context.tr(
+          '各项本机功能所需的 Android 系统授权状态',
+          'Android system permission status for on-device features',
+        ),
+      ),
       children: [
         SettingsSection(
-          title: '读写手机文件',
+          title: context.tr('读写手机文件', 'Phone Files'),
           children: [
             SettingsTile(
               icon: AppIcons.fileAccess,
               tint: SettingsHues.ai,
-              title: '允许访问手机存储',
-              subtitle: '将 /storage/emulated/0 挂载给工作区',
-              value: badge(storage.granted, on: '已授权', off: '未授权'),
+              title: context.tr('允许访问手机存储', 'Phone Storage Access'),
+              subtitle: context.tr(
+                '将 /storage/emulated/0 挂载给工作区',
+                'Mount /storage/emulated/0 into workspaces',
+              ),
+              value: badge(
+                storage.granted,
+                on: context.tr('已授权', 'Granted'),
+                off: context.tr('未授权', 'Not granted'),
+              ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PhoneStoragePage(),
@@ -2463,13 +2612,16 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
           ],
         ),
         SettingsSection(
-          title: '手机操控与桌宠',
+          title: context.tr('手机操控与桌宠', 'Phone Control & Pet'),
           children: [
             SettingsTile(
               icon: AppIcons.accessibility,
               tint: SettingsHues.abilities,
-              title: '无障碍服务',
-              subtitle: '供 MCP 手机操控读屏与手势执行使用',
+              title: context.tr('无障碍服务', 'Accessibility Service'),
+              subtitle: context.tr(
+                '供 MCP 手机操控读屏与手势执行使用',
+                'Used by MCP phone control to read screens & perform gestures',
+              ),
               value: badge(phone.accessibilityConnected),
               onTap: () => ref
                   .read(phoneControlProvider.notifier)
@@ -2478,8 +2630,11 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
             SettingsTile(
               icon: AppIcons.overlayPermission,
               tint: SettingsHues.appearance,
-              title: '显示在其他应用上层',
-              subtitle: '供极其喵桌面悬浮球使用',
+              title: context.tr('显示在其他应用上层', 'Display Over Other Apps'),
+              subtitle: context.tr(
+                '供极其喵桌面悬浮球使用',
+                'Used by the Starling Pet floating overlay ball',
+              ),
               value: badge(pet.canDrawOverlays),
               onTap: () => ref
                   .read(petSettingsProvider.notifier)
@@ -2488,14 +2643,21 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
           ],
         ),
         SettingsSection(
-          title: '后台持续运行',
+          title: context.tr('后台持续运行', 'Background Execution'),
           children: [
             SettingsTile(
               icon: AppIcons.keepAlive,
               tint: SettingsHues.general,
-              title: '忽略电池优化',
-              subtitle: '避免切到后台时系统中断本机 agy 进程',
-              value: badge(dev.ignoringBatteryOptimizations, on: '已放行', off: '受限制'),
+              title: context.tr('忽略电池优化', 'Ignore Battery Optimization'),
+              subtitle: context.tr(
+                '避免切到后台时系统中断本机 agy 进程',
+                'Prevents Android from killing the local agy process in background',
+              ),
+              value: badge(
+                dev.ignoringBatteryOptimizations,
+                on: context.tr('已放行', 'Allowed'),
+                off: context.tr('受限制', 'Restricted'),
+              ),
               onTap: () => ref
                   .read(systemToolsProvider.notifier)
                   .requestIgnoreBatteryOptimization(),

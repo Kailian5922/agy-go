@@ -23,30 +23,37 @@ enum PetMood {
   idle(
     'idle',
     '待命',
+    'Idle',
     atlasRow: 0,
     frameMs: 175,
     frameSequence: [0, 1, 2, 0, 1, 2, 0, 1, 2, 3, 4, 5],
-    defaultBubble: '随时待命，有什么要帮忙的吗？',
+    defaultBubbleZh: '随时待命，有什么要帮忙的吗？',
+    defaultBubbleEn: 'Standing by — how can I help?',
   ),
   walk(
     'walk',
     '巡逻漫步',
+    'Strolling',
     atlasRow: 1,
     frameMs: 145,
     frameSequence: [0, 1, 2, 3],
-    defaultBubble: '哒哒哒~ 散个步活动一下~',
+    defaultBubbleZh: '哒哒哒~ 散个步活动一下~',
+    defaultBubbleEn: 'Taking a little stroll~',
   ),
   thinking(
     'thinking',
     '思考中',
+    'Thinking',
     atlasRow: 2,
     frameMs: 165,
     frameSequence: [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5],
-    defaultBubble: '唔…让我认真推演一下方案…',
+    defaultBubbleZh: '唔…让我认真推演一下方案…',
+    defaultBubbleEn: 'Hmm… thinking through the plan…',
   ),
   working(
     'working',
     '执行工具中',
+    'Working',
     atlasRow: 3,
     frameMs: 130,
     frameSequence: [
@@ -54,88 +61,112 @@ enum PetMood {
       3, 4, 3, 4, 3, 4, 0, 1, 0, 1, 2, 0, 1,
       5, 6, 5, 6, 5, 6, 5, 0, 1,
     ],
-    defaultBubble: '噼里啪啦~ 认真敲代码中…',
+    defaultBubbleZh: '噼里啪啦~ 认真敲代码中…',
+    defaultBubbleEn: 'Typing away and running tools…',
   ),
   happy(
     'happy',
     '已完成',
+    'Done',
     atlasRow: 4,
     frameMs: 115,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '耶！任务圆满完成啦 ✨',
+    defaultBubbleZh: '耶！任务圆满完成啦 ✨',
+    defaultBubbleEn: 'Yay! Task completed ✨',
   ),
   waitingApproval(
     'waitingApproval',
     '等你确认',
+    'Awaiting You',
     atlasRow: 5,
     frameMs: 150,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '主人~ 这里需要你确认一下哦！',
+    defaultBubbleZh: '主人~ 这里需要你确认一下哦！',
+    defaultBubbleEn: 'Hey~ needs your approval here!',
   ),
   conducting(
     'conducting',
     '指挥子代理',
+    'Subagents',
     atlasRow: 6,
     frameMs: 135,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '子代理小队，各就各位出发！',
+    defaultBubbleZh: '子代理小队，各就各位出发！',
+    defaultBubbleEn: 'Subagent squad, move out!',
   ),
   compacting(
     'compacting',
     '整理上下文',
+    'Compacting',
     atlasRow: 7,
     frameMs: 135,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '刷刷刷~ 原地扫干净上下文~',
+    defaultBubbleZh: '刷刷刷~ 原地扫干净上下文~',
+    defaultBubbleEn: 'Tidying up the context…',
   ),
   error(
     'error',
     '遇到异常',
+    'Error',
     atlasRow: 8,
     frameMs: 155,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '呜哇…好像撞到奇怪的报错了…',
+    defaultBubbleZh: '呜哇…好像撞到奇怪的报错了…',
+    defaultBubbleEn: 'Uh-oh… ran into an error…',
   ),
   sleeping(
     'sleeping',
     '休眠中',
+    'Sleeping',
     atlasRow: 9,
     frameMs: 260,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '呼噜呼噜… 脸贴在小星枕上真舒服 Zzz…',
+    defaultBubbleZh: '呼噜呼噜… 脸贴在小星枕上真舒服 Zzz…',
+    defaultBubbleEn: 'Cozy nap on the star pillow… Zzz…',
   ),
   drag(
     'drag',
     '被拎起',
+    'Lifted',
     atlasRow: 10,
     frameMs: 145,
     frameSequence: [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5],
-    defaultBubble: '呀！别拎人家后颈啦~ 轻点放下来！',
+    defaultBubbleZh: '呀！别拎人家后颈啦~ 轻点放下来！',
+    defaultBubbleEn: 'Eek! Put me down gently~',
   ),
   pout(
     'pout',
     '委屈嘟嘴',
+    'Pouting',
     atlasRow: 11,
     frameMs: 165,
     frameSequence: [0, 1, 2, 3, 4, 5],
-    defaultBubble: '呜呜…别一直戳我嘛，好委屈',
+    defaultBubbleZh: '呜呜…别一直戳我嘛，好委屈',
+    defaultBubbleEn: 'Hey… stop poking me so much!',
   );
 
   const PetMood(
     this.wire,
-    this.label, {
+    this._labelZh,
+    this._labelEn, {
     required this.atlasRow,
     required this.frameMs,
     required this.frameSequence,
-    required this.defaultBubble,
+    required this.defaultBubbleZh,
+    required this.defaultBubbleEn,
   });
 
   final String wire;
-  final String label;
+  final String _labelZh;
+  final String _labelEn;
   final int atlasRow;
   final int frameMs;
   final List<int> frameSequence;
-  final String defaultBubble;
+  final String defaultBubbleZh;
+  final String defaultBubbleEn;
+
+  String get label => tr(_labelZh, _labelEn);
+  String get defaultBubble => tr(defaultBubbleZh, defaultBubbleEn);
 
   /// Active agent execution states (preempt idle autonomy and pout; trigger
   /// celebratory [happy] when they settle cleanly to [idle]).
@@ -337,7 +368,7 @@ class PetController extends Notifier<PetSettingsState> {
       final info = sessions.currentSession;
       final title = chat.transcript.title?.trim().isNotEmpty == true
           ? chat.transcript.title!.trim()
-          : (info != null ? sessions.displayTitle(info) : '当前对话');
+          : (info != null ? sessions.displayTitle(info) : tr('当前对话', 'Current chat'));
       final shortTitle = title.length > 20 ? '${title.substring(0, 20)}…' : title;
       currentLine = '$shortTitle · $hostLabel';
     }
@@ -424,7 +455,11 @@ class PetController extends Notifier<PetSettingsState> {
       if (chat.sessionId != null && currentLine != null)
         'current': {'sessionId': chat.sessionId, 'line': currentLine},
       'fresh': {'line': tr('新对话 · $wsLabel', 'New chat · $wsLabel')},
-      if (conn == null) 'problem': '引擎未连接，请先打开 AGY Go 启动本机引擎或连接主机',
+      if (conn == null)
+        'problem': tr(
+          '引擎未连接，请先打开 AGY Go 启动本机引擎或连接主机',
+          'Engine not connected. Open AGY Go to start the local engine or connect a host',
+        ),
       'isBusy': chat.isBusy,
       'statusText': ?statusText,
       'recent': recent,

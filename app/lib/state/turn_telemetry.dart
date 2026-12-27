@@ -117,7 +117,7 @@ String formatChineseDuration(int totalSeconds) {
   if (secs < 60) return tr('$secs秒', '${secs}s');
   final m = secs ~/ 60;
   final s = secs % 60;
-  return '$m分${s.toString().padLeft(2, '0')}秒';
+  return tr('$m分${s.toString().padLeft(2, '0')}秒', '${m}m${s.toString().padLeft(2, '0')}s');
 }
 
 /// Formats seconds into ultra-compact duration for narrow inline pills (`42s` or `2m05s`).
@@ -359,7 +359,9 @@ String resolveNativeHeaderStatus({
   if (isStopping) return tr('正在停止…', 'Stopping…');
   if (hasPendingApproval) {
     final detail = pendingApprovalLabel?.trim();
-    return (detail != null && detail.isNotEmpty) ? '等你确认 · $detail' : '等你确认';
+    return (detail != null && detail.isNotEmpty)
+        ? tr('等你确认 · $detail', 'Awaiting you · $detail')
+        : tr('等你确认', 'Waiting for you');
   }
   if (activeRetry != null || phase == TurnLivePhase.retrying) {
     return activeRetry?.compactPillLabel() ?? tr('重试中', 'Retrying');
@@ -382,7 +384,9 @@ String resolveNativeHeaderStatus({
 
   if (phase == TurnLivePhase.thinking) {
     final heading = liveThoughtHeadline?.trim();
-    if (heading != null && heading.isNotEmpty) return '思考 · $heading';
+    if (heading != null && heading.isNotEmpty) {
+      return tr('思考 · $heading', 'Thinking · $heading');
+    }
     return tr('思考中', 'Thinking');
   }
   if (phase == TurnLivePhase.responding) {

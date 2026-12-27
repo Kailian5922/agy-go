@@ -101,6 +101,7 @@ class _GeminiPixelSpriteState extends State<GeminiPixelSprite>
   double _frameAccumMs = 0;
   int _seqIndex = 0;
   double _elapsedSec = 0;
+  double _prismAccumSec = 0;
   double _morphFlash = 0;
   ui.Image? _atlas;
 
@@ -165,7 +166,14 @@ class _GeminiPixelSpriteState extends State<GeminiPixelSprite>
     _lastElapsed = elapsed;
     _elapsedSec += dtSec;
 
-    var dirty = widget.isPrism;
+    var dirty = false;
+    if (widget.isPrism) {
+      _prismAccumSec += dtSec;
+      if (_prismAccumSec >= 0.066) {
+        _prismAccumSec = 0;
+        dirty = true;
+      }
+    }
     if (_morphFlash > 0) {
       _morphFlash = math.max(0.0, _morphFlash - dtSec * 2.4);
       dirty = true;

@@ -406,7 +406,7 @@ Future<void> openChatTarget(
       await openChatImageBytes(
         context,
         bytes,
-        title: title?.trim().isNotEmpty == true ? title : '图片预览',
+        title: title?.trim().isNotEmpty == true ? title : context.tr('图片预览', 'Image preview'),
       );
       return;
 
@@ -479,7 +479,10 @@ Future<void> openChatTarget(
       } else if (isLikelyBinaryFilePath(path) && !(isSaf && isZipFilePath(path))) {
         showBriefNotice(
           context,
-          '${isSaf ? tr("SAF 外部", 'SAF external') : tr("远程", 'Remote')}二进制文件暂不支持内置预览：${target.displayName}',
+          context.tr(
+            '${isSaf ? "SAF 外部" : "远程"}二进制文件暂不支持内置预览：${target.displayName}',
+            'In-app preview isn\'t supported for ${isSaf ? "SAF external" : "remote"} binary files: ${target.displayName}',
+          ),
         );
         return;
       }
@@ -532,7 +535,7 @@ Future<void> openChatImageBytes(
     MaterialPageRoute<void>(
       builder: (_) => ChatImageViewerPage.bytes(
         bytes: bytes,
-        title: title?.trim().isNotEmpty == true ? title! : '图片预览',
+        title: title?.trim().isNotEmpty == true ? title! : context.tr('图片预览', 'Image preview'),
         mimeType: mimeType ?? 'image/png',
       ),
     ),
@@ -548,7 +551,7 @@ Future<void> openChatImageUrl(
     MaterialPageRoute<void>(
       builder: (_) => ChatImageViewerPage.network(
         imageUrl: url,
-        title: title?.trim().isNotEmpty == true ? title! : '图片预览',
+        title: title?.trim().isNotEmpty == true ? title! : context.tr('图片预览', 'Image preview'),
       ),
     ),
   );
@@ -730,7 +733,7 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
 
     if (target.kind == ChatLinkKind.imageDataUri) {
       final bytes = _cachedDataBytes;
-      if (bytes == null) return buildFallback('图片数据无法解码');
+      if (bytes == null) return buildFallback(context.tr('图片数据无法解码', 'Image data can\'t be decoded'));
       return wrapInteractive(
         Image.memory(
           bytes,
@@ -856,10 +859,10 @@ class ChatImageViewerPage extends StatefulWidget {
 
   factory ChatImageViewerPage.bytes({
     required Uint8List bytes,
-    String title = '图片预览',
+    String? title,
     String mimeType = 'image/png',
   }) => ChatImageViewerPage._(
-    title: title,
+    title: title ?? tr('图片预览', 'Image preview'),
     bytes: bytes,
     mimeType: mimeType,
   );
@@ -875,19 +878,19 @@ class ChatImageViewerPage extends StatefulWidget {
 
   factory ChatImageViewerPage.network({
     required String imageUrl,
-    String title = '图片预览',
+    String? title,
   }) => ChatImageViewerPage._(
-    title: title,
+    title: title ?? tr('图片预览', 'Image preview'),
     subtitle: imageUrl,
     imageUrl: imageUrl,
   );
 
   factory ChatImageViewerPage.asyncBytes({
     required Future<Uint8List> Function() loader,
-    String title = '图片预览',
+    String? title,
     String? subtitle,
   }) => ChatImageViewerPage._(
-    title: title,
+    title: title ?? tr('图片预览', 'Image preview'),
     subtitle: subtitle,
     loader: loader,
   );

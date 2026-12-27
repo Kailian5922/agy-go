@@ -207,7 +207,7 @@ class _SubagentLineageCardState extends State<SubagentLineageCard> {
                     active > 0
                         ? context.tr('子代理协作 · 运行中 $active / 共 $total', 'Subagents · $active running / $total')
                         : context.tr(
-                            '子代理协作 · 已完成 $done / $total${failed > 0 ? tr('（失败 $failed）', '(failed $failed)') : ''}',
+                            '子代理协作 · 已完成 $done / $total${failed > 0 ? '（失败 $failed）' : ''}',
                             'Subagents · $done / $total done${failed > 0 ? ' ($failed failed)' : ''}',
                           ),
                     style: theme.textTheme.labelLarge?.copyWith(

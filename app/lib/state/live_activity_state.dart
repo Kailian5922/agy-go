@@ -406,7 +406,9 @@ LiveActivityPayload? deriveLiveActivity({
       chip = tr('运行中', 'Running');
     } else if (chat.livePhase == TurnLivePhase.thinking) {
       final heading = latestAssistantThoughtHeadline(assistant);
-      line = heading != null ? '思考 · $heading' : '正在思考…';
+      line = heading != null
+          ? tr('思考 · $heading', 'Thinking · $heading')
+          : tr('正在思考…', 'Thinking…');
       chip = tr('思考中', 'Thinking');
     } else if (chat.livePhase == TurnLivePhase.responding) {
       line = tr('正在生成回复…', 'Generating reply…');

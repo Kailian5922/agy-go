@@ -190,7 +190,10 @@ class ChatList extends ConsumerWidget {
             st.phase == RuntimePhase.error) {
           idle = ChatIdleAction(
             message: st.error ??
-                '本机引擎已就绪（${selectedMode.shortLabel} · ${st.installedVersion ?? ''}）',
+                context.tr(
+                  '本机引擎已就绪（${selectedMode.shortLabel} · ${st.installedVersion ?? ''}）',
+                  'Local engine ready (${selectedMode.shortLabel} · ${st.installedVersion ?? ''})',
+                ),
             label: tr('启动本机引擎', 'Start local engine'),
             onTap: () => ref.read(localRuntimeProvider.notifier).start(),
           );
@@ -1445,8 +1448,9 @@ List<_LiveFileChangeSummary> _collectLiveFileChanges(
             : (tc.locations.isNotEmpty ? tc.locations.first.path : tc.title);
         final shown = displayToolPath(rawPath, workspaceCwd: workspaceCwd);
         if (shown.isEmpty) continue;
-        final add = countDiffLines(d.newText);
-        final del = countDiffLines(d.oldText);
+        final delta = computeChangedLineCounts(d.oldText, d.newText);
+        final add = delta.added;
+        final del = delta.removed;
         final entry = DiffEntry(
           path: shown,
           oldText: d.oldText,

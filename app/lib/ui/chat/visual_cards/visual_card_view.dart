@@ -380,7 +380,7 @@ class _CalculatorCardState extends State<_CalculatorCard> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final scheme = theme.colorScheme;
-    final title = (widget.spec['title'] as String? ?? '交互计算器').trim();
+    final title = (widget.spec['title'] as String? ?? context.tr('交互计算器', 'Interactive Calculator')).trim();
 
     return GlassSurface(
       tier: GlassTier.card,
@@ -451,7 +451,7 @@ class _CalculatorCardState extends State<_CalculatorCard> {
                 for (final out in _outputs)
                   Builder(
                     builder: (context) {
-                      final label = (out['label'] as String? ?? '结果').trim();
+                      final label = (out['label'] as String? ?? context.tr('结果', 'Result')).trim();
                       final expr =
                           (out['expr'] as String? ??
                                   out['formula'] as String? ??
@@ -535,7 +535,7 @@ class _ChecklistCardState extends State<_ChecklistCard> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final scheme = theme.colorScheme;
-    final title = (widget.spec['title'] as String? ?? '任务清单').trim();
+    final title = (widget.spec['title'] as String? ?? context.tr('任务清单', 'Checklist')).trim();
     final doneCount = _items.where((e) => e.done).length;
     final ratio = _items.isEmpty ? 0.0 : doneCount / _items.length;
 
@@ -644,7 +644,7 @@ class _TimerCardState extends ConsumerState<_TimerCard> {
       return;
     }
     if (_remaining <= 0) _remaining = _totalSeconds;
-    final title = (widget.spec['title'] as String? ?? '计时器').trim();
+    final title = (widget.spec['title'] as String? ?? tr('计时器', 'Timer')).trim();
     _ticker = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
@@ -692,7 +692,7 @@ class _TimerCardState extends ConsumerState<_TimerCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final title = (widget.spec['title'] as String? ?? '倒计时').trim();
+    final title = (widget.spec['title'] as String? ?? context.tr('倒计时', 'Countdown')).trim();
     final progress = _totalSeconds == 0 ? 0.0 : _remaining / _totalSeconds;
 
     return GlassSurface(
@@ -737,7 +737,7 @@ class _TimerCardState extends ConsumerState<_TimerCard> {
           FilledButton.tonal(
             style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: _toggle,
-            child: Text(_ticker != null ? '暂停' : '开始'),
+            child: Text(_ticker != null ? context.tr('暂停', 'Pause') : context.tr('开始', 'Start')),
           ),
           const SizedBox(width: 6),
           IconButton(
@@ -777,7 +777,7 @@ class _QuizCardState extends State<_QuizCard> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final scheme = theme.colorScheme;
-    final title = (widget.spec['title'] as String? ?? '交互小测验').trim();
+    final title = (widget.spec['title'] as String? ?? context.tr('交互小测验', 'Interactive Quiz')).trim();
     final questions = _questions;
     var score = 0;
     for (var i = 0; i < questions.length; i++) {
@@ -931,34 +931,34 @@ class _FormCardState extends State<_FormCard> {
 
   void _submit() {
     final buf = StringBuffer();
-    final title = (widget.spec['title'] as String? ?? '表单回复').trim();
-    buf.writeln('【$title】');
+    final title = (widget.spec['title'] as String? ?? tr('表单回复', 'Form Response')).trim();
+    buf.writeln(tr('【$title】', '[$title]'));
     for (final f in _fields) {
       final id = (f['id'] as String? ?? f['label'] as String? ?? '').trim();
       final label = (f['label'] as String? ?? id).trim();
       final kind = (f['type'] as String? ?? 'text').trim().toLowerCase();
       final val = switch (kind) {
-        'toggle' => (_boolVals[id] ?? false) ? tr('是', 'Yes') : '否',
+        'toggle' => (_boolVals[id] ?? false) ? tr('是', 'Yes') : tr('否', 'No'),
         'select' => _selectVals[id] ?? '',
         _ => _textCtrls[id]?.text.trim() ?? '',
       };
-      buf.writeln('- $label：$val');
+      buf.writeln('- $label: $val');
     }
     final formatted = buf.toString().trim();
     if (widget.onFillDraft != null) {
       widget.onFillDraft!(formatted);
-      showBriefNotice(context, '已填入输入框，确认后即可发送');
+      showBriefNotice(context, context.tr('已填入输入框，确认后即可发送', 'Filled into input box — review and send'));
     } else {
       Clipboard.setData(ClipboardData(text: formatted));
-      showBriefNotice(context, '已复制表单结果');
+      showBriefNotice(context, context.tr('已复制表单结果', 'Form result copied'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final title = (widget.spec['title'] as String? ?? '交互表单').trim();
-    final submitLabel = (widget.spec['submitLabel'] as String? ?? '填入对话').trim();
+    final title = (widget.spec['title'] as String? ?? context.tr('交互表单', 'Interactive Form')).trim();
+    final submitLabel = (widget.spec['submitLabel'] as String? ?? context.tr('填入对话', 'Fill into Chat')).trim();
 
     return GlassSurface(
       tier: GlassTier.card,
@@ -1065,8 +1065,8 @@ class _HtmlMiniAppCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final scheme = theme.colorScheme;
-    final title = (spec['title'] as String? ?? 'HTML 交互小应用').trim();
-    final desc = (spec['description'] as String? ?? '点击可在浏览器独立运行或查看源码').trim();
+    final title = (spec['title'] as String? ?? context.tr('HTML 交互小应用', 'HTML Mini-App')).trim();
+    final desc = (spec['description'] as String? ?? context.tr('点击可在浏览器独立运行或查看源码', 'Tap to run in browser or inspect source')).trim();
     final html = (spec['html'] as String? ?? '').trim();
 
     return GlassSurface(
@@ -1120,7 +1120,7 @@ class _HtmlMiniAppCard extends ConsumerWidget {
                             .openLocalFile(f.path, mimeType: 'text/html');
                       },
                 icon: const Icon(AppIcons.openExternal, size: 15),
-                label: const Text('在浏览器运行'),
+                label: Text(context.tr('在浏览器运行', 'Run in Browser')),
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(

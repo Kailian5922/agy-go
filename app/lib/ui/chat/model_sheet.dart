@@ -155,7 +155,9 @@ class ModelModeChip extends ConsumerWidget {
           grouped: grouped,
           onTap: () => unawaited(showModelModeSheet(context)),
           child: Tooltip(
-            message: effort != null ? '$label · $effort（切换模型）' : '$label（切换模型）',
+            message: effort != null
+                ? context.tr('$label · $effort（切换模型）', '$label · $effort (Switch model)')
+                : context.tr('$label（切换模型）', '$label (Switch model)'),
             child: Center(
               child: chat.preparing || chat.updating
                   ? SizedBox.square(

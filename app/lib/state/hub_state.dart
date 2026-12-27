@@ -193,8 +193,8 @@ class HubState {
     this.warning,
     this.logs = const [],
     this.isLocal = true,
-    this.hostLabel = '本机引擎',
-  });
+    String? hostLabel,
+  }) : hostLabel = hostLabel ?? tr('本机引擎', 'Local Engine');
 
   final HubPhase phase;
   final int? localPort;
@@ -829,7 +829,12 @@ class HubController extends Notifier<HubState> {
       phase: HubPhase.starting,
       clearError: true,
       clearWarning: true,
-      logs: const ['[ssh-hub] 正在远端启动 agy --hub 并建立本地端口转发…'],
+      logs: [
+        tr(
+          '[ssh-hub] 正在远端启动 agy --hub 并建立本地端口转发…',
+          '[ssh-hub] Starting agy --hub on remote host and setting up local port forwarding…',
+        ),
+      ],
     );
 
     try {
@@ -896,7 +901,10 @@ class HubController extends Notifier<HubState> {
         warning: cliErr ?? portMismatchWarn,
         logs: [
           ...redactedLogs,
-          '[ssh-hub] 已转发 localhost:${tunnel.localPort} -> 远端 127.0.0.1:$remotePort',
+          tr(
+            '[ssh-hub] 已转发 localhost:${tunnel.localPort} -> 远端 127.0.0.1:$remotePort',
+            '[ssh-hub] Forwarded localhost:${tunnel.localPort} -> remote 127.0.0.1:$remotePort',
+          ),
           if (portMismatchWarn != null) '[ssh-hub] $portMismatchWarn',
         ],
       );
