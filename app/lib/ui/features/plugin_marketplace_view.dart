@@ -42,8 +42,8 @@ enum _ShelfFilter {
   business;
 
   String get label => switch (this) {
-    _ShelfFilter.featured => '推荐与更多',
-    _ShelfFilter.all => '全部货架',
+    _ShelfFilter.featured => tr('推荐与更多', 'Featured'),
+    _ShelfFilter.all => tr('全部货架', 'All Shelves'),
     _ShelfFilter.buildWithGoogle => MarketplaceShelf.buildWithGoogle.label,
     _ShelfFilter.workspace => MarketplaceShelf.workspace.label,
     _ShelfFilter.devTools => MarketplaceShelf.devTools.label,
@@ -249,11 +249,11 @@ class _PluginMarketplaceDiscoverSectionState
               icon: cliMissing ? AppIcons.warning : AppIcons.info,
               tint: cliMissing ? dsh.warning : scheme.primary,
               title: cliMissing
-                  ? '尚未安装本地 Antigravity CLI'
-                  : '当前使用 API Key 模式',
+                  ? context.tr('尚未安装本地 Antigravity CLI', 'Local Antigravity CLI Not Installed')
+                  : context.tr('当前使用 API Key 模式', 'Using API Key Mode'),
               body: cliMissing
-                  ? '请先前往「引擎」页面安装本地 agy CLI，即可一键安装官方商店插件。'
-                  : '官方商店（antigravity-plugins-official / partners）安装需先完成 Google 账号 OAuth 登录；你仍可在「自定义」页通过 GitHub 链接直接安装开源插件。',
+                  ? context.tr('请先前往「引擎」页面安装本地 agy CLI，即可一键安装官方商店插件。', 'Install local agy CLI in Engine to install official marketplace plugins.')
+                  : context.tr('官方商店（antigravity-plugins-official / partners）安装需先完成 Google 账号 OAuth 登录；你仍可在「自定义」页通过 GitHub 链接直接安装开源插件。', 'Official marketplace installs require Google OAuth sign-in; you can still install open-source plugins via GitHub URL in Custom.'),
             ),
           ),
 
@@ -285,7 +285,7 @@ class _PluginMarketplaceDiscoverSectionState
           child: SearchCapsule(
             key: const ValueKey('marketplace-search-input'),
             controller: _searchCtrl,
-            hint: '搜索官方插件（如 Flutter、Firebase、Looker、n8n、Meshy…）',
+            hint: context.tr('搜索官方插件（如 Flutter、Firebase、Looker、n8n、Meshy…）', 'Search plugins (Flutter, Firebase, Looker, n8n, Meshy…)'),
             onChanged: (v) => setState(() => _query = v),
             onClear: () {
               _searchCtrl.clear();
@@ -306,14 +306,14 @@ class _PluginMarketplaceDiscoverSectionState
               }
             }),
             segments: [
-              PillSegment(_PublisherFilter.all, '全部 (${market.catalog.length})'),
+              PillSegment(_PublisherFilter.all, context.tr('全部 (${market.catalog.length})', 'All (${market.catalog.length})')),
               PillSegment(
                 _PublisherFilter.google,
                 'Google (${market.catalog.where((e) => e.publisher == MarketplacePublisher.google).length})',
               ),
               PillSegment(
                 _PublisherFilter.partner,
-                '合作伙伴 (${market.catalog.where((e) => e.publisher == MarketplacePublisher.partner).length})',
+                context.tr('合作伙伴 (${market.catalog.where((e) => e.publisher == MarketplacePublisher.partner).length})', 'Partners (${market.catalog.where((e) => e.publisher == MarketplacePublisher.partner).length})'),
               ),
             ],
           ),
@@ -349,12 +349,12 @@ class _PluginMarketplaceDiscoverSectionState
               Expanded(
                 child: Text(
                   market.syncingCatalog
-                      ? '正在同步 antigravity.google 官方目录…'
+                      ? context.tr('正在同步 antigravity.google 官方目录…', 'Syncing antigravity.google catalog…')
                       : market.lastSyncError != null
                           ? market.lastSyncError!
                           : market.syncedFromLive
-                              ? '已同步官方商店目录 · 共 ${market.catalog.length} 款'
-                              : '内置官方完整目录 · 共 ${market.catalog.length} 款（下拉或点右上角可在线同步）',
+                              ? context.tr('已同步官方商店目录 · 共 ${market.catalog.length} 款', 'Synced official catalog · ${market.catalog.length} plugins')
+                              : context.tr('内置官方完整目录 · 共 ${market.catalog.length} 款（下拉或点右上角可在线同步）', 'Built-in catalog · ${market.catalog.length} plugins (pull to sync)'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -383,12 +383,12 @@ class _PluginMarketplaceDiscoverSectionState
                 Icon(AppIcons.noResults, size: 32, color: dsh.textTertiary),
                 const SizedBox(height: 8),
                 Text(
-                  '没有匹配的官方插件',
+                  context.tr('没有匹配的官方插件', 'No matching plugins'),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '可切换至「全部货架」或前往「自定义」标签通过 GitHub 链接安装第三方插件。',
+                  context.tr('可切换至「全部货架」或前往「自定义」标签通过 GitHub 链接安装第三方插件。', 'Try All Shelves or install third-party plugins via GitHub URL in Custom.'),
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -401,9 +401,9 @@ class _PluginMarketplaceDiscoverSectionState
           if (items.isNotEmpty)
             ListPageCard(
               title: _query.trim().isNotEmpty
-                  ? '搜索结果 (${items.length})'
+                  ? context.tr('搜索结果 (${items.length})', 'Search Results (${items.length})')
                   : (_shelf == _ShelfFilter.featured
-                        ? '精选推荐 (${items.length})'
+                        ? context.tr('精选推荐 (${items.length})', 'Featured (${items.length})')
                         : '${_shelf.label} (${items.length})'),
               children: [
                 for (final entry in items) buildPluginRow(entry),
@@ -577,7 +577,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                   ),
                   icon: Icon(AppIcons.stop, size: 13, color: scheme.error),
                   label: Text(
-                    installProgress!.cancelling ? tr('停止中', 'Stopping') : '停止',
+                    installProgress!.cancelling ? tr('停止中', 'Stopping') : tr('停止', 'Stop'),
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
@@ -596,7 +596,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 4),
                 child: StatusChip(
                   tone: enabled ? StatusTone.ok : StatusTone.warn,
-                  label: enabled ? '已安装' : '待配置',
+                  label: enabled ? context.tr('已安装', 'Installed') : context.tr('待配置', 'Setup'),
                   onTap: onTap,
                 ),
               )
@@ -612,7 +612,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       visualDensity: VisualDensity.compact,
                     ),
-                    child: const Text('安装', style: TextStyle(fontSize: 12.5)),
+                    child: Text(context.tr('安装', 'Install'), style: const TextStyle(fontSize: 12.5)),
                   ),
                 ),
               ),
@@ -717,13 +717,13 @@ Future<void> showPluginInstallErrorDialog(
                   ClipboardData(text: '${result.message}\n\n$rawOutput'),
                 ),
               );
-              showBriefNotice(d, '已复制错误详情');
+              showBriefNotice(d, d.tr('已复制错误详情', 'Error details copied'));
             },
-            child: const Text('复制错误'),
+            child: Text(context.tr('复制错误', 'Copy Error')),
           ),
           TextButton(
             onPressed: () => Navigator.of(d).pop(),
-            child: const Text('关闭'),
+            child: Text(context.tr('关闭', 'Close')),
           ),
           FilledButton.icon(
             key: const ValueKey('plugin-install-error-terminal-btn'),
@@ -736,7 +736,7 @@ Future<void> showPluginInstallErrorDialog(
               );
             },
             icon: const Icon(AppIcons.terminal, size: 16),
-            label: const Text('在终端执行安装'),
+            label: Text(context.tr('在终端执行安装', 'Install in Terminal')),
           ),
         ],
       );
@@ -1387,7 +1387,7 @@ class _PluginCredentialsSheetState
                   ),
                 ),
                 _TinyTag(
-                  label: srv.authorized ? '已授权' : tr('需登录', 'Sign-in required'),
+                  label: srv.authorized ? tr('已授权', 'Authorized') : tr('需登录', 'Sign-in required'),
                   color: srv.authorized ? dsh.success : dsh.warning,
                 ),
               ],
@@ -2201,7 +2201,7 @@ class _PluginInstallProgressCardState extends State<PluginInstallProgressCard> {
                 ),
                 icon: Icon(AppIcons.stop, size: 14, color: scheme.error),
                 label: Text(
-                  p.cancelling ? tr('正在停止…', 'Stopping…') : '停止安装',
+                  p.cancelling ? tr('正在停止…', 'Stopping…') : tr('停止安装', 'Stop Install'),
                   style: const TextStyle(fontSize: 12.5),
                 ),
               ),

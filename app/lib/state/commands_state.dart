@@ -489,7 +489,7 @@ final slashCommandsProvider = Provider<List<SlashCommand>>((ref) {
       SlashCommand(
         name: s.name,
         label: s.name,
-        description: '${s.scope == 'workspace' ? '工作区技能' : '全局技能'} · ${s.description}',
+        description: '${s.scope == 'workspace' ? tr('工作区技能', 'Workspace skill') : tr('全局技能', 'Global skill')} · ${s.description}',
         hint: tr('[附带说明，直接发送调用该 Skill]', '[Optional note; send directly to invoke this Skill]'),
         icon: AppIcons.skill,
         kind: SlashCommandKind.skill,

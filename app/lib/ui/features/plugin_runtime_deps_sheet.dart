@@ -571,11 +571,11 @@ class _PluginRuntimeDepsSheetState
               Text(
                 isLinux
                     ? context.tr(
-                        'Appine Debian 13 与 PRoot 容器默认保持极简体积。核心 5 项可一键装齐；下方扩展运行库按需单项点击安装即可，避免白占空间。',
+                        context.tr('Appine Debian 13 与 PRoot 容器默认保持极简体积。核心 5 项可一键装齐；下方扩展运行库按需单项点击安装即可，避免白占空间。', 'Appine Debian 13 and PRoot start minimal. Install all 5 core tools in one tap, or pick optional runtimes below.'),
                         'Appine Debian 13 and PRoot stay minimal by default. Install all 5 core tools in one tap, or add optional runtimes below as needed.',
                       )
                     : context.tr(
-                        '当前处于原生 Android Bionic 模式，仅包含基础 POSIX 命令；切换为 Appine Debian 13 即可一键安装完整插件运行库。',
+                        context.tr('当前处于原生 Android Bionic 模式，仅包含基础 POSIX 命令；切换为 Appine Debian 13 即可一键安装完整插件运行库。', 'Native Android Bionic includes basic POSIX tools only. Switch to Appine Debian 13 for full plugin runtimes.'),
                         'Running in native Android Bionic mode (basic POSIX commands only). Switch to Appine Debian 13 to install full plugin runtimes.',
                       ),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -689,11 +689,11 @@ class _PluginRuntimeDepsSheetState
                   label: Text(
                     toolchain.hasBasicBundle
                         ? context.tr(
-                            '基础运行库已齐备（curl / git / jq / python3）',
+                            context.tr('基础运行库已齐备（curl / git / jq / python3）', 'Base runtime ready (curl / git / jq / python3)'),
                             'Basic runtimes ready (curl / git / jq / python3)',
                           )
                         : context.tr(
-                            '一键安装基础运行库（curl / git / jq / python3）',
+                            context.tr('一键安装基础运行库（curl / git / jq / python3）', 'Install Base Runtime (curl / git / jq / python3)'),
                             'Install basic runtimes (curl / git / jq / python3)',
                           ),
                   ),
@@ -713,11 +713,11 @@ class _PluginRuntimeDepsSheetState
                   label: Text(
                     toolchain.hasFullBundle
                         ? context.tr(
-                            '核心运行库已齐备（5/5 含 Node.js / npm）',
+                            context.tr('核心运行库已齐备（5/5 含 Node.js / npm）', 'Core runtime ready (5/5 incl. Node.js / npm)'),
                             'Core runtimes ready (5/5 incl. Node.js / npm)',
                           )
                         : context.tr(
-                            '一键安装完整核心运行库（5/5 含 Node.js / npm）',
+                            context.tr('一键安装完整核心运行库（5/5 含 Node.js / npm）', 'Install Full Core Runtime (5/5 incl. Node.js / npm)'),
                             'Install full core runtimes (5/5 incl. Node.js / npm)',
                           ),
                   ),
@@ -863,7 +863,7 @@ class _PluginRuntimeDepsSheetState
                   const Spacer(),
                   Text(
                     context.tr(
-                      '已装 $optionalInstalledCount/${_optionalTools.length}',
+                      context.tr('已装 $optionalInstalledCount/${_optionalTools.length}', '$optionalInstalledCount/${_optionalTools.length} installed'),
                       'Installed $optionalInstalledCount/${_optionalTools.length}',
                     ),
                     style: AppType.mono(
@@ -876,7 +876,7 @@ class _PluginRuntimeDepsSheetState
               const SizedBox(height: 4),
               Text(
                 context.tr(
-                  '日常对话与大多数插件无需全部安装；用到 Python pip / uvx MCP / 代码检索 / 音视频处理 / 编译环境时再点对应项安装即可。',
+                  context.tr('日常对话与大多数插件无需全部安装；用到 Python pip / uvx MCP / 代码检索 / 音视频处理 / 编译环境时再点对应项安装即可。', 'Most plugins do not need all optional tools; install only what you use.'),
                   'Most chats and plugins do not need all of these; install items individually when you need pip, uvx MCP, code search, media, or compilers.',
                 ),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
