@@ -334,7 +334,10 @@ class _SkillsAndRulesPageState extends ConsumerState<SkillsAndRulesPage> {
                 subtitle: config.globalMemoryText.trim().isEmpty
                     ? context.tr('尚未编写（点击创建）', 'Not created yet (tap to create)')
                     : context.tr(
-                        '${config.globalMemoryText.trim().split('\n').length} 行 · 点击查看与修改',
+                        context.tr(
+                          '${config.globalMemoryText.trim().split('\n').length} 行 · 点击查看与修改',
+                          '${config.globalMemoryText.trim().split('\n').length} lines · Tap to view & edit',
+                        ),
                         '${config.globalMemoryText.trim().split('\n').length} lines · Tap to edit',
                       ),
                 onTap: () => unawaited(
@@ -364,7 +367,10 @@ class _SkillsAndRulesPageState extends ConsumerState<SkillsAndRulesPage> {
                 subtitle: config.workspaceMemoryText.trim().isEmpty
                     ? context.tr('当前工作区尚未创建 GEMINI.md', 'No GEMINI.md in current workspace')
                     : context.tr(
-                        '${config.workspaceMemoryText.trim().split('\n').length} 行 · ${config.workspaceMemoryPath}',
+                        context.tr(
+                          '${config.workspaceMemoryText.trim().split('\n').length} 行 · ${config.workspaceMemoryPath}',
+                          '${config.workspaceMemoryText.trim().split('\n').length} lines · ${config.workspaceMemoryPath}',
+                        ),
                         '${config.workspaceMemoryText.trim().split('\n').length} lines · ${config.workspaceMemoryPath}',
                       ),
                 onTap: () => unawaited(

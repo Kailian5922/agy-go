@@ -1489,17 +1489,17 @@ class _PluginCredentialsSheetState
     final cliLauncher = srv.cliLauncher;
     final subtitleText = isCli
         ? (srv.accountEmail.isNotEmpty
-              ? 'Google 账号：${srv.accountEmail} · 命令：${cliLauncher!.toolName}'
-              : 'CLI 技能插件 · 工具命令：${cliLauncher!.toolName}')
+              ? context.tr('Google 账号：${srv.accountEmail} · 命令：${cliLauncher!.toolName}', 'Google account: ${srv.accountEmail} · CLI: ${cliLauncher!.toolName}')
+              : context.tr('CLI 技能插件 · 工具命令：${cliLauncher!.toolName}', 'CLI skill plugin · command: ${cliLauncher!.toolName}'))
         : srv.serverUrl;
     final authorizedDescription = isCli
-        ? '已完成 Google 账号 OAuth 授权（凭据保存在 plugin_data/${cliLauncher!.pluginDirName}/token.json），现在可以直接在聊天中调用 ${cliLauncher.toolName}。'
+        ? context.tr('已完成 Google 账号 OAuth 授权（凭据保存在 plugin_data/${cliLauncher!.pluginDirName}/token.json），现在可以直接在聊天中调用 ${cliLauncher.toolName}。', 'Google OAuth authorized (saved to plugin_data/${cliLauncher!.pluginDirName}/token.json). Ready to use ${cliLauncher.toolName} in chat.')
         : (srv.hasRefreshToken
-              ? '已完成 OAuth 授权（支持自动刷新 Token），已自动挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。'
-              : '已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。');
+              ? context.tr('已完成 OAuth 授权（支持自动刷新 Token），已自动挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。', 'OAuth authorized (auto-refresh enabled) and mounted in ~/.gemini/config/mcp_config.json.')
+              : context.tr('已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。', 'Credentials saved and mounted in ~/.gemini/config/mcp_config.json.');
     final unauthorizedDescription = isCli
-        ? '点击下方按钮将自动准备 ${cliLauncher!.toolName} 命令行组件并唤起系统浏览器完成 Google 账号 OAuth 授权（该插件为 CLI 技能插件，不会出现在 /mcp 中）。'
-        : '点击下方按钮将自动发现 OAuth 2.1 授权端点并唤起系统浏览器登录，完成后自动回传 Token 并挂载至聊天会话。';
+        ? context.tr('点击下方按钮将自动准备 ${cliLauncher!.toolName} 命令行组件并唤起系统浏览器完成 Google 账号 OAuth 授权（该插件为 CLI 技能插件，不会出现在 /mcp 中）。', 'Prepares ${cliLauncher!.toolName} and opens browser for Google OAuth (CLI skill plugin; does not appear in /mcp).')
+        : context.tr('点击下方按钮将自动发现 OAuth 2.1 授权端点并唤起系统浏览器登录，完成后自动回传 Token 并挂载至聊天会话。', 'Discovers OAuth 2.1 endpoints, opens browser sign-in, and mounts the token for chat.');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1576,8 +1576,8 @@ class _PluginCredentialsSheetState
                       Expanded(
                         child: Text(
                           isCli
-                              ? '正在等待浏览器完成 Google 账号授权回调…'
-                              : '正在等待浏览器完成授权回调…',
+                              ? context.tr('正在等待浏览器完成 Google 账号授权回调…', 'Waiting for Google OAuth callback…')
+                              : context.tr('正在等待浏览器完成授权回调…', 'Waiting for browser OAuth callback…'),
                           style: Theme.of(context).textTheme.labelMedium
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
@@ -1628,8 +1628,8 @@ class _PluginCredentialsSheetState
                   const SizedBox(height: 8),
                   Text(
                     isCli
-                        ? '若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接或授权码粘贴到下方手动提交：'
-                        : '若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接粘贴到下方手动提交：',
+                        ? context.tr('若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接或授权码粘贴到下方手动提交：', 'If redirecting to 127.0.0.1 fails, paste the full URL or code below:')
+                        : context.tr('若浏览器跳转到 127.0.0.1 失败，可复制地址栏完整链接粘贴到下方手动提交：', 'If redirecting to 127.0.0.1 fails, paste the full URL below:'),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontSize: 11.5,
@@ -1691,8 +1691,8 @@ class _PluginCredentialsSheetState
               label: Text(
                 isBusy
                     ? (isCli
-                          ? (_cliStatusMessage ?? '正在启动授权…')
-                          : '正在发现 OAuth 端点…')
+                          ? (_cliStatusMessage ?? context.tr('正在启动授权…', 'Starting auth…'))
+                          : context.tr('正在发现 OAuth 端点…', 'Discovering OAuth endpoints…'))
                     : (srv.authorized ? context.tr('重新通过浏览器 OAuth 登录', 'Re-auth via Browser OAuth') : context.tr('浏览器 OAuth 一键登录', 'Sign In via Browser OAuth')),
               ),
             ),
@@ -1823,7 +1823,7 @@ class _PluginCredentialsSheetState
                         )
                       : const Icon(AppIcons.webConsole, size: 16),
                   label: Text(
-                    _openingHub ? context.tr('正在启动官方本地网页版…', 'Starting Local Web Hub…') : '在官方本地网页版中配置 / 授权',
+                    _openingHub ? context.tr('正在启动官方本地网页版…', 'Starting Local Web Hub…') : context.tr('在官方本地网页版中配置 / 授权', 'Configure in Local Web Hub'),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -1862,7 +1862,7 @@ class _PluginCredentialsSheetState
                           _openTerminalAuth(cliLauncher: firstCliLauncher),
                       icon: const Icon(AppIcons.command, size: 16),
                       label: Text(
-                        '改为在内置终端运行 ${firstCliLauncher.toolName} auth login',
+                        context.tr('改为在内置终端运行 ${firstCliLauncher.toolName} auth login', 'Run ${firstCliLauncher.toolName} auth login in terminal'),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -1877,8 +1877,8 @@ class _PluginCredentialsSheetState
                     const SizedBox(height: 8),
                     Text(
                       firstCliLauncher.toolName == 'gdrive'
-                          ? '提示：若切换账号后聊天仍读取旧云盘或返回空，说明 agy 托管凭据（GCLI_ACCESS_TOKEN）仍在生效；可点击上方在终端运行 /plugin 断开后重连，并选择包含目标文件的 Google 账号与完整云盘权限。'
-                          : '提示：聊天中 agy 会优先使用其托管的 OAuth 凭据（GCLI_ACCESS_TOKEN）；如需切换 Google 账号或断开托管授权，可点击上方在终端运行 /plugin。',
+                          ? context.tr('提示：若切换账号后聊天仍读取旧云盘或返回空，说明 agy 托管凭据（GCLI_ACCESS_TOKEN）仍在生效；可点击上方在终端运行 /plugin 断开后重连，并选择包含目标文件的 Google 账号与完整云盘权限。', 'Tip: If chat still uses the old account after switching, run /plugin in terminal to disconnect & reconnect.')
+                          : context.tr('提示：聊天中 agy 会优先使用其托管的 OAuth 凭据（GCLI_ACCESS_TOKEN）；如需切换 Google 账号或断开托管授权，可点击上方在终端运行 /plugin。', 'Tip: agy prefers managed OAuth (GCLI_ACCESS_TOKEN). Run /plugin in terminal to switch accounts or revoke.'),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                         fontSize: 11.5,
@@ -1897,7 +1897,7 @@ class _PluginCredentialsSheetState
                 if (_spec.hasVariables) ...[
                   if (_spec.hasOAuth) const SizedBox(height: 16),
                   Text(
-                    '填写下方变量后将自动写入 ~/.gemini/config/config.json 并生成命名空间 MCP 覆盖配置，无需手动切终端编辑 JSON。',
+                    context.tr('填写下方变量后将自动写入 ~/.gemini/config/config.json 并生成命名空间 MCP 覆盖配置，无需手动切终端编辑 JSON。', 'Values below are saved to ~/.gemini/config/config.json and generate the MCP override automatically.'),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       height: 1.4,
@@ -1944,7 +1944,7 @@ class _PluginCredentialsSheetState
                       decoration: InputDecoration(
                         hintText: v.defaultValue.isNotEmpty
                             ? v.defaultValue
-                            : '输入 ${v.label}',
+                            : context.tr('输入 ${v.label}', 'Enter ${v.label}'),
                         suffixIcon: v.secret
                             ? IconButton(
                                 icon: Icon(
@@ -2008,7 +2008,7 @@ class _PluginCredentialsSheetState
                       label: Text(
                         _openingHub
                             ? context.tr('正在启动官方本地网页版…', 'Starting Local Web Hub…')
-                            : '改在官方本地网页版中配置 / 授权',
+                            : context.tr('改在官方本地网页版中配置 / 授权', 'Configure in Local Web Hub'),
                       ),
                     ),
                   ],
@@ -2346,7 +2346,7 @@ class _PluginCustomInstallCardState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '支持直接粘贴 GitHub 仓库地址（如 https://github.com/owner/repo）、官方商店 ID（如 stripe@antigravity-plugins-partners）、完整 agy plugin install 命令或本地插件目录。',
+                context.tr('支持直接粘贴 GitHub 仓库地址（如 https://github.com/owner/repo）、官方商店 ID（如 stripe@antigravity-plugins-partners）、完整 agy plugin install 命令或本地插件目录。', 'Paste a GitHub repo URL, marketplace ID (e.g. stripe@antigravity-plugins-partners), full agy plugin install command, or local path.'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                   height: 1.4,

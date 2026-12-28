@@ -1453,8 +1453,14 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
             padding: const EdgeInsets.all(16),
             child: Text(
               installed
-                  ? '该插件目录中未包含独立的 skills/*/SKILL.md 文件，其主要通过 MCP 工具或规则提供能力（可在「权限」或「概览」标签查看）。'
-                  : '安装此插件后，AGY Go 会自动扫描其本地 skills/*/SKILL.md 并列出所有可用斜杠命令与详细操作说明。',
+                  ? context.tr(
+                      '该插件目录中未包含独立的 skills/*/SKILL.md 文件，其主要通过 MCP 工具或规则提供能力（可在「权限」或「概览」标签查看）。',
+                      'No standalone skills/*/SKILL.md found in this plugin — it primarily provides MCP tools or rules (see Permissions or Overview).',
+                    )
+                  : context.tr(
+                      '安装此插件后，AGY Go 会自动扫描其本地 skills/*/SKILL.md 并列出所有可用斜杠命令与详细操作说明。',
+                      'After installing, AGY Go automatically scans skills/*/SKILL.md and lists all available commands here.',
+                    ),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
                 height: 1.45,

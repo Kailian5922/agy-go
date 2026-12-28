@@ -668,7 +668,10 @@ class _PluginRuntimeDepsSheetState
                       _installing
                           ? context.tr('正在安装 $_installingLabel…', 'Installing $_installingLabel…')
                           : context.tr(
-                              '一键安装当前缺失依赖（${missingHighlighted.join(' / ')}）',
+                              context.tr(
+                                '一键安装当前缺失依赖（${missingHighlighted.join(' / ')}）',
+                                'Install missing tools (${missingHighlighted.join(' / ')})',
+                              ),
                               'Install missing (${missingHighlighted.join(' / ')})',
                             ),
                     ),

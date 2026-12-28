@@ -372,7 +372,10 @@ class _ActivityHeatmapPageState extends ConsumerState<ActivityHeatmapPage> {
             child: showMonth
                 ? Text(
                     context.tr(
-                      '${weekStart.month}月',
+                      context.tr(
+                        '${weekStart.month}月',
+                        const ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][weekStart.month],
+                      ),
                       const [
                         '',
                         'Jan',
