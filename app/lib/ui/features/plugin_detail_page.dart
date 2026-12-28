@@ -151,9 +151,9 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
     final opened = await openLocalHubWebUiFlow(
       context,
       ref,
-      title: '官方插件管理 · ${widget.entry.displayName}',
+      title: context.tr('官方插件管理 · ${widget.entry.displayName}', 'Official Plugin · ${widget.entry.displayName}'),
       bannerHint:
-          '请在官方本地网页版中进入插件 / Customizations 完成「${widget.entry.displayName}」的 OAuth 授权或凭据配置，关闭返回后将自动刷新状态',
+          context.tr('请在官方本地网页版中进入插件 / Customizations 完成「${widget.entry.displayName}」的 OAuth 授权或凭据配置，关闭返回后将自动刷新状态', 'Open Plugins / Customizations in the local web Hub to finish OAuth or credentials for "${widget.entry.displayName}". Status refreshes on return.'),
     );
     if (opened && mounted) {
       unawaited(_loadRichDetail());
@@ -184,7 +184,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       Navigator.of(context).popUntil((route) => route.isFirst);
       return;
     }
-    showBriefNotice(context, '已复制并填入对话输入框，返回聊天即可直接发送');
+    showBriefNotice(context, context.tr('已复制并填入对话输入框，返回聊天即可直接发送', 'Copied & inserted into chat input'));
   }
 
   Future<void> _installPlugin() async {
@@ -238,20 +238,20 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text('卸载插件「${widget.entry.displayName}」？'),
+        title: Text(context.tr('卸载插件「${widget.entry.displayName}」？', 'Uninstall "${widget.entry.displayName}"?')),
         content: Text(
           dir.isNotEmpty
-              ? '将调用 agy plugin uninstall 并移除插件目录：\n$dir'
-              : '将调用 agy plugin uninstall 卸载该插件。',
+              ? context.tr('将调用 agy plugin uninstall 并移除插件目录：\n$dir', 'Runs agy plugin uninstall and removes:\n$dir')
+              : context.tr('将调用 agy plugin uninstall 卸载该插件。', 'Runs agy plugin uninstall to remove this plugin.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('卸载'),
+            child: Text(context.tr('卸载', 'Uninstall')),
           ),
         ],
       ),
@@ -315,7 +315,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '刷新插件详情',
+          tooltip: context.tr('刷新插件详情', 'Refresh plugin details'),
           onPressed: () {
             clearPluginReadmeImageFailedCache();
             unawaited(_loadRichDetail());
@@ -324,7 +324,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
         if (primaryExternalUrl.isNotEmpty)
           GlassIconButton(
             icon: AppIcons.openExternal,
-            tooltip: '在浏览器查看主页/仓库',
+            tooltip: context.tr('在浏览器查看主页/仓库', 'Open homepage/repo in browser'),
             onPressed: () => unawaited(_openExternalUrl(primaryExternalUrl)),
           ),
       ],
@@ -372,13 +372,13 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
               PillSegment(
                 1,
                 _detail.skills.isNotEmpty
-                    ? '技能 (${_detail.skills.length})'
-                    : '操作',
+                    ? context.tr('技能 (${_detail.skills.length})', 'Skills (${_detail.skills.length})')
+                    : context.tr('操作', 'Actions'),
               ),
               PillSegment(
                 2,
                 _detail.permissions.isNotEmpty
-                    ? '权限 (${_detail.permissions.length})'
+                    ? context.tr('权限 (${_detail.permissions.length})', 'Permissions (${_detail.permissions.length})')
                     : tr('权限', 'Permissions'),
               ),
               PillSegment(3, tr('规则', 'Rules')),
@@ -400,8 +400,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                 Expanded(
                   child: Text(
                     installed
-                        ? '正在扫描本地插件清单、技能与权限配置…'
-                        : '正在从仓库加载详细文档、截图与权限清单…',
+                        ? context.tr('正在扫描本地插件清单、技能与权限配置…', 'Scanning local plugin manifest, skills & permissions…')
+                        : context.tr('正在从仓库加载详细文档、截图与权限清单…', 'Loading README, screenshots & permissions from repo…'),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -472,7 +472,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '运行前体检',
+                    context.tr('运行前体检', 'Preflight Check'),
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -566,8 +566,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                       ),
                       label: Text(
                         report.needsCredentials
-                            ? '立即填写 API 密钥 / 变量'
-                            : '立即完成 OAuth 登录授权',
+                            ? context.tr('立即填写 API 密钥 / 变量', 'Configure API Key / Variables')
+                            : context.tr('立即完成 OAuth 登录授权', 'Complete OAuth Sign-In'),
                       ),
                     ),
                   if (report.needsOAuth)
@@ -577,7 +577,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                       ),
                       onPressed: () => unawaited(_openOfficialHubForPlugin()),
                       icon: const Icon(AppIcons.webConsole, size: 16),
-                      label: const Text('官方本地网页版授权（推荐）'),
+                      label: Text(context.tr('官方本地网页版授权（推荐）', 'Authorize in Local Web Hub (Recommended)')),
                     ),
                   if (report.missingTools.isNotEmpty)
                     FilledButton.tonalIcon(
@@ -588,7 +588,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                           unawaited(_openRuntimeDepsSheet(report.missingTools)),
                       icon: const Icon(AppIcons.download, size: 16),
                       label: Text(
-                        '一键安装缺失运行库 (${report.missingTools.join(' / ')})',
+                        context.tr('一键安装缺失运行库 (${report.missingTools.join(' / ')})', 'Install Missing Tools (${report.missingTools.join(' / ')})'),
                       ),
                     ),
                 ],
@@ -679,7 +679,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                 if (installed)
                   StatusChip(
                     tone: enabled ? StatusTone.ok : StatusTone.warn,
-                    label: enabled ? '已启用' : '已停用',
+                    label: enabled ? context.tr('已启用', 'Enabled') : context.tr('已停用', 'Disabled'),
                   ),
               ],
             ),
@@ -696,9 +696,9 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                 if (_detail.license.isNotEmpty)
                   _DetailTag(label: _detail.license, color: dsh.textTertiary),
                 if (_detail.sourceMode == 'local')
-                  _DetailTag(label: '已扫描本地清单', color: dsh.success)
+                  _DetailTag(label: context.tr('已扫描本地清单', 'Local manifest'), color: dsh.success)
                 else if (_detail.sourceMode == 'remote')
-                  _DetailTag(label: '已同步仓库详情', color: scheme.primary),
+                  _DetailTag(label: context.tr('已同步仓库详情', 'Repo synced'), color: scheme.primary),
               ],
             ),
             if (entry.description.isNotEmpty) ...[
@@ -744,7 +744,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           SizedBox(width: 10),
-                          Text('正在通过 agy CLI 执行操作…'),
+                          Text(context.tr('正在通过 agy CLI 执行操作…', 'Running via agy CLI…')),
                         ],
                       ),
                     ),
@@ -760,18 +760,18 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         key: ValueKey('detail-install-${entry.id}'),
                         onPressed: () => unawaited(_installPlugin()),
                         icon: const Icon(AppIcons.add, size: 17),
-                        label: const Text('一键安装此插件'),
+                        label: Text(context.tr('一键安装此插件', 'Install Plugin')),
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filledTonal(
-                    tooltip: '复制安装命令',
+                    tooltip: context.tr('复制安装命令', 'Copy install command'),
                     onPressed: () {
                       unawaited(
                         Clipboard.setData(ClipboardData(text: entry.cliCommand)),
                       );
-                      showBriefNotice(context, '已复制：${entry.cliCommand}');
+                      showBriefNotice(context, context.tr('已复制：${entry.cliCommand}', 'Copied: ${entry.cliCommand}'));
                     },
                     icon: const Icon(AppIcons.copy, size: 18),
                   ),
@@ -810,7 +810,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                                           )
                                         : null,
                                     icon: const Icon(AppIcons.browser, size: 16),
-                                    label: const Text('登录授权 OAuth'),
+                                    label: Text(context.tr('登录授权 OAuth', 'Sign in with OAuth')),
                                   )
                                 : OutlinedButton.icon(
                                     key: ValueKey('detail-cred-${entry.id}'),
@@ -831,8 +831,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                                     ),
                                     label: Text(
                                       allOAuthReady
-                                          ? '已授权 · 管理 OAuth'
-                                          : '配置凭据 / OAuth',
+                                          ? context.tr('已授权 · 管理 OAuth', 'Authorized · Manage OAuth')
+                                          : context.tr('配置凭据 / OAuth', 'Credentials / OAuth'),
                                     ),
                                   ),
                           ),
@@ -873,8 +873,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                                       allOAuthReady ||
                                       entry.mobileCompat ==
                                           PluginMobileCompat.oauth)
-                                  ? '在官方本地网页版授权'
-                                  : '在官方本地网页版配置',
+                                  ? context.tr('在官方本地网页版授权', 'Authorize in Local Web Hub')
+                                  : context.tr('在官方本地网页版配置', 'Configure in Local Web Hub'),
                             ),
                           ),
                           TextButton.icon(
@@ -886,7 +886,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                               color: scheme.error,
                             ),
                             label: Text(
-                              '卸载插件',
+                              context.tr('卸载插件', 'Uninstall Plugin'),
                               style: TextStyle(color: scheme.error),
                             ),
                           ),
@@ -921,7 +921,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
               child: Row(
                 children: [
                   Text(
-                    '示例指令 · 点击即可填入对话',
+                    context.tr('示例指令 · 点击即可填入对话', 'Example Prompts · Tap to insert'),
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -968,7 +968,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                       const SizedBox(width: 6),
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        tooltip: '填入并回到对话',
+                        tooltip: context.tr('填入并回到对话', 'Insert into chat'),
                         icon: Icon(
                           AppIcons.forward,
                           size: 16,
@@ -1000,8 +1000,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       // Preview screenshots / diagrams gallery (extracted from README)
       if (_detail.previewImages.isNotEmpty) ...[
         _SectionTitle(
-          title: '效果与界面展示 (${_detail.previewImages.length})',
-          trailing: '点击图片可全屏缩放',
+          title: context.tr('效果与界面展示 (${_detail.previewImages.length})', 'Previews (${_detail.previewImages.length})'),
+          trailing: context.tr('点击图片可全屏缩放', 'Tap to zoom'),
         ),
         SizedBox(
           height: 164,
@@ -1084,7 +1084,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
 
       // What's included & Capabilities
       if (_detail.whatsIncluded.isNotEmpty || _detail.capabilities.isNotEmpty) ...[
-        const _SectionTitle(title: '它会做什么 · 包含内容与核心操作'),
+        _SectionTitle(title: context.tr('它会做什么 · 包含内容与核心操作', 'What It Does')),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: GlassSurface(
@@ -1169,7 +1169,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '权限与安全访问 · ${_detail.permissions.length} 项说明',
+                        context.tr('权限与安全访问 · ${_detail.permissions.length} 项说明', 'Permissions & Access · ${_detail.permissions.length} items'),
                         style: Theme.of(context).textTheme.labelLarge?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -1203,8 +1203,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       if (_detail.readmeMarkdown.trim().isNotEmpty) ...[
         const SizedBox(height: 16),
         _SectionTitle(
-          title: '详细说明文档 (README)',
-          trailing: _detail.sourceMode == 'local' ? '来自本地目录' : '来自官方仓库',
+          title: context.tr('详细说明文档 (README)', 'README'),
+          trailing: _detail.sourceMode == 'local' ? context.tr('来自本地目录', 'Local') : context.tr('来自官方仓库', 'Official repo'),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1230,7 +1230,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
 
       // CLI command + Metadata + Links
       const SizedBox(height: 16),
-      const _SectionTitle(title: '安装命令与官方链接'),
+      _SectionTitle(title: context.tr('安装命令与官方链接', 'Install Command & Links')),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: GlassSurface(
@@ -1262,7 +1262,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      tooltip: '复制命令',
+                      tooltip: context.tr('复制命令', 'Copy command'),
                       icon: const Icon(AppIcons.copy, size: 16),
                       onPressed: () {
                         unawaited(
@@ -1270,7 +1270,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                             ClipboardData(text: entry.cliCommand),
                           ),
                         );
-                        showBriefNotice(context, '已复制安装命令');
+                        showBriefNotice(context, context.tr('已复制安装命令', 'Copied install command'));
                       },
                     ),
                   ],
@@ -1295,20 +1295,20 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                   if (entry.docsUrl.isNotEmpty)
                     ActionChip(
                       avatar: const Icon(AppIcons.openLink, size: 14),
-                      label: const Text('官方指南', style: TextStyle(fontSize: 12)),
+                      label: Text(context.tr('官方指南', 'Docs'), style: const TextStyle(fontSize: 12)),
                       onPressed: () => unawaited(_openExternalUrl(entry.docsUrl)),
                     ),
                   if (_detail.homepageUrl.isNotEmpty)
                     ActionChip(
                       avatar: const Icon(AppIcons.openExternal, size: 14),
-                      label: const Text('产品官网', style: TextStyle(fontSize: 12)),
+                      label: Text(context.tr('产品官网', 'Website'), style: const TextStyle(fontSize: 12)),
                       onPressed: () =>
                           unawaited(_openExternalUrl(_detail.homepageUrl)),
                     ),
                   if (_detail.repoUrl.isNotEmpty)
                     ActionChip(
                       avatar: const Icon(AppIcons.command, size: 14),
-                      label: const Text('GitHub 源码', style: TextStyle(fontSize: 12)),
+                      label: Text(context.tr('GitHub 源码', 'GitHub'), style: const TextStyle(fontSize: 12)),
                       onPressed: () =>
                           unawaited(_openExternalUrl(_detail.repoUrl)),
                     ),
@@ -1330,8 +1330,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
     return [
       if (_detail.skills.isNotEmpty) ...[
         _SectionTitle(
-          title: '内置技能 / 斜杠命令 (${_detail.skills.length})',
-          trailing: '点击可填入对话',
+          title: context.tr('内置技能 / 斜杠命令 (${_detail.skills.length})', 'Skills / Commands (${_detail.skills.length})'),
+          trailing: context.tr('点击可填入对话', 'Tap to insert'),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1373,8 +1373,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                               const Spacer(),
                               _DetailTag(
                                 label: _detail.skills[i].fromLocalDisk
-                                    ? '本地已安装'
-                                    : '文档预览',
+                                    ? context.tr('本地已安装', 'Installed')
+                                    : context.tr('文档预览', 'Preview'),
                                 color: _detail.skills[i].fromLocalDisk
                                     ? dsh.success
                                     : scheme.onSurfaceVariant,
@@ -1404,7 +1404,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
         const SizedBox(height: 14),
       ],
       if (_detail.capabilities.isNotEmpty) ...[
-        const _SectionTitle(title: '主要可执行操作'),
+        _SectionTitle(title: context.tr('主要可执行操作', 'Actions')),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: GlassSurface(
@@ -1475,7 +1475,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
   }) {
     final entry = widget.entry;
     return [
-      const _SectionTitle(title: '权限与安全访问说明'),
+      _SectionTitle(title: context.tr('权限与安全访问说明', 'Permissions & Security')),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: GlassSurface(
@@ -1534,7 +1534,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '手机端运行说明 · ${entry.mobileCompat.badge}',
+                      context.tr('手机端运行说明 · ${entry.mobileCompat.badge}', 'Mobile Note · ${entry.mobileCompat.badge}'),
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
@@ -1558,7 +1558,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
       // MCP Servers Section
       if (_detail.mcpServers.isNotEmpty) ...[
         const SizedBox(height: 14),
-        _SectionTitle(title: 'MCP 工具服务器 (${_detail.mcpServers.length})'),
+        _SectionTitle(title: context.tr('MCP 工具服务器 (${_detail.mcpServers.length})', 'MCP Servers (${_detail.mcpServers.length})')),
         for (final srv in _detail.mcpServers)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -1607,8 +1607,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         Expanded(
                           child: Text(
                             srv.oauthScopes.isNotEmpty
-                                ? 'OAuth 授权范围：${srv.oauthScopes.join(', ')}'
-                                : '需要通过浏览器 OAuth 完成授权（终端运行 /mcp）',
+                                ? context.tr('OAuth 授权范围：${srv.oauthScopes.join(', ')}', 'OAuth scopes: ${srv.oauthScopes.join(', ')}')
+                                : context.tr('需要通过浏览器 OAuth 完成授权（终端运行 /mcp）', 'Requires browser OAuth (run /mcp in terminal)'),
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: scheme.onSurfaceVariant),
                           ),
@@ -1619,7 +1619,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                   if (srv.variables.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
-                      '需要配置的环境变量 / API 密钥：',
+                      context.tr('需要配置的环境变量 / API 密钥：', 'Required env vars / API keys:'),
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
@@ -1698,8 +1698,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                       label: Text(
                         entry.mobileCompat == PluginMobileCompat.oauth ||
                                 cliLauncher != null
-                            ? '浏览器 OAuth 授权 / 凭据'
-                            : '配置 API 密钥 / 变量',
+                            ? context.tr('浏览器 OAuth 授权 / 凭据', 'Browser OAuth / Credentials')
+                            : context.tr('配置 API 密钥 / 变量', 'Configure API Key / Vars'),
                       ),
                     ),
                   if (cliLauncher != null)
@@ -1717,7 +1717,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         unawaited(Clipboard.setData(ClipboardData(text: cmd)));
                         showBriefNotice(
                           context,
-                          '正在终端运行 ${cliLauncher.toolName} auth login',
+                          context.tr('正在终端运行 ${cliLauncher.toolName} auth login', 'Running ${cliLauncher.toolName} auth login in terminal'),
                         );
                         unawaited(
                           Navigator.of(context).push(
@@ -1729,7 +1729,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         );
                       },
                       icon: const Icon(AppIcons.terminal, size: 16),
-                      label: Text('终端运行 ${cliLauncher.toolName} auth login'),
+                      label: Text(context.tr('终端运行 ${cliLauncher.toolName} auth login', 'Run ${cliLauncher.toolName} auth login')),
                     )
                   else if (entry.mobileCompat == PluginMobileCompat.oauth ||
                       _detail.mcpServers.any((s) => s.requiresOAuth))
@@ -1738,7 +1738,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         unawaited(
                           Clipboard.setData(const ClipboardData(text: '/mcp')),
                         );
-                        showBriefNotice(context, '已复制 /mcp，正在终端启动 agy');
+                        showBriefNotice(context, context.tr('已复制 /mcp，正在终端启动 agy', 'Copied /mcp — opening agy in terminal'));
                         unawaited(
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
@@ -1749,7 +1749,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                         );
                       },
                       icon: const Icon(AppIcons.terminal, size: 16),
-                      label: const Text('打开终端执行 /mcp 授权'),
+                      label: Text(context.tr('打开终端执行 /mcp 授权', 'Open Terminal for /mcp Auth')),
                     ),
                 ],
               ),
@@ -1780,8 +1780,8 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
             padding: const EdgeInsets.all(16),
             child: Text(
               installed
-                  ? '该插件未定义独立的自定义子智能体 (agents/)、规则 (rules/) 或生命周期钩子 (hooks.json)。'
-                  : '若该插件包含自定义子智能体、编码规范 Rules 或生命周期 Hooks，安装后 AGY Go 会自动解析并在此完整展示。',
+                  ? context.tr('该插件未定义独立的自定义子智能体 (agents/)、规则 (rules/) 或生命周期钩子 (hooks.json)。', 'No custom agents, rules, or lifecycle hooks defined in this plugin.')
+                  : context.tr('若该插件包含自定义子智能体、编码规范 Rules 或生命周期 Hooks，安装后 AGY Go 会自动解析并在此完整展示。', 'Custom agents, rules, and hooks will appear here once installed.'),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
                 height: 1.45,
@@ -1794,17 +1794,17 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
 
     return [
       if (_detail.agents.isNotEmpty) ...[
-        _SectionTitle(title: '自定义子智能体 (${_detail.agents.length})'),
+        _SectionTitle(title: context.tr('自定义子智能体 (${_detail.agents.length})', 'Custom Agents (${_detail.agents.length})')),
         _buildSimpleSummaryCard(context, scheme, dsh, _detail.agents),
         const SizedBox(height: 12),
       ],
       if (_detail.rules.isNotEmpty) ...[
-        _SectionTitle(title: '内置规则 (${_detail.rules.length})'),
+        _SectionTitle(title: context.tr('内置规则 (${_detail.rules.length})', 'Rules (${_detail.rules.length})')),
         _buildSimpleSummaryCard(context, scheme, dsh, _detail.rules),
         const SizedBox(height: 12),
       ],
       if (_detail.hooks.isNotEmpty) ...[
-        _SectionTitle(title: '生命周期钩子 Hooks (${_detail.hooks.length})'),
+        _SectionTitle(title: context.tr('生命周期钩子 Hooks (${_detail.hooks.length})', 'Lifecycle Hooks (${_detail.hooks.length})')),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: GlassSurface(
@@ -1902,7 +1902,7 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                           ),
                         ),
                         if (items[i].isAlwaysOn)
-                          _DetailTag(label: '常驻生效', color: dsh.warning),
+                          _DetailTag(label: context.tr('常驻生效', 'Always On'), color: dsh.warning),
                       ],
                     ),
                     if (items[i].description.isNotEmpty) ...[

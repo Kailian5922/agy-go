@@ -413,7 +413,7 @@ class _PluginMarketplaceDiscoverSectionState
             if (items.isNotEmpty) const SizedBox(height: 14),
             ListPageCard(
               key: const ValueKey('marketplace-more-plugins-card'),
-              title: '更多插件 · 探索其余官方商店插件 (${moreItems.length})',
+              title: context.tr('更多插件 · 探索其余官方商店插件 (${moreItems.length})', 'More Plugins (${moreItems.length})'),
               children: [
                 for (final entry in moreItems) buildPluginRow(entry),
               ],
@@ -511,7 +511,7 @@ class _MarketplacePluginRow extends StatelessWidget {
                     Text(
                       installProgress!.cancelling
                           ? tr('正在停止安装…', 'Stopping install…')
-                          : '步骤 ${installProgress!.stepIndex}/${installProgress!.totalSteps} · ${installProgress!.stage}',
+                          : context.tr('步骤 ${installProgress!.stepIndex}/${installProgress!.totalSteps} · ${installProgress!.stage}', 'Step ${installProgress!.stepIndex}/${installProgress!.totalSteps} · ${installProgress!.stage}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -663,7 +663,7 @@ Future<void> showPluginInstallErrorDialog(
     builder: (d) {
       final scheme = Theme.of(d).colorScheme;
       return AlertDialog(
-        title: Text('安装「$displayName」失败'),
+        title: Text(context.tr('安装「$displayName」失败', 'Failed to install "$displayName"')),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -699,7 +699,7 @@ Future<void> showPluginInstallErrorDialog(
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '可点击「在终端执行安装」查看实时进度，或确认已在「引擎」页完成 Google OAuth 登录且网络可访问 GitHub / Google 服务。',
+                  context.tr('可点击「在终端执行安装」查看实时进度，或确认已在「引擎」页完成 Google OAuth 登录且网络可访问 GitHub / Google 服务。', 'Try "Install in Terminal" to watch progress, or verify Google OAuth sign-in in Engine.'),
                   style: Theme.of(d).textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                     height: 1.4,
@@ -888,7 +888,7 @@ class _PluginCredentialsSheetState
     for (final v in _spec.variables) {
       final val = _controllers[v.name]?.text.trim() ?? '';
       if (v.required && val.isEmpty) {
-        showBriefNotice(context, '请填写必填项：${v.label}');
+        showBriefNotice(context, context.tr('请填写必填项：${v.label}', 'Required field: ${v.label}'));
         return;
       }
     }
@@ -914,7 +914,7 @@ class _PluginCredentialsSheetState
       await _reloadSpec();
       if (!mounted) return;
       if (_spec.hasUnauthorizedOAuth) {
-        showBriefNotice(context, '变量已保存，现在可点击上方按钮完成浏览器 OAuth 登录');
+        showBriefNotice(context, context.tr('变量已保存，现在可点击上方按钮完成浏览器 OAuth 登录', 'Saved — tap above to finish browser OAuth'));
         return;
       }
       showBriefNotice(context, res.message);
@@ -955,7 +955,7 @@ class _PluginCredentialsSheetState
         mode: LaunchMode.externalApplication,
       );
       if (!launched && mounted) {
-        showBriefNotice(context, '未能自动唤起浏览器，请复制下方授权链接在浏览器打开');
+        showBriefNotice(context, context.tr('未能自动唤起浏览器，请复制下方授权链接在浏览器打开', 'Could not open browser — copy the auth URL below'));
       }
       final tokenRecord = await session.waitForToken();
       if (!mounted) return;
@@ -1000,7 +1000,7 @@ class _PluginCredentialsSheetState
       _busyOAuthKey = srv.serverKey;
       _oauthError = null;
       _cliDownloadProgress = null;
-      _cliStatusMessage = '正在准备 ${launcher.toolName} 授权组件…';
+      _cliStatusMessage = context.tr('正在准备 ${launcher.toolName} 授权组件…', 'Preparing ${launcher.toolName} auth…');
       _callbackController.clear();
     });
     PluginCliOAuthSession? cliSession;
@@ -1032,7 +1032,7 @@ class _PluginCredentialsSheetState
         mode: LaunchMode.externalApplication,
       );
       if (!launched && mounted) {
-        showBriefNotice(context, '未能自动唤起浏览器，请复制下方授权链接在浏览器打开');
+        showBriefNotice(context, context.tr('未能自动唤起浏览器，请复制下方授权链接在浏览器打开', 'Could not open browser — copy the auth URL below'));
       }
       await cliSession.waitForCompletion();
       if (!mounted) return;
@@ -1048,7 +1048,7 @@ class _PluginCredentialsSheetState
       if (!mounted) return;
       showBriefNotice(
         context,
-        '已完成「${launcher.toolName}」账号授权，现在可以直接在对话中使用该插件！',
+        context.tr('已完成「${launcher.toolName}」账号授权，现在可以直接在对话中使用该插件！', 'Authorized "${launcher.toolName}" — ready to use in chat!'),
       );
     } catch (e) {
       if (!mounted) return;
@@ -1099,7 +1099,7 @@ class _PluginCredentialsSheetState
       try {
         cliSession.submitManualCallback(_callbackController.text);
         setState(() => _oauthError = null);
-        showBriefNotice(context, '已提交授权回调，正在完成登录…');
+        showBriefNotice(context, context.tr('已提交授权回调，正在完成登录…', 'Callback submitted, finishing sign-in…'));
       } catch (e) {
         setState(() => _oauthError = e.toString());
         showBriefNotice(context, e.toString());
@@ -1119,7 +1119,7 @@ class _PluginCredentialsSheetState
   Future<void> _saveManualToken(PluginOAuthServerInfo srv) async {
     final raw = _manualTokenControllers[srv.serverKey]?.text.trim() ?? '';
     if (raw.isEmpty) {
-      showBriefNotice(context, '请先输入 Token');
+      showBriefNotice(context, context.tr('请先输入 Token', 'Enter a token first'));
       return;
     }
     setState(() {
@@ -1214,7 +1214,7 @@ class _PluginCredentialsSheetState
       );
       unawaited(Clipboard.setData(ClipboardData(text: cmd)));
       Navigator.of(context).pop();
-      showBriefNotice(context, '正在终端运行 ${cliLauncher.toolName} auth login');
+      showBriefNotice(context, context.tr('正在终端运行 ${cliLauncher.toolName} auth login', 'Running ${cliLauncher.toolName} auth login in terminal'));
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => TerminalScreen(initialCommand: cmd),
@@ -1224,7 +1224,7 @@ class _PluginCredentialsSheetState
     }
     unawaited(Clipboard.setData(const ClipboardData(text: '/mcp')));
     Navigator.of(context).pop();
-    showBriefNotice(context, '已复制 /mcp，正在终端启动 agy');
+    showBriefNotice(context, context.tr('已复制 /mcp，正在终端启动 agy', 'Copied /mcp — opening agy in terminal'));
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const TerminalScreen(initialCommand: 'agy'),
@@ -1235,7 +1235,7 @@ class _PluginCredentialsSheetState
   void _openTerminalPluginManager() {
     unawaited(Clipboard.setData(const ClipboardData(text: '/plugin')));
     Navigator.of(context).pop();
-    showBriefNotice(context, '已复制 /plugin，正在终端启动 agy 管理托管授权');
+    showBriefNotice(context, context.tr('已复制 /plugin，正在终端启动 agy 管理托管授权', 'Copied /plugin — opening agy in terminal'));
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const TerminalScreen(initialCommand: 'agy'),
@@ -1250,9 +1250,9 @@ class _PluginCredentialsSheetState
       final opened = await openLocalHubWebUiFlow(
         context,
         ref,
-        title: '官方插件授权 · ${widget.displayName}',
+        title: context.tr('官方插件授权 · ${widget.displayName}', 'Official Auth · ${widget.displayName}'),
         bannerHint:
-            '请在官方本地网页版中进入插件 / Customizations，找到「${widget.displayName}」完成 OAuth 连接或账号切换；关闭返回后将自动刷新状态',
+            context.tr('请在官方本地网页版中进入插件 / Customizations，找到「${widget.displayName}」完成 OAuth 连接或账号切换；关闭返回后将自动刷新状态', 'Open Plugins / Customizations in the local web Hub to connect "${widget.displayName}". Status refreshes on return.'),
       );
       if (opened && mounted) {
         await _reloadSpec();
@@ -1295,14 +1295,14 @@ class _PluginCredentialsSheetState
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  forCliPlugin ? '官方本地网页版托管授权' : '官方本地网页版授权',
+                  forCliPlugin ? context.tr('官方本地网页版托管授权', 'Local Web Hub Managed Auth') : context.tr('官方本地网页版授权', 'Local Web Hub Auth'),
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               _TinyTag(
-                label: forCliPlugin ? '网页版可用' : '推荐',
+                label: forCliPlugin ? context.tr('网页版可用', 'Web Hub') : context.tr('推荐', 'Recommended'),
                 color: forCliPlugin ? scheme.secondary : scheme.primary,
               ),
             ],
@@ -1310,8 +1310,8 @@ class _PluginCredentialsSheetState
           const SizedBox(height: 6),
           Text(
             forCliPlugin
-                ? '官方 agy --hub 本地网页版使用云端托管 OAuth，完成连接后可在网页版中立即使用「${widget.displayName}」；但当前版本 agy acp 原生聊天的命令行工具仍需本地 token.json，若要在原生聊天直接使用请先完成上方的本地 CLI 授权。'
-                : '通过官方 agy --hub 本地页面完成托管 OAuth / 账号重连，外部登录页自动调用 Chrome Custom Tabs，关闭返回后自动同步配置与对话。',
+                ? context.tr('官方 agy --hub 本地网页版使用云端托管 OAuth，完成连接后可在网页版中立即使用「${widget.displayName}」；但当前版本 agy acp 原生聊天的命令行工具仍需本地 token.json，若要在原生聊天直接使用请先完成上方的本地 CLI 授权。', 'agy --hub uses cloud-managed OAuth for immediate web use. Native chat CLI tools still need local token.json (complete local CLI auth above).')
+                : context.tr('通过官方 agy --hub 本地页面完成托管 OAuth / 账号重连，外部登录页自动调用 Chrome Custom Tabs，关闭返回后自动同步配置与对话。', 'Complete managed OAuth in local agy --hub via Chrome Custom Tabs. Config syncs automatically on return.'),
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.4,
@@ -1330,10 +1330,10 @@ class _PluginCredentialsSheetState
                 : const Icon(AppIcons.webConsole, size: 16),
             label: Text(
               _openingHub
-                  ? '正在启动官方本地网页版…'
+                  ? context.tr('正在启动官方本地网页版…', 'Starting Local Web Hub…')
                   : (forCliPlugin
-                        ? '打开官方本地网页版授权 / 使用'
-                        : '通过官方本地网页版完成授权（推荐）'),
+                        ? context.tr('打开官方本地网页版授权 / 使用', 'Open Local Web Hub')
+                        : context.tr('通过官方本地网页版完成授权（推荐）', 'Authorize in Local Web Hub (Recommended)')),
             ),
           ),
         ],
@@ -1380,7 +1380,7 @@ class _PluginCredentialsSheetState
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '账号 OAuth 授权 · ${srv.serverKey}',
+                    context.tr('账号 OAuth 授权 · ${srv.serverKey}', 'OAuth Sign-In · ${srv.serverKey}'),
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -1396,9 +1396,9 @@ class _PluginCredentialsSheetState
             Text(
               isGithub
                   ? (srv.authorized
-                        ? '已写入 GitHub 访问令牌至 plugin_data/github/token.json，gh 与 git 将自动使用该凭据；也可在终端打开 agy 运行 /plugin 使用官方 GitHub OAuth 托管授权。'
-                        : '推荐使用 Antigravity 内置 /plugin 完成 GitHub OAuth 连接，或在下方直接粘贴 GitHub Personal Access Token（ghp_... / github_pat_...）立即启用 gh 与 git。')
-                  : '该插件通过 Antigravity CLI 内部账号授权流程完成 OAuth 登录。点击下方按钮将在内置终端启动 agy，随后可输入 ${srv.isCliAuth ? '/plugin' : '/mcp'} 按提示完成浏览器登录。',
+                        ? context.tr('已写入 GitHub 访问令牌至 plugin_data/github/token.json，gh 与 git 将自动使用该凭据；也可在终端打开 agy 运行 /plugin 使用官方 GitHub OAuth 托管授权。', 'GitHub token saved to plugin_data/github/token.json for gh & git. You can also use /plugin in agy terminal.')
+                        : context.tr('推荐使用 Antigravity 内置 /plugin 完成 GitHub OAuth 连接，或在下方直接粘贴 GitHub Personal Access Token（ghp_... / github_pat_...）立即启用 gh 与 git。', 'Use /plugin in agy for GitHub OAuth, or paste a GitHub PAT below to enable gh & git.')
+                  : context.tr('该插件通过 Antigravity CLI 内部账号授权流程完成 OAuth 登录。点击下方按钮将在内置终端启动 agy，随后可输入 ${srv.isCliAuth ? '/plugin' : '/mcp'} 按提示完成浏览器登录。', 'This plugin uses agy CLI OAuth. Tap below to open agy in the terminal and run ${srv.isCliAuth ? '/plugin' : '/mcp'}.'),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: srv.authorized ? dsh.success : scheme.onSurfaceVariant,
                 height: 1.45,
@@ -1413,10 +1413,10 @@ class _PluginCredentialsSheetState
               icon: const Icon(AppIcons.terminal, size: 16),
               label: Text(
                 isGithub
-                    ? '在终端打开 agy (/plugin) 连接 GitHub'
+                    ? context.tr('在终端打开 agy (/plugin) 连接 GitHub', 'Open agy (/plugin) for GitHub')
                     : (srv.isCliAuth
-                          ? '在终端打开 agy (/plugin) 完成登录'
-                          : '在终端启动 agy 完成登录'),
+                          ? context.tr('在终端打开 agy (/plugin) 完成登录', 'Open agy (/plugin) to Sign In')
+                          : context.tr('在终端启动 agy 完成登录', 'Open agy to Sign In')),
               ),
             ),
             if (isGithub || srv.authorized) ...[
@@ -1439,8 +1439,8 @@ class _PluginCredentialsSheetState
                       ),
                       label: Text(
                         manualExpanded
-                            ? '收起 GitHub Token 输入'
-                            : '改用 GitHub Token (PAT)',
+                            ? context.tr('收起 GitHub Token 输入', 'Hide GitHub Token')
+                            : context.tr('改用 GitHub Token (PAT)', 'Use GitHub Token (PAT)'),
                       ),
                     ),
                   if (srv.authorized)
@@ -1451,7 +1451,7 @@ class _PluginCredentialsSheetState
                           : () => unawaited(_clearOAuth(srv)),
                       icon: Icon(AppIcons.delete, size: 14, color: scheme.error),
                       label: Text(
-                        '清除授权',
+                        context.tr('清除授权', 'Revoke Auth'),
                         style: TextStyle(color: scheme.error),
                       ),
                     ),
@@ -1467,7 +1467,7 @@ class _PluginCredentialsSheetState
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: const InputDecoration(
-                  hintText: '粘贴 GitHub Personal Access Token (ghp_...)',
+                  hintText: context.tr('粘贴 GitHub Personal Access Token (ghp_...)', 'Paste GitHub PAT (ghp_...)'),
                   isDense: true,
                 ),
               ),
@@ -1478,7 +1478,7 @@ class _PluginCredentialsSheetState
                     ? null
                     : () => unawaited(_saveManualToken(srv)),
                 icon: const Icon(AppIcons.done, size: 16),
-                label: const Text('保存 GitHub Token'),
+                label: Text(context.tr('保存 GitHub Token', 'Save GitHub Token')),
               ),
             ],
           ],
@@ -1533,7 +1533,7 @@ class _PluginCredentialsSheetState
                 ),
               ),
               _TinyTag(
-                label: srv.authorized ? '已授权' : '未授权',
+                label: srv.authorized ? context.tr('已授权', 'Authorized') : context.tr('未授权', 'Not authorized'),
                 color: srv.authorized ? dsh.success : dsh.warning,
               ),
             ],
@@ -1602,7 +1602,7 @@ class _PluginCredentialsSheetState
                           }
                         },
                         icon: const Icon(AppIcons.openExternal, size: 15),
-                        label: const Text('重新打开浏览器'),
+                        label: Text(context.tr('重新打开浏览器', 'Reopen Browser')),
                       ),
                       OutlinedButton.icon(
                         onPressed: () {
@@ -1613,15 +1613,15 @@ class _PluginCredentialsSheetState
                                 ClipboardData(text: uri.toString()),
                               ),
                             );
-                            showBriefNotice(context, '已复制授权链接');
+                            showBriefNotice(context, context.tr('已复制授权链接', 'Auth URL copied'));
                           }
                         },
                         icon: const Icon(AppIcons.copy, size: 15),
-                        label: const Text('复制授权链接'),
+                        label: Text(context.tr('复制授权链接', 'Copy Auth URL')),
                       ),
                       TextButton(
                         onPressed: () => unawaited(_cancelActiveOAuth()),
-                        child: const Text('取消'),
+                        child: Text(context.tr('取消', 'Cancel')),
                       ),
                     ],
                   ),
@@ -1657,7 +1657,7 @@ class _PluginCredentialsSheetState
                       const SizedBox(width: 6),
                       FilledButton.tonal(
                         onPressed: _submitManualCallback,
-                        child: const Text('提交'),
+                        child: Text(context.tr('提交', 'Submit')),
                       ),
                     ],
                   ),
@@ -1693,7 +1693,7 @@ class _PluginCredentialsSheetState
                     ? (isCli
                           ? (_cliStatusMessage ?? '正在启动授权…')
                           : '正在发现 OAuth 端点…')
-                    : (srv.authorized ? '重新通过浏览器 OAuth 登录' : '浏览器 OAuth 一键登录'),
+                    : (srv.authorized ? context.tr('重新通过浏览器 OAuth 登录', 'Re-auth via Browser OAuth') : context.tr('浏览器 OAuth 一键登录', 'Sign In via Browser OAuth')),
               ),
             ),
             if (srv.supportsRemoteMcpOAuth || srv.authorized) ...[
@@ -1716,8 +1716,8 @@ class _PluginCredentialsSheetState
                       ),
                       label: Text(
                         manualExpanded
-                            ? '收起 API Token 输入'
-                            : '改用 API Token (Bearer)',
+                            ? context.tr('收起 API Token 输入', 'Hide API Token')
+                            : context.tr('改用 API Token (Bearer)', 'Use API Token (Bearer)'),
                       ),
                     ),
                   if (srv.authorized)
@@ -1728,7 +1728,7 @@ class _PluginCredentialsSheetState
                           : () => unawaited(_clearOAuth(srv)),
                       icon: Icon(AppIcons.delete, size: 14, color: scheme.error),
                       label: Text(
-                        '清除授权',
+                        context.tr('清除授权', 'Revoke Auth'),
                         style: TextStyle(color: scheme.error),
                       ),
                     ),
@@ -1744,7 +1744,7 @@ class _PluginCredentialsSheetState
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(
-                  hintText: '粘贴 ${srv.serverKey} API Token 或 Bearer Token',
+                  hintText: context.tr('粘贴 ${srv.serverKey} API Token 或 Bearer Token', 'Paste ${srv.serverKey} API or Bearer token'),
                   isDense: true,
                 ),
               ),
@@ -1755,7 +1755,7 @@ class _PluginCredentialsSheetState
                     ? null
                     : () => unawaited(_saveManualToken(srv)),
                 icon: const Icon(AppIcons.done, size: 16),
-                label: const Text('保存 Token 并挂载 MCP'),
+                label: Text(context.tr('保存 Token 并挂载 MCP', 'Save Token & Mount MCP')),
               ),
             ],
           ],
@@ -1797,7 +1797,7 @@ class _PluginCredentialsSheetState
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: SheetHeader('凭据与授权 · ${widget.displayName}'),
+                    child: SheetHeader(context.tr('凭据与授权 · ${widget.displayName}', 'Credentials & Auth · ${widget.displayName}')),
                   ),
                 ],
               ),
@@ -1805,9 +1805,9 @@ class _PluginCredentialsSheetState
                 _MarketplaceNoticeBanner(
                   icon: AppIcons.verified,
                   tint: dsh.success,
-                  title: '无需额外凭据',
+                  title: context.tr('无需额外凭据', 'No Credentials Needed'),
                   body:
-                      '该插件未在 mcp_config.json 或 auth.json 中声明需要手动填写的密钥或 OAuth 参数，启用后即可直接使用。若该插件使用官方新型托管授权，也可直接打开官方本地网页版完成配置。',
+                      context.tr('该插件未在 mcp_config.json 或 auth.json 中声明需要手动填写的密钥或 OAuth 参数，启用后即可直接使用。若该插件使用官方新型托管授权，也可直接打开官方本地网页版完成配置。', 'This plugin needs no manual keys or OAuth setup. You can also configure managed auth in the local web Hub.'),
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
@@ -1823,20 +1823,20 @@ class _PluginCredentialsSheetState
                         )
                       : const Icon(AppIcons.webConsole, size: 16),
                   label: Text(
-                    _openingHub ? '正在启动官方本地网页版…' : '在官方本地网页版中配置 / 授权',
+                    _openingHub ? context.tr('正在启动官方本地网页版…', 'Starting Local Web Hub…') : '在官方本地网页版中配置 / 授权',
                   ),
                 ),
                 const SizedBox(height: 10),
                 FilledButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('知道了'),
+                  child: Text(context.tr('知道了', 'Got It')),
                 ),
               ] else ...[
                 if (_oauthError != null) ...[
                   _MarketplaceNoticeBanner(
                     icon: AppIcons.warning,
                     tint: scheme.error,
-                    title: 'OAuth 授权未完成',
+                    title: context.tr('OAuth 授权未完成', 'OAuth Not Complete'),
                     body: _oauthError!,
                   ),
                   const SizedBox(height: 12),
@@ -1872,7 +1872,7 @@ class _PluginCredentialsSheetState
                       ),
                       onPressed: _openTerminalPluginManager,
                       icon: const Icon(AppIcons.terminal, size: 16),
-                      label: const Text('在终端打开 agy (/plugin) 管理/重置托管授权'),
+                      label: Text(context.tr('在终端打开 agy (/plugin) 管理/重置托管授权', 'Manage / Reset Auth in agy (/plugin)')),
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -1891,7 +1891,7 @@ class _PluginCredentialsSheetState
                     OutlinedButton.icon(
                       onPressed: () => _openTerminalAuth(),
                       icon: const Icon(AppIcons.command, size: 16),
-                      label: const Text('改为在内置终端启动 agy (/mcp)'),
+                      label: Text(context.tr('改为在内置终端启动 agy (/mcp)', 'Open agy (/mcp) in Terminal')),
                     ),
                 ],
                 if (_spec.hasVariables) ...[
@@ -1915,9 +1915,9 @@ class _PluginCredentialsSheetState
                           ),
                         ),
                         if (v.required)
-                          _TinyTag(label: '必填', color: dsh.warning)
+                          _TinyTag(label: context.tr('必填', 'Required'), color: dsh.warning)
                         else
-                          _TinyTag(label: '可选', color: dsh.textTertiary),
+                          _TinyTag(label: context.tr('可选', 'Optional'), color: dsh.textTertiary),
                       ],
                     ),
                     const SizedBox(height: 2),
@@ -1972,7 +1972,7 @@ class _PluginCredentialsSheetState
                             ),
                           ),
                           icon: const Icon(AppIcons.openLink, size: 14),
-                          label: const Text('获取此密钥 / 查看说明'),
+                          label: Text(context.tr('获取此密钥 / 查看说明', 'Get Key / Docs')),
                         ),
                       ),
                     const SizedBox(height: 10),
@@ -1987,7 +1987,7 @@ class _PluginCredentialsSheetState
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(AppIcons.done, size: 17),
-                    label: Text(_saving ? '正在保存…' : '保存凭据并启用插件'),
+                    label: Text(_saving ? context.tr('正在保存…', 'Saving…') : context.tr('保存凭据并启用插件', 'Save & Enable Plugin')),
                   ),
                   if (!_spec.hasOAuth) ...[
                     const SizedBox(height: 10),
@@ -2007,7 +2007,7 @@ class _PluginCredentialsSheetState
                           : const Icon(AppIcons.webConsole, size: 16),
                       label: Text(
                         _openingHub
-                            ? '正在启动官方本地网页版…'
+                            ? context.tr('正在启动官方本地网页版…', 'Starting Local Web Hub…')
                             : '改在官方本地网页版中配置 / 授权',
                       ),
                     ),
@@ -2115,8 +2115,8 @@ class _PluginInstallProgressCardState extends State<PluginInstallProgressCard> {
               Expanded(
                 child: Text(
                   p.cancelling
-                      ? '正在停止安装「${p.displayName}」…'
-                      : '正在安装「${p.displayName}」',
+                      ? context.tr('正在停止安装「${p.displayName}」…', 'Stopping "${p.displayName}"…')
+                      : context.tr('正在安装「${p.displayName}」', 'Installing "${p.displayName}"'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -2184,8 +2184,8 @@ class _PluginInstallProgressCardState extends State<PluginInstallProgressCard> {
                   icon: Icon(AppIcons.terminal, size: 14),
                   label: Text(
                     _showLogs
-                        ? '收起日志 (${p.logs.length})'
-                        : '查看实时日志 (${p.logs.length})',
+                        ? context.tr('收起日志 (${p.logs.length})', 'Hide Logs (${p.logs.length})')
+                        : context.tr('查看实时日志 (${p.logs.length})', 'View Live Logs (${p.logs.length})'),
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
@@ -2264,7 +2264,7 @@ class _PluginCustomInstallCardState
   Future<void> _submit() async {
     final target = normalizePluginInstallTarget(_targetCtrl.text);
     if (target.isEmpty) {
-      showBriefNotice(context, '请输入 GitHub 链接、商店插件 ID 或本地目录路径');
+      showBriefNotice(context, context.tr('请输入 GitHub 链接、商店插件 ID 或本地目录路径', 'Enter a GitHub URL, plugin ID, or local path'));
       return;
     }
     setState(() {
@@ -2338,7 +2338,7 @@ class _PluginCustomInstallCardState
                     : null,
               );
     return ListPageCard(
-      title: '从 GitHub 链接 / 商店 ID / 本地目录一键安装',
+      title: context.tr('从 GitHub 链接 / 商店 ID / 本地目录一键安装', 'Install from GitHub URL / ID / Local Path'),
       children: [
         Padding(
           padding: const EdgeInsets.all(14),
@@ -2387,7 +2387,7 @@ class _PluginCustomInstallCardState
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(AppIcons.download, size: 17),
-                  label: Text(_installing ? '正在调用 agy plugin install…' : '立即安装插件'),
+                  label: Text(_installing ? context.tr('正在调用 agy plugin install…', 'Running agy plugin install…') : context.tr('立即安装插件', 'Install Plugin')),
                 ),
             ],
           ),

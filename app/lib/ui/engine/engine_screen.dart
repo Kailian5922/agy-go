@@ -65,7 +65,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '如果安装某个插件或 MCP 后导致引擎启动卡死/超时，可单独备份并重置扩展配置，不会清除 Google 登录态、聊天记录、工作区文件或容器环境。',
+                context.tr('如果安装某个插件或 MCP 后导致引擎启动卡死/超时，可单独备份并重置扩展配置，不会清除 Google 登录态、聊天记录、工作区文件或容器环境。', 'If a plugin or MCP causes startup hangs, this backs up and resets extension configs without wiping Google sign-in, chats, workspaces, or container files.'),
               ),
               const SizedBox(height: 12),
               CheckboxListTile(
@@ -115,11 +115,11 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
       showBriefNotice(
         context,
         cleared > 0
-            ? '已备份并清理 $cleared 项扩展配置（备份存放在 ~/backups/）'
-            : '未发现需要清理的扩展配置',
+            ? context.tr('已备份并清理 $cleared 项扩展配置（备份存放在 ~/backups/）', 'Backed up & cleaned $cleared extension config(s) (saved in ~/backups/)')
+            : context.tr('未发现需要清理的扩展配置', 'No extension configs found to clean'),
       );
     } catch (e) {
-      if (mounted) showBriefNotice(context, '清理失败：$e');
+      if (mounted) showBriefNotice(context, context.tr('清理失败：$e', 'Cleanup failed: $e'));
     } finally {
       if (mounted) setState(() => _repairing = false);
     }
@@ -132,7 +132,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
         builder: (ctx) => AlertDialog(
           title: Text(context.tr('开启根目录维护模式？', 'Enable Root Maintenance Mode?')),
           content: const Text(
-            '开启后将立即停止本机引擎并锁定启动入口，同时通过 Android 系统文件框架（DocumentsProvider）临时向 MT 管理器 / Material Files 等外部文件管理器开放完整配置与容器目录（files/），用于抢修坏掉的配置或文件。\n\n抢修完成后请务必关闭开关以收回外部访问授权。',
+            context.tr('开启后将立即停止本机引擎并锁定启动入口，同时通过 Android 系统文件框架（DocumentsProvider）临时向 MT 管理器 / Material Files 等外部文件管理器开放完整配置与容器目录（files/），用于抢修坏掉的配置或文件。\n\n抢修完成后请务必关闭开关以收回外部访问授权。', 'This stops & locks the local engine and temporarily exposes files/ via Android DocumentsProvider for external file managers.\n\nDisable this switch immediately when done.'),
           ),
           actions: [
             TextButton(
@@ -154,11 +154,11 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
       showBriefNotice(
         context,
         enable
-            ? '已开启维护模式，可在外部文件管理器中抢修 AGY Go 目录'
-            : '已关闭维护模式并收回外部授权',
+            ? context.tr('已开启维护模式，可在外部文件管理器中抢修 AGY Go 目录', 'Maintenance mode enabled — files/ is exposed to external managers')
+            : context.tr('已关闭维护模式并收回外部授权', 'Maintenance mode disabled and access revoked'),
       );
     } catch (e) {
-      if (mounted) showBriefNotice(context, '切换维护模式失败：$e');
+      if (mounted) showBriefNotice(context, context.tr('切换维护模式失败：$e', 'Failed to toggle maintenance mode: $e'));
     }
   }
 
@@ -202,7 +202,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             RuntimePhase.installing => context.tr('正在安装本机引擎…', 'Installing local engine…'),
             RuntimePhase.installed => context.tr('已安装（未运行）', 'Installed (stopped)'),
             RuntimePhase.starting => context.tr('正在启动本机引擎…', 'Starting local engine…'),
-            RuntimePhase.running => '运行中 (127.0.0.1:${st.port ?? '-'})',
+            RuntimePhase.running => context.tr('运行中 (127.0.0.1:${st.port ?? '-'})', 'Running (127.0.0.1:${st.port ?? '-'})'),
             RuntimePhase.stopping => tr('正在停止…', 'Stopping…'),
             RuntimePhase.error => st.error ?? context.tr('引擎启动异常', 'Engine error'),
           };
@@ -379,8 +379,8 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               icon: const Icon(AppIcons.terminal, size: 16),
               label: singleLineLabel(
                 st.prootInstalled
-                    ? 'Appine 异常？一键切回 PRoot Ubuntu 兜底'
-                    : 'Appine 异常？切回 PRoot Ubuntu 并安装兜底',
+                    ? context.tr('Appine 异常？一键切回 PRoot Ubuntu 兜底', 'Appine issue? Switch to PRoot Ubuntu fallback')
+                    : context.tr('Appine 异常？切回 PRoot Ubuntu 并安装兜底', 'Appine issue? Switch & install PRoot Ubuntu fallback'),
               ),
             ),
           ),
@@ -412,13 +412,13 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               title: context.tr('运行环境对比与切换', 'Compare & Switch Runtimes'),
               subtitle: switch (settings.localRuntimeMode) {
                 LocalRuntimeMode.appine => st.appineInstalled
-                    ? 'Debian 13 (trixie) 用户态内核已就绪，遇兼容问题可一键切回 PRoot'
-                    : '点击对比或一键安装 Appine Debian 13（免 Root、零 ptrace 开销）',
+                    ? context.tr('Debian 13 (trixie) 用户态内核已就绪，遇兼容问题可一键切回 PRoot', 'Debian 13 (trixie) ready — tap to compare or switch to PRoot')
+                    : context.tr('点击对比或一键安装 Appine Debian 13（免 Root、零 ptrace 开销）', 'Tap to compare or install Appine Debian 13 (rootless)'),
                 LocalRuntimeMode.proot => st.prootInstalled
-                    ? 'Ubuntu 24.04 + GNU bash / apt 兜底容器已就绪'
-                    : '点击对比或一键下载 PRoot Ubuntu 24.04 兜底容器',
+                    ? context.tr('Ubuntu 24.04 + GNU bash / apt 兜底容器已就绪', 'Ubuntu 24.04 fallback container ready')
+                    : context.tr('点击对比或一键下载 PRoot Ubuntu 24.04 兜底容器', 'Tap to compare or download PRoot Ubuntu 24.04'),
                 LocalRuntimeMode.nativeBionic =>
-                  '原生 Android Bionic 直跑（最轻体积），可随时切换 Appine / PRoot',
+                  context.tr('原生 Android Bionic 直跑（最轻体积），可随时切换 Appine / PRoot', 'Native Android Bionic (smallest size) — switch anytime'),
               },
               value: Text(settings.localRuntimeMode.shortLabel),
               onTap: () => unawaited(showRuntimeModePickerSheet(context, ref)),
@@ -431,14 +431,14 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               subtitle:
                   settings.localRuntimeMode == LocalRuntimeMode.appine ||
                       settings.localRuntimeMode == LocalRuntimeMode.proot
-                  ? 'curl / git / jq / python3 / node（解锁脚本与本地 stdio MCP 插件）'
-                  : '当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装运行库',
+                  ? context.tr('curl / git / jq / python3 / node（解锁脚本与本地 stdio MCP 插件）', 'curl / git / jq / python3 / node (scripts & stdio MCP)')
+                  : context.tr('当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装运行库', 'Native Bionic active — switch to Appine Debian 13 to install runtimes'),
               value: Text(
                 toolchain.probing && !toolchain.probed
                     ? context.tr('检测中', 'Checking')
                     : (toolchain.hasFullBundle
                           ? context.tr('已齐备', 'Ready')
-                          : '${toolchain.installedCoreCount}/5 已装'),
+                          : context.tr('${toolchain.installedCoreCount}/5 已装', '${toolchain.installedCoreCount}/5 installed')),
               ),
               onTap: () => unawaited(showPluginRuntimeDepsSheet(context, ref)),
             ),
@@ -524,8 +524,8 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                         const SizedBox(height: 6),
                         Text(
                           isGoogleSignedIn
-                              ? '本机已保存 Google OAuth 凭据，可直接对话与启用官方网页版（Remote Control）；如需切换账号可点击下方重新授权。'
-                              : '调用官方 `agy acp --login` 在系统浏览器完成 Google 账号授权，凭据仅存于本机应用私有目录。',
+                              ? context.tr('本机已保存 Google OAuth 凭据，可直接对话与启用官方网页版（Remote Control）；如需切换账号可点击下方重新授权。', 'Google OAuth credentials saved locally. Tap below to re-authorize or switch accounts.')
+                              : context.tr('调用官方 `agy acp --login` 在系统浏览器完成 Google 账号授权，凭据仅存于本机应用私有目录。', 'Runs `agy acp --login` in your browser; credentials stay in private app storage.'),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: dsh.textTertiary,
                             height: 1.45,
@@ -549,7 +549,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                                         .startOAuthLogin();
                                   },
                             icon: const Icon(AppIcons.openLink, size: 17),
-                            label: const Text('重新授权 / 切换账号'),
+                            label: Text(context.tr('重新授权 / 切换账号', 'Re-auth / Switch Account')),
                           )
                         else
                           FilledButton.icon(
@@ -568,7 +568,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                                         .startOAuthLogin();
                                   },
                             icon: const Icon(AppIcons.openLink, size: 17),
-                            label: const Text('开始 Google 登录'),
+                            label: Text(context.tr('开始 Google 登录', 'Sign in with Google')),
                           ),
                         if (runtime.pendingOAuthUrl != null) ...[
                           const SizedBox(height: 12),
@@ -578,13 +578,13 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                               mode: LaunchMode.externalApplication,
                             ),
                             icon: const Icon(AppIcons.openExternal, size: 17),
-                            label: const Text('在浏览器打开登录页'),
+                            label: Text(context.tr('在浏览器打开登录页', 'Open Sign-In in Browser')),
                           ),
                           const SizedBox(height: 10),
                           TextField(
                             controller: _oauthCodeCtrl,
                             decoration: const InputDecoration(
-                              labelText: '粘贴浏览器显示的授权码',
+                              labelText: context.tr('粘贴浏览器显示的授权码', 'Paste code from browser'),
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -597,9 +597,9 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                                   .submitOAuthCode(code);
                               if (!context.mounted) return;
                               _oauthCodeCtrl.clear();
-                              showBriefNotice(context, '已提交授权码');
+                              showBriefNotice(context, context.tr('已提交授权码', 'Authorization code submitted'));
                             },
-                            child: const Text('提交授权码'),
+                            child: Text(context.tr('提交授权码', 'Submit Code')),
                           ),
                         ],
                       ],
@@ -619,8 +619,8 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                         TextField(
                           controller: _baseUrlCtrl,
                           decoration: const InputDecoration(
-                            labelText: '自定义端点（可选）',
-                            hintText: '留空使用官方默认地址',
+                            labelText: context.tr('自定义端点（可选）', 'Custom Endpoint (optional)'),
+                            hintText: context.tr('留空使用官方默认地址', 'Leave blank for default'),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -634,11 +634,11 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                                   customBaseUrl: _baseUrlCtrl.text,
                                 );
                             if (context.mounted) {
-                              showBriefNotice(context, '已保存，重启引擎后生效');
+                              showBriefNotice(context, context.tr('已保存，重启引擎后生效', 'Saved — restart engine to apply'));
                             }
                           },
                           icon: const Icon(AppIcons.done, size: 17),
-                          label: const Text('保存 API Key 配置'),
+                          label: Text(context.tr('保存 API Key 配置', 'Save API Key')),
                         ),
                       ],
                     ),
@@ -648,42 +648,44 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
 
         // Runtime info
         SettingsSection(
-          title: '运行环境',
+          title: context.tr('运行环境', 'Runtime Environment'),
           children: [
             InfoRow(
-              label: '当前模式',
+              label: context.tr('当前模式', 'Active Mode'),
               value: settings.localRuntimeMode.label,
             ),
             InfoRow(
               label: 'Appine Debian 13',
               value: st.appineInstalled
-                  ? (st.appineVersion ?? '已安装')
+                  ? (st.appineVersion ?? context.tr('已安装', 'Installed'))
                   : (st.appineBundled
-                        ? (st.appineRootfsBundled ? '内置镜像待导入' : '引擎就绪 · 镜像按需下载')
-                        : '未安装'),
+                        ? (st.appineRootfsBundled ? context.tr('内置镜像待导入', 'Bundled image pending import') : context.tr('引擎就绪 · 镜像按需下载', 'Engine ready · image on demand'))
+                        : context.tr('未安装', 'Not installed')),
               mono: true,
             ),
             InfoRow(
-              label: '原生 agy',
+              label: context.tr('原生 agy', 'Native agy'),
               value: st.nativeInstalled
-                  ? (st.nativeVersion ?? '已安装')
-                  : '未安装',
+                  ? (st.nativeVersion ?? context.tr('已安装', 'Installed'))
+                  : context.tr('未安装', 'Not installed'),
               mono: true,
             ),
             InfoRow(
               label: 'PRoot Ubuntu',
               value: st.prootInstalled
-                  ? (st.prootVersion ?? '已安装')
-                  : (st.prootBundled ? '内置镜像待解压' : '未安装'),
+                  ? (st.prootVersion ?? context.tr('已安装', 'Installed'))
+                  : (st.prootBundled
+                        ? context.tr('内置镜像待解压', 'Bundled image pending extract')
+                        : context.tr('未安装', 'Not installed')),
               mono: true,
             ),
             SettingsTile(
               icon: AppIcons.checkUpdate,
               tint: 0,
-              title: runtime.checkingUpdate ? '正在检查 agy 最新版本…' : '检查 agy 官方版本',
+              title: runtime.checkingUpdate ? context.tr('正在检查 agy 最新版本…', 'Checking latest agy version…') : context.tr('检查 agy 官方版本', 'Check Official agy Version'),
               subtitle: runtime.updateCheck != null
-                  ? '官方最新 v${runtime.updateCheck!.latestVersion}${runtime.updateCheck!.updateAvailable ? "（可点击上方「升级 agy」更新）" : "（已是最新）"}'
-                  : '只检查版本号；上方「更新 CLI」会直接拉取并覆盖安装最新版 agy',
+                  ? context.tr('官方最新 v${runtime.updateCheck!.latestVersion}${runtime.updateCheck!.updateAvailable ? "（可点击上方「升级 agy」更新）" : "（已是最新）"}', 'Latest v${runtime.updateCheck!.latestVersion}${runtime.updateCheck!.updateAvailable ? " (tap Update above)" : " (up to date)"}')
+                  : context.tr('只检查版本号；上方「更新 CLI」会直接拉取并覆盖安装最新版 agy', 'Checks version only; "Update CLI" above installs the latest agy'),
               onTap: runtime.checkingUpdate
                   ? null
                   : () => ref.read(localRuntimeProvider.notifier).checkUpdate(),
@@ -701,8 +703,8 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             SettingsTile(
               icon: AppIcons.restart,
               tint: 2,
-              title: _repairing ? '正在备份并清理扩展配置…' : '安全清理损坏插件 / MCP',
-              subtitle: '保留登录态、对话与工作区，仅备份并重置损坏的插件或 MCP 配置，无需清空 App 数据',
+              title: _repairing ? context.tr('正在备份并清理扩展配置…', 'Backing up & cleaning configs…') : context.tr('安全清理损坏插件 / MCP', 'Clean Broken Plugins / MCP'),
+              subtitle: context.tr('保留登录态、对话与工作区，仅备份并重置损坏的插件或 MCP 配置，无需清空 App 数据', 'Keeps sign-in, chats & workspaces; backs up and resets broken plugin/MCP configs'),
               onTap: _repairing ? null : _confirmRepairExtensions,
             ),
             SettingsSwitchTile(
@@ -710,8 +712,8 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
               tint: 5,
               title: context.tr('根目录维护模式（高危）', 'Root Maintenance Mode (Advanced)'),
               subtitle: st.maintenanceModeEnabled
-                  ? '已停机锁定引擎，外部文件管理器可读写 AGY Go 完整配置与容器目录；抢修完请立即关闭'
-                  : '停机并临时通过系统文件框架开放完整 files/ 目录给 MT 管理器等外部工具抢修',
+                  ? context.tr('已停机锁定引擎，外部文件管理器可读写 AGY Go 完整配置与容器目录；抢修完请立即关闭', 'Engine stopped & locked; files/ exposed to external managers — disable when done')
+                  : context.tr('停机并临时通过系统文件框架开放完整 files/ 目录给 MT 管理器等外部工具抢修', 'Stops engine & temporarily exposes files/ to external file managers'),
               value: st.maintenanceModeEnabled,
               onChanged: (v) => unawaited(_toggleMaintenanceMode(v)),
             ),
