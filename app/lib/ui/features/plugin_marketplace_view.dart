@@ -1397,7 +1397,7 @@ class _PluginCredentialsSheetState
               isGithub
                   ? (srv.authorized
                         ? context.tr('已写入 GitHub 访问令牌至 plugin_data/github/token.json，gh 与 git 将自动使用该凭据；也可在终端打开 agy 运行 /plugin 使用官方 GitHub OAuth 托管授权。', 'GitHub token saved to plugin_data/github/token.json for gh & git. You can also use /plugin in agy terminal.')
-                        : context.tr('推荐使用 Antigravity 内置 /plugin 完成 GitHub OAuth 连接，或在下方直接粘贴 GitHub Personal Access Token（ghp_... / github_pat_...）立即启用 gh 与 git。', 'Use /plugin in agy for GitHub OAuth, or paste a GitHub PAT below to enable gh & git.')
+                        : context.tr('推荐使用 Antigravity 内置 /plugin 完成 GitHub OAuth 连接，或在下方直接粘贴 GitHub Personal Access Token（ghp_... / github_pat_...）立即启用 gh 与 git。', 'Use /plugin in agy for GitHub OAuth, or paste a GitHub PAT below to enable gh & git.'))
                   : context.tr('该插件通过 Antigravity CLI 内部账号授权流程完成 OAuth 登录。点击下方按钮将在内置终端启动 agy，随后可输入 ${srv.isCliAuth ? '/plugin' : '/mcp'} 按提示完成浏览器登录。', 'This plugin uses agy CLI OAuth. Tap below to open agy in the terminal and run ${srv.isCliAuth ? '/plugin' : '/mcp'}.'),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: srv.authorized ? dsh.success : scheme.onSurfaceVariant,
@@ -1466,7 +1466,7 @@ class _PluginCredentialsSheetState
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   hintText: context.tr('粘贴 GitHub Personal Access Token (ghp_...)', 'Paste GitHub PAT (ghp_...)'),
                   isDense: true,
                 ),

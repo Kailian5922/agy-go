@@ -124,7 +124,7 @@ Future<bool> showCustomMainAgentInputDialog(
             autofocus: true,
             autocorrect: false,
             enableSuggestions: false,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: context.tr('Agent 名称', 'Agent Name'),
               hintText: context.tr('例如 architect 或 plugin-agent', 'e.g. architect or plugin-agent'),
             ),
@@ -311,7 +311,7 @@ class CustomAgentsPage extends ConsumerWidget {
 
     return AppPage.list(
       title: tr('自定义 Agents', 'Custom Agents'),
-      subtitle: const Text(
+      subtitle: Text(
         context.tr('管理全局、工作区与已启用插件中的智能体，并选择主会话 Agent（--agent）', 'Manage global, workspace & plugin agents, and pick the main --agent'),
       ),
       actions: [
@@ -894,7 +894,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
     return AppPage.list(
       title: tr('Plugins 插件管理', 'Plugins'),
-      subtitle: const Text(
+      subtitle: Text(
         context.tr('Google Antigravity 官方插件商店、GitHub 直装、凭据配置与启停管理', 'Official marketplace, GitHub installs, credentials & toggles'),
       ),
       actions: [

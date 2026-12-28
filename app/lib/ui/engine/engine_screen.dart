@@ -64,7 +64,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 context.tr('如果安装某个插件或 MCP 后导致引擎启动卡死/超时，可单独备份并重置扩展配置，不会清除 Google 登录态、聊天记录、工作区文件或容器环境。', 'If a plugin or MCP causes startup hangs, this backs up and resets extension configs without wiping Google sign-in, chats, workspaces, or container files.'),
               ),
               const SizedBox(height: 12),
@@ -131,7 +131,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(context.tr('开启根目录维护模式？', 'Enable Root Maintenance Mode?')),
-          content: const Text(
+          content: Text(
             context.tr('开启后将立即停止本机引擎并锁定启动入口，同时通过 Android 系统文件框架（DocumentsProvider）临时向 MT 管理器 / Material Files 等外部文件管理器开放完整配置与容器目录（files/），用于抢修坏掉的配置或文件。\n\n抢修完成后请务必关闭开关以收回外部访问授权。', 'This stops & locks the local engine and temporarily exposes files/ via Android DocumentsProvider for external file managers.\n\nDisable this switch immediately when done.'),
           ),
           actions: [
@@ -583,7 +583,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                           const SizedBox(height: 10),
                           TextField(
                             controller: _oauthCodeCtrl,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: context.tr('粘贴浏览器显示的授权码', 'Paste code from browser'),
                             ),
                           ),
@@ -618,7 +618,7 @@ class _EngineScreenState extends ConsumerState<EngineScreen> {
                         const SizedBox(height: 10),
                         TextField(
                           controller: _baseUrlCtrl,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: context.tr('自定义端点（可选）', 'Custom Endpoint (optional)'),
                             hintText: context.tr('留空使用官方默认地址', 'Leave blank for default'),
                           ),

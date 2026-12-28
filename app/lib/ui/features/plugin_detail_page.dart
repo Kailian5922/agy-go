@@ -732,18 +732,18 @@ class _PluginDetailPageState extends ConsumerState<PluginDetailPage> {
                       ),
                     );
                   }
-                  return const Center(
+                  return Center(
                     child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          SizedBox(
+                          const SizedBox(
                             width: 18,
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
-                          SizedBox(width: 10),
+                          const SizedBox(width: 10),
                           Text(context.tr('正在通过 agy CLI 执行操作…', 'Running via agy CLI…')),
                         ],
                       ),
