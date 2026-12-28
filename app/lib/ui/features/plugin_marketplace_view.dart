@@ -1489,16 +1489,16 @@ class _PluginCredentialsSheetState
     final cliLauncher = srv.cliLauncher;
     final subtitleText = isCli
         ? (srv.accountEmail.isNotEmpty
-              ? context.tr('Google 账号：${srv.accountEmail} · 命令：${cliLauncher!.toolName}', 'Google account: ${srv.accountEmail} · CLI: ${cliLauncher!.toolName}')
-              : context.tr('CLI 技能插件 · 工具命令：${cliLauncher!.toolName}', 'CLI skill plugin · command: ${cliLauncher!.toolName}'))
+              ? context.tr('Google 账号：${srv.accountEmail} · 命令：${cliLauncher!.toolName}', 'Google account: ${srv.accountEmail} · CLI: ${cliLauncher.toolName}')
+              : context.tr('CLI 技能插件 · 工具命令：${cliLauncher!.toolName}', 'CLI skill plugin · command: ${cliLauncher.toolName}'))
         : srv.serverUrl;
     final authorizedDescription = isCli
-        ? context.tr('已完成 Google 账号 OAuth 授权（凭据保存在 plugin_data/${cliLauncher!.pluginDirName}/token.json），现在可以直接在聊天中调用 ${cliLauncher.toolName}。', 'Google OAuth authorized (saved to plugin_data/${cliLauncher!.pluginDirName}/token.json). Ready to use ${cliLauncher.toolName} in chat.')
+        ? context.tr('已完成 Google 账号 OAuth 授权（凭据保存在 plugin_data/${cliLauncher!.pluginDirName}/token.json），现在可以直接在聊天中调用 ${cliLauncher.toolName}。', 'Google OAuth authorized (saved to plugin_data/${cliLauncher.pluginDirName}/token.json). Ready to use ${cliLauncher.toolName} in chat.')
         : (srv.hasRefreshToken
               ? context.tr('已完成 OAuth 授权（支持自动刷新 Token），已自动挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。', 'OAuth authorized (auto-refresh enabled) and mounted in ~/.gemini/config/mcp_config.json.')
-              : context.tr('已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。', 'Credentials saved and mounted in ~/.gemini/config/mcp_config.json.');
+              : context.tr('已写入授权凭据并挂载至 ~/.gemini/config/mcp_config.json，新开聊天即可使用。', 'Credentials saved and mounted in ~/.gemini/config/mcp_config.json.'));
     final unauthorizedDescription = isCli
-        ? context.tr('点击下方按钮将自动准备 ${cliLauncher!.toolName} 命令行组件并唤起系统浏览器完成 Google 账号 OAuth 授权（该插件为 CLI 技能插件，不会出现在 /mcp 中）。', 'Prepares ${cliLauncher!.toolName} and opens browser for Google OAuth (CLI skill plugin; does not appear in /mcp).')
+        ? context.tr('点击下方按钮将自动准备 ${cliLauncher!.toolName} 命令行组件并唤起系统浏览器完成 Google 账号 OAuth 授权（该插件为 CLI 技能插件，不会出现在 /mcp 中）。', 'Prepares ${cliLauncher.toolName} and opens browser for Google OAuth (CLI skill plugin; does not appear in /mcp).')
         : context.tr('点击下方按钮将自动发现 OAuth 2.1 授权端点并唤起系统浏览器登录，完成后自动回传 Token 并挂载至聊天会话。', 'Discovers OAuth 2.1 endpoints, opens browser sign-in, and mounts the token for chat.');
 
     return Container(
