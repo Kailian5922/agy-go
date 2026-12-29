@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import io.github.kailian5922.agy_go.i18n.AppLocale
 
 /**
  * Pure geometry helpers for placing the out-of-app floating ask bar beside the docked orb
@@ -175,11 +176,11 @@ internal class FloatingAskBarView(
         setTextColor(palette.muted)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        text = "正在连接 AGY Go…"
+        text = AppLocale.tr("正在连接 AGY Go…", "Connecting to AGY Go…", context)
     }
 
     private val freshChip = TextView(context).apply {
-        text = "新对话"
+        text = AppLocale.tr("新对话", "New", context)
         textSize = 11.5f
         gravity = Gravity.CENTER
         minHeight = context.dpPx(26f)
@@ -190,7 +191,7 @@ internal class FloatingAskBarView(
     }
 
     private val openAppChip = TextView(context).apply {
-        text = "打开"
+        text = AppLocale.tr("打开", "Open", context)
         textSize = 11.5f
         gravity = Gravity.CENTER
         minHeight = context.dpPx(26f)
@@ -226,7 +227,7 @@ internal class FloatingAskBarView(
         textSize = 14.5f
         setTextColor(palette.ink)
         setHintTextColor(palette.muted)
-        hint = "在应用外问一句，回车发送…"
+        hint = AppLocale.tr("在应用外问一句，回车发送…", "Ask from anywhere, press Enter to send…", context)
         background = GradientDrawable().apply {
             cornerRadius = context.dpPx(14f).toFloat()
             setColor(palette.inputBg)
@@ -249,7 +250,7 @@ internal class FloatingAskBarView(
     }
 
     private val stopButton = TextView(context).apply {
-        text = "停止"
+        text = AppLocale.tr("停止", "Stop", context)
         textSize = 12f
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
@@ -264,7 +265,7 @@ internal class FloatingAskBarView(
     }
 
     private val sendButton = TextView(context).apply {
-        text = "发送"
+        text = AppLocale.tr("发送", "Send", context)
         textSize = 12.5f
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
@@ -399,7 +400,11 @@ internal class FloatingAskBarView(
         recentBox.visibility = VISIBLE
         lines.takeLast(2).forEachIndexed { idx, (isUser, text) ->
             val tv = TextView(context).apply {
-                this.text = if (isUser) "你：$text" else "AGY：$text"
+                this.text = if (isUser) {
+                    AppLocale.tr("你：$text", "You: $text", context)
+                } else {
+                    AppLocale.tr("AGY：$text", "AGY: $text", context)
+                }
                 textSize = 12f
                 setTextColor(if (isUser) palette.muted else palette.ink)
                 maxLines = 2
@@ -591,7 +596,7 @@ internal class FloatingBubbleView(
                 gravity = Gravity.END
             }
             val denyBtn = TextView(context).apply {
-                text = "拒绝"
+                text = AppLocale.tr("拒绝", "Deny", context)
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
@@ -605,7 +610,7 @@ internal class FloatingBubbleView(
                 setOnClickListener { onDeny.invoke() }
             }
             val allowBtn = TextView(context).apply {
-                text = "允许"
+                text = AppLocale.tr("允许", "Allow", context)
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
@@ -668,7 +673,9 @@ internal class FloatingMenuView(
             val row = TextView(context).apply {
                 text = label
                 textSize = 13.5f
-                setTextColor(if (label.contains("停止") || label.contains("隐藏")) palette.danger else palette.ink)
+                val isDanger = label.contains(AppLocale.tr("停止", "Stop", context), ignoreCase = true) ||
+                    label.contains(AppLocale.tr("隐藏", "Hide", context), ignoreCase = true)
+                setTextColor(if (isDanger) palette.danger else palette.ink)
                 setPadding(context.dpPx(12f), context.dpPx(9f), context.dpPx(12f), context.dpPx(9f))
                 isClickable = true
                 setOnClickListener {

@@ -6,6 +6,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/chat_state.dart';
 import '../../state/phone_state.dart';
 import '../../state/run_activity.dart';
@@ -57,9 +58,14 @@ class _ActivityStripState extends ConsumerState<ActivityStrip> {
     final tps = pulse.tokensPerSecond > 0
         ? pulse.tokensPerSecond
         : (chat.liveTokensPerSecond ?? 0.0);
-    final speed = tps >= 1.0 ? formatTokensPerSecond(tps, compact: true) : '暂无出字';
+    final speed = tps >= 1.0
+        ? formatTokensPerSecond(tps, compact: true)
+        : context.tr('暂无出字', 'No output');
     final chars = chat.turnChars > 0 ? formatCharCount(chat.turnChars) : null;
-    return [speed, if (chars != null) '已生成 $chars'].join(' · ');
+    return [
+      speed,
+      if (chars != null) context.tr('已生成 $chars', '$chars generated'),
+    ].join(' · ');
   }
 
   @override
@@ -482,7 +488,7 @@ class _TurnAlertBannerState extends ConsumerState<TurnAlertBanner> {
                         shape: const StadiumBorder(),
                       ),
                       child: Text(
-                        '日志',
+                        context.tr('日志', 'Logs'),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: dsh.warning,
                           fontWeight: FontWeight.w600,
@@ -505,7 +511,7 @@ class _TurnAlertBannerState extends ConsumerState<TurnAlertBanner> {
                           shape: const StadiumBorder(),
                         ),
                         child: Text(
-                          '停止',
+                          context.tr('停止', 'Stop'),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: dsh.danger,
                             fontWeight: FontWeight.w600,
@@ -579,12 +585,12 @@ class _PlanActivitySheetBodyState
     ColorScheme scheme,
     DshColors dsh,
   ) => switch (status) {
-    AcpToolStatus.inProgress => (AppIcons.running, scheme.primary, '运行中'),
-    AcpToolStatus.paused => (AppIcons.approval, dsh.warning, '待确认'),
-    AcpToolStatus.pending => (AppIcons.waiting, dsh.warning, '等待中'),
-    AcpToolStatus.failed => (AppIcons.failed, dsh.danger, '失败'),
-    AcpToolStatus.cancelled => (AppIcons.stopped, dsh.textTertiary, '已取消'),
-    AcpToolStatus.completed => (AppIcons.done, dsh.success, '已完成'),
+    AcpToolStatus.inProgress => (AppIcons.running, scheme.primary, tr('运行中', 'Running')),
+    AcpToolStatus.paused => (AppIcons.approval, dsh.warning, tr('待确认', 'Approval')),
+    AcpToolStatus.pending => (AppIcons.waiting, dsh.warning, tr('等待中', 'Pending')),
+    AcpToolStatus.failed => (AppIcons.failed, dsh.danger, tr('失败', 'Failed')),
+    AcpToolStatus.cancelled => (AppIcons.stopped, dsh.textTertiary, tr('已取消', 'Cancelled')),
+    AcpToolStatus.completed => (AppIcons.done, dsh.success, tr('已完成', 'Done')),
   };
 
   String _fmtClock(DateTime dt) {
@@ -669,11 +675,12 @@ class _PlanActivitySheetBodyState
         ? formatTokensPerSecond(chat.liveTokensPerSecond!)
         : null;
     final throughputParts = <String>[
-      if (liveSpeedText != null) '速度 $liveSpeedText',
-      if (chat.estimatedTurnTokens > 0) '约 ${chat.estimatedTurnTokens} tok',
-      '思考 ${formatCharCount(chat.thoughtChars)}',
-      '正文 ${formatCharCount(chat.answerChars)}',
-      '重试 ${chat.retryCount} 次',
+      if (liveSpeedText != null) context.tr('速度 $liveSpeedText', 'Speed $liveSpeedText'),
+      if (chat.estimatedTurnTokens > 0)
+        context.tr('约 ${chat.estimatedTurnTokens} tok', '~${chat.estimatedTurnTokens} tok'),
+      context.tr('思考 ${formatCharCount(chat.thoughtChars)}', 'Thought ${formatCharCount(chat.thoughtChars)}'),
+      context.tr('正文 ${formatCharCount(chat.answerChars)}', 'Text ${formatCharCount(chat.answerChars)}'),
+      context.tr('重试 ${chat.retryCount} 次', 'Retries: ${chat.retryCount}'),
     ];
     final displayLogs = chat.turnLogs.isNotEmpty
         ? chat.turnLogs.reversed.take(8).toList()
@@ -692,12 +699,14 @@ class _PlanActivitySheetBodyState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SheetHeader(
-              (chat.isBusy || hasPendingApproval) ? '实时运行状态与进度' : '任务计划与进度',
+              (chat.isBusy || hasPendingApproval)
+                  ? context.tr('实时运行状态与进度', 'Live Status & Progress')
+                  : context.tr('任务计划与进度', 'Plan & Progress'),
               actions: [
                 if (chat.isBusy)
                   SheetIconButton(
                     icon: AppIcons.stop,
-                    tooltip: '停止当前轮次',
+                    tooltip: context.tr('停止当前轮次', 'Stop turn'),
                     onPressed: () {
                       Navigator.of(context).pop();
                       unawaited(ref.read(chatProvider.notifier).cancel());
@@ -707,7 +716,7 @@ class _PlanActivitySheetBodyState
             ),
             if ((chat.isBusy || hasPendingApproval) && health != null)
               SheetGroup(
-                title: '实时状态（原生事件 / 重试 / 超时监测）',
+                title: context.tr('实时状态（原生事件 / 重试 / 超时监测）', 'Live status (events / retries / timeout)'),
                 children: [
                   ListPageRow(
                     icon: health.tone == TurnHealthTone.waitingApproval
@@ -726,12 +735,12 @@ class _PlanActivitySheetBodyState
                     title: health.detailHeadline,
                     titleMaxLines: 3,
                     subtitle:
-                        '本轮耗时 ${formatChineseDuration(elapsedSecs)} · 最近收到输出：${formatLastSignalAge(health.silentSeconds)}',
+                        context.tr('本轮耗时 ${formatChineseDuration(elapsedSecs)} · 最近收到输出：${formatLastSignalAge(health.silentSeconds)}', 'Elapsed ${formatChineseDuration(elapsedSecs)} · Last output: ${formatLastSignalAge(health.silentSeconds)}'),
                     chevron: false,
                   ),
                   ListPageRow(
                     icon: AppIcons.askAi,
-                    title: '实时吞吐统计',
+                    title: context.tr('实时吞吐统计', 'Live throughput'),
                     subtitle: throughputParts.join(' · '),
                     subtitleMaxLines: 2,
                     chevron: false,
@@ -740,7 +749,7 @@ class _PlanActivitySheetBodyState
                     ListPageRow(
                       icon: AppIcons.warning,
                       iconColor: dsh.warning,
-                      title: '引擎重试原文',
+                      title: context.tr('引擎重试原文', 'Retry message'),
                       subtitle: chat.activeRetry!.rawMessage,
                       subtitleMaxLines: 4,
                       chevron: false,
@@ -750,8 +759,8 @@ class _PlanActivitySheetBodyState
                     ListPageRow(
                       icon: AppIcons.regenerate,
                       iconColor: dsh.warning,
-                      title: '中止当前卡顿并重发上一条消息',
-                      subtitle: '立刻结束本轮等待并重新向模型发起请求',
+                      title: context.tr('中止当前卡顿并重发上一条消息', 'Abort stall & resend last message'),
+                      subtitle: context.tr('立刻结束本轮等待并重新向模型发起请求', 'Stop waiting and retry the request immediately'),
                       chevron: false,
                       onTap: () {
                         Navigator.of(context).pop();
@@ -766,7 +775,7 @@ class _PlanActivitySheetBodyState
               ),
             if (chat.turnEvents.isNotEmpty)
               SheetGroup(
-                title: '本轮时间线',
+                title: context.tr('本轮时间线', 'Turn timeline'),
                 children: [
                   for (final ev in chat.turnEvents.reversed.take(6))
                     ListPageRow(
@@ -783,7 +792,7 @@ class _PlanActivitySheetBodyState
               ),
             if (displayLogs.isNotEmpty)
               SheetGroup(
-                title: '最近引擎输出（ACP / stderr / 重试日志）',
+                title: context.tr('最近引擎输出（ACP / stderr / 重试日志）', 'Recent engine output (ACP / stderr / retry)'),
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
@@ -799,7 +808,7 @@ class _PlanActivitySheetBodyState
             if (plan.isNotEmpty)
               SheetGroup(
                 title:
-                    '计划清单（${plan.where((p) => p.isCompleted).length}/${plan.length}）',
+                    context.tr('计划清单（${plan.where((p) => p.isCompleted).length}/${plan.length}）', 'Plan (${plan.where((p) => p.isCompleted).length}/${plan.length})'),
                 children: [
                   for (final entry in plan)
                     Builder(
@@ -819,7 +828,7 @@ class _PlanActivitySheetBodyState
               ),
             if (recentTools.isNotEmpty)
               SheetGroup(
-                title: '最近工具调用',
+                title: context.tr('最近工具调用', 'Recent tool calls'),
                 children: [
                   for (final tc in recentTools)
                     Builder(

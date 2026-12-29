@@ -1,3 +1,4 @@
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -179,7 +180,7 @@ ParsedChatTarget parseChatTarget(
     return ParsedChatTarget(
       kind: ChatLinkKind.imageDataUri,
       raw: raw,
-      displayName: '图片',
+      displayName: tr('图片', 'Image'),
     );
   }
 
@@ -372,7 +373,7 @@ Future<void> openChatTarget(
 
   switch (target.kind) {
     case ChatLinkKind.unsupported:
-      showBriefNotice(context, '暂不支持打开此链接');
+      showBriefNotice(context, tr('暂不支持打开此链接', 'Opening this link isn\'t supported'));
       return;
 
     case ChatLinkKind.webUrl:
@@ -391,7 +392,7 @@ Future<void> openChatTarget(
       if (!launched && context.mounted) {
         await Clipboard.setData(ClipboardData(text: uri.toString()));
         if (context.mounted) {
-          showBriefNotice(context, '无法调用浏览器，已复制链接');
+          showBriefNotice(context, tr('无法调用浏览器，已复制链接', 'Can\'t launch a browser; link copied'));
         }
       }
       return;
@@ -399,13 +400,13 @@ Future<void> openChatTarget(
     case ChatLinkKind.imageDataUri:
       final bytes = decodeDataImageUri(target.raw);
       if (bytes == null) {
-        showBriefNotice(context, '图片数据无法解码');
+        showBriefNotice(context, tr('图片数据无法解码', 'Image data can\'t be decoded'));
         return;
       }
       await openChatImageBytes(
         context,
         bytes,
-        title: title?.trim().isNotEmpty == true ? title : '图片预览',
+        title: title?.trim().isNotEmpty == true ? title : context.tr('图片预览', 'Image preview'),
       );
       return;
 
@@ -416,7 +417,7 @@ Future<void> openChatTarget(
       if (!isRemote && !isSaf) {
         if (!await File(path).exists()) {
           if (context.mounted) {
-            showBriefNotice(context, '未找到图片：${target.displayName}');
+            showBriefNotice(context, tr('未找到图片：${target.displayName}', 'Image not found: ${target.displayName}'));
           }
           return;
         }
@@ -466,7 +467,7 @@ Future<void> openChatTarget(
         }
         if (!await File(path).exists()) {
           if (context.mounted) {
-            showBriefNotice(context, '未找到文件：${target.displayName}');
+            showBriefNotice(context, tr('未找到文件：${target.displayName}', 'File not found: ${target.displayName}'));
           }
           return;
         }
@@ -478,7 +479,10 @@ Future<void> openChatTarget(
       } else if (isLikelyBinaryFilePath(path) && !(isSaf && isZipFilePath(path))) {
         showBriefNotice(
           context,
-          '${isSaf ? "SAF 外部" : "远程"}二进制文件暂不支持内置预览：${target.displayName}',
+          context.tr(
+            '${isSaf ? "SAF 外部" : "远程"}二进制文件暂不支持内置预览：${target.displayName}',
+            'In-app preview isn\'t supported for ${isSaf ? "SAF external" : "remote"} binary files: ${target.displayName}',
+          ),
         );
         return;
       }
@@ -505,18 +509,18 @@ Future<void> _openLocalExternal(
   String path,
 ) async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-    showBriefNotice(context, '当前平台不支持调用外部应用打开');
+    showBriefNotice(context, tr('当前平台不支持调用外部应用打开', 'Opening in external apps isn\'t supported on this platform'));
     return;
   }
   try {
     await ref.read(systemToolsProvider.notifier).openLocalFile(path);
   } on PlatformException catch (e) {
     if (context.mounted) {
-      showBriefNotice(context, e.message ?? '无法调用外部应用打开此文件');
+      showBriefNotice(context, e.message ?? tr('无法调用外部应用打开此文件', 'Can\'t open this file in an external app'));
     }
   } catch (e) {
     if (context.mounted) {
-      showBriefNotice(context, '打开失败：$e');
+      showBriefNotice(context, tr('打开失败：$e', 'Failed to open: $e'));
     }
   }
 }
@@ -531,7 +535,7 @@ Future<void> openChatImageBytes(
     MaterialPageRoute<void>(
       builder: (_) => ChatImageViewerPage.bytes(
         bytes: bytes,
-        title: title?.trim().isNotEmpty == true ? title! : '图片预览',
+        title: title?.trim().isNotEmpty == true ? title! : context.tr('图片预览', 'Image preview'),
         mimeType: mimeType ?? 'image/png',
       ),
     ),
@@ -547,7 +551,7 @@ Future<void> openChatImageUrl(
     MaterialPageRoute<void>(
       builder: (_) => ChatImageViewerPage.network(
         imageUrl: url,
-        title: title?.trim().isNotEmpty == true ? title! : '图片预览',
+        title: title?.trim().isNotEmpty == true ? title! : context.tr('图片预览', 'Image preview'),
       ),
     ),
   );
@@ -729,16 +733,16 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
 
     if (target.kind == ChatLinkKind.imageDataUri) {
       final bytes = _cachedDataBytes;
-      if (bytes == null) return buildFallback('图片数据无法解码');
+      if (bytes == null) return buildFallback(context.tr('图片数据无法解码', 'Image data can\'t be decoded'));
       return wrapInteractive(
         Image.memory(
           bytes,
           width: widget.width,
           height: widget.height,
           fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => buildFallback('图片无法显示'),
+          errorBuilder: (_, _, _) => buildFallback(tr('图片无法显示', 'Image can\'t be displayed')),
         ),
-        () => unawaited(openChatImageBytes(context, bytes, title: '图片预览')),
+        () => unawaited(openChatImageBytes(context, bytes, title: tr('图片预览', 'Image preview'))),
       );
     }
 
@@ -774,7 +778,7 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
       if (!isRemote) {
         final file = File(path);
         if (!file.existsSync()) {
-          return buildFallback('图片不存在：${target.displayName}');
+          return buildFallback(tr('图片不存在：${target.displayName}', 'Image doesn\'t exist: ${target.displayName}'));
         }
         return wrapInteractive(
           Image.file(
@@ -843,7 +847,7 @@ class _ChatMarkdownImageState extends ConsumerState<ChatMarkdownImage> {
 /// Full-screen zoomable lightbox viewer for chat images, tool screenshots,
 /// and user image attachments.
 class ChatImageViewerPage extends StatefulWidget {
-  const ChatImageViewerPage._({
+  ChatImageViewerPage._({
     required this.title,
     this.subtitle,
     this.bytes,
@@ -855,10 +859,10 @@ class ChatImageViewerPage extends StatefulWidget {
 
   factory ChatImageViewerPage.bytes({
     required Uint8List bytes,
-    String title = '图片预览',
+    String? title,
     String mimeType = 'image/png',
   }) => ChatImageViewerPage._(
-    title: title,
+    title: title ?? tr('图片预览', 'Image preview'),
     bytes: bytes,
     mimeType: mimeType,
   );
@@ -874,19 +878,19 @@ class ChatImageViewerPage extends StatefulWidget {
 
   factory ChatImageViewerPage.network({
     required String imageUrl,
-    String title = '图片预览',
+    String? title,
   }) => ChatImageViewerPage._(
-    title: title,
+    title: title ?? tr('图片预览', 'Image preview'),
     subtitle: imageUrl,
     imageUrl: imageUrl,
   );
 
   factory ChatImageViewerPage.asyncBytes({
     required Future<Uint8List> Function() loader,
-    String title = '图片预览',
+    String? title,
     String? subtitle,
   }) => ChatImageViewerPage._(
-    title: title,
+    title: title ?? tr('图片预览', 'Image preview'),
     subtitle: subtitle,
     loader: loader,
   );
@@ -969,7 +973,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
       if (data == null || data.isEmpty) {
         if (widget.imageUrl != null && mounted) {
           await Clipboard.setData(ClipboardData(text: widget.imageUrl!));
-          if (mounted) showBriefNotice(context, '已复制图片链接');
+          if (mounted) showBriefNotice(context, tr('已复制图片链接', 'Image link copied'));
         }
         return;
       }
@@ -982,10 +986,10 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
             bytes: data,
             filename: name,
             mimeType: widget.mimeType,
-            title: '分享图片',
+            title: tr('分享图片', 'Share image'),
           );
     } catch (e) {
-      if (mounted) showBriefNotice(context, '分享失败：$e');
+      if (mounted) showBriefNotice(context, tr('分享失败：$e', 'Share failed: $e'));
     }
   }
 
@@ -1004,7 +1008,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
             .read(systemToolsProvider.notifier)
             .openLocalFile(widget.filePath!);
       } catch (e) {
-        if (mounted) showBriefNotice(context, '无法调用外部应用：$e');
+        if (mounted) showBriefNotice(context, tr('无法调用外部应用：$e', 'Can\'t launch external app: $e'));
       }
     }
   }
@@ -1024,7 +1028,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            '无法加载图片：$_loadError',
+            tr('无法加载图片：$_loadError', 'Can\'t load image: $_loadError'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white70),
           ),
@@ -1034,16 +1038,16 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
       imageBody = Image.memory(
         _loadedBytes!,
         fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => const Center(
-          child: Text('图片数据损坏', style: TextStyle(color: Colors.white70)),
+        errorBuilder: (_, _, _) => Center(
+          child: Text(tr('图片数据损坏', 'Image data is corrupted'), style: TextStyle(color: Colors.white70)),
         ),
       );
     } else if (widget.filePath != null) {
       imageBody = Image.file(
         File(widget.filePath!),
         fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => const Center(
-          child: Text('无法读取图片文件', style: TextStyle(color: Colors.white70)),
+        errorBuilder: (_, _, _) => Center(
+          child: Text(tr('无法读取图片文件', 'Can\'t read the image file'), style: TextStyle(color: Colors.white70)),
         ),
       );
     } else if (widget.imageUrl != null) {
@@ -1052,8 +1056,8 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
         fit: BoxFit.contain,
         loadingBuilder: (ctx, child, progress) =>
             progress == null ? child : const Center(child: CircularProgressIndicator.adaptive()),
-        errorBuilder: (_, _, _) => const Center(
-          child: Text('网络图片加载失败', style: TextStyle(color: Colors.white70)),
+        errorBuilder: (_, _, _) => Center(
+          child: Text(tr('网络图片加载失败', 'Network image failed to load'), style: TextStyle(color: Colors.white70)),
         ),
       );
     } else {
@@ -1103,7 +1107,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
                   children: [
                     _DarkOverlayIconButton(
                       icon: AppIcons.back,
-                      tooltip: '返回',
+                      tooltip: tr('返回', 'Back'),
                       onTap: () => Navigator.of(context).maybePop(),
                     ),
                     const SizedBox(width: 8),
@@ -1133,7 +1137,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
                       const SizedBox(width: 8),
                       _DarkOverlayIconButton(
                         icon: AppIcons.openExternal,
-                        tooltip: '用外部应用打开',
+                        tooltip: tr('用外部应用打开', 'Open with external app'),
                         onTap: () => unawaited(_openExternal()),
                       ),
                     ],
@@ -1141,7 +1145,7 @@ class _ChatImageViewerPageState extends State<ChatImageViewerPage> {
                       const SizedBox(width: 8),
                       _DarkOverlayIconButton(
                         icon: AppIcons.share,
-                        tooltip: '分享',
+                        tooltip: tr('分享', 'Share'),
                         onTap: () => unawaited(_shareCurrent()),
                       ),
                     ],
@@ -1266,7 +1270,7 @@ _LoadedFilePayload _readAndSplitLocalFileSync(String path) {
 String _formatDisplayLine(String raw) {
   if (raw.isEmpty) return ' ';
   if (raw.length <= _kMaxDisplayLineChars) return raw;
-  return '${raw.substring(0, _kMaxDisplayLineChars)}…（该行共 ${raw.length} 字符）';
+  return tr('${raw.substring(0, _kMaxDisplayLineChars)}…（该行共 ${raw.length} 字符）', '${raw.substring(0, _kMaxDisplayLineChars)}… (line has ${raw.length} chars)');
 }
 
 String _formatCompactByteSize(int bytes) {
@@ -1508,74 +1512,74 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '重新读取文件',
+          tooltip: tr('重新读取文件', 'Reload file'),
           onPressed: _loading ? null : () => unawaited(_load()),
         ),
         if (isMd && doc != null)
           GlassIconButton(
             icon: _renderMarkdown ? AppIcons.code : AppIcons.preview,
-            tooltip: _renderMarkdown ? '查看源码' : '渲染预览',
+            tooltip: _renderMarkdown ? tr('查看源码', 'View source') : tr('渲染预览', 'Rendered preview'),
             onPressed: () =>
                 setState(() => _renderMarkdown = !_renderMarkdown),
           ),
         if (csvTable != null && doc != null)
           GlassIconButton(
             icon: _renderCsvTable ? AppIcons.code : AppIcons.preview,
-            tooltip: _renderCsvTable ? '查看原始文本' : '表格视图',
+            tooltip: _renderCsvTable ? tr('查看原始文本', 'View raw text') : tr('表格视图', 'Table view'),
             onPressed: () =>
                 setState(() => _renderCsvTable = !_renderCsvTable),
           ),
         if (!_renderMarkdown && !_renderCsvTable && doc != null)
           GlassIconButton(
             icon: AppIcons.wrapLines,
-            tooltip: _wrapLines ? '取消自动换行' : '开启自动换行',
+            tooltip: _wrapLines ? tr('取消自动换行', 'Disable word wrap') : tr('开启自动换行', 'Enable word wrap'),
             onPressed: () => setState(() => _wrapLines = !_wrapLines),
           ),
         if (doc != null)
           GlassIconButton(
             icon: AppIcons.copy,
-            tooltip: doc.truncated ? '复制预览内容' : '复制全文',
+            tooltip: doc.truncated ? tr('复制预览内容', 'Copy preview') : tr('复制全文', 'Copy all'),
             onPressed: () {
               Clipboard.setData(ClipboardData(text: doc.content));
               showBriefNotice(
                 context,
-                doc.truncated ? '已复制已加载的预览内容' : '已复制文件内容',
+                doc.truncated ? tr('已复制已加载的预览内容', 'Copied the loaded preview') : tr('已复制文件内容', 'File contents copied'),
               );
             },
           ),
         if (canOpenExternal)
           GlassIconButton(
             icon: AppIcons.download,
-            tooltip: '保存到下载目录',
+            tooltip: tr('保存到下载目录', 'Save to Downloads'),
             onPressed: () async {
               try {
                 await ref
                     .read(systemToolsProvider.notifier)
                     .saveFileToDownloads(widget.filePath);
-                if (context.mounted) showBriefNotice(context, '已保存至 Download/AGY-Go');
+                if (context.mounted) showBriefNotice(context, tr('已保存至 Download/AGY-Go', 'Saved to Download/AGY-Go'));
               } catch (e) {
-                if (context.mounted) showBriefNotice(context, '保存失败：$e');
+                if (context.mounted) showBriefNotice(context, tr('保存失败：$e', 'Save failed: $e'));
               }
             },
           ),
         if (canOpenExternal)
           GlassIconButton(
             icon: AppIcons.share,
-            tooltip: '分享文件',
+            tooltip: tr('分享文件', 'Share file'),
             onPressed: () async {
               try {
                 await ref
                     .read(systemToolsProvider.notifier)
                     .shareLocalFile(widget.filePath, title: widget.title);
               } catch (e) {
-                if (context.mounted) showBriefNotice(context, '分享失败：$e');
+                if (context.mounted) showBriefNotice(context, tr('分享失败：$e', 'Share failed: $e'));
               }
             },
           ),
         if (canOpenExternal)
           GlassIconButton(
             icon: AppIcons.openExternal,
-            tooltip: isHtml ? '在浏览器中打开预览' : '用其他应用打开',
+            tooltip: isHtml ? tr('在浏览器中打开预览', 'Open preview in browser') : tr('用其他应用打开', 'Open with another app'),
             onPressed: () =>
                 unawaited(_openLocalExternal(context, ref, widget.filePath)),
           ),
@@ -1598,7 +1602,7 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                     Icon(AppIcons.error, size: 32, color: dsh.danger),
                     const SizedBox(height: 10),
                     Text(
-                      '无法预览此文件',
+                      tr('无法预览此文件', 'Can\'t preview this file'),
                       style: theme.textTheme.titleMedium,
                     ),
                     const SizedBox(height: 6),
@@ -1616,7 +1620,7 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                           _openLocalExternal(context, ref, widget.filePath),
                         ),
                         icon: const Icon(AppIcons.openExternal, size: 16),
-                        label: const Text('用系统应用打开'),
+                        label: Text(tr('用系统应用打开', 'Open with system app')),
                       ),
                     ],
                   ],
@@ -1668,7 +1672,7 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                           Clipboard.setData(
                             ClipboardData(text: widget.filePath),
                           );
-                          showBriefNotice(context, '已复制路径');
+                          showBriefNotice(context, tr('已复制路径', 'Path copied'));
                         },
                         child: Text(
                           widget.highlightLine != null
@@ -1682,7 +1686,7 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '${lines.length} 行 · ${_formatCompactByteSize(doc.totalBytes)}',
+                      tr('${lines.length} 行 · ${_formatCompactByteSize(doc.totalBytes)}', '${lines.length} lines · ${_formatCompactByteSize(doc.totalBytes)}'),
                       style: AppType.monoLabel(
                         color: dsh.textTertiary.withValues(alpha: 0.78),
                       ),
@@ -1717,14 +1721,14 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'HTML 网页文件',
+                                tr('HTML 网页文件', 'HTML file'),
                                 style: theme.textTheme.labelLarge?.copyWith(
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '下方为虚拟化源码预览，点击右侧可在手机浏览器查看完整交互效果',
+                                tr('下方为虚拟化源码预览，点击右侧可在手机浏览器查看完整交互效果', 'Below is a virtualized source preview; tap the right side to see the full interactive result in the phone browser'),
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: dsh.textTertiary,
                                   fontSize: 11.5,
@@ -1746,7 +1750,7 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                             _openLocalExternal(context, ref, widget.filePath),
                           ),
                           icon: const Icon(AppIcons.openExternal, size: 15),
-                          label: const Text('浏览器预览'),
+                          label: Text(tr('浏览器预览', 'Browser preview')),
                         ),
                       ],
                     ),
@@ -1777,7 +1781,7 @@ class _ChatFileViewerPageState extends ConsumerState<ChatFileViewerPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '原文件共 ${_formatCompactByteSize(doc.totalBytes)}，已自动截取前 2 MB 流畅预览',
+                            tr('原文件共 ${_formatCompactByteSize(doc.totalBytes)}，已自动截取前 2 MB 流畅预览', 'File is ${_formatCompactByteSize(doc.totalBytes)}; only the first 2 MB is shown for smooth preview'),
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: dsh.warning,
                               fontSize: 12,

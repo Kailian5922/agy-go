@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/schedules_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/workspaces_state.dart';
@@ -23,7 +24,7 @@ class SchedulesPage extends ConsumerWidget {
   const SchedulesPage({super.key});
 
   String _formatDateTime(DateTime? dt) {
-    if (dt == null) return '未排程';
+    if (dt == null) return tr('未排程', 'Unscheduled');
     final l = dt.toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     return '${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
@@ -52,7 +53,12 @@ class SchedulesPage extends ConsumerWidget {
     if (result == null) return;
     await ref.read(schedulesProvider.notifier).upsertTask(result);
     if (context.mounted) {
-      showBriefNotice(context, existing == null ? '已创建定时任务' : '已更新定时任务');
+      showBriefNotice(
+        context,
+        existing == null
+            ? context.tr('已创建定时任务', 'Schedule created')
+            : context.tr('已更新定时任务', 'Schedule updated'),
+      );
     }
   }
 
@@ -83,7 +89,7 @@ class SchedulesPage extends ConsumerWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          '运行记录 · ${task.name}',
+                          sheetCtx.tr('运行记录 · ${task.name}', 'Run Logs · ${task.name}'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -99,18 +105,21 @@ class SchedulesPage extends ConsumerWidget {
                                 .clearHistory(task.id);
                             if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                           },
-                          child: const Text('清空'),
+                          child: Text(sheetCtx.tr('清空', 'Clear')),
                         ),
                     ],
                   ),
                 ),
                 if (task.runs.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
+                  Padding(
+                    padding: const EdgeInsets.all(24),
                     child: EmptyView(
                       icon: AppIcons.scheduled,
-                      title: '暂无运行记录',
-                      message: '点击任务卡片的「立即运行」或等待到点自动触发后，执行日志将保存在这里。',
+                      title: sheetCtx.tr('暂无运行记录', 'No run history'),
+                      message: sheetCtx.tr(
+                        '点击任务卡片的「立即运行」或等待到点自动触发后，执行日志将保存在这里。',
+                        'Tap "Run now" on a task card or wait for the next trigger to save logs here.',
+                      ),
                     ),
                   )
                 else
@@ -123,7 +132,7 @@ class SchedulesPage extends ConsumerWidget {
                       itemBuilder: (context, index) {
                         final r = task.runs[index];
                         final body = r.ok
-                            ? (r.output.isNotEmpty ? r.output : '（无标准输出）')
+                            ? (r.output.isNotEmpty ? r.output : context.tr('（无标准输出）', '(no stdout)'))
                             : (r.error ?? r.output);
                         return Container(
                           padding: const EdgeInsets.all(12),
@@ -156,12 +165,12 @@ class SchedulesPage extends ConsumerWidget {
                                   const Spacer(),
                                   IconButton(
                                     icon: const Icon(AppIcons.copy, size: 16),
-                                    tooltip: '复制输出',
+                                    tooltip: context.tr('复制输出', 'Copy output'),
                                     onPressed: () {
                                       Clipboard.setData(
                                         ClipboardData(text: body),
                                       );
-                                      showBriefNotice(context, '已复制执行输出');
+                                      showBriefNotice(context, context.tr('已复制执行输出', 'Output copied'));
                                     },
                                   ),
                                 ],
@@ -197,13 +206,18 @@ class SchedulesPage extends ConsumerWidget {
     final next = schedules.nextUpcoming;
 
     return AppPage.list(
-      title: '定时自动化任务',
-      subtitle: const Text('按日/周/固定间隔自动调用本机 agy 执行巡检、日报与自动化脚本'),
+      title: context.tr('定时自动化任务', 'Scheduled Tasks'),
+      subtitle: Text(
+        context.tr(
+          '按日/周/固定间隔自动调用本机 agy 执行巡检、日报与自动化脚本',
+          'Run local agy prompts on daily, weekly, interval, or one-shot schedules',
+        ),
+      ),
       actions: [
         GlassIconButton(
           key: const ValueKey('schedules-add-btn'),
           icon: AppIcons.add,
-          tooltip: '新建定时任务',
+          tooltip: context.tr('新建定时任务', 'New schedule'),
           onPressed: () => unawaited(_openEditor(context, ref)),
         ),
       ],
@@ -213,64 +227,94 @@ class SchedulesPage extends ConsumerWidget {
           leading: const OverviewGlyph(AppIcons.scheduled, tint: 2),
           title: Text(
             schedules.tasks.isEmpty
-                ? '尚未配置定时任务'
-                : '已启用 ${schedules.enabledCount} / ${schedules.tasks.length} 个任务',
+                ? context.tr('尚未配置定时任务', 'No scheduled tasks yet')
+                : context.tr(
+                    '已启用 ${schedules.enabledCount} / ${schedules.tasks.length} 个任务',
+                    '${schedules.enabledCount} / ${schedules.tasks.length} enabled',
+                  ),
           ),
           subtitle: Text(
             next != null
-                ? '下次触发：${next.name}（${_formatDateTime(next.nextRunAt)}）'
-                : '任务以独立权限级别运行，完成后发送系统通知并记录输出',
+                ? context.tr(
+                    '下次触发：${next.name}（${_formatDateTime(next.nextRunAt)}）',
+                    'Next: ${next.name} (${_formatDateTime(next.nextRunAt)})',
+                  )
+                : context.tr(
+                    '任务以独立权限级别运行，完成后发送系统通知并记录输出',
+                    'Runs with its own permission level, notifies on finish, and saves output',
+                  ),
           ),
           onTap: () => unawaited(_openEditor(context, ref)),
         ),
         const SizedBox(height: 12),
         if (schedules.tasks.isEmpty) ...[
-          const EmptyView(
+          EmptyView(
             icon: AppIcons.scheduled,
-            title: '把重复工作交给定时任务',
-            message: '支持每天、每周、每隔 N 小时或单次定时运行 agy 提示词，并保留最近 20 次运行日志。',
+            title: context.tr('把重复工作交给定时任务', 'Automate recurring work'),
+            message: context.tr(
+              '支持每天、每周、每隔 N 小时或单次定时运行 agy 提示词，并保留最近 20 次运行日志。',
+              'Schedule agy prompts daily, weekly, every N hours, or once. Keeps the last 20 run logs.',
+            ),
           ),
           ListPageCard(
-            title: '快速模板',
+            title: context.tr('快速模板', 'Quick templates'),
             children: [
               ListPageRow(
                 icon: AppIcons.code,
-                title: '每日工作区 Git 巡检',
-                subtitle: '每天 09:00 检查未提交改动与测试健康状态',
+                title: context.tr('每日工作区 Git 巡检', 'Daily Git check'),
+                subtitle: context.tr(
+                  '每天 09:00 检查未提交改动与测试健康状态',
+                  'Daily at 09:00: check uncommitted changes & tests',
+                ),
                 onTap: () => unawaited(
                   _openEditor(
                     context,
                     ref,
-                    presetName: '每日 Git 巡检',
-                    presetPrompt: '检查当前工作区 git status、最近 5 条提交，并汇总未完成改动和风险点。',
+                    presetName: context.tr('每日 Git 巡检', 'Daily Git Check'),
+                    presetPrompt: context.tr(
+                      '检查当前工作区 git status、最近 5 条提交，并汇总未完成改动和风险点。',
+                      'Check git status and the last 5 commits, then summarize pending changes and risks.',
+                    ),
                     presetFrequency: ScheduleFrequency.daily,
                   ),
                 ),
               ),
               ListPageRow(
                 icon: AppIcons.document,
-                title: '定期整理项目进度日报',
-                subtitle: '每天 18:30 根据提交和改动输出今日小结',
+                title: context.tr('定期整理项目进度日报', 'Daily progress report'),
+                subtitle: context.tr(
+                  '每天 18:30 根据提交和改动输出今日小结',
+                  'Daily at 18:30: summarize today\'s commits & changes',
+                ),
                 onTap: () => unawaited(
                   _openEditor(
                     context,
                     ref,
-                    presetName: '今日开发日报',
-                    presetPrompt: '汇总今天在工作区完成的代码变更、已解决问题以及明天的待办建议，用简洁中文要点输出。',
+                    presetName: context.tr('今日开发日报', 'Daily Dev Report'),
+                    presetPrompt: context.tr(
+                      '汇总今天在工作区完成的代码变更、已解决问题以及明天的待办建议，用简洁中文要点输出。',
+                      'Summarize today\'s code changes, resolved issues, and suggested next steps as concise bullet points.',
+                    ),
                     presetFrequency: ScheduleFrequency.daily,
                   ),
                 ),
               ),
               ListPageRow(
                 icon: AppIcons.time,
-                title: '单次延时执行任务',
-                subtitle: '设定 3 小时后自动跑一次指定指令',
+                title: context.tr('单次延时执行任务', 'One-shot delayed task'),
+                subtitle: context.tr(
+                  '设定 3 小时后自动跑一次指定指令',
+                  'Run a prompt once after 3 hours',
+                ),
                 onTap: () => unawaited(
                   _openEditor(
                     context,
                     ref,
-                    presetName: '延时自动任务',
-                    presetPrompt: '按预设要求执行一次状态检查，并把结果整理成简要报告。',
+                    presetName: context.tr('延时自动任务', 'Delayed Task'),
+                    presetPrompt: context.tr(
+                      '按预设要求执行一次状态检查，并把结果整理成简要报告。',
+                      'Run a one-time status check as configured and output a brief report.',
+                    ),
                     presetFrequency: ScheduleFrequency.once,
                   ),
                 ),
@@ -294,7 +338,10 @@ class SchedulesPage extends ConsumerWidget {
                       .toggleEnabled(task.id, v),
                 ),
                 onRunNow: () async {
-                  showBriefNotice(context, '正在后台执行「${task.name}」…');
+                  showBriefNotice(
+                    context,
+                    context.tr('正在后台执行「${task.name}」…', 'Running "${task.name}" in background…'),
+                  );
                   final rec = await ref
                       .read(schedulesProvider.notifier)
                       .runNow(task.id);
@@ -302,8 +349,14 @@ class SchedulesPage extends ConsumerWidget {
                   showBriefNotice(
                     context,
                     rec.ok
-                        ? '「${task.name}」执行完成（${(rec.durationMs / 1000).toStringAsFixed(1)}s）'
-                        : '「${task.name}」执行失败：${rec.error ?? ''}',
+                        ? context.tr(
+                            '「${task.name}」执行完成（${(rec.durationMs / 1000).toStringAsFixed(1)}s）',
+                            '"${task.name}" finished (${(rec.durationMs / 1000).toStringAsFixed(1)}s)',
+                          )
+                        : context.tr(
+                            '「${task.name}」执行失败：${rec.error ?? ''}',
+                            '"${task.name}" failed: ${rec.error ?? ''}',
+                          ),
                   );
                 },
                 onViewLogs: () => unawaited(_openHistory(context, ref, task)),
@@ -318,7 +371,10 @@ class SchedulesPage extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
           child: Text(
-            '提示：定时任务通过 Android AlarmManager 在本地调度，建议在「保活与更新」中关闭电池优化以获得更准时的后台触发；未安装本机 agy 时无法执行。',
+            context.tr(
+              '提示：定时任务通过 Android AlarmManager 在本地调度，建议在「保活与更新」中关闭电池优化以获得更准时的后台触发；未安装本机 agy 时无法执行。',
+              'Note: Scheduled locally via Android AlarmManager. Disable battery optimization in Keep-Alive & Updates for reliable timing. Requires local agy.',
+            ),
             style: theme.textTheme.bodySmall?.copyWith(
               color: dsh.textTertiary,
               height: 1.5,
@@ -415,13 +471,14 @@ class _ScheduleTaskCard extends StatelessWidget {
               ),
               if (task.enabled)
                 _PillTag(
-                  text: '下次 $nextRunLabel',
+                  text: context.tr('下次 $nextRunLabel', 'Next $nextRunLabel'),
                   color: dsh.textTertiary,
                 ),
               if (lastRunLabel != null)
                 _PillTag(
-                  text:
-                      '上次 ${task.lastOk == true ? '成功' : '失败'} · $lastRunLabel',
+                  text: task.lastOk == true
+                      ? context.tr('上次 成功 · $lastRunLabel', 'Last OK · $lastRunLabel')
+                      : context.tr('上次 失败 · $lastRunLabel', 'Last failed · $lastRunLabel'),
                   color: task.lastOk == true ? dsh.success : dsh.danger,
                 ),
             ],
@@ -459,20 +516,27 @@ class _ScheduleTaskCard extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(AppIcons.play, size: 15),
-                label: Text(isRunning ? '运行中…' : '立即运行'),
+                label: Text(
+                  isRunning
+                      ? context.tr('运行中…', 'Running…')
+                      : context.tr('立即运行', 'Run now'),
+                ),
               ),
               OutlinedButton.icon(
                 onPressed: onViewLogs,
                 icon: const Icon(AppIcons.document, size: 15),
-                label: Text('记录 (${task.runs.length})'),
+                label: Text(context.tr('记录 (${task.runs.length})', 'Logs (${task.runs.length})')),
               ),
               OutlinedButton(
                 onPressed: onEdit,
-                child: const Text('编辑'),
+                child: Text(context.tr('编辑', 'Edit')),
               ),
               TextButton(
                 onPressed: onDelete,
-                child: Text('删除', style: TextStyle(color: dsh.danger)),
+                child: Text(
+                  context.tr('删除', 'Delete'),
+                  style: TextStyle(color: dsh.danger),
+                ),
               ),
             ],
           ),
@@ -584,7 +648,7 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
   void _save() {
     final prompt = _promptCtrl.text.trim();
     if (prompt.isEmpty) {
-      showBriefNotice(context, '请填写要定时执行的指令内容');
+      showBriefNotice(context, context.tr('请填写要定时执行的指令内容', 'Please enter a prompt to run'));
       return;
     }
     final now = DateTime.now();
@@ -593,7 +657,9 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
         : null;
     final task = ScheduledTask(
       id: widget.existing?.id ?? 'sched_${now.microsecondsSinceEpoch}',
-      name: _nameCtrl.text.trim().isEmpty ? '定时任务' : _nameCtrl.text.trim(),
+      name: _nameCtrl.text.trim().isEmpty
+          ? context.tr('定时任务', 'Scheduled Task')
+          : _nameCtrl.text.trim(),
       prompt: prompt,
       workspacePath: _wsCtrl.text.trim(),
       frequency: _frequency,
@@ -620,14 +686,14 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
     final theme = Theme.of(context);
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
     String two(int n) => n.toString().padLeft(2, '0');
-    const weekdays = <(int, String)>[
-      (1, '周一'),
-      (2, '周二'),
-      (3, '周三'),
-      (4, '周四'),
-      (5, '周五'),
-      (6, '周六'),
-      (7, '周日'),
+    final weekdays = <(int, String)>[
+      (1, context.tr('周一', 'Mon')),
+      (2, context.tr('周二', 'Tue')),
+      (3, context.tr('周三', 'Wed')),
+      (4, context.tr('周四', 'Thu')),
+      (5, context.tr('周五', 'Fri')),
+      (6, context.tr('周六', 'Sat')),
+      (7, context.tr('周日', 'Sun')),
     ];
 
     return SafeArea(
@@ -640,7 +706,9 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.existing == null ? '新建定时任务' : '编辑定时任务',
+                widget.existing == null
+                    ? context.tr('新建定时任务', 'New Schedule')
+                    : context.tr('编辑定时任务', 'Edit Schedule'),
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -648,9 +716,9 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
               const SizedBox(height: 12),
               TextField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: '任务名称',
-                  hintText: '例如：每日代码巡检',
+                decoration: InputDecoration(
+                  labelText: context.tr('任务名称', 'Task name'),
+                  hintText: context.tr('例如：每日代码巡检', 'e.g., Daily code check'),
                 ),
               ),
               const SizedBox(height: 10),
@@ -658,30 +726,30 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
                 controller: _promptCtrl,
                 minLines: 3,
                 maxLines: 6,
-                decoration: const InputDecoration(
-                  labelText: '执行提示词 (Prompt)',
-                  hintText: '描述要让 agy 自动执行的指令…',
+                decoration: InputDecoration(
+                  labelText: context.tr('执行提示词 (Prompt)', 'Prompt'),
+                  hintText: context.tr('描述要让 agy 自动执行的指令…', 'Describe what agy should run…'),
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _wsCtrl,
-                decoration: const InputDecoration(
-                  labelText: '工作区目录',
+                decoration: InputDecoration(
+                  labelText: context.tr('工作区目录', 'Workspace directory'),
                   hintText: '/root/workspace',
                 ),
               ),
               const SizedBox(height: 14),
-              Text('触发频率', style: theme.textTheme.labelMedium),
+              Text(context.tr('触发频率', 'Frequency'), style: theme.textTheme.labelMedium),
               const SizedBox(height: 6),
               SegmentedPill<ScheduleFrequency>(
                 selected: _frequency,
                 onChanged: (f) => setState(() => _frequency = f),
-                segments: const [
-                  PillSegment(ScheduleFrequency.daily, '每天'),
-                  PillSegment(ScheduleFrequency.weekly, '每周'),
-                  PillSegment(ScheduleFrequency.intervalHours, '间隔'),
-                  PillSegment(ScheduleFrequency.once, '单次'),
+                segments: [
+                  PillSegment(ScheduleFrequency.daily, context.tr('每天', 'Daily')),
+                  PillSegment(ScheduleFrequency.weekly, context.tr('每周', 'Weekly')),
+                  PillSegment(ScheduleFrequency.intervalHours, context.tr('间隔', 'Interval')),
+                  PillSegment(ScheduleFrequency.once, context.tr('单次', 'Once')),
                 ],
               ),
               const SizedBox(height: 10),
@@ -690,7 +758,7 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(AppIcons.time),
-                  title: const Text('触发时间'),
+                  title: Text(context.tr('触发时间', 'Time')),
                   trailing: Text(
                     '${two(_hour)}:${two(_minute)}',
                     style: theme.textTheme.titleMedium?.copyWith(
@@ -717,13 +785,18 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('每隔 $_intervalHours 小时运行一次'),
+                    Text(
+                      context.tr(
+                        '每隔 $_intervalHours 小时运行一次',
+                        'Every $_intervalHours h',
+                      ),
+                    ),
                     Slider(
                       value: _intervalHours.toDouble(),
                       min: 1,
                       max: 24,
                       divisions: 23,
-                      label: '$_intervalHours 小时',
+                      label: context.tr('$_intervalHours 小时', '${_intervalHours}h'),
                       onChanged: (v) =>
                           setState(() => _intervalHours = v.round()),
                     ),
@@ -734,12 +807,12 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    for (final (mins, label) in const [
-                      (30, '30 分钟后'),
-                      (60, '1 小时后'),
-                      (180, '3 小时后'),
-                      (360, '6 小时后'),
-                      (720, '12 小时后'),
+                    for (final (mins, label) in [
+                      (30, context.tr('30 分钟后', 'In 30m')),
+                      (60, context.tr('1 小时后', 'In 1h')),
+                      (180, context.tr('3 小时后', 'In 3h')),
+                      (360, context.tr('6 小时后', 'In 6h')),
+                      (720, context.tr('12 小时后', 'In 12h')),
                     ])
                       ChoiceChip(
                         label: Text(label),
@@ -750,7 +823,7 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
                   ],
                 ),
               const SizedBox(height: 12),
-              Text('独立权限级别', style: theme.textTheme.labelMedium),
+              Text(context.tr('独立权限级别', 'Permission level'), style: theme.textTheme.labelMedium),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
@@ -767,7 +840,11 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _save,
-                child: Text(widget.existing == null ? '保存并启用' : '保存修改'),
+                child: Text(
+                  widget.existing == null
+                      ? context.tr('保存并启用', 'Save & enable')
+                      : context.tr('保存修改', 'Save changes'),
+                ),
               ),
             ],
           ),

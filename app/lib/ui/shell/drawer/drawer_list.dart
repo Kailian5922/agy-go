@@ -6,6 +6,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/chat_state.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../../state/sessions_state.dart';
@@ -104,13 +105,19 @@ class DrawerConversationList extends ConsumerWidget {
           addSessions(items);
         case PinnedBlock(:final items):
           const key = ValueKey('pinned-label');
-          add(key, (_) => const DrawerEyebrow('置顶', key: key));
+          add(
+            key,
+            (ctx) => DrawerEyebrow(ctx.tr('置顶', 'Pinned'), key: key),
+          );
           addSessions(items);
         case FolderBlock(:final folder, :final items):
           if (!foldersLabelled) {
             foldersLabelled = true;
             const key = ValueKey('folders-label');
-            add(key, (_) => const DrawerEyebrow('文件夹', key: key));
+            add(
+              key,
+              (ctx) => DrawerEyebrow(ctx.tr('文件夹', 'Folders'), key: key),
+            );
           }
           final headerKey = ValueKey('folder-${folder.id}');
           add(
@@ -168,10 +175,22 @@ class _FilterEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, title) = switch (filter) {
-      DrawerFilter.running => (AppIcons.running, '没有运行中的对话'),
-      DrawerFilter.pending => (AppIcons.toConfirm, '没有待确认的对话'),
-      DrawerFilter.unread => (AppIcons.allRead, '没有未读对话'),
-      DrawerFilter.all => (AppIcons.chat, '还没有对话'),
+      DrawerFilter.running => (
+        AppIcons.running,
+        context.tr('没有运行中的对话', 'No running chats'),
+      ),
+      DrawerFilter.pending => (
+        AppIcons.toConfirm,
+        context.tr('没有待确认的对话', 'No pending chats'),
+      ),
+      DrawerFilter.unread => (
+        AppIcons.allRead,
+        context.tr('没有未读对话', 'No unread chats'),
+      ),
+      DrawerFilter.all => (
+        AppIcons.chat,
+        context.tr('还没有对话', 'No chats yet'),
+      ),
     };
     return Padding(
       padding: const EdgeInsets.only(top: 56),

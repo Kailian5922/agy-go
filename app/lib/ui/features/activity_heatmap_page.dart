@@ -231,11 +231,11 @@ class _ActivityHeatmapPageState extends ConsumerState<ActivityHeatmapPage> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const SizedBox(height: 14),
-                          Text('一', style: AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 9.5)),
+                          Text(s.tr('一', 'Mon'), style: AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 9.5)),
                           const SizedBox(height: 10),
-                          Text('三', style: AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 9.5)),
+                          Text(s.tr('三', 'Wed'), style: AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 9.5)),
                           const SizedBox(height: 10),
-                          Text('五', style: AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 9.5)),
+                          Text(s.tr('五', 'Fri'), style: AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 9.5)),
                           const SizedBox(height: 10),
                         ],
                       ),
@@ -267,7 +267,10 @@ class _ActivityHeatmapPageState extends ConsumerState<ActivityHeatmapPage> {
                   children: [
                     Text(
                       _selectedDay != null
-                          ? '${_formatDay(_selectedDay!)} · ${summary.countFor(_selectedDay!)} 次对话'
+                          ? s.tr(
+                              '${_formatDay(_selectedDay!)} · ${summary.countFor(_selectedDay!)} 次对话',
+                              '${_formatDay(_selectedDay!)} · ${summary.countFor(_selectedDay!)} sessions',
+                            )
                           : s.tr('点击色块查看当日对话', 'Tap any square to filter'),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: dsh.textTertiary,
@@ -321,7 +324,10 @@ class _ActivityHeatmapPageState extends ConsumerState<ActivityHeatmapPage> {
         else
           ListPageCard(
             title: _selectedDay != null
-                ? '${_formatDay(_selectedDay!)}（${visibleSessions.length}）'
+                ? s.tr(
+                    '${_formatDay(_selectedDay!)}（${visibleSessions.length}）',
+                    '${_formatDay(_selectedDay!)} (${visibleSessions.length})',
+                  )
                 : s.tr('近期对话足迹', 'Recent Conversations'),
             children: [
               for (final sess in visibleSessions)
@@ -365,7 +371,27 @@ class _ActivityHeatmapPageState extends ConsumerState<ActivityHeatmapPage> {
             height: 14,
             child: showMonth
                 ? Text(
-                    '${weekStart.month}月',
+                    context.tr(
+                      context.tr(
+                        '${weekStart.month}月',
+                        const ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][weekStart.month],
+                      ),
+                      const [
+                        '',
+                        'Jan',
+                        'Feb',
+                        'Mar',
+                        'Apr',
+                        'May',
+                        'Jun',
+                        'Jul',
+                        'Aug',
+                        'Sep',
+                        'Oct',
+                        'Nov',
+                        'Dec',
+                      ][weekStart.month],
+                    ),
                     style: AppType.monoLabel(
                       color: dsh.textTertiary,
                     ).copyWith(fontSize: 9),

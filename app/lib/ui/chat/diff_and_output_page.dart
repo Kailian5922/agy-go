@@ -1,5 +1,6 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -26,14 +27,14 @@ import 'tool_format.dart';
 
 /// Concise preview header strip for message action sheets (mirroring DSH Go's MenuTextPreview).
 class MenuTextPreview extends StatelessWidget {
-  const MenuTextPreview({
+  MenuTextPreview({
     super.key,
     required this.text,
-    this.label = '消息内容',
+    this.label,
   });
 
   final String text;
-  final String label;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -41,20 +42,20 @@ class MenuTextPreview extends StatelessWidget {
     final dsh = DshColors.of(context);
     final singleLine = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+      padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            label,
+            label ?? context.tr('消息内容', 'Message'),
             style: theme.textTheme.labelSmall?.copyWith(
               color: dsh.textTertiary,
             ),
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Text(
-            singleLine.isEmpty ? '（空内容）' : singleLine,
+            singleLine.isEmpty ? tr('（空内容）', '(empty)') : singleLine,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(
@@ -70,28 +71,28 @@ class MenuTextPreview extends StatelessWidget {
 
 /// Full-screen free text selection page (自由选字), mirroring DSH Go's SelectTextPage.
 class SelectTextPage extends StatelessWidget {
-  const SelectTextPage({
+  SelectTextPage({
     super.key,
     required this.text,
-    this.title = '自由选字',
+    this.title,
   });
 
   final String text;
-  final String title;
+  final String? title;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AppPage.list(
-      title: title,
-      subtitle: const Text('长按或拖动可自由选择局部片段复制'),
+      title: title ?? context.tr('自由选字', 'Select Text'),
+      subtitle: Text(tr('长按或拖动可自由选择局部片段复制', 'Long-press or drag to select and copy part of the text')),
       actions: [
         GlassIconButton(
           icon: AppIcons.copy,
-          tooltip: '复制全文',
+          tooltip: tr('复制全文', 'Copy all'),
           onPressed: () {
             Clipboard.setData(ClipboardData(text: text));
-            showBriefNotice(context, '已复制全部文字');
+            showBriefNotice(context, tr('已复制全部文字', 'Copied all text'));
           },
         ),
       ],
@@ -122,11 +123,11 @@ const int _kIsolateParseThresholdChars = 32 * 1024;
 String _capDisplayLine(String raw) {
   if (raw.isEmpty) return ' ';
   if (raw.length <= _kMaxViewerLineChars) return raw;
-  return '${raw.substring(0, _kMaxViewerLineChars)}…（该行共 ${raw.length} 字符）';
+  return tr('${raw.substring(0, _kMaxViewerLineChars)}…（该行共 ${raw.length} 字符）', '${raw.substring(0, _kMaxViewerLineChars)}… (line has ${raw.length} chars)');
 }
 
 ({List<String> lines, int maxChars}) _splitOutputText(String raw) {
-  final source = raw.isEmpty ? '（无输出内容）' : raw;
+  final source = raw.isEmpty ? tr('（无输出内容）', '(no output)') : raw;
   final normalized = source.contains('\r')
       ? source.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
       : source;
@@ -238,17 +239,17 @@ class _OutputViewerPageState extends State<OutputViewerPage> {
       actions: [
         GlassIconButton(
           icon: AppIcons.wrapLines,
-          tooltip: _wrap ? '关闭自动换行' : '开启自动换行',
+          tooltip: _wrap ? tr('关闭自动换行', 'Disable word wrap') : tr('开启自动换行', 'Enable word wrap'),
           onPressed: () => setState(() => _wrap = !_wrap),
         ),
         GlassIconButton(
           icon: AppIcons.copy,
-          tooltip: '复制输出',
+          tooltip: tr('复制输出', 'Copy output'),
           onPressed: widget.output.isEmpty
               ? null
               : () {
                   Clipboard.setData(ClipboardData(text: widget.output));
-                  showBriefNotice(context, '已复制输出');
+                  showBriefNotice(context, tr('已复制输出', 'Output copied'));
                 },
         ),
       ],
@@ -351,6 +352,66 @@ List<String> takeFirstLines(String? text, int maxLines) {
   return out;
 }
 
+/// Computes actual added/removed line counts between [oldText] and [newText]
+/// using O(n) common prefix/suffix trimming + line-multiset delta so whole-file
+/// ACP diff payloads report real edit sizes instead of full file lengths.
+({int added, int removed}) computeChangedLineCounts(
+  String? oldText,
+  String newText,
+) {
+  final oldLines = (oldText == null || oldText.isEmpty)
+      ? const <String>[]
+      : oldText.split('\n');
+  final newLines = newText.isEmpty ? const <String>[] : newText.split('\n');
+  if (oldLines.isEmpty) return (added: newLines.length, removed: 0);
+  if (newLines.isEmpty) return (added: 0, removed: oldLines.length);
+
+  var prefix = 0;
+  final minLen =
+      oldLines.length < newLines.length ? oldLines.length : newLines.length;
+  while (prefix < minLen && oldLines[prefix] == newLines[prefix]) {
+    prefix++;
+  }
+  if (prefix == oldLines.length && prefix == newLines.length) {
+    return (added: 0, removed: 0);
+  }
+
+  var oldEnd = oldLines.length;
+  var newEnd = newLines.length;
+  while (oldEnd > prefix &&
+      newEnd > prefix &&
+      oldLines[oldEnd - 1] == newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+
+  final oldSliceLen = oldEnd - prefix;
+  final newSliceLen = newEnd - prefix;
+  if (oldSliceLen == 0) return (added: newSliceLen, removed: 0);
+  if (newSliceLen == 0) return (added: 0, removed: oldSliceLen);
+
+  // Use a line-frequency multiset for the trimmed middle region so moved or
+  // unchanged interior lines don't inflate the counter.
+  final counts = <String, int>{};
+  for (var i = prefix; i < oldEnd; i++) {
+    final l = oldLines[i];
+    counts[l] = (counts[l] ?? 0) + 1;
+  }
+  var common = 0;
+  for (var i = prefix; i < newEnd; i++) {
+    final l = newLines[i];
+    final c = counts[l];
+    if (c != null && c > 0) {
+      common++;
+      counts[l] = c - 1;
+    }
+  }
+  return (
+    added: newSliceLen - common,
+    removed: oldSliceLen - common,
+  );
+}
+
 /// A collected file diff item shown in [DiffViewerPage].
 class DiffEntry {
   const DiffEntry({
@@ -365,8 +426,8 @@ class DiffEntry {
   final String newText;
   final String? toolTitle;
 
-  int get addedLines => countDiffLines(newText);
-  int get removedLines => countDiffLines(oldText);
+  int get addedLines => computeChangedLineCounts(oldText, newText).added;
+  int get removedLines => computeChangedLineCounts(oldText, newText).removed;
 
   String toUnifiedText() {
     final buf = StringBuffer()
@@ -553,11 +614,11 @@ _PreparedDiffPayload _flattenDiffEntries(
 /// Flattens entries off the UI isolate for large diffs and renders only the
 /// visible viewport lines so 20k+ line diffs open and scroll without jank.
 class DiffViewerPage extends StatefulWidget {
-  const DiffViewerPage({
+  DiffViewerPage({
     super.key,
     required this.entries,
-    this.title = '变更 Diff',
-  });
+    String? title,
+  }) : title = title ?? tr('变更 Diff', 'Changes Diff');
 
   factory DiffViewerPage.fromToolCall(
     AcpToolCall tc, {
@@ -588,7 +649,7 @@ class DiffViewerPage extends StatefulWidget {
     );
     return DiffViewerPage(
       entries: entries,
-      title: cleanTitle.isNotEmpty ? cleanTitle : '文件变更',
+      title: cleanTitle.isNotEmpty ? cleanTitle : tr('文件变更', 'File changes'),
     );
   }
 
@@ -598,7 +659,7 @@ class DiffViewerPage extends StatefulWidget {
   }) {
     return DiffViewerPage(
       entries: collectTranscriptDiffs(transcript, workspaceCwd: workspaceCwd),
-      title: '本对话变更 Diff',
+      title: tr('本对话变更 Diff', 'Chat diff'),
     );
   }
 
@@ -766,7 +827,7 @@ class _DiffViewerPageState extends State<DiffViewerPage> {
                         Clipboard.setData(
                           ClipboardData(text: entry.toUnifiedText()),
                         );
-                        showBriefNotice(context, '已复制 ${entry.path} 的 Diff');
+                        showBriefNotice(context, tr('已复制 ${entry.path} 的 Diff', 'Copied diff for ${entry.path}'));
                       },
                       child: Icon(
                         AppIcons.copy,
@@ -865,20 +926,20 @@ class _DiffViewerPageState extends State<DiffViewerPage> {
       title: widget.title,
       selectableBody: payload != null && payload.rows.isNotEmpty && _wrap,
       subtitle: widget.entries.isEmpty
-          ? const Text('当前对话暂未记录文件 Diff')
+          ? Text(tr('当前对话暂未记录文件 Diff', 'No file diffs recorded in this chat yet'))
           : Text(
-              '${widget.entries.length} 处文件变更  +$totalAdd / −$totalDel',
+              tr('${widget.entries.length} 处文件变更  +$totalAdd / −$totalDel', '${widget.entries.length} file changes  +$totalAdd / −$totalDel'),
               style: AppType.monoLabel(color: dsh.textTertiary),
             ),
       actions: [
         GlassIconButton(
           icon: AppIcons.wrapLines,
-          tooltip: _wrap ? '关闭自动换行' : '开启自动换行',
+          tooltip: _wrap ? tr('关闭自动换行', 'Disable word wrap') : tr('开启自动换行', 'Enable word wrap'),
           onPressed: () => setState(() => _wrap = !_wrap),
         ),
         GlassIconButton(
           icon: AppIcons.copy,
-          tooltip: '复制全部 Diff',
+          tooltip: tr('复制全部 Diff', 'Copy all diffs'),
           onPressed: widget.entries.isEmpty
               ? null
               : () {
@@ -886,17 +947,17 @@ class _DiffViewerPageState extends State<DiffViewerPage> {
                       .map((e) => e.toUnifiedText())
                       .join('\n');
                   Clipboard.setData(ClipboardData(text: text));
-                  showBriefNotice(context, '已复制 Diff 文本');
+                  showBriefNotice(context, tr('已复制 Diff 文本', 'Diff text copied'));
                 },
         ),
       ],
       slivers: [
         if (widget.entries.isEmpty)
-          const SliverToBoxAdapter(
+          SliverToBoxAdapter(
             child: EmptyView(
               icon: AppIcons.diff,
-              title: '还没有文件变更',
-              message: '当 Antigravity 修改或创建工作区文件时，所有差异会自动汇总到这里。',
+              title: tr('还没有文件变更', 'No file changes yet'),
+              message: tr('当 Antigravity 修改或创建工作区文件时，所有差异会自动汇总到这里。', 'When Antigravity edits or creates workspace files, all differences are collected here automatically.'),
             ),
           )
         else if (payload == null)
@@ -989,10 +1050,10 @@ class ContextRing extends StatelessWidget {
     final tone = contextUsageTone(context, fraction);
     final pct = formatContextPercent(fraction);
     return Tooltip(
-      message: '上下文已用 $pct，点击查看详情',
+      message: tr('上下文已用 $pct，点击查看详情', 'Context $pct used, tap for details'),
       child: Semantics(
         button: onTap != null,
-        label: '上下文已用 $pct，查看用量',
+        label: tr('上下文已用 $pct，查看用量', 'Context $pct used, view usage'),
         excludeSemantics: true,
         onTap: onTap,
         child: InkResponse(
@@ -1119,7 +1180,7 @@ class _ContextUsageSheetBodyState
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHeader('额度与上下文'),
+            SheetHeader(tr('额度与上下文', 'Quota & context')),
             const QuotaOverviewSection(),
             const SizedBox(height: 12),
             if (ratio != null)
@@ -1132,7 +1193,7 @@ class _ContextUsageSheetBodyState
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '上下文窗口占用',
+                          tr('上下文窗口占用', 'Context window usage'),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: dsh.textTertiary,
                           ),
@@ -1161,60 +1222,60 @@ class _ContextUsageSheetBodyState
                 ),
               ),
             SheetGroup(
-              title: '会话统计',
+              title: tr('会话统计', 'Session stats'),
               children: [
                 InfoRow(
-                  label: '消息 / 工具调用',
-                  value: '${chat.transcript.items.length} 条 · $toolCount 次工具',
+                  label: tr('消息 / 工具调用', 'Messages / tool calls'),
+                  value: tr('${chat.transcript.items.length} 条 · $toolCount 次工具', '${chat.transcript.items.length} items · $toolCount tool calls'),
                 ),
                 if (used != null)
                   InfoRow(
-                    label: '已用上下文',
+                    label: tr('已用上下文', 'Context used'),
                     value: limit != null && limit > 0
                         ? '${formatContextTokens(used)} / ${formatContextTokens(limit)}'
                         : formatContextTokens(used),
                     mono: true,
                   )
                 else
-                  const InfoRow(
-                    label: '上下文用量',
-                    value: '等待引擎返回用量数据',
+                  InfoRow(
+                    label: tr('上下文用量', 'Context usage'),
+                    value: tr('等待引擎返回用量数据', 'Waiting for the engine to return usage data'),
                   ),
                 if (usage?.inputTokens != null)
                   InfoRow(
-                    label: '本轮输入',
+                    label: tr('本轮输入', 'Input this turn'),
                     value: formatContextTokens(usage!.inputTokens!),
                     mono: true,
                   ),
                 if (usage?.outputTokens != null)
                   InfoRow(
-                    label: '本轮输出',
+                    label: tr('本轮输出', 'Output this turn'),
                     value: formatContextTokens(usage!.outputTokens!),
                     mono: true,
                   ),
                 if (usage?.thoughtTokens != null && usage!.thoughtTokens! > 0)
                   InfoRow(
-                    label: '本轮思考',
+                    label: tr('本轮思考', 'Thinking this turn'),
                     value: formatContextTokens(usage.thoughtTokens!),
                     mono: true,
                   ),
                 if (usage?.cachedReadTokens != null &&
                     usage!.cachedReadTokens! > 0)
                   InfoRow(
-                    label: '缓存命中',
+                    label: tr('缓存命中', 'Cache hits'),
                     value: formatContextTokens(usage.cachedReadTokens!),
                     mono: true,
                   ),
                 if (usage?.costAmount != null)
                   InfoRow(
-                    label: '估算费用',
+                    label: tr('估算费用', 'Estimated cost'),
                     value:
                         '${usage!.costAmount!.toStringAsFixed(4)} ${usage.costCurrency ?? ''}'
                             .trim(),
                     mono: true,
                   ),
                 InfoRow(
-                  label: '工作区目录',
+                  label: tr('工作区目录', 'Workspace folders'),
                   value: displayWorkspacePath(
                     chat.sessionCwd ?? ref.read(effectiveWorkingDirProvider),
                     local: hosts.active.isLocal,
@@ -1225,18 +1286,18 @@ class _ContextUsageSheetBodyState
                 ),
                 if (chat.additionalDirectories.isNotEmpty)
                   InfoRow(
-                    label: '额外挂载目录',
-                    value: '${chat.additionalDirectories.length} 个',
+                    label: tr('额外挂载目录', 'Extra mounted folders'),
+                    value: tr('${chat.additionalDirectories.length} 个', '${chat.additionalDirectories.length}'),
                   ),
               ],
             ),
             SheetGroup(
-              title: '快捷操作',
+              title: tr('快捷操作', 'Quick actions'),
               children: [
                 ListPageRow(
                   icon: AppIcons.compact,
-                  title: '立即压缩上下文 (/compact)',
-                  subtitle: '让 Antigravity 总结前文以释放上下文空间',
+                  title: tr('立即压缩上下文 (/compact)', 'Compact context now (/compact)'),
+                  subtitle: tr('让 Antigravity 总结前文以释放上下文空间', 'Have Antigravity summarize earlier text to free context space'),
                   onTap: chat.sessionId == null
                       ? null
                       : () {
@@ -1249,8 +1310,8 @@ class _ContextUsageSheetBodyState
                 if (diffCount > 0)
                   ListPageRow(
                     icon: AppIcons.diff,
-                    title: '查看本对话变更 Diff',
-                    value: '$diffCount 处',
+                    title: tr('查看本对话变更 Diff', 'View this chat\'s diff'),
+                    value: tr('$diffCount 处', '$diffCount'),
                     onTap: () {
                       Navigator.of(context).pop();
                       Navigator.of(context).push(

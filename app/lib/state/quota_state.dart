@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'runtime_state.dart';
@@ -43,9 +44,9 @@ enum QuotaWindowKind {
   }
 
   String get shortLabel => switch (this) {
-    QuotaWindowKind.fiveHour => '5 小时额度',
-    QuotaWindowKind.weekly => '周额度',
-    QuotaWindowKind.other => '额度',
+    QuotaWindowKind.fiveHour => tr('5 小时额度', '5h Quota'),
+    QuotaWindowKind.weekly => tr('周额度', 'Weekly'),
+    QuotaWindowKind.other => tr('额度', 'Quota'),
   };
 }
 
@@ -103,15 +104,15 @@ class QuotaGroup {
   String get displayName {
     final lower = name.trim().toLowerCase();
     if (lower == 'gemini models' || lower == 'gemini') {
-      return 'Gemini 模型';
+      return tr('Gemini 模型', 'Gemini Models');
     }
     if (lower.contains('claude') && lower.contains('gpt')) {
-      return 'Claude / GPT 模型';
+      return tr('Claude / GPT 模型', 'Claude / GPT Models');
     }
     if (lower == '3p' || lower == 'third party' || lower == 'third-party') {
-      return 'Claude / GPT 模型';
+      return tr('Claude / GPT 模型', 'Claude / GPT Models');
     }
-    return name.trim().isEmpty ? '模型额度' : name.trim();
+    return name.trim().isEmpty ? tr('模型额度', 'Model Quota') : name.trim();
   }
 
   /// Whether this quota group corresponds to a model category tab (`Gemini`, `Claude`, `OpenAI`, ...).
@@ -228,20 +229,24 @@ String formatQuotaPercent(double remainingFraction) {
 String? formatQuotaResetCountdown(DateTime? resetTime, {DateTime? now}) {
   if (resetTime == null) return null;
   final diff = resetTime.toUtc().difference((now ?? DateTime.now()).toUtc());
-  if (diff <= Duration.zero) return '即将重置';
+  if (diff <= Duration.zero) return tr('即将重置', 'Resetting soon');
   final days = diff.inDays;
   final hours = diff.inHours.remainder(24);
   final mins = diff.inMinutes.remainder(60);
   if (days > 0) {
-    return hours > 0 ? '$days天$hours小时后重置' : '$days天后重置';
+    return hours > 0
+        ? tr('$days天$hours小时后重置', 'Resets in ${days}d ${hours}h')
+        : tr('$days天后重置', 'Resets in ${days}d');
   }
   if (hours > 0) {
-    return mins > 0 ? '$hours小时$mins分后重置' : '$hours小时后重置';
+    return mins > 0
+        ? tr('$hours小时$mins分后重置', 'Resets in ${hours}h ${mins}m')
+        : tr('$hours小时后重置', 'Resets in ${hours}h');
   }
   if (mins > 0) {
-    return '$mins分钟后重置';
+    return tr('$mins分钟后重置', 'Resets in ${mins}m');
   }
-  return '1分钟内重置';
+  return tr('1分钟内重置', 'Resets in <1m');
 }
 
 /// Parses `agy -p /usage --output-format json` stdout/stderr into structured 5h & weekly quotas.
@@ -302,7 +307,7 @@ QuotaParseResult parseAgyUsageCliOutput(
         if (buckets.isNotEmpty) {
           groups.add(
             QuotaGroup(
-              name: gName.isNotEmpty ? gName : '模型额度',
+              name: gName.isNotEmpty ? gName : tr('模型额度', 'Model Quota'),
               description: gDesc,
               buckets: buckets,
             ),
@@ -327,9 +332,9 @@ QuotaParseResult parseAgyUsageCliOutput(
 
     final respErr = (decoded['error'] ?? decoded['response'] ?? '').toString();
     if (_looksSignedOut('$respErr $stderr')) {
-      return const QuotaParseResult(
+      return QuotaParseResult(
         status: QuotaLoadStatus.notSignedIn,
-        errorMessage: '请先登录 Google 账号以查看订阅额度',
+        errorMessage: tr('请先登录 Google 账号以查看订阅额度', 'Sign in with Google to view subscription quota'),
       );
     }
     if (statusRaw.isNotEmpty && statusRaw != 'SUCCESS') {
@@ -337,7 +342,7 @@ QuotaParseResult parseAgyUsageCliOutput(
         status: QuotaLoadStatus.unavailable,
         errorMessage: respErr.trim().isNotEmpty
             ? respErr.trim()
-            : '查询额度失败 ($statusRaw)',
+            : tr('查询额度失败 ($statusRaw)', 'Failed to query quota ($statusRaw)'),
       );
     }
   }
@@ -349,15 +354,17 @@ QuotaParseResult parseAgyUsageCliOutput(
   }
 
   if (_looksSignedOut(combinedErrorProbe)) {
-    return const QuotaParseResult(
+    return QuotaParseResult(
       status: QuotaLoadStatus.notSignedIn,
-      errorMessage: '请先登录 Google 账号以查看订阅额度',
+      errorMessage: tr('请先登录 Google 账号以查看订阅额度', 'Sign in with Google to view subscription quota'),
     );
   }
 
   final errDetail = stderr.trim().isNotEmpty
       ? stderr.trim().split('\n').first.trim()
-      : (exitCode != 0 ? 'agy 返回退出码 $exitCode' : '暂未获取到额度数据');
+      : (exitCode != 0
+            ? tr('agy 返回退出码 $exitCode', 'agy exited with code $exitCode')
+            : tr('暂未获取到额度数据', 'Quota data unavailable'));
   return QuotaParseResult(
     status: QuotaLoadStatus.unavailable,
     errorMessage: errDetail,
@@ -535,7 +542,7 @@ class QuotaController extends Notifier<QuotaState> {
           state = state.copyWith(
             status: state.hasData ? state.status : QuotaLoadStatus.unavailable,
             isRefreshing: false,
-            errorMessage: '当前环境不支持本机额度查询',
+            errorMessage: tr('当前环境不支持本机额度查询', 'Local quota queries are not supported in this environment'),
           );
           return;
         }
@@ -559,7 +566,7 @@ class QuotaController extends Notifier<QuotaState> {
         state = state.copyWith(
           status: QuotaLoadStatus.unavailable,
           isRefreshing: false,
-          errorMessage: '当前连接不支持查询额度',
+          errorMessage: tr('当前连接不支持查询额度', 'Quota queries are not supported on this connection'),
         );
         return;
       }
@@ -598,7 +605,7 @@ class QuotaController extends Notifier<QuotaState> {
       state = state.copyWith(
         status: state.hasData ? state.status : QuotaLoadStatus.unavailable,
         isRefreshing: false,
-        errorMessage: '查询额度失败：$e',
+        errorMessage: tr('查询额度失败：$e', 'Failed to query quota: $e'),
       );
     }
   }

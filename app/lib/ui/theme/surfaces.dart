@@ -152,6 +152,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     this.glassTransparency = 1.0,
     this.liquidDispersion = false,
     this.liquidIntensity = 0.7,
+    this.reducedGlass = false,
   });
 
   /// 页面竖向渐变的顶 / 底。
@@ -190,6 +191,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
 
   /// 液态玻璃折射与高光强度倍率（0.4..1.6，默认 1.0）。
   final double liquidIntensity;
+  final bool reducedGlass;
 
   /// 总开关：非纯色模式时启用实时模糊 / 液态折射。
   bool get blurEnabled => glassStyle != GlassMaterialStyle.solid;
@@ -215,6 +217,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     double glassTransparency = 1.0,
     bool liquidDispersion = false,
     double liquidIntensity = 0.7,
+    bool reducedGlass = false,
   }) {
     final style =
         glassStyle ??
@@ -256,6 +259,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       glassTransparency: t,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
+      reducedGlass: reducedGlass,
       chrome: liquid
           ? GlassStyle(
               fill: white.withValues(alpha: chromeAlpha),
@@ -415,6 +419,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     double glassTransparency = 1.0,
     bool liquidDispersion = false,
     double liquidIntensity = 0.7,
+    bool reducedGlass = false,
   }) {
     final style =
         glassStyle ??
@@ -457,6 +462,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       glassTransparency: t,
       liquidDispersion: liquidDispersion,
       liquidIntensity: liquidIntensity,
+      reducedGlass: reducedGlass,
       chrome: liquid
           ? GlassStyle(
               fill: smoke.withValues(alpha: chromeAlpha),
@@ -625,6 +631,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     double? glassTransparency,
     bool? liquidDispersion,
     double? liquidIntensity,
+    bool? reducedGlass,
   }) {
     final resolvedStyle =
         glassStyle ??
@@ -652,6 +659,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       glassTransparency: glassTransparency ?? this.glassTransparency,
       liquidDispersion: liquidDispersion ?? this.liquidDispersion,
       liquidIntensity: liquidIntensity ?? this.liquidIntensity,
+      reducedGlass: reducedGlass ?? this.reducedGlass,
     );
   }
 
@@ -680,6 +688,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       )!,
       liquidDispersion: t < 0.5 ? liquidDispersion : other.liquidDispersion,
       liquidIntensity: lerpDouble(liquidIntensity, other.liquidIntensity, t)!,
+      reducedGlass: t < 0.5 ? reducedGlass : other.reducedGlass,
     );
   }
 }

@@ -148,7 +148,7 @@
         <service
             android:name=".phone.AgyAccessibilityService"
             android:exported="false"
-            android:label="AGY Go 手机操控"
+            android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -161,7 +161,7 @@
         <service
             android:name=".phone.AgyPhoneInputMethodService"
             android:exported="true"
-            android:label="AGY Go 辅助输入法"
+            android:label="@string/phone_ime_label"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>
                 <action android:name="android.view.InputMethod" />

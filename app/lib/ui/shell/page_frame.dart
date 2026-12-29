@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../common/side_insets.dart';
 import '../theme/theme.dart';
 
@@ -257,7 +258,7 @@ class _AppPageState extends State<AppPage> {
                         child: widget.leading ??
                             GlassIconButton(
                               icon: AppIcons.back,
-                              tooltip: '返回',
+                              tooltip: context.tr('返回', 'Back'),
                               onPressed: () => Navigator.of(context).maybePop(),
                             ),
                       ),

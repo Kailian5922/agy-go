@@ -70,28 +70,19 @@ vec4 sampleBackdrop(vec2 pxCoord, vec2 safeSize) {
     return texture(uTexture, uv);
 }
 
-// Fast 9-tap two-ring Gaussian-weighted optical blur (reuses pre-sampled center).
+// Fast 5-tap diagonal optical blur (reuses pre-sampled center; ~44% fewer fetches than 9-tap).
 vec4 sampleBlurred(vec4 center, vec2 pxCoord, float radiusPx, vec2 safeSize) {
     if (radiusPx < 0.5) {
         return center;
     }
 
-    vec4 acc = center * 0.20;
-    float r1 = radiusPx * 0.52;
-    float r2 = radiusPx;
-
-    // Inner diagonal ring (4 taps, total weight 0.48)
     const float d45 = 0.70710678;
-    acc += sampleBackdrop(pxCoord + vec2( d45,  d45) * r1, safeSize) * 0.12;
-    acc += sampleBackdrop(pxCoord + vec2(-d45,  d45) * r1, safeSize) * 0.12;
-    acc += sampleBackdrop(pxCoord + vec2( d45, -d45) * r1, safeSize) * 0.12;
-    acc += sampleBackdrop(pxCoord + vec2(-d45, -d45) * r1, safeSize) * 0.12;
-
-    // Outer cardinal ring (4 taps, total weight 0.32)
-    acc += sampleBackdrop(pxCoord + vec2( 1.0,  0.0) * r2, safeSize) * 0.08;
-    acc += sampleBackdrop(pxCoord + vec2(-1.0,  0.0) * r2, safeSize) * 0.08;
-    acc += sampleBackdrop(pxCoord + vec2( 0.0,  1.0) * r2, safeSize) * 0.08;
-    acc += sampleBackdrop(pxCoord + vec2( 0.0, -1.0) * r2, safeSize) * 0.08;
+    float r = radiusPx * 0.85;
+    vec4 acc = center * 0.28;
+    acc += sampleBackdrop(pxCoord + vec2( d45,  d45) * r, safeSize) * 0.18;
+    acc += sampleBackdrop(pxCoord + vec2(-d45,  d45) * r, safeSize) * 0.18;
+    acc += sampleBackdrop(pxCoord + vec2( d45, -d45) * r, safeSize) * 0.18;
+    acc += sampleBackdrop(pxCoord + vec2(-d45, -d45) * r, safeSize) * 0.18;
 
     return acc;
 }

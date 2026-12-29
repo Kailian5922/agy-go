@@ -96,14 +96,35 @@ class QuickPanel extends ConsumerWidget {
       conn.hasError,
       conn.value != null,
     )) {
-      (true, _, _, _, _, _, _) => (StatusTone.warn, '待确认'),
-      (_, true, _, _, _, _, _) => (StatusTone.busy, '停止中'),
-      (_, _, true, _, _, _, _) => (StatusTone.busy, '运行中'),
-      (_, _, _, true, _, _, _) => (StatusTone.busy, '后台 ${chat.bgRunningCount}'),
-      (_, _, _, _, true, _, _) => (StatusTone.busy, '连接中'),
-      (_, _, _, _, _, true, _) => (StatusTone.error, '已断开'),
-      (_, _, _, _, _, _, true) => (StatusTone.ok, '已连接'),
-      _ => (StatusTone.idle, '未连接'),
+      (true, _, _, _, _, _, _) => (
+        StatusTone.warn,
+        context.tr('待确认', 'Pending'),
+      ),
+      (_, true, _, _, _, _, _) => (
+        StatusTone.busy,
+        context.tr('停止中', 'Stopping'),
+      ),
+      (_, _, true, _, _, _, _) => (
+        StatusTone.busy,
+        context.tr('运行中', 'Running'),
+      ),
+      (_, _, _, true, _, _, _) => (
+        StatusTone.busy,
+        context.tr('后台 ${chat.bgRunningCount}', 'Bg ${chat.bgRunningCount}'),
+      ),
+      (_, _, _, _, true, _, _) => (
+        StatusTone.busy,
+        context.tr('连接中', 'Connecting'),
+      ),
+      (_, _, _, _, _, true, _) => (
+        StatusTone.error,
+        context.tr('已断开', 'Disconnected'),
+      ),
+      (_, _, _, _, _, _, true) => (
+        StatusTone.ok,
+        context.tr('已连接', 'Connected'),
+      ),
+      _ => (StatusTone.idle, context.tr('未连接', 'Not Connected')),
     };
 
     final content = Material(
@@ -118,7 +139,9 @@ class QuickPanel extends ConsumerWidget {
               child: Semantics(
                 header: true,
                 child: Text(
-                  hasSession ? '当前对话与快捷入口' : '快捷入口',
+                  hasSession
+                      ? context.tr('当前对话与快捷入口', 'Chat & Quick Panel')
+                      : context.tr('快捷入口', 'Quick Panel'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleLarge,
@@ -213,7 +236,7 @@ class QuickPanel extends ConsumerWidget {
                   if (hasSession)
                     _CustomQuickRow(
                       icon: AppIcons.diff,
-                      label: '本对话变更 Diff',
+                      label: context.tr('本对话变更 Diff', 'Session Changes (Diff)'),
                       onTap: () {
                         final currentChat = ref.read(chatProvider);
                         Navigator.of(context).push(
@@ -228,13 +251,13 @@ class QuickPanel extends ConsumerWidget {
                     ),
                   _CustomQuickRow(
                     icon: AppIcons.diagnostics,
-                    label: '订阅额度与上下文',
+                    label: context.tr('订阅额度与上下文', 'Quota & Context'),
                     onTap: () =>
                         unawaited(showContextUsageSheet(context, ref)),
                   ),
                   _CustomQuickRow(
                     icon: AppIcons.plugin,
-                    label: 'MCP 服务管理',
+                    label: context.tr('MCP 服务管理', 'MCP Servers'),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const McpServersPage(),
@@ -243,7 +266,7 @@ class QuickPanel extends ConsumerWidget {
                   ),
                   _CustomQuickRow(
                     icon: AppIcons.skill,
-                    label: 'Skills 与记忆规则',
+                    label: context.tr('Skills 与记忆规则', 'Skills & Rules'),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const SkillsAndRulesPage(),
@@ -252,7 +275,7 @@ class QuickPanel extends ConsumerWidget {
                   ),
                   _CustomQuickRow(
                     icon: AppIcons.subagents,
-                    label: '自定义 Agents',
+                    label: context.tr('自定义 Agents', 'Custom Agents'),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const CustomAgentsPage(),
@@ -261,7 +284,7 @@ class QuickPanel extends ConsumerWidget {
                   ),
                   _CustomQuickRow(
                     icon: AppIcons.workflow,
-                    label: '生命周期 Hooks',
+                    label: context.tr('生命周期 Hooks', 'Lifecycle Hooks'),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const HooksPage(),
@@ -270,7 +293,7 @@ class QuickPanel extends ConsumerWidget {
                   ),
                   _CustomQuickRow(
                     icon: AppIcons.artifacts,
-                    label: 'Plugins 插件管理',
+                    label: context.tr('Plugins 插件管理', 'Plugins'),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const PluginsPage(),
@@ -299,7 +322,10 @@ class QuickPanel extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 13),
               child: Text(
-                '右滑打开会话抽屉 · 左滑打开快捷入口',
+                context.tr(
+                  '右滑打开会话抽屉 · 左滑打开快捷入口',
+                  'Swipe right for chats · Swipe left for quick panel',
+                ),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.textTertiary,
                 ),

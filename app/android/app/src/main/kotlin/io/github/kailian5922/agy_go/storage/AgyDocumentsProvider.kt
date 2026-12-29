@@ -14,6 +14,7 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
 import io.github.kailian5922.agy_go.R
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -37,7 +38,10 @@ class AgyDocumentsProvider : DocumentsProvider() {
     }
     private val ioHandler by lazy { Handler(ioThread.looper) }
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        context?.let { AppLocale.syncFromPrefs(it) }
+        return true
+    }
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val ctx = context ?: return MatrixCursor(projection ?: DEFAULT_ROOT_PROJECTION)
@@ -48,14 +52,14 @@ class AgyDocumentsProvider : DocumentsProvider() {
         addRootRow(
             cursor = result,
             rootId = ROOT_WORKSPACE,
-            title = "AGY Go 工作区",
+            title = AppLocale.tr("AGY Go 工作区", "AGY Go Workspace", ctx),
             summary = "~/workspace",
             dir = workspaceDir,
         )
         addRootRow(
             cursor = result,
             rootId = ROOT_HOME,
-            title = "AGY Go 主目录",
+            title = AppLocale.tr("AGY Go 主目录", "AGY Go Home", ctx),
             summary = "~",
             dir = homeDir,
         )
@@ -63,8 +67,8 @@ class AgyDocumentsProvider : DocumentsProvider() {
             addRootRow(
                 cursor = result,
                 rootId = ROOT_MAINTENANCE,
-                title = "AGY Go 维护模式（配置与容器）",
-                summary = "files/ · 仅停机抢修",
+                title = AppLocale.tr("AGY Go 维护模式（配置与容器）", "AGY Go Maintenance Mode (Config & Containers)", ctx),
+                summary = AppLocale.tr("files/ · 仅停机抢修", "files/ · Offline recovery only", ctx),
                 dir = ctx.filesDir,
             )
         }
@@ -300,9 +304,13 @@ class AgyDocumentsProvider : DocumentsProvider() {
             flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
         }
         val displayName = when {
-            isRoot && rootId == ROOT_WORKSPACE -> "AGY Go 工作区"
-            isRoot && rootId == ROOT_HOME -> "AGY Go 主目录"
-            isRoot && rootId == ROOT_MAINTENANCE -> "AGY Go 维护模式（配置与容器）"
+            isRoot && rootId == ROOT_WORKSPACE -> AppLocale.tr("AGY Go 工作区", "AGY Go Workspace", context)
+            isRoot && rootId == ROOT_HOME -> AppLocale.tr("AGY Go 主目录", "AGY Go Home", context)
+            isRoot && rootId == ROOT_MAINTENANCE -> AppLocale.tr(
+                "AGY Go 维护模式（配置与容器）",
+                "AGY Go Maintenance Mode (Config & Containers)",
+                context,
+            )
             else -> file.name
         }
         cursor.newRow().apply {

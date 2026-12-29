@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/plugin_detail_state.dart';
 import '../chat/chat_content_opener.dart';
 import '../theme/theme.dart';
@@ -479,7 +480,9 @@ class _PluginReadmeImageState extends ConsumerState<PluginReadmeImage> {
           openChatImageBytes(
             context,
             bytes,
-            title: widget.alt.isNotEmpty ? widget.alt : '图片预览',
+            title: widget.alt.isNotEmpty
+                ? widget.alt
+                : context.tr('图片预览', 'Image Preview'),
           ),
         ),
         child: ClipRRect(
@@ -512,7 +515,9 @@ class _PluginReadmeImageState extends ConsumerState<PluginReadmeImage> {
             Icon(AppIcons.gallery, size: 22, color: dsh.textTertiary),
             const SizedBox(height: 6),
             Text(
-              widget.alt.isNotEmpty ? widget.alt : '图片加载受限',
+              widget.alt.isNotEmpty
+                  ? widget.alt
+                  : context.tr('图片加载受限', 'Image unavailable'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -537,7 +542,9 @@ class _PluginReadmeImageState extends ConsumerState<PluginReadmeImage> {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              widget.alt.isNotEmpty ? widget.alt : '图片暂不可用',
+              widget.alt.isNotEmpty
+                  ? widget.alt
+                  : context.tr('图片暂不可用', 'Image unavailable'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(

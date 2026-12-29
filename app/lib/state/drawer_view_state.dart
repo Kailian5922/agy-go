@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import 'chat_state.dart';
 import 'hosts_state.dart';
 import 'phone_state.dart';
@@ -525,10 +526,10 @@ enum DrawerFilter {
   unread;
 
   String get label => switch (this) {
-    all => '全部',
-    running => '运行中',
-    pending => '待确认',
-    unread => '未读',
+    all => tr('全部', 'All'),
+    running => tr('运行中', 'Running'),
+    pending => tr('待确认', 'Pending'),
+    unread => tr('未读', 'Unread'),
   };
 }
 
@@ -583,7 +584,7 @@ final drawerSelectionProvider =
 enum PendingKind {
   approval;
 
-  String get label => '待确认';
+  String get label => tr('待确认', 'Pending');
 }
 
 /// Session id → pending user interaction (tool permission or phone approval).
@@ -742,11 +743,11 @@ SessionDay sessionDayOf(DateTime at, DateTime now) {
   return SessionDay.earlier;
 }
 
-const sessionDayLabels = <SessionDay, String>{
-  SessionDay.today: '今天',
-  SessionDay.yesterday: '昨天',
-  SessionDay.thisWeek: '本周',
-  SessionDay.earlier: '更早',
+Map<SessionDay, String> get sessionDayLabels => <SessionDay, String>{
+  SessionDay.today: tr('今天', 'Today'),
+  SessionDay.yesterday: tr('昨天', 'Yesterday'),
+  SessionDay.thisWeek: tr('本周', 'This Week'),
+  SessionDay.earlier: tr('更早', 'Earlier'),
 };
 
 /// Returns the owning workspace ID of [session] using longest-prefix matching

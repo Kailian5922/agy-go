@@ -9,6 +9,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import '../ui/chat/tool_format.dart';
 import 'chat_state.dart';
 import 'phone_state.dart';
@@ -132,28 +133,28 @@ class RunActivity {
   var detailIsCode = false;
   switch (kind) {
     case AcpToolKind.execute:
-      verb = '跑';
+      verb = tr('跑', 'Run');
       detailIsCode = true;
     case AcpToolKind.read:
-      verb = '读';
+      verb = tr('读', 'Read');
       detailIsCode = true;
     case AcpToolKind.edit:
-      verb = '改';
+      verb = tr('改', 'Edit');
       detailIsCode = true;
     case AcpToolKind.delete:
-      verb = '删';
+      verb = tr('删', 'Del');
       detailIsCode = true;
     case AcpToolKind.move:
-      verb = '移';
+      verb = tr('移', 'Move');
       detailIsCode = true;
     case AcpToolKind.search:
-      verb = '搜';
+      verb = tr('搜', 'Search');
     case AcpToolKind.fetch:
-      verb = '查';
+      verb = tr('查', 'Fetch');
     case AcpToolKind.think:
-      verb = '想';
+      verb = tr('想', 'Think');
     case AcpToolKind.switchMode:
-      verb = '切换';
+      verb = tr('切换', 'Switch');
     case AcpToolKind.other:
       verb = '';
   }
@@ -172,7 +173,9 @@ class RunActivity {
   }
   if (detail.isEmpty) {
     return (
-      verb: fullLabel.isNotEmpty ? '$fullLabel$suffix' : '执行工具$suffix',
+      verb: fullLabel.isNotEmpty
+          ? '$fullLabel$suffix'
+          : '${tr('执行工具', 'Running tool')}$suffix',
       detail: '',
       detailIsCode: false,
     );
@@ -222,7 +225,9 @@ RunActivity? resolveRunActivity({
   if (!isBusy && !hasPendingApproval) {
     if (totalPlan == 0) return null;
     final allDone = donePlan >= totalPlan;
-    final label = allDone ? '计划完成' : '计划进度';
+    final label = allDone
+        ? tr('计划完成', 'Plan done')
+        : tr('计划进度', 'Plan progress');
     return RunActivity(
       kind: allDone ? RunActivityKind.planDone : RunActivityKind.planProgress,
       verb: label,
@@ -267,7 +272,7 @@ RunActivity? resolveRunActivity({
   if (isStopping) {
     return build(
       kind: RunActivityKind.stopping,
-      verb: '正在停止…',
+      verb: tr('正在停止…', 'Stopping…'),
       tone: TurnHealthTone.active,
     );
   }
@@ -283,16 +288,18 @@ RunActivity? resolveRunActivity({
     final clean = pendingLabel.trim();
     return build(
       kind: RunActivityKind.approval,
-      verb: '等你确认',
+      verb: tr('等你确认', 'Needs approval'),
       detail: clean,
-      pillText: clean.isNotEmpty ? '等你确认 · $clean' : '等你确认',
+      pillText: clean.isNotEmpty
+          ? tr('等你确认 · $clean', 'Needs approval · $clean')
+          : tr('等你确认', 'Needs approval'),
       tone: TurnHealthTone.waitingApproval,
     );
   }
 
   // 3. Transient network / 429 retry
   if (activeRetry != null || livePhase == TurnLivePhase.retrying) {
-    final label = activeRetry?.compactPillLabel() ?? '重试中…';
+    final label = activeRetry?.compactPillLabel() ?? tr('重试中…', 'Retrying…');
     return build(
       kind: RunActivityKind.retrying,
       verb: label,
@@ -340,9 +347,13 @@ RunActivity? resolveRunActivity({
     final heading = (latestAssistantThoughtHeadline(lastAssistant) ?? '').trim();
     return build(
       kind: RunActivityKind.thinking,
-      verb: heading.isNotEmpty ? '思考' : '思考中',
+      verb: heading.isNotEmpty
+          ? tr('思考', 'Thinking')
+          : tr('思考中', 'Thinking'),
       detail: heading,
-      pillText: heading.isNotEmpty ? '思考 · $heading' : '思考中',
+      pillText: heading.isNotEmpty
+          ? tr('思考 · $heading', 'Thinking · $heading')
+          : tr('思考中', 'Thinking'),
       tone: TurnHealthTone.active,
     );
   }
@@ -351,7 +362,7 @@ RunActivity? resolveRunActivity({
   if (livePhase == TurnLivePhase.responding) {
     return build(
       kind: RunActivityKind.responding,
-      verb: '回复中',
+      verb: tr('回复中', 'Responding'),
       tone: TurnHealthTone.active,
     );
   }
@@ -400,15 +411,19 @@ RunActivity? resolveRunActivity({
   if (gapHint.isNotEmpty) {
     return build(
       kind: RunActivityKind.waiting,
-      verb: inline ? '等待响应' : '等待引擎响应',
+      verb: inline
+          ? tr('等待响应', 'Waiting')
+          : tr('等待引擎响应', 'Waiting for engine'),
       detail: gapHint,
-      pillText: inline ? gapHint : '等待响应 · $gapHint',
+      pillText: inline ? gapHint : tr('等待响应 · $gapHint', 'Waiting · $gapHint'),
       tone: TurnHealthTone.active,
     );
   }
   return build(
     kind: RunActivityKind.waiting,
-    verb: inline ? '等待响应…' : '等待引擎响应…',
+    verb: inline
+        ? tr('等待响应…', 'Waiting…')
+        : tr('等待引擎响应…', 'Waiting for engine…'),
     tone: TurnHealthTone.active,
   );
 }
@@ -428,35 +443,35 @@ String derivePostToolGapHint(AcpToolCall lastTool, {String? workspaceCwd}) {
   ).hasMatch(rawCmd);
 
   if (effectiveStatus == AcpToolStatus.failed) {
-    if (isTestCmd) return '测试失败，正在排查';
-    return '上一步工具失败，正在分析原因';
+    if (isTestCmd) return tr('测试失败，正在排查', 'Tests failed, investigating');
+    return tr('上一步工具失败，正在分析原因', 'Previous tool failed, analyzing');
   }
 
   if (lastTool.status == AcpToolStatus.cancelled) {
-    return '工具已取消，等待下一步';
+    return tr('工具已取消，等待下一步', 'Tool cancelled, awaiting next step');
   }
 
   if (lastTool.kind == AcpToolKind.execute) {
-    if (isTestCmd) return '测试已跑完，整理结果';
-    if (rawCmd.contains('git commit')) return '已提交更改，继续处理';
-    if (rawCmd.contains('git push')) return '已推送远端，继续处理';
+    if (isTestCmd) return tr('测试已跑完，整理结果', 'Tests finished, summarizing');
+    if (rawCmd.contains('git commit')) return tr('已提交更改，继续处理', 'Changes committed, continuing');
+    if (rawCmd.contains('git push')) return tr('已推送远端，继续处理', 'Pushed to remote, continuing');
     if (RegExp(
       r'\b(?:npm\s+(?:i|install)|pnpm\s+(?:i|install|add)|yarn\s+(?:install|add)|pip\s+install|flutter\s+pub\s+get|dart\s+pub\s+get|cargo\s+(?:build|add)|apt(?:-get)?\s+install)\b',
     ).hasMatch(rawCmd)) {
-      return '依赖处理完成，继续中';
+      return tr('依赖处理完成，继续中', 'Dependencies ready, continuing');
     }
-    return '命令已返回，分析输出中';
+    return tr('命令已返回，分析输出中', 'Command finished, analyzing output');
   }
 
   switch (lastTool.kind) {
     case AcpToolKind.edit:
     case AcpToolKind.delete:
     case AcpToolKind.move:
-      return '文件改动完成，整理下一步';
+      return tr('文件改动完成，整理下一步', 'Files updated, planning next step');
     case AcpToolKind.read:
     case AcpToolKind.search:
     case AcpToolKind.fetch:
-      return '已读取上下文，组织思路';
+      return tr('已读取上下文，组织思路', 'Context read, organizing thoughts');
     default:
       return '';
   }

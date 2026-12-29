@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../share/conversation_export.dart';
 import '../../state/chat_state.dart';
 import '../../state/hosts_state.dart';
@@ -50,13 +51,20 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
         : transcript.items;
 
     return AppPage.list(
-      title: _replaying != null ? '对话回放' : '分享与回放',
-      subtitle: const Text('所有导出内容均自动脱敏密钥与个人凭据'),
+      title: _replaying != null
+          ? context.tr('对话回放', 'Chat Replay')
+          : context.tr('分享与回放', 'Share & Replay'),
+      subtitle: Text(
+        context.tr(
+          '所有导出内容均自动脱敏密钥与个人凭据',
+          'Secrets and credentials are automatically redacted',
+        ),
+      ),
       actions: [
         if (_replaying != null)
           GlassIconButton(
             icon: AppIcons.close,
-            tooltip: '退出回放',
+            tooltip: context.tr('退出回放', 'Exit replay'),
             onPressed: () => setState(() => _replaying = null),
           ),
       ],
@@ -75,7 +83,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                 child: Row(
                   children: [
                     Text(
-                      '回放进度：$_replayStep / ${transcript.items.length}',
+                      context.tr(
+                        '回放进度：$_replayStep / ${transcript.items.length}',
+                        'Replay: $_replayStep / ${transcript.items.length}',
+                      ),
                       style: AppType.tabular(theme.textTheme.labelLarge!),
                     ),
                     const Spacer(),
@@ -126,7 +137,7 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                               ? ConversationExport.redactSecrets(
                                   transcript.title!,
                                 )
-                              : 'AGY Go 对话分享卡',
+                              : context.tr('AGY Go 对话分享卡', 'AGY Go Share Card'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleSmall,
@@ -145,7 +156,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                   const SizedBox(height: 12),
                   if (visibleItems.isEmpty)
                     Text(
-                      '当前会话暂无内容，发起对话或导入回放 JSON 后即可生成分享卡。',
+                      context.tr(
+                        '当前会话暂无内容，发起对话或导入回放 JSON 后即可生成分享卡。',
+                        'No messages yet. Start a chat or import a replay JSON.',
+                      ),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: dsh.textTertiary,
                       ),
@@ -175,12 +189,16 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                                           attachments
                                               .map(
                                                 (a) => switch (a) {
-                                                  AcpImageBlock() => '[图片]',
+                                                  AcpImageBlock() =>
+                                                    context.tr('[图片]', '[Image]'),
                                                   AcpResourceLinkBlock(
                                                     :final title,
                                                     :final name,
                                                   ) =>
-                                                    '[附件: ${title ?? name}]',
+                                                    context.tr(
+                                                      '[附件: ${title ?? name}]',
+                                                      '[Attachment: ${title ?? name}]',
+                                                    ),
                                                   AcpTextBlock(:final text) =>
                                                     text,
                                                 },
@@ -207,7 +225,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 4),
                                     child: Text(
-                                      '执行了 ${toolCalls.length} 次工具调用',
+                                      context.tr(
+                                        '执行了 ${toolCalls.length} 次工具调用',
+                                        '${toolCalls.length} tool call(s)',
+                                      ),
                                       style: theme.textTheme.labelSmall
                                           ?.copyWith(color: dsh.textTertiary),
                                     ),
@@ -228,7 +249,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                       Icon(AppIcons.redacted, size: 13, color: dsh.success),
                       const SizedBox(width: 4),
                       Text(
-                        'Generated by AGY Go · 已自动脱敏凭据',
+                        context.tr(
+                          'Generated by AGY Go · 已自动脱敏凭据',
+                          'Generated by AGY Go · Redacted',
+                        ),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: dsh.textTertiary,
                         ),
@@ -241,33 +265,35 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
           ),
         ),
         SettingsSection(
-          title: '导出与回放',
+          title: context.tr('导出与回放', 'Export & Replay'),
           children: [
             SettingsTile(
               icon: AppIcons.shareImage,
               tint: 0,
-              title: _capturing ? '正在生成 PNG…' : '生成 PNG 分享卡',
-              subtitle: '高清渲染并调用系统分享',
+              title: _capturing
+                  ? context.tr('正在生成 PNG…', 'Generating PNG…')
+                  : context.tr('生成 PNG 分享卡', 'Generate PNG card'),
+              subtitle: context.tr('高清渲染并调用系统分享', 'High-res image via system share'),
               onTap: _capturing ? null : _sharePngCard,
             ),
             SettingsTile(
               icon: AppIcons.shareText,
               tint: 4,
-              title: '复制脱敏 Markdown',
+              title: context.tr('复制脱敏 Markdown', 'Copy redacted Markdown'),
               onTap: () {
                 final md = ConversationExport.toMarkdown(
                   transcript,
                   hostLabel: hosts.activeLabel(),
                 );
                 Clipboard.setData(ClipboardData(text: md));
-                showBriefNotice(context, '已复制脱敏 Markdown');
+                showBriefNotice(context, context.tr('已复制脱敏 Markdown', 'Redacted Markdown copied'));
               },
             ),
             SettingsTile(
               icon: AppIcons.shareBundle,
               tint: 2,
-              title: '导出回放包 JSON',
-              subtitle: 'agy-go-replay/v1 格式',
+              title: context.tr('导出回放包 JSON', 'Export replay JSON'),
+              subtitle: context.tr('agy-go-replay/v1 格式', 'agy-go-replay/v1 format'),
               onTap: () async {
                 final jsonText = ConversationExport.toReplayJson(
                   transcript,
@@ -278,12 +304,12 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
                     bytes: Uint8List.fromList(utf8.encode(jsonText)),
                     filename: 'agy-replay.json',
                     mimeType: 'application/json',
-                    title: '导出 AGY Go 对话回放',
+                    title: context.tr('导出 AGY Go 对话回放', 'Export AGY Go Replay'),
                   );
                 } catch (_) {
                   await Clipboard.setData(ClipboardData(text: jsonText));
                   if (context.mounted) {
-                    showBriefNotice(context, '已复制 JSON 回放包');
+                    showBriefNotice(context, context.tr('已复制 JSON 回放包', 'Replay JSON copied'));
                   }
                 }
               },
@@ -291,8 +317,8 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
             SettingsTile(
               icon: AppIcons.replay,
               tint: 5,
-              title: '导入 JSON 回放',
-              subtitle: '粘贴回放包逐步重演对话过程',
+              title: context.tr('导入 JSON 回放', 'Import replay JSON'),
+              subtitle: context.tr('粘贴回放包逐步重演对话过程', 'Paste a replay bundle to step through'),
               onTap: _importReplayDialog,
             ),
           ],
@@ -321,10 +347,10 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
         bytes: data.buffer.asUint8List(),
         filename: 'agy-share-card.png',
         mimeType: 'image/png',
-        title: '分享 AGY Go 对话卡',
+        title: context.tr('分享 AGY Go 对话卡', 'Share AGY Go Card'),
       );
     } catch (e) {
-      if (mounted) showBriefNotice(context, '分享卡生成失败: $e');
+      if (mounted) showBriefNotice(context, context.tr('分享卡生成失败: $e', 'Failed to create card: $e'));
     } finally {
       if (mounted) setState(() => _capturing = false);
     }
@@ -344,7 +370,7 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
         _replayStep = parsed.items.isEmpty ? 0 : 1;
       });
     } catch (e) {
-      if (mounted) showBriefNotice(context, '无法解析回放包: $e');
+      if (mounted) showBriefNotice(context, context.tr('无法解析回放包: $e', 'Invalid replay JSON: $e'));
     }
   }
 }
@@ -368,22 +394,25 @@ class _ImportReplayDialogState extends State<_ImportReplayDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('导入对话回放 JSON'),
+      title: Text(context.tr('导入对话回放 JSON', 'Import Replay JSON')),
       content: TextField(
         controller: _ctrl,
         maxLines: 6,
-        decoration: const InputDecoration(
-          hintText: '粘贴 agy-go-replay/v1 格式的 JSON…',
+        decoration: InputDecoration(
+          hintText: context.tr(
+            '粘贴 agy-go-replay/v1 格式的 JSON…',
+            'Paste agy-go-replay/v1 JSON…',
+          ),
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(context.tr('取消', 'Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
-          child: const Text('开始回放'),
+          child: Text(context.tr('开始回放', 'Start replay')),
         ),
       ],
     );

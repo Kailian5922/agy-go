@@ -9,6 +9,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/phone_state.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
@@ -73,15 +74,15 @@ class _ToolCallCardState extends State<ToolCallCard> {
   }
 
   String _verb(AcpToolKind kind) => switch (kind) {
-    AcpToolKind.read => '读取',
-    AcpToolKind.edit => '编辑',
-    AcpToolKind.delete => '删除',
-    AcpToolKind.move => '移动',
-    AcpToolKind.search => '搜索',
-    AcpToolKind.execute => '运行',
-    AcpToolKind.fetch => '抓取',
-    AcpToolKind.think => '思考',
-    _ => '工具',
+    AcpToolKind.read => tr('读取', 'Read'),
+    AcpToolKind.edit => tr('编辑', 'Edit'),
+    AcpToolKind.delete => tr('删除', 'Delete'),
+    AcpToolKind.move => tr('移动', 'Move'),
+    AcpToolKind.search => tr('搜索', 'Search'),
+    AcpToolKind.execute => tr('运行', 'Run'),
+    AcpToolKind.fetch => tr('抓取', 'Fetch'),
+    AcpToolKind.think => tr('思考', 'Think'),
+    _ => tr('工具', 'Tool'),
   };
 
   IconData _icon(AcpToolKind kind) => switch (kind) {
@@ -148,10 +149,13 @@ class _ToolCallCardState extends State<ToolCallCard> {
         AcpTextBlock(:final text) => _formatBlockOutput(tc, text),
         AcpImageBlock(:final mimeType, :final uri) =>
           (uri != null && uri.isNotEmpty)
-              ? '[图片 ($mimeType): $uri]'
-              : '[图片: $mimeType]',
+              ? tr('[图片 ($mimeType): $uri]', '[Image ($mimeType): $uri]')
+              : tr('[图片: $mimeType]', '[Image: $mimeType]'),
         AcpResourceLinkBlock(:final uri, :final name, :final title) =>
-          '[资源: ${(title != null && title.isNotEmpty) ? title : name}] $uri',
+          tr(
+            '[资源: ${(title != null && title.isNotEmpty) ? title : name}] $uri',
+            '[Resource: ${(title != null && title.isNotEmpty) ? title : name}] $uri',
+          ),
       };
 
   Widget _buildContentBlockWidget(
@@ -170,7 +174,9 @@ class _ToolCallCardState extends State<ToolCallCard> {
         if (data.isNotEmpty) {
           final bytes = _decodeImageBytes(data);
           if (bytes != null) {
-            final label = tc.title.trim().isNotEmpty ? tc.title.trim() : '屏幕截图';
+            final label = tc.title.trim().isNotEmpty
+                ? tc.title.trim()
+                : context.tr('屏幕截图', 'Screenshot');
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => unawaited(
@@ -196,7 +202,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                         bytes,
                         fit: BoxFit.contain,
                         errorBuilder: (ctx, err, st) => Text(
-                          '[图片: $mimeType]',
+                          context.tr('[图片: $mimeType]', '[Image: $mimeType]'),
                           style: AppType.monoLabel(color: dsh.textTertiary),
                         ),
                       ),
@@ -213,18 +219,18 @@ class _ToolCallCardState extends State<ToolCallCard> {
                               color: Colors.black.withValues(alpha: 0.52),
                               borderRadius: BorderRadius.circular(999),
                             ),
-                            child: const Row(
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
+                                const Icon(
                                   AppIcons.preview,
                                   size: 12,
                                   color: Colors.white,
                                 ),
-                                SizedBox(width: 3),
+                                const SizedBox(width: 3),
                                 Text(
-                                  '放大',
-                                  style: TextStyle(
+                                  context.tr('放大', 'Zoom'),
+                                  style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 10,
                                     fontWeight: FontWeight.w600,
@@ -254,7 +260,10 @@ class _ToolCallCardState extends State<ToolCallCard> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '[图片: $mimeType] $uri',
+                      context.tr(
+                        '[图片: $mimeType] $uri',
+                        '[Image: $mimeType] $uri',
+                      ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: AppType.monoSmall(color: scheme.primary),
@@ -266,7 +275,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
           );
         }
         return Text(
-          '[图片: $mimeType]',
+          context.tr('[图片: $mimeType]', '[Image: $mimeType]'),
           style: AppType.monoLabel(color: dsh.textTertiary),
         );
       case AcpResourceLinkBlock(:final uri, :final name, :final title):
@@ -320,7 +329,10 @@ class _ToolCallCardState extends State<ToolCallCard> {
                   GestureDetector(
                     onTap: () {
                       Clipboard.setData(ClipboardData(text: uri));
-                      showBriefNotice(context, '已复制链接');
+                      showBriefNotice(
+                        context,
+                        context.tr('已复制链接', 'Link copied'),
+                      );
                     },
                     child: Padding(
                       padding: const EdgeInsets.all(2),
@@ -429,7 +441,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                 Icon(AppIcons.approval, size: 11, color: dsh.warning),
                 const SizedBox(width: 3),
                 Text(
-                  '待确认',
+                  context.tr('待确认', 'Approval'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: dsh.warning,
                     fontWeight: FontWeight.w600,
@@ -625,7 +637,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                               ),
                               const SizedBox(width: 3),
                               Text(
-                                '看屏 #${activeVirtualDisplay.displayId}',
+                                context.tr('看屏 #${activeVirtualDisplay.displayId}', 'Screen #${activeVirtualDisplay.displayId}'),
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: scheme.primary,
                                   fontWeight: FontWeight.w600,
@@ -763,7 +775,10 @@ class _ToolCallCardState extends State<ToolCallCard> {
                                     Clipboard.setData(
                                       ClipboardData(text: copyPath),
                                     );
-                                    showBriefNotice(context, '已复制路径');
+                                    showBriefNotice(
+                                      context,
+                                      context.tr('已复制路径', 'Path copied'),
+                                    );
                                   },
                                   child: Icon(
                                     AppIcons.copy,
@@ -816,7 +831,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                         AcpTerminalToolContent(:final terminalId) => Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            '终端会话 #$terminalId',
+                            context.tr('终端会话 #$terminalId', 'Terminal #$terminalId'),
                             style: AppType.monoLabel(color: dsh.textTertiary),
                           ),
                         ),
@@ -849,7 +864,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                               ),
                               icon: const Icon(AppIcons.preview, size: 14),
                               label: Text(
-                                '查看虚拟屏 #${activeVirtualDisplay.displayId}',
+                                context.tr('查看虚拟屏 #${activeVirtualDisplay.displayId}', 'View Display #${activeVirtualDisplay.displayId}'),
                               ),
                               onPressed: () => widget.onOpenVirtualDisplay!(
                                 activeVirtualDisplay.displayId,
@@ -865,7 +880,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                                 ),
                               ),
                               icon: const Icon(AppIcons.diff, size: 14),
-                              label: const Text('全屏 Diff'),
+                              label: Text(context.tr('全屏 Diff', 'Full Diff')),
                               onPressed: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
                                   builder: (_) => DiffViewerPage.fromToolCall(
@@ -885,7 +900,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                                 ),
                               ),
                               icon: const Icon(AppIcons.openExternal, size: 14),
-                              label: const Text('完整输出'),
+                              label: Text(context.tr('完整输出', 'Full Output')),
                               onPressed: () {
                                 final fullText = nonDiffBlocks.isNotEmpty
                                     ? nonDiffBlocks
@@ -989,7 +1004,7 @@ class _CompactLiveDiffPreview extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 3),
             child: Text(
-              '… 还有 $remaining 行改动，点击展开',
+              context.tr('… 还有 $remaining 行改动，点击展开', '… $remaining more lines, tap to expand'),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: dsh.textTertiary,
                 fontSize: 10.5,
@@ -1063,7 +1078,7 @@ class _DiffWell extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                '… 已折叠其余 $hiddenCount 行，点「全屏 Diff」流畅浏览全部变更',
+                context.tr('… 已折叠其余 $hiddenCount 行，点「全屏 Diff」流畅浏览全部变更', '… $hiddenCount lines collapsed, tap Full Diff to view all'),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: dsh.textTertiary,
                 ),

@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.R
+import io.github.kailian5922.agy_go.i18n.AppLocale
 
 /**
  * Native Android Live Activity / capsule notification controller (channel [CHANNEL], id [ID]).
@@ -114,10 +115,10 @@ object LiveActivity {
         }
         val preview = LiveContent(
             kind = LiveContent.Kind.RUNNING,
-            title = "AGY Go 实时活动测试",
-            text = "正在验证状态栏胶囊 / 灵动岛显示效果",
-            chip = "测试中",
-            publicText = "AGY Go 实时活动测试",
+            title = AppLocale.tr("AGY Go 实时活动测试", "AGY Go Live Activity Test", ctx),
+            text = AppLocale.tr("正在验证状态栏胶囊 / 灵动岛显示效果", "Verifying status bar capsule / Dynamic Island display", ctx),
+            chip = AppLocale.tr("测试中", "Testing", ctx),
+            publicText = AppLocale.tr("AGY Go 实时活动测试", "AGY Go Live Activity Test", ctx),
             sinceMs = System.currentTimeMillis(),
             accentColor = accentColor,
             timeoutMs = 10_000L,
@@ -230,7 +231,7 @@ object LiveActivity {
 
     private fun post(ctx: Context, c: LiveContent) {
         val nm = nm(ctx)
-        ensureChannel(nm)
+        ensureChannel(ctx, nm)
         val color = c.accentColor ?: DEFAULT_ACCENT
         val timeout = c.timeoutMs ?: if (c.ending) ENDING_TIMEOUT_MS else TIMEOUT_MS
 
@@ -308,17 +309,21 @@ object LiveActivity {
         )
     }
 
-    private fun ensureChannel(nm: NotificationManager) {
+    private fun ensureChannel(ctx: Context, nm: NotificationManager) {
         if (nm.getNotificationChannel(CHANNEL) != null) return
         // IMPORTANCE_DEFAULT is required for Live Update / island promotion; silent so updates
         // never chime or vibrate.
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL,
-                "实时活动（胶囊通知）",
+                AppLocale.tr("实时活动（胶囊通知）", "Live Activity (Capsule)", ctx),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "任务运行、等待审批与手机操控时，在状态栏胶囊 / 灵动岛 / 流体云中实时展示进度"
+                description = AppLocale.tr(
+                    "任务运行、等待审批与手机操控时，在状态栏胶囊 / 灵动岛 / 流体云中实时展示进度",
+                    "Show live progress in the status bar capsule / Dynamic Island during tasks, approvals, and phone control",
+                    ctx,
+                )
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)

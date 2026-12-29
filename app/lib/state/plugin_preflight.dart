@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import '../runtime/runtime_models.dart';
 import 'agy_config_state.dart';
 import 'plugin_marketplace_state.dart';
@@ -153,7 +154,7 @@ String buildAptInstallCommand(Iterable<String> tools) {
   final pkgList = pkgs.join(' ');
   return 'apt-get update && '
       'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgList && '
-      'echo "=== 插件运行库安装完成 ==="';
+      'echo "=== ${tr('插件运行库安装完成', 'Plugin runtime tools installed')} ==="';
 }
 
 /// Builds a shell command that installs any combination of `apt-get` tools and
@@ -186,7 +187,9 @@ String buildRuntimeToolsInstallCommand(Iterable<String> tools) {
     );
   }
   steps.add('curl -LsSf https://astral.sh/uv/install.sh | sh');
-  steps.add('echo "=== 插件运行库安装完成 ==="');
+  steps.add(
+    'echo "=== ${tr('插件运行库安装完成', 'Plugin runtime tools installed')} ==="',
+  );
   return steps.join(' && ');
 }
 
@@ -381,12 +384,12 @@ Future<int> installRuntimeToolsInContainer({
   Duration timeout = const Duration(minutes: 6),
 }) async {
   if (cancelToken?.isCancelled == true) {
-    onLog?.call('已停止运行库安装。');
+    onLog?.call(tr('已停止运行库安装。', 'Runtime tool installation stopped.'));
     return kRuntimeToolInstallCancelledExitCode;
   }
   final home = (runtime.homePath ?? '').trim().replaceAll(RegExp(r'/+$'), '');
   if (home.isEmpty) {
-    onLog?.call('本地运行环境尚未就绪。');
+    onLog?.call(tr('本地运行环境尚未就绪。', 'Local runtime is not ready.'));
     return -1;
   }
   final shellCmd = buildRuntimeToolsInstallCommand(tools);
@@ -503,7 +506,9 @@ Future<int> installRuntimeToolsInContainer({
         'LD_LIBRARY_PATH': runtime.prootLibPath!,
     };
   } else {
-    onLog?.call('当前运行模式不支持自动安装运行库，请先切换为 Appine Debian 13 或 PRoot Ubuntu。');
+    onLog?.call(
+      tr('当前运行模式不支持自动安装运行库，请先切换为 Appine Debian 13 或 PRoot Ubuntu。', 'Auto-installing runtime tools is not supported in this mode. Switch to Appine Debian 13 or PRoot Ubuntu first.'),
+    );
     return -1;
   }
 
@@ -533,12 +538,19 @@ Future<int> installRuntimeToolsInContainer({
       timeout,
       onTimeout: () {
         proc.kill(ProcessSignal.sigterm);
-        onLog?.call('安装超时，请稍后重试或改用终端执行。');
+        onLog?.call(
+          tr('安装超时，请稍后重试或改用终端执行。', 'Installation timed out. Retry later or run it in Terminal.'),
+        );
         return -1;
       },
     );
     if (cancelToken?.isCancelled == true) {
-      onLog?.call('=== 已手动停止运行库安装 ===');
+      onLog?.call(
+        tr(
+          '=== 已手动停止运行库安装 ===',
+          '=== Runtime tool installation stopped ===',
+        ),
+      );
       return kRuntimeToolInstallCancelledExitCode;
     }
     return code;
@@ -603,11 +615,11 @@ enum PluginReadinessLevel {
   desktopOnly;
 
   String get badge => switch (this) {
-    PluginReadinessLevel.ready => '已就绪',
-    PluginReadinessLevel.needsAuth => '待登录授权',
-    PluginReadinessLevel.needsCredentials => '待配置凭据',
-    PluginReadinessLevel.missingDeps => '缺少运行库',
-    PluginReadinessLevel.desktopOnly => '桌面端专属',
+    PluginReadinessLevel.ready => tr('已就绪', 'Ready'),
+    PluginReadinessLevel.needsAuth => tr('待登录授权', 'Sign-In Needed'),
+    PluginReadinessLevel.needsCredentials => tr('待配置凭据', 'Credentials Needed'),
+    PluginReadinessLevel.missingDeps => tr('缺少运行库', 'Missing Deps'),
+    PluginReadinessLevel.desktopOnly => tr('桌面端专属', 'Desktop Only'),
   };
 }
 
@@ -834,19 +846,19 @@ Future<PluginPreflightReport> runPluginPreflight({
                 (credSpec.savedValues[v.name] ?? v.defaultValue).trim().isEmpty,
           )
           .map((v) => v.name)
-          .join('、');
+          .join(tr('、', ', '));
       checks.add(
         PluginPreflightCheckItem(
           tone: PluginPreflightCheckTone.warn,
-          title: '尚有必填凭据/变量未填写',
-          detail: '请填写：$missingVars',
+          title: tr('尚有必填凭据/变量未填写', 'Required credentials/variables missing'),
+          detail: tr('请填写：$missingVars', 'Please fill in: $missingVars'),
         ),
       );
     } else {
       checks.add(
-        const PluginPreflightCheckItem(
+        PluginPreflightCheckItem(
           tone: PluginPreflightCheckTone.ok,
-          title: '必填 API 密钥 / 变量已配置',
+          title: tr('必填 API 密钥 / 变量已配置', 'Required API keys / variables configured'),
         ),
       );
     }
@@ -857,13 +869,13 @@ Future<PluginPreflightReport> runPluginPreflight({
       if (srv.authorized) {
         final detail = srv.supportsCliOAuth
             ? (srv.accountEmail.isNotEmpty
-                  ? 'Google 账号 ${srv.accountEmail} 已授权，CLI 组件已对齐'
-                  : 'CLI OAuth 授权已就绪')
-            : 'OAuth 令牌有效，已自动挂载至对话会话';
+                  ? tr('Google 账号 ${srv.accountEmail} 已授权，CLI 组件已对齐', 'Google account ${srv.accountEmail} authorized; CLI component ready')
+                  : tr('CLI OAuth 授权已就绪', 'CLI OAuth authorization ready'))
+            : tr('OAuth 令牌有效，已自动挂载至对话会话', 'OAuth token valid and auto-mounted to chat sessions');
         checks.add(
           PluginPreflightCheckItem(
             tone: PluginPreflightCheckTone.ok,
-            title: '${srv.serverKey} 已完成 OAuth 授权',
+            title: tr('${srv.serverKey} 已完成 OAuth 授权', '${srv.serverKey} OAuth authorized'),
             detail: detail,
           ),
         );
@@ -871,8 +883,8 @@ Future<PluginPreflightReport> runPluginPreflight({
         checks.add(
           PluginPreflightCheckItem(
             tone: PluginPreflightCheckTone.warn,
-            title: '${srv.serverKey} 尚未完成 OAuth 登录',
-            detail: '点击下方按钮在系统浏览器一键完成登录授权',
+            title: tr('${srv.serverKey} 尚未完成 OAuth 登录', '${srv.serverKey} OAuth sign-in required'),
+            detail: tr('点击下方按钮在系统浏览器一键完成登录授权', 'Tap below to sign in and authorize via system browser'),
           ),
         );
       }
@@ -884,18 +896,18 @@ Future<PluginPreflightReport> runPluginPreflight({
       checks.add(
         PluginPreflightCheckItem(
           tone: PluginPreflightCheckTone.ok,
-          title: 'MCP 工具服务已挂载 ($mountedMcpCount/$totalMcpCount)',
-          detail: '新开对话将自动注入此插件的全部 MCP 工具',
+          title: tr('MCP 工具服务已挂载 ($mountedMcpCount/$totalMcpCount)', 'MCP servers mounted ($mountedMcpCount/$totalMcpCount)'),
+          detail: tr('新开对话将自动注入此插件的全部 MCP 工具', 'New chats will automatically load all MCP tools from this plugin'),
         ),
       );
     } else if (!needsOAuth && !needsCredentials && missingTools.isEmpty) {
       checks.add(
         PluginPreflightCheckItem(
           tone: PluginPreflightCheckTone.info,
-          title: 'MCP 服务挂载进度 ($mountedMcpCount/$totalMcpCount)',
+          title: tr('MCP 服务挂载进度 ($mountedMcpCount/$totalMcpCount)', 'MCP server mount status ($mountedMcpCount/$totalMcpCount)'),
           detail: mountedMcpCount > 0
-              ? '部分 MCP 服务已就绪，其余由 agy 原生加载或需额外配置'
-              : '由 agy 原生插件加载器按需挂载',
+              ? tr('部分 MCP 服务已就绪，其余由 agy 原生加载或需额外配置', 'Some MCP servers are ready; others load natively via agy or need extra config')
+              : tr('由 agy 原生插件加载器按需挂载', 'Mounted on demand by the native agy plugin loader'),
         ),
       );
     }
@@ -906,20 +918,24 @@ Future<PluginPreflightReport> runPluginPreflight({
       checks.add(
         PluginPreflightCheckItem(
           tone: PluginPreflightCheckTone.ok,
-          title: '本地运行库依赖已齐备',
-          detail: '已检测到：${requiredTools.join('、')}',
+          title: tr('本地运行库依赖已齐备', 'Local runtime dependencies ready'),
+          detail: tr(
+            '已检测到：${requiredTools.join('、')}',
+            'Detected: ${requiredTools.join(', ')}',
+          ),
         ),
       );
     } else {
+      final missingJoined = missingTools.join(tr('、', ', '));
       checks.add(
         PluginPreflightCheckItem(
           tone: PluginPreflightCheckTone.warn,
-          title: '缺少运行库：${missingTools.join('、')}',
+          title: tr('缺少运行库：$missingJoined', 'Missing runtime tools: $missingJoined'),
           detail: toolchain.isLinuxContainer
               ? (hasAutoInstallableTool(missingTools)
-                    ? '点击下方按钮即可在容器内一键安装缺失依赖'
-                    : '容器内未检测到 ${missingTools.join('、')}，可在终端手动安装')
-              : '当前为原生 Bionic 模式，切换至 Appine Debian 13 后可一键安装运行库',
+                    ? tr('点击下方按钮即可在容器内一键安装缺失依赖', 'Tap below to auto-install missing dependencies in the container')
+                    : tr('容器内未检测到 $missingJoined，可在终端手动安装', '$missingJoined not found in container; install manually in Terminal'))
+              : tr('当前为原生 Bionic 模式，切换至 Appine Debian 13 后可一键安装运行库', 'Native Bionic mode active; switch to Appine Debian 13 to auto-install runtime tools'),
         ),
       );
     }
@@ -927,20 +943,20 @@ Future<PluginPreflightReport> runPluginPreflight({
 
   if (isDesktopOnly) {
     checks.add(
-      const PluginPreflightCheckItem(
+      PluginPreflightCheckItem(
         tone: PluginPreflightCheckTone.info,
-        title: '包含桌面端专属组件',
-        detail: '内置技能文档 (Skills) 与规则在手机端可用，但本地桌面桥接/GUI 需在电脑端运行',
+        title: tr('包含桌面端专属组件', 'Includes desktop-only components'),
+        detail: tr('内置技能文档 (Skills) 与规则在手机端可用，但本地桌面桥接/GUI 需在电脑端运行', 'Bundled Skills and Rules work on mobile, while desktop bridges/GUIs require a computer'),
       ),
     );
   }
 
   if (checks.isEmpty) {
     checks.add(
-      const PluginPreflightCheckItem(
+      PluginPreflightCheckItem(
         tone: PluginPreflightCheckTone.ok,
-        title: '纯技能/规则插件，免额外配置',
-        detail: '启用后即可在对话中直接使用内置斜杠命令与规范',
+        title: tr('纯技能/规则插件，免额外配置', 'Skills & rules plugin — no setup needed'),
+        detail: tr('启用后即可在对话中直接使用内置斜杠命令与规范', 'Once enabled, use its slash commands and guidelines directly in chat'),
       ),
     );
   }
@@ -950,23 +966,24 @@ Future<PluginPreflightReport> runPluginPreflight({
   final String summary;
   if (needsCredentials) {
     level = PluginReadinessLevel.needsCredentials;
-    summary = '需先填写必填 API 密钥或实例地址，保存后将自动挂载至对话。';
+    summary = tr('需先填写必填 API 密钥或实例地址，保存后将自动挂载至对话。', 'Enter the required API key or endpoint URL; it mounts to chat automatically once saved.');
   } else if (needsOAuth) {
     level = PluginReadinessLevel.needsAuth;
-    summary = '需先完成浏览器 OAuth 账号授权，授权后即可直接在对话中调用。';
+    summary = tr('需先完成浏览器 OAuth 账号授权，授权后即可直接在对话中调用。', 'Complete browser OAuth authorization first to use this plugin in chat.');
   } else if (missingTools.isNotEmpty) {
     level = PluginReadinessLevel.missingDeps;
+    final missingJoined = missingTools.join(tr('、', ', '));
     summary = toolchain.isLinuxContainer
-        ? '缺少 ${missingTools.join('、')} 运行库，点击下方按钮可一键安装。'
-        : '需要 ${missingTools.join('、')}，建议在「引擎」页切换为 Appine Debian 13 后一键安装。';
+        ? tr('缺少 $missingJoined 运行库，点击下方按钮可一键安装。', 'Missing runtime tools ($missingJoined). Tap below to install automatically.')
+        : tr('需要 $missingJoined，建议在「引擎」页切换为 Appine Debian 13 后一键安装。', 'Requires $missingJoined. Switch to Appine Debian 13 on the Engine page to auto-install.');
   } else if (isDesktopOnly) {
     level = PluginReadinessLevel.desktopOnly;
-    summary = '内置技能与规则已在手机端就绪；桌面端专属伴生工具需在电脑端使用。';
+    summary = tr('内置技能与规则已在手机端就绪；桌面端专属伴生工具需在电脑端使用。', 'Bundled Skills & Rules are ready on mobile; desktop companion tools require a computer.');
   } else {
     level = PluginReadinessLevel.ready;
     summary = totalMcpCount > 0
-        ? '运行环境、凭据与 MCP 服务已就绪，可直接在新对话中使用。'
-        : '运行环境与权限已就绪，可直接在新对话中使用。';
+        ? tr('运行环境、凭据与 MCP 服务已就绪，可直接在新对话中使用。', 'Runtime, credentials, and MCP servers are ready for new chats.')
+        : tr('运行环境与权限已就绪，可直接在新对话中使用。', 'Runtime and permissions are ready for new chats.');
   }
 
   return PluginPreflightReport(

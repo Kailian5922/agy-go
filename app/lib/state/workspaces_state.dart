@@ -8,6 +8,7 @@ import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'runtime_state.dart';
@@ -42,7 +43,11 @@ class WorkspaceItem {
   String get displayTitle {
     final t = title.trim();
     if (isDefault && (t.isEmpty || t == 'default-workspace')) {
-      return '默认工作区';
+      return tr('默认工作区', 'Default Workspace');
+    }
+    if (id == 'phone-storage' &&
+        (t.isEmpty || t == '手机存储' || t == 'Phone Storage')) {
+      return tr('手机存储', 'Phone Storage');
     }
     if (t.isNotEmpty) return t;
     final parts = path.split('/').where((p) => p.isNotEmpty).toList();
@@ -139,13 +144,17 @@ class WorkspacesState {
     final titled = pinned.isNotEmpty || grouped.isNotEmpty;
     return [
       if (pinned.isNotEmpty)
-        WorkspaceSection(WorkspaceSectionKind.pinned, '置顶', pinned),
+        WorkspaceSection(
+          WorkspaceSectionKind.pinned,
+          tr('置顶', 'Pinned'),
+          pinned,
+        ),
       for (final entry in grouped.entries)
         WorkspaceSection(WorkspaceSectionKind.group, entry.key, entry.value),
       if (rest.isNotEmpty)
         WorkspaceSection(
           WorkspaceSectionKind.rest,
-          titled ? '其他' : null,
+          titled ? tr('其他', 'Other') : null,
           rest,
         ),
     ];
@@ -334,7 +343,7 @@ class WorkspacesController extends Notifier<WorkspacesState> {
           WorkspaceItem(
             id: 'phone-storage',
             path: normStorage,
-            title: '手机存储',
+            title: tr('手机存储', 'Phone Storage'),
             createdAt: DateTime.now(),
           ),
         );
@@ -577,14 +586,21 @@ class PhoneStoragePreset {
   const PhoneStoragePreset({
     required this.id,
     required this.title,
+    this.titleEn,
     required this.relativePath,
     required this.subtitle,
+    this.subtitleEn,
   });
 
   final String id;
   final String title;
+  final String? titleEn;
   final String relativePath;
   final String subtitle;
+  final String? subtitleEn;
+
+  String get displayTitle => tr(title, titleEn ?? title);
+  String get displaySubtitle => tr(subtitle, subtitleEn ?? subtitle);
 
   String pathFor(String storageRoot) {
     final base = storageRoot.endsWith('/') && storageRoot.length > 1
@@ -594,12 +610,14 @@ class PhoneStoragePreset {
   }
 }
 
-const phoneStoragePresets = <PhoneStoragePreset>[
+final phoneStoragePresets = <PhoneStoragePreset>[
   PhoneStoragePreset(
     id: 'phone-storage',
-    title: '手机存储',
+    title: tr('手机存储', 'Phone storage'),
+    titleEn: 'Phone Storage',
     relativePath: '',
-    subtitle: '手机内部存储根目录',
+    subtitle: tr('手机内部存储根目录', 'Phone internal storage root'),
+    subtitleEn: 'Internal phone storage root',
   ),
 ];
 
@@ -636,16 +654,17 @@ String displayWorkspacePath(
 }) {
   final path = decodeWorkspacePath(rawPath);
   if (local) {
-    if (path == '/mnt/saf') return 'SAF 外部目录';
+    if (path == '/mnt/saf') return tr('SAF 外部目录', 'SAF External Folder');
     if (path.startsWith('/mnt/saf/')) {
       return 'SAF/${path.substring('/mnt/saf/'.length)}';
     }
-    if (path == storageRoot || path == '/sdcard') return '手机存储';
+    final phoneLabel = tr('手机存储', 'Phone Storage');
+    if (path == storageRoot || path == '/sdcard') return phoneLabel;
     if (path.startsWith('$storageRoot/')) {
-      return '手机存储/${path.substring(storageRoot.length + 1)}';
+      return '$phoneLabel/${path.substring(storageRoot.length + 1)}';
     }
     if (path.startsWith('/sdcard/')) {
-      return '手机存储/${path.substring('/sdcard/'.length)}';
+      return '$phoneLabel/${path.substring('/sdcard/'.length)}';
     }
     if (homePath != null && homePath.isNotEmpty) {
       if (path == '$homePath/workspace') return '~/workspace';

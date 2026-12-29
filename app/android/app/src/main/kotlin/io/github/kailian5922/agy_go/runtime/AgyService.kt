@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.R
 
@@ -300,11 +301,11 @@ class AgyService : Service() {
         private const val ACTION_SHUTDOWN_IDLE = "io.github.kailian5922.agy_go.ACTION_SHUTDOWN_IDLE"
         private const val EXTRA_TEXT = "text"
         private const val DEFAULT_RUNTIME_TEXT = "On-device Antigravity CLI is active"
-        private const val TURN_ONLY_TEXT = "模型任务后台运行中…"
-        private const val PHONE_ACTIVE_TEXT = "手机操控 / 虚拟屏后台运行中…"
-        private const val REMOTE_CONTROL_ACTIVE_TEXT = "官方网页版远程隧道运行中…"
-        private const val HUB_ACTIVE_TEXT = "本地官方网页版 (agy --hub) 运行中…"
-        private const val SILENT_AUDIO_TEXT = "强力防冻结保活运行中…"
+        private fun turnOnlyText() = AppLocale.tr("模型任务后台运行中…", "Model task running in background…")
+        private fun phoneActiveText() = AppLocale.tr("手机操控 / 虚拟屏后台运行中…", "Phone control / virtual display running…")
+        private fun remoteControlActiveText() = AppLocale.tr("官方网页版远程隧道运行中…", "Official web remote tunnel running…")
+        private fun hubActiveText() = AppLocale.tr("本地官方网页版 (agy --hub) 运行中…", "Local web Hub (agy --hub) running…")
+        private fun silentAudioText() = AppLocale.tr("强力防冻结保活运行中…", "Anti-freeze keep-alive running…")
         private const val WAKE_LOCK_TIMEOUT_MS = 45L * 60L * 1000L
         private const val NATIVE_TRAFFIC_WINDOW_MS = 90L * 1000L
         private const val NATIVE_TRAFFIC_THROTTLE_MS = 15L * 1000L
@@ -466,12 +467,12 @@ class AgyService : Service() {
             silentAudioEnabled && appInBackground && shouldHoldLocksLocked()
 
         private fun currentNotificationTextLocked(): String = when {
-            shouldPlaySilentAudioLocked() -> SILENT_AUDIO_TEXT
-            phoneControlActive -> PHONE_ACTIVE_TEXT
-            hubActive -> HUB_ACTIVE_TEXT
-            remoteControlActive -> REMOTE_CONTROL_ACTIVE_TEXT
+            shouldPlaySilentAudioLocked() -> silentAudioText()
+            phoneControlActive -> phoneActiveText()
+            hubActive -> hubActiveText()
+            remoteControlActive -> remoteControlActiveText()
             runtimeRunning -> runtimeNotificationText
-            else -> TURN_ONLY_TEXT
+            else -> turnOnlyText()
         }
 
         private fun syncLocksAndSilentAudioLocked(appCtx: Context) {

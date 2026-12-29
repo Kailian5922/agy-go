@@ -6,6 +6,7 @@ import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'runtime_state.dart';
@@ -117,7 +118,7 @@ class SessionsState {
     final auto = autoTitles[s.sessionId]?.trim();
     if (auto != null && auto.isNotEmpty) return auto;
     if (raw != null && raw.isNotEmpty) return raw;
-    return '新对话';
+    return tr('新对话', 'New Chat');
   }
 
   String effectiveCwdOf(AcpSessionInfo s) {

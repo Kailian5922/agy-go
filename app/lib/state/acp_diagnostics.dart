@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'session_controls.dart';
 
 /// Actionable diagnostic classes extracted from live `agy acp` stderr logs.
@@ -103,9 +104,8 @@ AcpDiagnosticHint? detectAcpDiagnostic(
     final clean = _cleanExcerpt(mcpTimeoutLine, apiKey: apiKey);
     return AcpDiagnosticHint(
       kind: AcpDiagnosticKind.pluginOrMcpTimeout,
-      title: '检测到插件或 MCP 加载超时',
-      detail:
-          '异常插件或 MCP 配置会拖慢对话响应，可一键安全备份并清理插件/MCP 配置（保留登录态与对话历史）。',
+      title: tr('检测到插件或 MCP 加载超时', 'Plugin or MCP Load Timeout Detected'),
+      detail: tr('异常插件或 MCP 配置会拖慢对话响应，可一键安全备份并清理插件/MCP 配置（保留登录态与对话历史）。', 'A broken plugin or MCP config can stall responses. Tap to safely back up and reset plugin/MCP settings (keeping your sign-in and chat history).'),
       signature: 'mcp_timeout:${launchMarker.hashCode}',
       excerpt: clean,
     );
@@ -117,7 +117,7 @@ AcpDiagnosticHint? detectAcpDiagnostic(
     final clean = _cleanExcerpt(raw, apiKey: apiKey);
     return AcpDiagnosticHint(
       kind: AcpDiagnosticKind.processCrash,
-      title: '本机 Antigravity 引擎异常中止',
+      title: tr('本机 Antigravity 引擎异常中止', 'Local Antigravity Engine Crashed'),
       detail: clean,
       signature: 'crash:${launchMarker.hashCode}:${clean.hashCode}',
       excerpt: clean,

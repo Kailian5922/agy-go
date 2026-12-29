@@ -1,3 +1,4 @@
+import '../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:agy_remote/agy_remote.dart';
@@ -166,24 +167,24 @@ String? detectHubCliError(String raw) {
   if ((lower.contains('unknown flag') ||
           lower.contains('flag provided but not defined')) &&
       lower.contains('hub')) {
-    return '当前主机的 agy CLI 版本暂不支持 --hub 本地网页版，请升级至 v1.6.0+。';
+    return tr('当前主机的 agy CLI 版本暂不支持 --hub 本地网页版，请升级至 v1.6.0+。', 'The agy CLI on this host doesn\'t support the --hub local web app yet. Please upgrade to v1.6.0+.');
   }
   if (lower.contains('address already in use') || lower.contains('eaddrinuse')) {
-    return '本地 Hub 端口被占用，请重试自动分配空闲端口。';
+    return tr('本地 Hub 端口被占用，请重试自动分配空闲端口。', 'The local Hub port is in use. Retry to auto-assign a free port.');
   }
   if (lower.contains('not signed in') ||
       lower.contains('not logged into antigravity') ||
       lower.contains('no oauth token')) {
-    return '尚未登录 Google 账号，请先完成 agy 登录。';
+    return tr('尚未登录 Google 账号，请先完成 agy 登录。', 'Not signed in to a Google account. Please sign in to agy first.');
   }
   if (lower.contains('command not found') || lower.contains('no such file')) {
-    return '未找到 agy 可执行文件，请检查主机安装路径。';
+    return tr('未找到 agy 可执行文件，请检查主机安装路径。', 'agy executable not found. Check the host install path.');
   }
   return null;
 }
 
 class HubState {
-  const HubState({
+  HubState({
     this.phase = HubPhase.stopped,
     this.localPort,
     this.remotePort,
@@ -192,8 +193,8 @@ class HubState {
     this.warning,
     this.logs = const [],
     this.isLocal = true,
-    this.hostLabel = '本机引擎',
-  });
+    String? hostLabel,
+  }) : hostLabel = hostLabel ?? tr('本机引擎', 'Local Engine');
 
   final HubPhase phase;
   final int? localPort;
@@ -496,7 +497,7 @@ class HubController extends Notifier<HubState> {
         .read(hubProvider.notifier)
         .ensureStarted(workingDir: workingDir);
     if (!started.ok) {
-      return HubEntryUrlResult(error: started.error ?? '启动本地官方网页版失败');
+      return HubEntryUrlResult(error: started.error ?? tr('启动本地官方网页版失败', 'Failed to start the local official web app'));
     }
 
     var port = started.port ?? container.read(hubProvider).localPort;
@@ -523,7 +524,7 @@ class HubController extends Notifier<HubState> {
           .restart(workingDir: workingDir);
       if (!restartRes.ok) {
         return HubEntryUrlResult(
-          error: restartRes.error ?? '重启本地 Hub 失败',
+          error: restartRes.error ?? tr('重启本地 Hub 失败', 'Failed to restart the local Hub'),
           restarted: true,
         );
       }
@@ -553,7 +554,7 @@ class HubController extends Notifier<HubState> {
 
     if (url == null || url.isEmpty) {
       return HubEntryUrlResult(
-        error: '未能获取本地官方网页版入口地址',
+        error: tr('未能获取本地官方网页版入口地址', 'Could not get the local official web app URL'),
         restarted: restarted,
       );
     }
@@ -596,7 +597,7 @@ class HubController extends Notifier<HubState> {
         .read(hubProvider.notifier)
         .ensureStarted(workingDir: workingDir);
     if (!started.ok) {
-      return HubEntryUrlResult(error: started.error ?? '启动本地官方网页版失败');
+      return HubEntryUrlResult(error: started.error ?? tr('启动本地官方网页版失败', 'Failed to start the local official web app'));
     }
 
     var port = started.port ?? container.read(hubProvider).localPort;
@@ -628,7 +629,7 @@ class HubController extends Notifier<HubState> {
           .restart(workingDir: workingDir);
       if (!restartRes.ok) {
         return HubEntryUrlResult(
-          error: restartRes.error ?? '重启本地 Hub 失败',
+          error: restartRes.error ?? tr('重启本地 Hub 失败', 'Failed to restart the local Hub'),
           restarted: true,
         );
       }
@@ -657,7 +658,7 @@ class HubController extends Notifier<HubState> {
 
     if (url == null || url.isEmpty) {
       return HubEntryUrlResult(
-        error: '未能获取本地官方网页版入口地址',
+        error: tr('未能获取本地官方网页版入口地址', 'Could not get the local official web app URL'),
         restarted: restarted,
       );
     }
@@ -689,7 +690,7 @@ class HubController extends Notifier<HubState> {
         await pendingStop;
       } catch (_) {}
       if (!container.read(hostsProvider).active.isLocal) {
-        return const HubStartResult.fail('已取消');
+        return HubStartResult.fail(tr('已取消', 'Cancelled'));
       }
     }
 
@@ -703,7 +704,7 @@ class HubController extends Notifier<HubState> {
         status = await container.read(runtimeChannelProvider).getStatus();
       } catch (_) {}
       if (!container.read(hostsProvider).active.isLocal) {
-        return const HubStartResult.fail('已取消');
+        return HubStartResult.fail(tr('已取消', 'Cancelled'));
       }
     }
     final hasInstalled =
@@ -714,11 +715,11 @@ class HubController extends Notifier<HubState> {
           _ => status.nativeInstalled,
         };
     if (!hasInstalled) {
-      const msg = '本机 Antigravity CLI 尚未安装，请先在「本机引擎」完成安装。';
+      final msg = tr('本机 Antigravity CLI 尚未安装，请先在「本机引擎」完成安装。', 'Local Antigravity CLI is not installed yet. Install it in "Local Engine" first.');
       if (ref.mounted) {
         state = state.copyWith(phase: HubPhase.error, error: msg);
       }
-      return const HubStartResult.fail(msg, needsEngineSetup: true);
+      return HubStartResult.fail(msg, needsEngineSetup: true);
     }
 
     if (!forceStart && status.hubPhase == HubPhase.running && status.hubPort != null) {
@@ -747,7 +748,7 @@ class HubController extends Notifier<HubState> {
           sawNonRunning = true;
           completer.complete(
             HubStartResult.fail(
-              next.hubError ?? '启动本地官方网页版失败',
+              next.hubError ?? tr('启动本地官方网页版失败', 'Failed to start the local official web app'),
               needsEngineSetup: true,
             ),
           );
@@ -787,12 +788,12 @@ class HubController extends Notifier<HubState> {
           }
           return HubStartResult.fail(
             latest.hubError ??
-                '等待本地 agy --hub 监听超时，请确认本机 agy CLI 已更新至 v1.6.0+ 并查看日志。',
+                tr('等待本地 agy --hub 监听超时，请确认本机 agy CLI 已更新至 v1.6.0+ 并查看日志。', 'Timed out waiting for local agy --hub to listen. Make sure the local agy CLI is v1.6.0+ and check the logs.'),
           );
         },
       );
     } catch (e) {
-      return HubStartResult.fail('启动本地官方网页版失败：$e');
+      return HubStartResult.fail(tr('启动本地官方网页版失败：$e', 'Failed to start the local official web app: $e'));
     } finally {
       sub.close();
     }
@@ -818,9 +819,9 @@ class HubController extends Notifier<HubState> {
     final conn = ref.read(activeConnectionProvider).value;
     final ssh = conn?.sshConnection;
     if (conn == null || conn.host != activeHost || ssh == null) {
-      const msg = 'SSH 主机尚未连接，请先等待远程连接就绪。';
+      final msg = tr('SSH 主机尚未连接，请先等待远程连接就绪。', 'SSH host not connected yet. Wait for the remote connection to be ready.');
       state = state.copyWith(phase: HubPhase.error, error: msg);
-      return const HubStartResult.fail(msg);
+      return HubStartResult.fail(msg);
     }
 
     final op = ++_sshOpSeq;
@@ -828,7 +829,12 @@ class HubController extends Notifier<HubState> {
       phase: HubPhase.starting,
       clearError: true,
       clearWarning: true,
-      logs: const ['[ssh-hub] 正在远端启动 agy --hub 并建立本地端口转发…'],
+      logs: [
+        tr(
+          '[ssh-hub] 正在远端启动 agy --hub 并建立本地端口转发…',
+          '[ssh-hub] Starting agy --hub on remote host and setting up local port forwarding…',
+        ),
+      ],
     );
 
     try {
@@ -838,7 +844,7 @@ class HubController extends Notifier<HubState> {
         timeout: timeout,
       );
       if (!ref.mounted || op != _sshOpSeq) {
-        return const HubStartResult.fail('已取消');
+        return HubStartResult.fail(tr('已取消', 'Cancelled'));
       }
 
       final combined = '${out.stdout}\n${out.stderr}';
@@ -851,7 +857,7 @@ class HubController extends Notifier<HubState> {
 
       final cliErr = detectHubCliError(combined);
       if (out.exitCode != 0) {
-        final msg = cliErr ?? '远端启动 agy --hub 失败（exit ${out.exitCode}）。';
+        final msg = cliErr ?? tr('远端启动 agy --hub 失败（exit ${out.exitCode}）。', 'Failed to start agy --hub on the remote host (exit ${out.exitCode}).');
         state = state.copyWith(
           phase: HubPhase.error,
           error: msg,
@@ -868,7 +874,7 @@ class HubController extends Notifier<HubState> {
       final tunnel = await ssh.openLocalPortForward(remotePort);
       if (!ref.mounted || op != _sshOpSeq) {
         await tunnel.close();
-        return const HubStartResult.fail('已取消');
+        return HubStartResult.fail(tr('已取消', 'Cancelled'));
       }
       _sshTunnel = tunnel;
 
@@ -884,7 +890,7 @@ class HubController extends Notifier<HubState> {
       );
 
       final portMismatchWarn = tunnel.localPort != remotePort
-          ? '本地端口 $remotePort 已被占用，当前改用 localhost:${tunnel.localPort} 转发；若远端网页鉴权出现 403，请先停止本机 Hub 后重试。'
+          ? tr('本地端口 $remotePort 已被占用，当前改用 localhost:${tunnel.localPort} 转发；若远端网页鉴权出现 403，请先停止本机 Hub 后重试。', 'Local port $remotePort is in use; forwarding via localhost:${tunnel.localPort} instead. If the remote web app shows 403, stop the local Hub and retry.')
           : null;
       state = state.copyWith(
         phase: HubPhase.running,
@@ -895,16 +901,19 @@ class HubController extends Notifier<HubState> {
         warning: cliErr ?? portMismatchWarn,
         logs: [
           ...redactedLogs,
-          '[ssh-hub] 已转发 localhost:${tunnel.localPort} -> 远端 127.0.0.1:$remotePort',
+          tr(
+            '[ssh-hub] 已转发 localhost:${tunnel.localPort} -> 远端 127.0.0.1:$remotePort',
+            '[ssh-hub] Forwarded localhost:${tunnel.localPort} -> remote 127.0.0.1:$remotePort',
+          ),
           if (portMismatchWarn != null) '[ssh-hub] $portMismatchWarn',
         ],
       );
       return HubStartResult.ok(port: tunnel.localPort, url: forwardedUrl);
     } catch (e) {
       if (!ref.mounted || op != _sshOpSeq) {
-        return const HubStartResult.fail('已取消');
+        return HubStartResult.fail(tr('已取消', 'Cancelled'));
       }
-      final msg = '建立 SSH 本地网页转发失败：$e';
+      final msg = tr('建立 SSH 本地网页转发失败：$e', 'Failed to set up SSH local web forwarding: $e');
       state = state.copyWith(phase: HubPhase.error, error: msg);
       return HubStartResult.fail(msg);
     }

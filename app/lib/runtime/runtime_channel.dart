@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../l10n/app_strings.dart';
 import 'runtime_models.dart';
 
 /// Platform channel bridge to Android's Kotlin `RuntimePlugin`.
@@ -485,9 +486,9 @@ class RuntimeChannel {
           if (entry.key is String) entry.key! as String: entry.value,
       };
     } on MissingPluginException {
-      return const {
+      return {
         'ok': false,
-        'error': '仅在 Android 设备的本机引擎上支持定时任务执行',
+        'error': tr('仅在 Android 设备的本机引擎上支持定时任务执行', 'Scheduled tasks are only supported on the Android Local Engine'),
       };
     }
   }

@@ -1,5 +1,6 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:acp_client/acp_client.dart';
@@ -49,7 +50,9 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
     final settings = ref.watch(settingsProvider);
     final runtime = ref.watch(localRuntimeProvider).status;
     final current = sessions.currentSession;
-    final title = current != null ? sessions.displayTitle(current) : '对话详情';
+    final title = current != null
+        ? sessions.displayTitle(current)
+        : context.tr('对话详情', 'Chat Details');
     final toolCalls = <AcpToolCall>[
       for (final item in chat.transcript.items)
         if (item is AssistantTranscriptItem) ...item.toolCalls,
@@ -102,7 +105,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
     }
 
     return AppPage.list(
-      title: '对话详情',
+      title: tr('对话详情', 'Chat details'),
       subtitle: Text(title),
       children: [
         Padding(
@@ -111,27 +114,27 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
             selected: _tab,
             onChanged: (v) => setState(() => _tab = v),
             segments: [
-              const PillSegment(0, '概览'),
-              PillSegment(1, plan.isEmpty ? '计划' : '计划(${plan.length})'),
-              PillSegment(2, '轨迹(${toolCalls.length})'),
+              PillSegment(0, tr('概览', 'Overview')),
+              PillSegment(1, plan.isEmpty ? tr('计划', 'Plan') : tr('计划(${plan.length})', 'Plan(${plan.length})')),
+              PillSegment(2, tr('轨迹(${toolCalls.length})', 'Trace(${toolCalls.length})')),
               PillSegment(3, 'Diff(${diffs.length})'),
             ],
           ),
         ),
         if (_tab == 0) ...[
           SettingsSection(
-            title: '基本信息',
+            title: tr('基本信息', 'Basics'),
             children: [
-              InfoRow(label: '标题', value: title),
-              InfoRow(label: '当前状态', value: liveStatusText ?? '空闲'),
+              InfoRow(label: tr('标题', 'Title'), value: title),
+              InfoRow(label: tr('当前状态', 'Current status'), value: liveStatusText ?? tr('空闲', 'Idle')),
               InfoRow(
-                label: '会话 ID',
-                value: chat.sessionId ?? '未创建',
+                label: tr('会话 ID', 'Session ID'),
+                value: chat.sessionId ?? tr('未创建', 'Not created'),
                 mono: true,
               ),
-              InfoRow(label: '主机', value: hosts.activeLabel()),
+              InfoRow(label: tr('主机', 'Host'), value: hosts.activeLabel()),
               InfoRow(
-                label: '工作区目录',
+                label: tr('工作区目录', 'Workspace folders'),
                 value: displayWorkspacePath(
                   chat.sessionCwd ?? ref.read(effectiveWorkingDirProvider),
                   local: hosts.active.isLocal,
@@ -142,28 +145,28 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
               ),
               if (chat.additionalDirectories.isNotEmpty)
                 InfoRow(
-                  label: '额外挂载目录',
+                  label: tr('额外挂载目录', 'Extra mounted folders'),
                   value: chat.additionalDirectories.join(', '),
                   mono: true,
                 ),
               InfoRow(
-                label: '执行 / 审批模式',
+                label: tr('执行 / 审批模式', 'Execution / approval mode'),
                 value: '${activeMode.label} · ${activePerm.label}',
               ),
               InfoRow(
-                label: '消息 / 工具数',
+                label: tr('消息 / 工具数', 'Messages / tools'),
                 value:
-                    '${chat.transcript.items.length} 条（含 ${toolCalls.length} 次工具调用）',
+                    tr('${chat.transcript.items.length} 条（含 ${toolCalls.length} 次工具调用）', '${chat.transcript.items.length} items (including ${toolCalls.length} tool calls)'),
               ),
             ],
           ),
           if (usage != null)
             SettingsSection(
-              title: '上下文与用量',
+              title: tr('上下文与用量', 'Context & usage'),
               children: [
                 if (usage.effectiveUsedTokens != null)
                   InfoRow(
-                    label: '已用上下文',
+                    label: tr('已用上下文', 'Context used'),
                     value: usage.sizeTokens != null && usage.sizeTokens! > 0
                         ? '${formatContextTokens(usage.effectiveUsedTokens!)} / ${formatContextTokens(usage.sizeTokens!)} (${formatContextPercent((usage.effectiveUsedTokens! / usage.sizeTokens!).clamp(0.0, 1.0))})'
                         : formatContextTokens(usage.effectiveUsedTokens!),
@@ -171,25 +174,25 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
                   ),
                 if (usage.inputTokens != null)
                   InfoRow(
-                    label: '本轮输入',
+                    label: tr('本轮输入', 'Input this turn'),
                     value: formatContextTokens(usage.inputTokens!),
                     mono: true,
                   ),
                 if (usage.outputTokens != null)
                   InfoRow(
-                    label: '本轮输出',
+                    label: tr('本轮输出', 'Output this turn'),
                     value: formatContextTokens(usage.outputTokens!),
                     mono: true,
                   ),
                 if (usage.thoughtTokens != null && usage.thoughtTokens! > 0)
                   InfoRow(
-                    label: '本轮思考',
+                    label: tr('本轮思考', 'Thinking this turn'),
                     value: formatContextTokens(usage.thoughtTokens!),
                     mono: true,
                   ),
                 if (usage.costAmount != null)
                   InfoRow(
-                    label: '估算费用',
+                    label: tr('估算费用', 'Estimated cost'),
                     value:
                         '${usage.costAmount!.toStringAsFixed(4)} ${usage.costCurrency ?? ''}'
                             .trim(),
@@ -198,7 +201,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
               ],
             ),
           ListPageCard(
-            title: '对当前对话操作',
+            title: tr('对当前对话操作', 'Actions on this chat'),
             children: [
               if (chat.isBusy || hasPendingApproval)
                 ListPageRow(
@@ -206,26 +209,26 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
                       ? AppIcons.approval
                       : AppIcons.running,
                   iconColor: hasPendingApproval ? dsh.warning : scheme.primary,
-                  title: '实时运行状态与日志',
-                  subtitle: liveStatusText ?? '查看当前轮次进度、速度与引擎输出',
+                  title: tr('实时运行状态与日志', 'Live run status & logs'),
+                  subtitle: liveStatusText ?? tr('查看当前轮次进度、速度与引擎输出', 'View current turn progress, speed and engine output'),
                   onTap: () => unawaited(showPlanAndActivitySheet(context, ref)),
                 ),
               ListPageRow(
                 icon: AppIcons.permissions,
-                title: '审批与执行模式',
+                title: tr('审批与执行模式', 'Approval & execution mode'),
                 subtitle: '${activeMode.label} · ${activePerm.label}',
                 onTap: () => unawaited(showApprovalModeSheet(context, ref)),
               ),
               ListPageRow(
                 icon: AppIcons.diagnostics,
-                title: '订阅额度与上下文用量',
-                subtitle: '查看 5 小时 / 周额度、窗口占比并执行 /compact',
+                title: tr('订阅额度与上下文用量', 'Subscription quota & context usage'),
+                subtitle: tr('查看 5 小时 / 周额度、窗口占比并执行 /compact', 'View 5-hour / weekly quota, window share and run /compact'),
                 onTap: () => unawaited(showContextUsageSheet(context, ref)),
               ),
               ListPageRow(
                 icon: AppIcons.files,
-                title: '打开工作区文件',
-                subtitle: '查看或编辑工作区目录内容',
+                title: tr('打开工作区文件', 'Open workspace files'),
+                subtitle: tr('查看或编辑工作区目录内容', 'View or edit workspace directory contents'),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const WorkspaceScreen(),
@@ -234,8 +237,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
               ),
               ListPageRow(
                 icon: AppIcons.terminal,
-                title: '打开终端',
-                subtitle: '本机 Shell 或 SSH PTY 交互终端',
+                title: tr('打开终端', 'Open terminal'),
+                subtitle: tr('本机 Shell 或 SSH PTY 交互终端', 'Local shell or SSH PTY terminal'),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const TerminalScreen(),
@@ -244,8 +247,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
               ),
               ListPageRow(
                 icon: AppIcons.share,
-                title: '分享长图 / 导出 / 回放',
-                subtitle: '自动脱敏密钥后生成图片或 Markdown',
+                title: tr('分享长图 / 导出 / 回放', 'Share image / export / replay'),
+                subtitle: tr('自动脱敏密钥后生成图片或 Markdown', 'Auto-redact secrets, then generate an image or Markdown'),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => const ShareScreen()),
                 ),
@@ -254,15 +257,15 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
           ),
         ] else if (_tab == 1) ...[
           if (plan.isEmpty)
-            const EmptyView(
+            EmptyView(
               icon: AppIcons.todo,
-              title: '暂无任务计划清单',
-              message: '开启 /plan 计划模式或触发复杂任务后，Antigravity 输出的实时步骤清单会显示在这里。',
+              title: tr('暂无任务计划清单', 'No task plan yet'),
+              message: tr('开启 /plan 计划模式或触发复杂任务后，Antigravity 输出的实时步骤清单会显示在这里。', 'After you enable /plan mode or trigger a complex task, Antigravity\'s live step checklist shows up here.'),
             )
           else
             ListPageCard(
               title:
-                  '已完成 ${plan.where((p) => p.isCompleted).length} / ${plan.length}',
+                  tr('已完成 ${plan.where((p) => p.isCompleted).length} / ${plan.length}', 'Completed ${plan.where((p) => p.isCompleted).length} / ${plan.length}'),
               children: [
                 for (final entry in plan)
                   ListPageRow(
@@ -300,10 +303,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
               ),
             ),
           if (toolCalls.isEmpty)
-            const EmptyView(
+            EmptyView(
               icon: AppIcons.terminal,
-              title: '暂无工具调用',
-              message: '本对话中的命令执行、文件读写和 MCP 调用会按时间顺序记录在这里。',
+              title: tr('暂无工具调用', 'No tool calls yet'),
+              message: tr('本对话中的命令执行、文件读写和 MCP 调用会按时间顺序记录在这里。', 'Command runs, file reads/writes and MCP calls in this chat are logged here in time order.'),
             )
           else
             Builder(
@@ -333,7 +336,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
                   return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
                 }
                 return ListPageCard(
-                  title: '共 ${records.length} 次工具调用（点击跳转到对应对话）',
+                  title: tr('共 ${records.length} 次工具调用（点击跳转到对应对话）', '${records.length} tool calls in total (tap to jump to the chat)'),
                   children: [
                     for (final rec in records.reversed)
                       ListPageRow(
@@ -343,8 +346,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
                           rec.call,
                           workspaceCwd: chat.sessionCwd,
                         ),
-                        subtitle:
-                            '第 ${rec.turnNumber} 轮 · ${hhmm(rec.timestamp)} · ${rec.call.locations.isNotEmpty ? rec.call.locations.map((l) => displayToolPath(l.path, workspaceCwd: chat.sessionCwd)).join(', ') : formatToolSummary(rec.call, workspaceCwd: chat.sessionCwd)}',
+                        subtitle: context.tr(
+                          '第 ${rec.turnNumber} 轮 · ${hhmm(rec.timestamp)} · ${rec.call.locations.isNotEmpty ? rec.call.locations.map((l) => displayToolPath(l.path, workspaceCwd: chat.sessionCwd)).join(', ') : formatToolSummary(rec.call, workspaceCwd: chat.sessionCwd)}',
+                          'Turn ${rec.turnNumber} · ${hhmm(rec.timestamp)} · ${rec.call.locations.isNotEmpty ? rec.call.locations.map((l) => displayToolPath(l.path, workspaceCwd: chat.sessionCwd)).join(', ') : formatToolSummary(rec.call, workspaceCwd: chat.sessionCwd)}',
+                        ),
                         meta: _toolStatusLabel(rec.call.status),
                         onTap: () {
                           ref
@@ -359,14 +364,14 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
             ),
         ] else ...[
           if (diffs.isEmpty)
-            const EmptyView(
+            EmptyView(
               icon: AppIcons.diff,
-              title: '暂无文件变更 Diff',
-              message: '当 Antigravity 修改工作区文件后，变更汇总会显示在这里，并支持全屏审阅。',
+              title: tr('暂无文件变更 Diff', 'No file diffs yet'),
+              message: tr('当 Antigravity 修改工作区文件后，变更汇总会显示在这里，并支持全屏审阅。', 'After Antigravity edits workspace files, the change summary appears here with full-screen review.'),
             )
           else
             ListPageCard(
-              title: '共 ${diffs.length} 处文件变更',
+              title: tr('共 ${diffs.length} 处文件变更', '${diffs.length} file changes in total'),
               children: [
                 for (final d in diffs)
                   ListPageRow(
@@ -382,7 +387,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
                   ),
                 ListPageRow(
                   icon: AppIcons.openExternal,
-                  title: '全屏查看全部变更 Diff',
+                  title: tr('全屏查看全部变更 Diff', 'View all diffs full screen'),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => DiffViewerPage.fromTranscript(
@@ -421,11 +426,11 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> {
   };
 
   String _toolStatusLabel(AcpToolStatus status) => switch (status) {
-    AcpToolStatus.inProgress => '运行中',
-    AcpToolStatus.paused => '待确认',
-    AcpToolStatus.pending => '等待中',
-    AcpToolStatus.failed => '失败',
-    AcpToolStatus.cancelled => '已取消',
-    AcpToolStatus.completed => '已完成',
+    AcpToolStatus.inProgress => tr('运行中', 'Running'),
+    AcpToolStatus.paused => tr('待确认', 'Pending'),
+    AcpToolStatus.pending => tr('等待中', 'Waiting'),
+    AcpToolStatus.failed => tr('失败', 'Failed'),
+    AcpToolStatus.cancelled => tr('已取消', 'Cancelled'),
+    AcpToolStatus.completed => tr('已完成', 'Done'),
   };
 }

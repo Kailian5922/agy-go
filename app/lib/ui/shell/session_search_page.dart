@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/hosts_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/sessions_state.dart';
@@ -44,9 +45,10 @@ class SessionSearchBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final tertiary = DshColors.of(context).textTertiary;
+    final searchLabel = context.tr('搜索对话', 'Search Chats');
     final bar = Semantics(
       button: true,
-      label: '搜索对话',
+      label: searchLabel,
       onTap: () => _open(context, ref),
       excludeSemantics: true,
       child: GlassSurface(
@@ -62,7 +64,7 @@ class SessionSearchBar extends ConsumerWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  '搜索对话',
+                  searchLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(color: tertiary),
@@ -203,14 +205,18 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
     ];
 
     return AppPage.list(
-      title: widget.archivedOnly ? '已归档对话' : '搜索对话',
+      title: widget.archivedOnly
+          ? context.tr('已归档对话', 'Archived Chats')
+          : context.tr('搜索对话', 'Search Chats'),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: SearchCapsule(
             controller: _ctrl,
             autofocus: !widget.archivedOnly,
-            hint: widget.archivedOnly ? '搜索已归档对话…' : '搜索标题或工作区路径…',
+            hint: widget.archivedOnly
+                ? context.tr('搜索已归档对话…', 'Search archived chats…')
+                : context.tr('搜索标题或工作区路径…', 'Search title or workspace path…'),
             onChanged: (v) => setState(() => _query = v),
             onClear: () {
               _ctrl.clear();
@@ -222,21 +228,35 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
           EmptyView(
             icon: widget.archivedOnly ? AppIcons.archive : AppIcons.search,
             title: q.isEmpty
-                ? (widget.archivedOnly ? '暂无已归档对话' : '暂无对话记录')
-                : '未找到匹配的对话',
+                ? (widget.archivedOnly
+                      ? context.tr('暂无已归档对话', 'No Archived Chats')
+                      : context.tr('暂无对话记录', 'No Chats Yet'))
+                : context.tr('未找到匹配的对话', 'No Matching Chats'),
             message: q.isEmpty
                 ? (widget.archivedOnly
-                      ? '归档后的对话会收在这里，不会占用主列表。'
-                      : '开始对话后会显示在这里。')
-                : '尝试使用其他关键词。',
+                      ? context.tr(
+                          '归档后的对话会收在这里，不会占用主列表。',
+                          'Archived chats stay here out of the main list.',
+                        )
+                      : context.tr(
+                          '开始对话后会显示在这里。',
+                          'Conversations will appear here once started.',
+                        ))
+                : context.tr('尝试使用其他关键词。', 'Try different keywords.'),
           )
         else
           ListPageCard(
             title: q.isEmpty
                 ? (widget.archivedOnly
-                      ? '已归档 (${matches.length})'
-                      : '最近对话')
-                : '匹配结果 (${matches.length})',
+                      ? context.tr(
+                          '已归档 (${matches.length})',
+                          'Archived (${matches.length})',
+                        )
+                      : context.tr('最近对话', 'Recent Chats'))
+                : context.tr(
+                    '匹配结果 (${matches.length})',
+                    'Matches (${matches.length})',
+                  ),
             children: [
               for (final s in matches)
                 ListPageRow(
@@ -256,7 +276,7 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
                         ),
                   trailing: widget.archivedOnly
                       ? IconButton(
-                          tooltip: '移出归档',
+                          tooltip: context.tr('移出归档', 'Unarchive'),
                           icon: Icon(
                             AppIcons.unarchive,
                             size: 20,
@@ -268,7 +288,10 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
                                   .read(sessionsProvider.notifier)
                                   .setArchived(s.sessionId, false),
                             );
-                            showBriefNotice(context, '已移出归档');
+                            showBriefNotice(
+                              context,
+                              context.tr('已移出归档', 'Unarchived'),
+                            );
                           },
                         )
                       : null,

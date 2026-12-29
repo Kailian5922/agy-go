@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/chat_state.dart';
 import '../../state/pet_state.dart';
 import '../../state/phone_scripts_state.dart';
@@ -66,7 +67,9 @@ class PhoneApprovalCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    prompt.isHighRisk ? '高风险手机操作确认' : '手机操控确认',
+                    prompt.isHighRisk
+                        ? context.tr('高风险手机操作确认', 'High-Risk Phone Action')
+                        : context.tr('手机操控确认', 'Phone Control Confirmation'),
                     style: theme.textTheme.titleSmall?.copyWith(color: accent),
                   ),
                 ),
@@ -104,7 +107,7 @@ class PhoneApprovalCard extends StatelessWidget {
                       AppHaptics.tap();
                       onDeny();
                     },
-                    child: const Text('拒绝'),
+                    child: Text(context.tr('拒绝', 'Deny')),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -117,7 +120,7 @@ class PhoneApprovalCard extends StatelessWidget {
                       AppHaptics.confirm();
                       onApprove();
                     },
-                    child: const Text('允许执行'),
+                    child: Text(context.tr('允许执行', 'Allow')),
                   ),
                 ),
               ],
@@ -147,62 +150,93 @@ class PhoneControlScreen extends ConsumerWidget {
 
     final String overviewTitle;
     if (fullyReady && phone.mcpClientConnected) {
-      overviewTitle = '手机操控已完全就绪（${phone.activeBackendLabel}）';
+      overviewTitle = context.tr(
+        '手机操控已完全就绪（${phone.activeBackendLabel}）',
+        'Phone Control Ready (${phone.activeBackendLabel})',
+      );
     } else if (fullyReady) {
-      overviewTitle = '手机操控已就绪（${phone.activeBackendLabel}）';
+      overviewTitle = context.tr(
+        '手机操控已就绪（${phone.activeBackendLabel}）',
+        'Phone Control Ready (${phone.activeBackendLabel})',
+      );
     } else if (phone.enabled &&
         phone.backendMode == PhoneBackendMode.shizuku &&
         !phone.shizukuReady) {
       overviewTitle = phone.shizukuRunning
-          ? '还差一步：授权 Shizuku'
-          : '请先激活 Shizuku 服务';
+          ? context.tr('还差一步：授权 Shizuku', 'One step left: Authorize Shizuku')
+          : context.tr('请先激活 Shizuku 服务', 'Start Shizuku service first');
     } else if (phone.enabled && phone.accessibilityStuckInSettings) {
-      overviewTitle = '无障碍服务未绑定，请重开一次或授权 Shizuku';
+      overviewTitle = context.tr(
+        '无障碍服务未绑定，请重开一次或授权 Shizuku',
+        'Accessibility unbound; toggle off/on or authorize Shizuku',
+      );
     } else if (phone.enabled && phone.likelyBlockedByRestrictedSettings) {
-      overviewTitle = '需授权 Shizuku 或解除「受限设置」';
+      overviewTitle = context.tr(
+        '需授权 Shizuku 或解除「受限设置」',
+        'Authorize Shizuku or allow Restricted Settings',
+      );
     } else if (phone.enabled) {
-      overviewTitle = '还差一步：授权 Shizuku 或开启无障碍';
+      overviewTitle = context.tr(
+        '还差一步：授权 Shizuku 或开启无障碍',
+        'One step left: Shizuku or Accessibility',
+      );
     } else {
-      overviewTitle = '手机操控未开启';
+      overviewTitle = context.tr('手机操控未开启', 'Phone Control is Off');
     }
 
     final String overviewSubtitle;
     if (phone.mcpUrl != null) {
       final clientPart = phone.mcpClientConnected
-          ? 'agy 已接入 · 14 个工具'
+          ? context.tr('agy 已接入 · 14 个工具', 'agy connected · 14 tools')
           : (runtime.isRunning
-                ? '已写入 mcp_config.json · 等待新会话或重载引擎接入'
-                : '已写入 mcp_config.json');
+                ? context.tr(
+                    '已写入 mcp_config.json · 等待新会话或重载引擎接入',
+                    'Saved to mcp_config.json · Restart engine or start new chat',
+                  )
+                : context.tr('已写入 mcp_config.json', 'Saved to mcp_config.json'));
       overviewSubtitle = '${phone.mcpUrl}（$clientPart）';
     } else {
-      overviewSubtitle = '开启后将自动写入 ~/.gemini/config/mcp_config.json 并挂载给本机 agy';
+      overviewSubtitle = context.tr(
+        '开启后将自动写入 ~/.gemini/config/mcp_config.json 并挂载给本机 agy',
+        'Writes ~/.gemini/config/mcp_config.json for local agy when enabled',
+      );
     }
 
     final String shizukuStatusLabel;
     if (phone.shizukuReady && phone.shizukuServiceConnected) {
-      shizukuStatusLabel = '已连接（UID ${phone.shizukuUid ?? 2000}）';
+      shizukuStatusLabel = context.tr(
+        '已连接（UID ${phone.shizukuUid ?? 2000}）',
+        'Connected (UID ${phone.shizukuUid ?? 2000})',
+      );
     } else if (phone.shizukuReady) {
-      shizukuStatusLabel = '已授权';
+      shizukuStatusLabel = context.tr('已授权', 'Authorized');
     } else if (phone.shizukuRunning) {
-      shizukuStatusLabel = '待授权';
+      shizukuStatusLabel = context.tr('待授权', 'Pending');
     } else if (phone.shizukuInstalled) {
-      shizukuStatusLabel = '未启动';
+      shizukuStatusLabel = context.tr('未启动', 'Stopped');
     } else {
-      shizukuStatusLabel = '未安装';
+      shizukuStatusLabel = context.tr('未安装', 'Not Installed');
     }
 
-    final String footerText =
-        '当前引擎：${phone.activeBackendLabel} · Shizuku：$shizukuStatusLabel · 无障碍：${phone.accessibilityConnected ? "已连接" : "未开启"}';
+    final String footerText = context.tr(
+      '当前引擎：${phone.activeBackendLabel} · Shizuku：$shizukuStatusLabel · 无障碍：${phone.accessibilityConnected ? "已连接" : tr("未开启", 'Off')}',
+      'Engine: ${phone.activeBackendLabel} · Shizuku: $shizukuStatusLabel · Accessibility: ${phone.accessibilityConnected ? "Connected" : "Off"}',
+    );
 
     final selfCheck = phone.lastSelfCheck;
 
     return AppPage.list(
-      title: '手机操控',
-      subtitle: const Text('Shizuku 特权引擎（Ruto 虚拟屏方案）+ 无障碍双模，通过 MCP 让 agy 安全操控手机'),
+      title: context.tr('手机操控', 'Phone Control'),
+      subtitle: Text(
+        context.tr(
+          'Shizuku 特权引擎（Ruto 虚拟屏方案）+ 无障碍双模，通过 MCP 让 agy 安全操控手机',
+          'Dual-mode Shizuku (Ruto virtual display) + Accessibility MCP control',
+        ),
+      ),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '刷新状态',
+          tooltip: context.tr('刷新状态', 'Refresh status'),
           onPressed: () => ref.read(phoneControlProvider.notifier).refresh(),
         ),
       ],
@@ -238,31 +272,40 @@ class PhoneControlScreen extends ConsumerWidget {
               ),
             ),
         SettingsSection(
-          title: '总开关与操控引擎（Ruto-GLM 融合方案）',
+          title: context.tr('总开关与操控引擎（Ruto-GLM 融合方案）', 'Control Switch & Engine (Ruto-GLM)'),
           footer: Text(phone.backendMode.description),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.phoneControl,
               tint: 3,
-              title: '启用 MCP 手机操控',
-              subtitle: '启动常驻本机 HTTP MCP（支持点击/双击/长按/缓动滑动/辅助输入法/后台虚拟屏）',
+              title: context.tr('启用 MCP 手机操控', 'Enable MCP Phone Control'),
+              subtitle: context.tr(
+                '启动常驻本机 HTTP MCP（支持点击/双击/长按/缓动滑动/辅助输入法/后台虚拟屏）',
+                'Run local HTTP MCP (tap, swipe, IME input & virtual display)',
+              ),
               value: phone.enabled,
               onChanged: (v) async {
                 await ref.read(phoneControlProvider.notifier).setEnabled(v);
                 if (!context.mounted) return;
                 if (v && runtime.isRunning && hasActiveChat) {
-                  showBriefNotice(context, '已启用；当前对话完成后点击「重载本机引擎」即可接入');
+                  showBriefNotice(
+                    context,
+                    context.tr(
+                      '已启用；当前对话完成后点击「重载本机引擎」即可接入',
+                      'Enabled; reload local engine after this chat finishes',
+                    ),
+                  );
                 }
               },
             ),
             SettingsSegmentTile<PhoneBackendMode>(
               icon: AppIcons.configure,
               tint: 4,
-              title: '底层操控引擎',
-              segments: const [
-                PillSegment(PhoneBackendMode.auto, '自动优先'),
-                PillSegment(PhoneBackendMode.shizuku, '仅 Shizuku'),
-                PillSegment(PhoneBackendMode.accessibility, '仅无障碍'),
+              title: context.tr('底层操控引擎', 'Backend Engine'),
+              segments: [
+                PillSegment(PhoneBackendMode.auto, context.tr('自动优先', 'Auto')),
+                PillSegment(PhoneBackendMode.shizuku, context.tr('仅 Shizuku', 'Shizuku')),
+                PillSegment(PhoneBackendMode.accessibility, context.tr('仅无障碍', 'Accessibility')),
               ],
               selected: phone.backendMode,
               onChanged: (mode) => unawaited(
@@ -273,19 +316,31 @@ class PhoneControlScreen extends ConsumerWidget {
               icon: AppIcons.power,
               tint: 4,
               title: phone.shizukuReady
-                  ? 'Shizuku 特权引擎已授权'
+                  ? context.tr('Shizuku 特权引擎已授权', 'Shizuku Authorized')
                   : phone.shizukuRunning
-                  ? '请求 Shizuku 授权（推荐）'
+                  ? context.tr('请求 Shizuku 授权（推荐）', 'Authorize Shizuku (Recommended)')
                   : phone.shizukuInstalled
-                  ? '打开 Shizuku 并启动服务'
-                  : '未检测到 Shizuku',
+                  ? context.tr('打开 Shizuku 并启动服务', 'Open Shizuku & Start Service')
+                  : context.tr('未检测到 Shizuku', 'Shizuku Not Detected'),
               subtitle: phone.shizukuReady
-                  ? '支持系统级输入注入、稳定截屏、辅助中文输入法与后台虚拟屏操控'
+                  ? context.tr(
+                      '支持系统级输入注入、稳定截屏、辅助中文输入法与后台虚拟屏操控',
+                      'Enables system input, screenshots, IME & virtual display',
+                    )
                   : phone.shizukuRunning
-                  ? 'Shizuku 正在运行，点此一键弹出系统授权框'
+                  ? context.tr(
+                      'Shizuku 正在运行，点此一键弹出系统授权框',
+                      'Shizuku is running; tap to request permission',
+                    )
                   : phone.shizukuInstalled
-                  ? '请通过无线调试启动 Shizuku 后返回授权'
-                  : '安装并激活 Shizuku 后可解锁后台虚拟屏、免受限设置与更强点击/中文输入',
+                  ? context.tr(
+                      '请通过无线调试启动 Shizuku 后返回授权',
+                      'Start Shizuku via Wireless Debugging, then return',
+                    )
+                  : context.tr(
+                      '安装并激活 Shizuku 后可解锁后台虚拟屏、免受限设置与更强点击/中文输入',
+                      'Install Shizuku for virtual displays & enhanced input',
+                    ),
               value: Text(
                 shizukuStatusLabel,
                 style: TextStyle(
@@ -299,33 +354,57 @@ class PhoneControlScreen extends ConsumerWidget {
                   if (!context.mounted) return;
                   final ready = ref.read(phoneControlProvider).shizukuReady;
                   if (ready) {
-                    showBriefNotice(context, 'Shizuku 特权引擎已就绪');
+                    showBriefNotice(
+                      context,
+                      context.tr('Shizuku 特权引擎已就绪', 'Shizuku engine is ready'),
+                    );
                   } else if (!ok) {
-                    showBriefNotice(context, '未能拉起 Shizuku 授权，请确认 Shizuku 版本 ≥ v11');
+                    showBriefNotice(
+                      context,
+                      context.tr(
+                        '未能拉起 Shizuku 授权，请确认 Shizuku 版本 ≥ v11',
+                        'Could not prompt Shizuku permission (requires v11+)',
+                      ),
+                    );
                   }
                 } else if (phone.shizukuInstalled) {
                   final opened = await ctrl.openShizukuApp();
                   if (!opened && context.mounted) {
-                    showBriefNotice(context, '无法打开 Shizuku 应用');
+                    showBriefNotice(
+                      context,
+                      context.tr('无法打开 Shizuku 应用', 'Could not open Shizuku app'),
+                    );
                   }
                 } else {
-                  showBriefNotice(context, '请先安装并激活 Shizuku（shizuku.rikka.app）');
+                  showBriefNotice(
+                    context,
+                    context.tr(
+                      '请先安装并激活 Shizuku（shizuku.rikka.app）',
+                      'Install & start Shizuku first (shizuku.rikka.app)',
+                    ),
+                  );
                 }
               },
             ),
             SettingsTile(
               icon: AppIcons.accessibility,
               tint: 4,
-              title: '系统无障碍设置（免 Shizuku 回退）',
+              title: context.tr('系统无障碍设置（免 Shizuku 回退）', 'Accessibility Settings (Fallback)'),
               subtitle: phone.accessibilityStuckInSettings
-                  ? '系统已启用但未绑定，请关闭后再重新打开「AGY Go 手机操控」'
-                  : '在已下载的应用中找到「AGY Go 手机操控」并开启；与 Shizuku 同时开启可加速读屏',
+                  ? context.tr(
+                      '系统已启用但未绑定，请关闭后再重新打开「AGY Go 手机操控」',
+                      'Enabled but unbound; toggle AGY Go Phone Control off/on',
+                    )
+                  : context.tr(
+                      '在已下载的应用中找到「AGY Go 手机操控」并开启；与 Shizuku 同时开启可加速读屏',
+                      'Enable "AGY Go Phone Control" in Downloaded apps',
+                    ),
               value: Text(
                 phone.accessibilityConnected
-                    ? '已连接'
+                    ? context.tr('已连接', 'Connected')
                     : phone.accessibilityStuckInSettings
-                    ? '需重开'
-                    : '去开启',
+                    ? context.tr('需重开', 'Re-toggle')
+                    : context.tr('去开启', 'Enable'),
                 style: TextStyle(
                   color: phone.accessibilityConnected
                       ? dsh.success
@@ -340,18 +419,26 @@ class PhoneControlScreen extends ConsumerWidget {
               SettingsTile(
                 icon: AppIcons.securityWarning,
                 tint: 3,
-                title: '打开应用信息（解除受限设置）',
-                subtitle: '解决 Android 13+/MIUI/HyperOS 无障碍开关灰显无法开启',
+                title: context.tr('打开应用信息（解除受限设置）', 'Open App Info (Restricted Settings)'),
+                subtitle: context.tr(
+                  '解决 Android 13+/MIUI/HyperOS 无障碍开关灰显无法开启',
+                  'Allow restricted settings on Android 13+/MIUI/HyperOS',
+                ),
                 onTap: () =>
                     ref.read(phoneControlProvider.notifier).openAppDetails(),
               ),
             SettingsTile(
               icon: AppIcons.done,
               tint: 1,
-              title: phone.isChecking ? '正在自检连接…' : '一键自检手机操控连接',
+              title: phone.isChecking
+                  ? context.tr('正在自检连接…', 'Running self-check…')
+                  : context.tr('一键自检手机操控连接', 'Run Connection Self-Check'),
               subtitle: selfCheck != null
                   ? selfCheck.summary
-                  : '实测本地 MCP 环回通信、mcp_config.json、Shizuku 与无障碍读屏',
+                  : context.tr(
+                      '实测本地 MCP 环回通信、mcp_config.json、Shizuku 与无障碍读屏',
+                      'Test local MCP, mcp_config.json, Shizuku & Accessibility',
+                    ),
               onTap: phone.isChecking
                   ? null
                   : () async {
@@ -367,23 +454,41 @@ class PhoneControlScreen extends ConsumerWidget {
               SettingsTile(
                 icon: AppIcons.refresh,
                 tint: 0,
-                title: '重载本机引擎立即接入 MCP',
+                title: context.tr('重载本机引擎立即接入 MCP', 'Reload Engine to Connect MCP'),
                 subtitle: hasActiveChat
-                    ? '当前有运行中的对话，请等完成后再重载'
-                    : '让正在运行的 agy acp 立即重新加载最新 14 个 phone_* MCP 工具',
+                    ? context.tr(
+                        '当前有运行中的对话，请等完成后再重载',
+                        'Wait for the active chat to finish before reloading',
+                      )
+                    : context.tr(
+                        '让正在运行的 agy acp 立即重新加载最新 14 个 phone_* MCP 工具',
+                        'Reload agy acp to pick up all 14 phone_* MCP tools',
+                      ),
                 onTap: hasActiveChat
-                    ? () => showBriefNotice(context, '当前有对话运行中，完成后可重载')
+                    ? () => showBriefNotice(
+                        context,
+                        context.tr(
+                          '当前有对话运行中，完成后可重载',
+                          'Chat is running; reload once finished',
+                        ),
+                      )
                     : () {
                         unawaited(
                           ref.read(localRuntimeProvider.notifier).restart(),
                         );
-                        showBriefNotice(context, '正在重载本机引擎以接入手机操控 MCP…');
+                        showBriefNotice(
+                          context,
+                          context.tr(
+                            '正在重载本机引擎以接入手机操控 MCP…',
+                            'Reloading local engine for Phone Control MCP…',
+                          ),
+                        );
                       },
               ),
             if (phone.enabled)
               SettingsTile(
                 icon: AppIcons.stop,
-                title: '紧急停止并销毁后台虚拟屏',
+                title: context.tr('紧急停止并销毁后台虚拟屏', 'Emergency Stop & Close Displays'),
                 danger: true,
                 chevron: false,
                 onTap: () =>
@@ -392,23 +497,37 @@ class PhoneControlScreen extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '后台虚拟屏幕（AI 后台操控 · 不抢占主屏）',
-          footer: const Text(
-            '借助 Shizuku 创建独立虚拟屏幕后，AI 可通过 phone_create_display / displayId 在后台运行并操作应用，你可随时点击虚拟屏实时查看画面或手动触控接管。',
+          title: context.tr('后台虚拟屏幕（AI 后台操控 · 不抢占主屏）', 'Background Virtual Displays'),
+          footer: Text(
+            context.tr(
+              '借助 Shizuku 创建独立虚拟屏幕后，AI 可通过 phone_create_display / displayId 在后台运行并操作应用，你可随时点击虚拟屏实时查看画面或手动触控接管。',
+              'Create isolated virtual screens via Shizuku so AI can run apps in the background. Tap any display to preview or take over.',
+            ),
           ),
           children: [
             SettingsTile(
               icon: AppIcons.add,
               tint: 2,
-              title: phone.isCreatingDisplay ? '正在创建后台虚拟屏…' : '新建后台虚拟屏幕',
+              title: phone.isCreatingDisplay
+                  ? context.tr('正在创建后台虚拟屏…', 'Creating virtual display…')
+                  : context.tr('新建后台虚拟屏幕', 'New Virtual Display'),
               subtitle: phone.shizukuReady
-                  ? '创建与手机主屏同分辨率的隔离虚拟屏，支持直接预览与 AI 后台操作'
-                  : '需先完成上方 Shizuku 授权后可用',
+                  ? context.tr(
+                      '创建与手机主屏同分辨率的隔离虚拟屏，支持直接预览与 AI 后台操作',
+                      'Create an isolated display matching screen resolution',
+                    )
+                  : context.tr(
+                      '需先完成上方 Shizuku 授权后可用',
+                      'Requires Shizuku authorization above',
+                    ),
               onTap: phone.isCreatingDisplay
                   ? null
                   : () async {
                       if (!phone.shizukuReady) {
-                        showBriefNotice(context, '请先激活并授权 Shizuku');
+                        showBriefNotice(
+                          context,
+                          context.tr('请先激活并授权 Shizuku', 'Start and authorize Shizuku first'),
+                        );
                         return;
                       }
                       final created = await ref
@@ -418,7 +537,10 @@ class PhoneControlScreen extends ConsumerWidget {
                       if (created != null) {
                         showBriefNotice(
                           context,
-                          '已创建虚拟屏 #${created.displayId}（${created.width}×${created.height}）',
+                          context.tr(
+                            '已创建虚拟屏 #${created.displayId}（${created.width}×${created.height}）',
+                            'Created display #${created.displayId} (${created.width}×${created.height})',
+                          ),
                         );
                         await Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -432,7 +554,11 @@ class PhoneControlScreen extends ConsumerWidget {
                             .lastDisplayError;
                         showBriefNotice(
                           context,
-                          err ?? '创建虚拟屏失败，请检查 Shizuku 状态',
+                          err ??
+                              context.tr(
+                                '创建虚拟屏失败，请检查 Shizuku 状态',
+                                'Failed to create virtual display; check Shizuku',
+                              ),
                         );
                       }
                     },
@@ -441,7 +567,10 @@ class PhoneControlScreen extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
                 child: Text(
-                  '当前没有活跃的后台虚拟屏。你也可以直接对 AI 说「新建一个后台虚拟屏并打开某应用」。',
+                  context.tr(
+                    '当前没有活跃的后台虚拟屏。你也可以直接对 AI 说「新建一个后台虚拟屏并打开某应用」。',
+                    'No active virtual displays. You can also ask AI to create one and open an app.',
+                  ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: dsh.textTertiary,
                   ),
@@ -452,21 +581,24 @@ class PhoneControlScreen extends ConsumerWidget {
                 SettingsTile(
                   icon: AppIcons.preview,
                   tint: 4,
-                  title: '虚拟屏 #${disp.displayId} · ${disp.name}',
+                  title: context.tr(
+                    '虚拟屏 #${disp.displayId} · ${disp.name}',
+                    'Display #${disp.displayId} · ${disp.name}',
+                  ),
                   subtitle:
                       '${disp.width}×${disp.height} · ${disp.densityDpi}dpi${disp.foregroundPackage != null ? " · ${disp.foregroundPackage}" : ""}',
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '预览接管',
+                        context.tr('预览接管', 'Preview'),
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: theme.colorScheme.primary,
                         ),
                       ),
                       const SizedBox(width: 4),
                       IconButton(
-                        tooltip: '销毁虚拟屏',
+                        tooltip: context.tr('销毁虚拟屏', 'Close display'),
                         icon: Icon(
                           AppIcons.delete,
                           size: 18,
@@ -479,7 +611,12 @@ class PhoneControlScreen extends ConsumerWidget {
                           if (context.mounted) {
                             showBriefNotice(
                               context,
-                              ok ? '已销毁虚拟屏 #${disp.displayId}' : '销毁失败',
+                              ok
+                                  ? context.tr(
+                                      '已销毁虚拟屏 #${disp.displayId}',
+                                      'Closed display #${disp.displayId}',
+                                    )
+                                  : context.tr('销毁失败', 'Failed to close display'),
                             );
                           }
                         },
@@ -497,22 +634,28 @@ class PhoneControlScreen extends ConsumerWidget {
         ),
         if (selfCheck != null)
           SettingsSection(
-            title: '自检结果明细',
+            title: context.tr('自检结果明细', 'Self-Check Details'),
             children: [
               SettingsTile(
                 icon: selfCheck.mcpProbeOk ? AppIcons.done : AppIcons.warning,
                 tinted: false,
-                title: '本地 MCP 环回服务',
+                title: context.tr('本地 MCP 环回服务', 'Local MCP Loopback Server'),
                 subtitle: selfCheck.mcpProbeDetail,
                 chevron: false,
               ),
               SettingsTile(
                 icon: selfCheck.mcpConfigOk ? AppIcons.done : AppIcons.warning,
                 tinted: false,
-                title: 'Antigravity MCP 配置文件',
+                title: context.tr('Antigravity MCP 配置文件', 'Antigravity MCP Config'),
                 subtitle: selfCheck.mcpConfigOk
-                    ? '~/.gemini/config/mcp_config.json 已同步 serverUrl'
-                    : '未检测到有效 serverUrl 配置',
+                    ? context.tr(
+                        '~/.gemini/config/mcp_config.json 已同步 serverUrl',
+                        'serverUrl synced in ~/.gemini/config/mcp_config.json',
+                      )
+                    : context.tr(
+                        '未检测到有效 serverUrl 配置',
+                        'No valid serverUrl found',
+                      ),
                 chevron: false,
               ),
               SettingsTile(
@@ -524,16 +667,21 @@ class PhoneControlScreen extends ConsumerWidget {
                     ? AppIcons.done
                     : AppIcons.warning,
                 tinted: false,
-                title: 'Shizuku 特权引擎（Ruto 方案）',
+                title: context.tr('Shizuku 特权引擎（Ruto 方案）', 'Shizuku Engine (Ruto)'),
                 subtitle: selfCheck.shizukuPermissionGranted &&
                         selfCheck.shizukuServiceConnected
                     ? (selfCheck.activeBackend == 'shizuku' &&
                               (selfCheck.screenReadDetail?.isNotEmpty ?? false)
                           ? selfCheck.screenReadDetail!
-                          : 'UserService 已连接，支持后台虚拟屏与系统级注入')
+                          : context.tr(
+                              'UserService 已连接，支持后台虚拟屏与系统级注入',
+                              'UserService connected; virtual display & input ready',
+                            ))
                     : selfCheck.shizukuRunning
-                    ? 'Shizuku 运行中但未授权'
-                    : (selfCheck.shizukuInstalled ? '已安装但未启动' : '未安装'),
+                    ? context.tr('Shizuku 运行中但未授权', 'Shizuku running, not authorized')
+                    : (selfCheck.shizukuInstalled
+                          ? context.tr('已安装但未启动', 'Installed, not running')
+                          : context.tr('未安装', 'Not installed')),
                 chevron: false,
               ),
               SettingsTile(
@@ -541,13 +689,15 @@ class PhoneControlScreen extends ConsumerWidget {
                     ? AppIcons.done
                     : AppIcons.warning,
                 tinted: false,
-                title: '无障碍服务与读屏',
+                title: context.tr('无障碍服务与读屏', 'Accessibility & Screen Reader'),
                 subtitle: selfCheck.accessibilityConnected
                     ? (selfCheck.activeBackend == 'accessibility' &&
                               (selfCheck.screenReadDetail?.isNotEmpty ?? false)
                           ? selfCheck.screenReadDetail!
-                          : (selfCheck.screenReadOk ? '已绑定，读屏正常' : '已绑定'))
-                    : '未绑定到系统无障碍服务',
+                          : (selfCheck.screenReadOk
+                                ? context.tr('已绑定，读屏正常', 'Bound and reading screen')
+                                : context.tr('已绑定', 'Bound')))
+                    : context.tr('未绑定到系统无障碍服务', 'Not bound to Accessibility'),
                 chevron: false,
               ),
               SettingsTile(
@@ -555,43 +705,67 @@ class PhoneControlScreen extends ConsumerWidget {
                     ? AppIcons.done
                     : AppIcons.askAi,
                 tinted: false,
-                title: 'agy 引擎 MCP 握手状态',
+                title: context.tr('agy 引擎 MCP 握手状态', 'agy MCP Handshake'),
                 subtitle: selfCheck.mcpClientConnected
-                    ? 'agy 已完成 initialize 握手，可直接调用 14 个 phone_* 工具'
-                    : '尚未收到 agy 握手请求（可点上方「重载本机引擎立即接入 MCP」）',
+                    ? context.tr(
+                        'agy 已完成 initialize 握手，可直接调用 14 个 phone_* 工具',
+                        'agy initialized; 14 phone_* tools available',
+                      )
+                    : context.tr(
+                        '尚未收到 agy 握手请求（可点上方「重载本机引擎立即接入 MCP」）',
+                        'No handshake yet; tap "Reload Engine" above',
+                      ),
                 chevron: false,
               ),
             ],
           ),
         SettingsSection(
-          title: '应用外悬浮输入与快捷审批（DSH Go 方案）',
-          footer: const Text(
-            '开启后切出 AGY Go 到微信、浏览器等其他应用时，靠边悬浮球可单击直接弹出悬浮输入框「问一句」，操控确认也会以悬浮卡片弹出，无需切回应用。',
+          title: context.tr('应用外悬浮输入与快捷审批（DSH Go 方案）', 'Floating Overlay Input & Approvals'),
+          footer: Text(
+            context.tr(
+              '开启后切出 AGY Go 到微信、浏览器等其他应用时，靠边悬浮球可单击直接弹出悬浮输入框「问一句」，操控确认也会以悬浮卡片弹出，无需切回应用。',
+              'Show an edge bubble over other apps for quick prompts and floating approval cards.',
+            ),
           ),
           children: [
             SettingsSwitchTile(
               icon: AppIcons.overlayBall,
               tint: 1,
-              title: '启用应用外悬浮输入球',
+              title: context.tr('启用应用外悬浮输入球', 'Enable Floating Input Bubble'),
               subtitle: pet.canDrawOverlays
-                  ? '已获悬浮窗权限，切到其他应用时自动显示'
+                  ? context.tr(
+                      '已获悬浮窗权限，切到其他应用时自动显示',
+                      'Overlay permission granted; shows over other apps',
+                    )
                   : pet.canUseAccessibilityOverlay
-                  ? '通过无障碍悬浮显示（免额外悬浮窗权限）'
-                  : '开启无障碍服务或授予「显示在其他应用上层」权限后可用',
+                  ? context.tr(
+                      '通过无障碍悬浮显示（免额外悬浮窗权限）',
+                      'Shown via Accessibility overlay',
+                    )
+                  : context.tr(
+                      '开启无障碍服务或授予「显示在其他应用上层」权限后可用',
+                      'Requires Accessibility or Display over other apps',
+                    ),
               value: pet.showSystemOverlay,
               onChanged: (v) async {
                 final ok = await ref
                     .read(petSettingsProvider.notifier)
                     .setShowSystemOverlay(v);
                 if (v && !ok && context.mounted) {
-                  showBriefNotice(context, '请授予悬浮窗权限或先开启无障碍服务后返回开启');
+                  showBriefNotice(
+                    context,
+                    context.tr(
+                      '请授予悬浮窗权限或先开启无障碍服务后返回开启',
+                      'Grant overlay permission or enable Accessibility first',
+                    ),
+                  );
                 }
               },
             ),
             SettingsTile(
               icon: AppIcons.pet,
               tint: 2,
-              title: '更多悬浮球与输入条设置',
+              title: context.tr('更多悬浮球与输入条设置', 'More Bubble & Input Settings'),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const PetSettingsPage(),
@@ -601,9 +775,12 @@ class PhoneControlScreen extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '安全确认档位（SafetyGate）',
-          footer: const Text(
-            '无论选择何种档位，银行、支付、密码管理器以及包含「支付、转账、验证码、卸载、删除」等关键词的修改操作均强制拦截确认。',
+          title: context.tr('安全确认档位（SafetyGate）', 'Safety Approval Level (SafetyGate)'),
+          footer: Text(
+            context.tr(
+              '无论选择何种档位，银行、支付、密码管理器以及包含「支付、转账、验证码、卸载、删除」等关键词的修改操作均强制拦截确认。',
+              'Banking, payments, password managers, and destructive actions always require confirmation.',
+            ),
           ),
           children: [
             for (final mode in PhoneSafetyMode.values)
@@ -632,24 +809,33 @@ class PhoneControlScreen extends ConsumerWidget {
           ],
         ),
         SettingsSection(
-          title: '分应用权限规则（独立覆盖）',
-          footer: const Text(
-            '可针对单个 App 包名设定「始终确认」「禁止操控」或「放行非敏感操作」。无论怎么配置，金融/支付/密码类受保护应用与敏感操作关键词底线始终强制生效。',
+          title: context.tr('分应用权限规则（独立覆盖）', 'Per-App Permission Rules'),
+          footer: Text(
+            context.tr(
+              '可针对单个 App 包名设定「始终确认」「禁止操控」或「放行非敏感操作」。无论怎么配置，金融/支付/密码类受保护应用与敏感操作关键词底线始终强制生效。',
+              'Override rules by package name. Financial, payment, and password apps remain protected.',
+            ),
           ),
           children: [
             SettingsTile(
               key: const ValueKey('phone-add-app-rule'),
               icon: AppIcons.add,
               tint: 4,
-              title: '添加应用规则',
-              subtitle: '按包名指定单独放行、始终确认或禁止 AI 操控',
+              title: context.tr('添加应用规则', 'Add App Rule'),
+              subtitle: context.tr(
+                '按包名指定单独放行、始终确认或禁止 AI 操控',
+                'Allow, always ask, or block AI control by package',
+              ),
               onTap: () => unawaited(_showAddAppRuleSheet(context, ref)),
             ),
             if (phone.appRules.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
                 child: Text(
-                  '暂无自定义分应用规则（全部应用跟随上方全局 SafetyGate 档位）。',
+                  context.tr(
+                    '暂无自定义分应用规则（全部应用跟随上方全局 SafetyGate 档位）。',
+                    'No custom per-app rules yet (all apps follow SafetyGate above).',
+                  ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: dsh.textTertiary,
                   ),
@@ -669,7 +855,7 @@ class PhoneControlScreen extends ConsumerWidget {
                   chevron: false,
                   trailing: IconButton(
                     icon: const Icon(AppIcons.delete, size: 18),
-                    tooltip: '移除规则',
+                    tooltip: context.tr('移除规则', 'Remove rule'),
                     onPressed: () => unawaited(
                       ref
                           .read(phoneControlProvider.notifier)
@@ -681,13 +867,16 @@ class PhoneControlScreen extends ConsumerWidget {
         ),
         _PhoneScriptsSection(auditLog: phone.auditLog),
         SettingsSection(
-          title: '近期操控审计日志',
+          title: context.tr('近期操控审计日志', 'Recent Control Audit Log'),
           children: [
             if (phone.auditLog.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  '暂无操控记录。开启后在对话中调用 phone_* 工具即可实时看到操作审计。',
+                  context.tr(
+                    '暂无操控记录。开启后在对话中调用 phone_* 工具即可实时看到操作审计。',
+                    'No actions logged yet. Calls to phone_* tools appear here.',
+                  ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: dsh.textTertiary,
                   ),
@@ -727,7 +916,7 @@ class PhoneControlScreen extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '添加分应用操控规则',
+                    sheetCtx.tr('添加分应用操控规则', 'Add Per-App Rule'),
                     style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -735,9 +924,12 @@ class PhoneControlScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   TextField(
                     controller: pkgCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Android 应用包名',
-                      hintText: '例如 tv.danmaku.bili 或 com.example.app',
+                    decoration: InputDecoration(
+                      labelText: sheetCtx.tr('Android 应用包名', 'Android Package Name'),
+                      hintText: sheetCtx.tr(
+                        '例如 tv.danmaku.bili 或 com.example.app',
+                        'e.g. tv.danmaku.bili or com.example.app',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -770,7 +962,7 @@ class PhoneControlScreen extends ConsumerWidget {
                         sheetCtx,
                       ).pop((pkg: pkg, rule: selectedRule));
                     },
-                    child: const Text('保存规则'),
+                    child: Text(sheetCtx.tr('保存规则', 'Save Rule')),
                   ),
                 ],
               ),
@@ -783,7 +975,13 @@ class PhoneControlScreen extends ConsumerWidget {
     if (res == null) return;
     await ref.read(phoneControlProvider.notifier).setAppRule(res.pkg, res.rule);
     if (context.mounted) {
-      showBriefNotice(context, '已为 ${res.pkg} 设置「${res.rule.label}」');
+      showBriefNotice(
+        context,
+        context.tr(
+          '已为 ${res.pkg} 设置「${res.rule.label}」',
+          'Set "${res.rule.label}" for ${res.pkg}',
+        ),
+      );
     }
   }
 }
@@ -803,21 +1001,33 @@ class _PhoneScriptsSection extends ConsumerWidget {
     );
 
     return SettingsSection(
-      title: '操作脚本录制与一键回放',
-      footer: const Text(
-        '可将近期成功的 phone_* 操控记录保存为可复用脚本，一键回放时仍全程经由 SafetyGate 安全闸门审计。',
+      title: context.tr('操作脚本录制与一键回放', 'Action Scripts & Replay'),
+      footer: Text(
+        context.tr(
+          '可将近期成功的 phone_* 操控记录保存为可复用脚本，一键回放时仍全程经由 SafetyGate 安全闸门审计。',
+          'Save successful phone_* actions as reusable scripts. Replay remains guarded by SafetyGate.',
+        ),
       ),
       children: [
         SettingsTile(
           key: const ValueKey('phone-record-script-btn'),
           icon: AppIcons.workflow,
           tint: 2,
-          title: '从近期审计日志录制脚本',
+          title: context.tr('从近期审计日志录制脚本', 'Record from Audit Log'),
           subtitle: hasRecordable
-              ? '将最近成功的操控步骤整理保存为一键回放脚本'
-              : '请先在对话中执行至少一次 phone_* 操控后再录制',
+              ? context.tr(
+                  '将最近成功的操控步骤整理保存为一键回放脚本',
+                  'Save recent successful steps as a one-tap replay script',
+                )
+              : context.tr(
+                  '请先在对话中执行至少一次 phone_* 操控后再录制',
+                  'Run at least one phone_* action before recording',
+                ),
           onTap: !hasRecordable
-              ? () => showBriefNotice(context, '暂无可录制的近期操控记录')
+              ? () => showBriefNotice(
+                  context,
+                  context.tr('暂无可录制的近期操控记录', 'No recent actions to record'),
+                )
               : () => unawaited(_recordFromAudit(context, ref)),
         ),
         for (final script in scriptsState.scripts)
@@ -826,7 +1036,7 @@ class _PhoneScriptsSection extends ConsumerWidget {
             tint: 0,
             title: script.name,
             subtitle:
-                '${script.steps.length} 步 · ${script.description.isNotEmpty ? script.description : script.steps.map((s) => s.tool).join(' → ')}',
+                '${context.tr('${script.steps.length} 步', '${script.steps.length} steps')} · ${script.description.isNotEmpty ? script.description : script.steps.map((s) => s.tool).join(' → ')}',
             chevron: false,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -843,16 +1053,19 @@ class _PhoneScriptsSection extends ConsumerWidget {
                     if (context.mounted) {
                       showBriefNotice(
                         context,
-                        '已将脚本「${script.name}」回放指令填入对话输入框',
+                        context.tr(
+                          '已将脚本「${script.name}」回放指令填入对话输入框',
+                          'Loaded replay prompt for "${script.name}" into chat',
+                        ),
                       );
                       Navigator.of(context).popUntil((r) => r.isFirst);
                     }
                   },
-                  child: const Text('回放'),
+                  child: Text(context.tr('回放', 'Replay')),
                 ),
                 IconButton(
                   icon: const Icon(AppIcons.delete, size: 18),
-                  tooltip: '删除脚本',
+                  tooltip: context.tr('删除脚本', 'Delete script'),
                   onPressed: () => unawaited(
                     ref
                         .read(phoneScriptsProvider.notifier)
@@ -866,7 +1079,7 @@ class _PhoneScriptsSection extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
             child: Text(
-              '尚未保存操作脚本。',
+              context.tr('尚未保存操作脚本。', 'No saved scripts yet.'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: dsh.textTertiary,
               ),
@@ -877,7 +1090,9 @@ class _PhoneScriptsSection extends ConsumerWidget {
   }
 
   Future<void> _recordFromAudit(BuildContext context, WidgetRef ref) async {
-    final nameCtrl = TextEditingController(text: '常用操控脚本');
+    final nameCtrl = TextEditingController(
+      text: context.tr('常用操控脚本', 'Saved Action Script'),
+    );
     final name = await showAppSheet<String>(
       context,
       isScrollControlled: true,
@@ -895,7 +1110,7 @@ class _PhoneScriptsSection extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '保存为可回放脚本',
+                sheetCtx.tr('保存为可回放脚本', 'Save Replay Script'),
                 style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -903,13 +1118,15 @@ class _PhoneScriptsSection extends ConsumerWidget {
               const SizedBox(height: 12),
               TextField(
                 controller: nameCtrl,
-                decoration: const InputDecoration(labelText: '脚本名称'),
+                decoration: InputDecoration(
+                  labelText: sheetCtx.tr('脚本名称', 'Script Name'),
+                ),
               ),
               const SizedBox(height: 14),
               FilledButton(
                 onPressed: () =>
                     Navigator.of(sheetCtx).pop(nameCtrl.text.trim()),
-                child: const Text('保存脚本'),
+                child: Text(sheetCtx.tr('保存脚本', 'Save Script')),
               ),
             ],
           ),
@@ -924,7 +1141,10 @@ class _PhoneScriptsSection extends ConsumerWidget {
     if (context.mounted && saved != null) {
       showBriefNotice(
         context,
-        '已录制脚本「${saved.name}」（共 ${saved.steps.length} 步）',
+        context.tr(
+          '已录制脚本「${saved.name}」（共 ${saved.steps.length} 步）',
+          'Saved script "${saved.name}" (${saved.steps.length} steps)',
+        ),
       );
     }
   }

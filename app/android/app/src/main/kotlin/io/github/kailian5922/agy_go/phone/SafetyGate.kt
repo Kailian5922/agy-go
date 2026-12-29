@@ -2,6 +2,7 @@ package io.github.kailian5922.agy_go.phone
 
 import java.text.Normalizer
 import java.util.Locale
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -135,7 +136,13 @@ class SafetyGate(
         val targetRule = resolveAppRule(targetPackage)
         if (fgRule == AppRule.ALWAYS_DENY || targetRule == AppRule.ALWAYS_DENY) {
             val deniedPkg = if (targetRule == AppRule.ALWAYS_DENY) targetPackage else foregroundPackage
-            return Decision(false, "已按分应用规则禁止操控 ($deniedPkg)")
+            return Decision(
+                false,
+                AppLocale.tr(
+                    "已按分应用规则禁止操控 ($deniedPkg)",
+                    "Control blocked by per-app rule ($deniedPkg)",
+                ),
+            )
         }
 
         val protectedFg = isProtectedPackage(foregroundPackage)
@@ -176,10 +183,19 @@ class SafetyGate(
 
         val effectivePkg = if (protectedTarget && !protectedFg) targetPackage else foregroundPackage
         val promptReason = when {
-            protectedPkg -> "当前涉及受保护的金融/安全应用 ($effectivePkg)"
-            sensitiveHit != null -> "检测到敏感操作关键词「$sensitiveHit」"
-            effectiveAppRule == AppRule.ALWAYS_ASK -> "该应用已设为「始终人工确认」($effectivePkg)"
-            else -> "安全模式要求人工确认"
+            protectedPkg -> AppLocale.tr(
+                "当前涉及受保护的金融/安全应用 ($effectivePkg)",
+                "Involves a protected finance/security app ($effectivePkg)",
+            )
+            sensitiveHit != null -> AppLocale.tr(
+                "检测到敏感操作关键词「$sensitiveHit」",
+                "Sensitive action keyword detected: \"$sensitiveHit\"",
+            )
+            effectiveAppRule == AppRule.ALWAYS_ASK -> AppLocale.tr(
+                "该应用已设为「始终人工确认」($effectivePkg)",
+                "This app is set to \"Always Ask\" ($effectivePkg)",
+            )
+            else -> AppLocale.tr("安全模式要求人工确认", "Safety mode requires confirmation")
         }
 
         val id = "phone_req_${UUID.randomUUID().toString().take(8)}"

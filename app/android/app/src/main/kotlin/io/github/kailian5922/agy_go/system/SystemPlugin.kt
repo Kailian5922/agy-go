@@ -26,6 +26,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.kailian5922.agy_go.MainActivity
 import io.github.kailian5922.agy_go.R
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import io.github.kailian5922.agy_go.notify.LiveActivity
 import io.github.kailian5922.agy_go.notify.LiveContent
 import io.github.kailian5922.agy_go.runtime.AgyService
@@ -72,6 +73,11 @@ class SystemPlugin(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "setLocaleCode" -> {
+                val code = call.argument<String>("code") ?: "system"
+                AppLocale.setLocaleCode(context, code)
+                result.success(true)
+            }
             "setHideStatusBar" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: true
                 mainHandler.post { onSetHideStatusBar?.invoke(enabled) }
@@ -97,7 +103,12 @@ class SystemPlugin(
                 result.success(true)
             }
             "pickImage" -> launchDocumentPicker("image/*", REQ_PICK_IMAGE, result)
+            "pickImages" -> {
+                val maxItems = (call.argument<Any>("maxItems") as? Number)?.toInt() ?: 20
+                launchMultiImagePicker(maxItems, result)
+            }
             "pickFile" -> launchDocumentPicker("*/*", REQ_PICK_FILE, result)
+            "pickFiles" -> launchDocumentPicker("*/*", REQ_PICK_FILES, result, allowMultiple = true)
             "capturePhoto" -> launchCameraCapture(result)
             "notifyTurnEvent" -> {
                 val title = call.argument<String>("title") ?: "AGY Go"
@@ -224,7 +235,7 @@ class SystemPlugin(
                 val bytes = call.argument<ByteArray>("bytes")
                 val filename = call.argument<String>("filename") ?: "agy-share.png"
                 val mimeType = call.argument<String>("mimeType") ?: "image/png"
-                val title = call.argument<String>("title") ?: "分享"
+                val title = call.argument<String>("title") ?: AppLocale.tr("分享", "Share", context)
                 if (bytes == null) {
                     result.error("INVALID_ARGS", "bytes required", null)
                     return
@@ -285,14 +296,26 @@ class SystemPlugin(
                         val src = File(rawPath)
                         if (!src.exists() || !src.isFile || !src.canRead()) {
                             mainHandler.post {
-                                result.error("FILE_NOT_FOUND", "文件不存在或无权限读取", null)
+                                result.error(
+                                    "FILE_NOT_FOUND",
+                                    AppLocale.tr("文件不存在或无权限读取", "File does not exist or cannot be read", context),
+                                    null,
+                                )
                             }
                             return@thread
                         }
                         val fileLen = src.length()
                         if (fileLen > MAX_OPEN_FILE_BYTES) {
                             mainHandler.post {
-                                result.error("FILE_TOO_LARGE", "文件超过 100 MB，无法直接调用外部应用打开", null)
+                                result.error(
+                                    "FILE_TOO_LARGE",
+                                    AppLocale.tr(
+                                        "文件超过 100 MB，无法直接调用外部应用打开",
+                                        "File exceeds 100 MB and cannot be opened directly in an external app",
+                                        context,
+                                    ),
+                                    null,
+                                )
                             }
                             return@thread
                         }
@@ -344,13 +367,20 @@ class SystemPlugin(
                                         clipData = ClipData.newRawUri("", uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    val chooser = Intent.createChooser(fallback, "选择打开方式").apply {
+                                    val chooser = Intent.createChooser(
+                                        fallback,
+                                        AppLocale.tr("选择打开方式", "Open with", context),
+                                    ).apply {
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
                                     context.startActivity(chooser)
                                     result.success(true)
                                 } catch (e: Throwable) {
-                                    result.error("NO_APP_FOUND", "没有找到可打开此文件的应用", e.message)
+                                    result.error(
+                                        "NO_APP_FOUND",
+                                        AppLocale.tr("没有找到可打开此文件的应用", "No app found to open this file", context),
+                                        e.message,
+                                    )
                                 }
                             } catch (e: Throwable) {
                                 result.error("OPEN_FAILED", e.message, null)
@@ -398,7 +428,8 @@ class SystemPlugin(
             "shareLocalFile" -> {
                 val rawPath = call.argument<String>("path")?.trim() ?: ""
                 val explicitMime = call.argument<String>("mimeType")?.trim()?.takeIf { it.isNotEmpty() }
-                val title = call.argument<String>("title")?.trim()?.ifEmpty { null } ?: "分享文件"
+                val title = call.argument<String>("title")?.trim()?.ifEmpty { null }
+                    ?: AppLocale.tr("分享文件", "Share file", context)
                 if (rawPath.isEmpty()) {
                     result.error("INVALID_ARGS", "path required", null)
                     return
@@ -407,11 +438,23 @@ class SystemPlugin(
                     try {
                         val src = java.io.File(rawPath)
                         if (!src.exists() || !src.isFile || !src.canRead()) {
-                            mainHandler.post { result.error("FILE_NOT_FOUND", "文件不存在或无权限读取", null) }
+                            mainHandler.post {
+                                result.error(
+                                    "FILE_NOT_FOUND",
+                                    AppLocale.tr("文件不存在或无权限读取", "File does not exist or cannot be read", context),
+                                    null,
+                                )
+                            }
                             return@thread
                         }
                         if (src.length() > MAX_APK_BYTES) {
-                            mainHandler.post { result.error("FILE_TOO_LARGE", "文件超过 250 MB 限制", null) }
+                            mainHandler.post {
+                                result.error(
+                                    "FILE_TOO_LARGE",
+                                    AppLocale.tr("文件超过 250 MB 限制", "File exceeds the 250 MB limit", context),
+                                    null,
+                                )
+                            }
                             return@thread
                         }
                         val outDir = File(context.cacheDir, "shares").apply { mkdirs() }
@@ -466,7 +509,13 @@ class SystemPlugin(
                     try {
                         val src = File(rawPath)
                         if (!src.exists() || !src.isFile || !src.canRead()) {
-                            mainHandler.post { result.error("FILE_NOT_FOUND", "源文件不存在或不可读", null) }
+                            mainHandler.post {
+                                result.error(
+                                    "FILE_NOT_FOUND",
+                                    AppLocale.tr("源文件不存在或不可读", "Source file does not exist or is unreadable", context),
+                                    null,
+                                )
+                            }
                             return@thread
                         }
                         val safeName = sanitizeSafeFileName(
@@ -477,7 +526,13 @@ class SystemPlugin(
                         val savedPath = copyToPublicDownloads(src, safeName)
                         mainHandler.post { result.success(savedPath) }
                     } catch (e: Throwable) {
-                        mainHandler.post { result.error("SAVE_FAILED", e.message ?: "保存到下载目录失败", null) }
+                        mainHandler.post {
+                            result.error(
+                                "SAVE_FAILED",
+                                e.message ?: AppLocale.tr("保存到下载目录失败", "Failed to save to Downloads", context),
+                                null,
+                            )
+                        }
                     }
                 }
             }
@@ -491,11 +546,23 @@ class SystemPlugin(
                     try {
                         val src = File(rawPath)
                         if (!src.exists() || !src.isFile || !src.canRead()) {
-                            mainHandler.post { result.error("FILE_NOT_FOUND", "APK 文件不存在或不可读", null) }
+                            mainHandler.post {
+                                result.error(
+                                    "FILE_NOT_FOUND",
+                                    AppLocale.tr("APK 文件不存在或不可读", "APK file does not exist or is unreadable", context),
+                                    null,
+                                )
+                            }
                             return@thread
                         }
                         if (src.length() > MAX_APK_BYTES) {
-                            mainHandler.post { result.error("FILE_TOO_LARGE", "APK 超过 250 MB 限制", null) }
+                            mainHandler.post {
+                                result.error(
+                                    "FILE_TOO_LARGE",
+                                    AppLocale.tr("APK 超过 250 MB 限制", "APK exceeds the 250 MB limit", context),
+                                    null,
+                                )
+                            }
                             return@thread
                         }
                         val outDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -514,7 +581,13 @@ class SystemPlugin(
                         val archiveInfo = context.packageManager.getPackageArchiveInfo(staged.absolutePath, 0)
                         if (archiveInfo == null) {
                             staged.delete()
-                            throw IllegalArgumentException("该文件不是有效的 Android APK 安装包")
+                            throw IllegalArgumentException(
+                                AppLocale.tr(
+                                    "该文件不是有效的 Android APK 安装包",
+                                    "This file is not a valid Android APK package",
+                                    context,
+                                ),
+                            )
                         }
                         mainHandler.post {
                             try {
@@ -578,7 +651,12 @@ class SystemPlugin(
     }
 
     @Suppress("DEPRECATION")
-    private fun launchDocumentPicker(mime: String, requestCode: Int, result: MethodChannel.Result) {
+    private fun launchDocumentPicker(
+        mime: String,
+        requestCode: Int,
+        result: MethodChannel.Result,
+        allowMultiple: Boolean = false,
+    ) {
         val activity = activityProvider()
         if (activity == null) {
             result.error("NO_ACTIVITY", "No foreground activity", null)
@@ -591,10 +669,60 @@ class SystemPlugin(
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
+            if (allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
             activity.startActivityForResult(intent, requestCode)
+        } catch (e: Throwable) {
+            pendingPickerResult = null
+            pendingPickerKind = 0
+            result.error("PICKER_UNAVAILABLE", e.message, null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchMultiImagePicker(maxItems: Int, result: MethodChannel.Result) {
+        val activity = activityProvider()
+        if (activity == null) {
+            result.error("NO_ACTIVITY", "No foreground activity", null)
+            return
+        }
+        pendingPickerResult?.success(null)
+        pendingPickerResult = result
+        pendingPickerKind = REQ_PICK_IMAGES
+        pendingCameraFile = null
+
+        val primaryIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val limit = maxItems.coerceIn(2, MediaStore.getPickImagesMaxLimit())
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+                putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            null
+        }
+
+        if (primaryIntent != null && primaryIntent.resolveActivity(context.packageManager) != null) {
+            try {
+                activity.startActivityForResult(primaryIntent, REQ_PICK_IMAGES)
+                return
+            } catch (_: Throwable) {
+                // Fall back to ACTION_OPEN_DOCUMENT with EXTRA_ALLOW_MULTIPLE below.
+            }
+        }
+
+        val fallback = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            activity.startActivityForResult(fallback, REQ_PICK_IMAGES)
         } catch (e: Throwable) {
             pendingPickerResult = null
             pendingPickerKind = 0
@@ -637,7 +765,9 @@ class SystemPlugin(
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != REQ_PICK_IMAGE &&
+            requestCode != REQ_PICK_IMAGES &&
             requestCode != REQ_PICK_FILE &&
+            requestCode != REQ_PICK_FILES &&
             requestCode != REQ_CAPTURE_PHOTO
         ) {
             return false
@@ -676,6 +806,31 @@ class SystemPlugin(
             return true
         }
 
+        if (requestCode == REQ_PICK_IMAGES || requestCode == REQ_PICK_FILES) {
+            val uris = extractResultUris(data)
+            if (uris.isEmpty()) {
+                callback.success(emptyList<Map<String, Any?>>())
+                return true
+            }
+            val includeBytes = requestCode == REQ_PICK_IMAGES
+            thread(name = "agy-doc-copy-multi", isDaemon = true) {
+                val outDir = File(context.cacheDir, "attachments").apply { mkdirs() }
+                pruneCacheDir(outDir, maxFiles = 50, maxAgeMs = 48L * 3600 * 1000)
+                val items = uris.mapIndexedNotNull { idx, uri ->
+                    runCatching {
+                        copyPickedUri(
+                            uri = uri,
+                            includeBytes = includeBytes,
+                            batchIndex = idx,
+                            pruneBeforeWrite = false,
+                        )
+                    }.getOrNull()
+                }
+                mainHandler.post { callback.success(items) }
+            }
+            return true
+        }
+
         val uri = data?.data
         if (uri == null) {
             callback.success(null)
@@ -689,7 +844,28 @@ class SystemPlugin(
         return true
     }
 
-    private fun copyPickedUri(uri: Uri, includeBytes: Boolean): Map<String, Any?>? {
+    private fun extractResultUris(data: Intent?): List<Uri> {
+        if (data == null) return emptyList()
+        val results = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                val uri = clip.getItemAt(i)?.uri
+                if (uri != null) results.add(uri)
+            }
+        }
+        if (results.isEmpty()) {
+            data.data?.let { results.add(it) }
+        }
+        return results
+    }
+
+    private fun copyPickedUri(
+        uri: Uri,
+        includeBytes: Boolean,
+        batchIndex: Int? = null,
+        pruneBeforeWrite: Boolean = true,
+    ): Map<String, Any?>? {
         val resolver = context.contentResolver
         val mime = resolver.getType(uri) ?: if (includeBytes) "image/jpeg" else "application/octet-stream"
         var displayName = "attachment_${System.currentTimeMillis()}"
@@ -703,8 +879,11 @@ class SystemPlugin(
         }
         val safeName = sanitizeSafeFileName(displayName, maxUtf8Bytes = 160, fallbackPrefix = "attachment")
         val outDir = File(context.cacheDir, "attachments").apply { mkdirs() }
-        pruneCacheDir(outDir, maxFiles = 30, maxAgeMs = 48L * 3600 * 1000)
-        val outFile = File(outDir, "${System.currentTimeMillis()}_$safeName")
+        if (pruneBeforeWrite) {
+            pruneCacheDir(outDir, maxFiles = 50, maxAgeMs = 48L * 3600 * 1000)
+        }
+        val prefix = if (batchIndex != null) "${System.currentTimeMillis()}_${batchIndex}_" else "${System.currentTimeMillis()}_"
+        val outFile = File(outDir, "$prefix$safeName")
         val copied = try {
             resolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(outFile).use { out ->
@@ -787,13 +966,25 @@ class SystemPlugin(
                 if (nm.getNotificationChannel(channelId) == null) {
                     val ch = NotificationChannel(
                         channelId,
-                        if (urgent) "审批与确认提醒" else "回复完成提醒",
+                        if (urgent) {
+                            AppLocale.tr("审批与确认提醒", "Approval & Confirmation Alerts", context)
+                        } else {
+                            AppLocale.tr("回复完成提醒", "Reply Completed Alerts", context)
+                        },
                         if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT,
                     ).apply {
                         description = if (urgent) {
-                            "当 Antigravity 需要你确认命令或文件改动时通知"
+                            AppLocale.tr(
+                                "当 Antigravity 需要你确认命令或文件改动时通知",
+                                "Notify when Antigravity needs your approval for commands or file changes",
+                                context,
+                            )
                         } else {
-                            "当后台长任务生成完毕时通知"
+                            AppLocale.tr(
+                                "当后台长任务生成完毕时通知",
+                                "Notify when a background task finishes generating",
+                                context,
+                            )
                         }
                     }
                     nm.createNotificationChannel(ch)
@@ -983,7 +1174,13 @@ class SystemPlugin(
                 Uri.parse("package:${context.packageName}"),
             ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startActivity(permIntent)
-            throw IllegalStateException("请先在系统设置中允许 AGY Go 安装未知来源应用，然后重试安装")
+            throw IllegalStateException(
+                AppLocale.tr(
+                    "请先在系统设置中允许 AGY Go 安装未知来源应用，然后重试安装",
+                    "Please allow AGY Go to install unknown apps in system settings, then retry",
+                    context,
+                ),
+            )
         }
         val uri = FileProvider.getUriForFile(
             context,
@@ -1022,13 +1219,13 @@ class SystemPlugin(
             }
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("无法创建下载目录条目", directErr)
+                ?: throw IllegalStateException(AppLocale.tr("无法创建下载目录条目", "Unable to create Downloads entry", context), directErr)
             try {
                 resolver.openOutputStream(uri)?.use { out ->
                     src.inputStream().use { input ->
                         input.copyTo(out, bufferSize = 32 * 1024)
                     }
-                } ?: throw IllegalStateException("无法打开下载目录输出流")
+                } ?: throw IllegalStateException(AppLocale.tr("无法打开下载目录输出流", "Unable to open Downloads output stream", context))
                 return "${io.github.kailian5922.agy_go.runtime.PhoneStorage.outputDir()}/$filename"
             } catch (t: Throwable) {
                 runCatching { resolver.delete(uri, null, null) }
@@ -1036,7 +1233,11 @@ class SystemPlugin(
             }
         }
         throw IllegalStateException(
-            "无法写入下载目录，请先授予存储权限${directErr?.message?.let { "（$it）" } ?: ""}",
+            AppLocale.tr(
+                "无法写入下载目录，请先授予存储权限${directErr?.message?.let { "（$it）" } ?: ""}",
+                "Unable to write to Downloads. Please grant storage permission first${directErr?.message?.let { " ($it)" } ?: ""}",
+                context,
+            ),
         )
     }
 
@@ -1173,6 +1374,8 @@ class SystemPlugin(
         private const val REQ_PICK_IMAGE = 0x601
         private const val REQ_PICK_FILE = 0x602
         private const val REQ_CAPTURE_PHOTO = 0x603
+        private const val REQ_PICK_IMAGES = 0x604
+        private const val REQ_PICK_FILES = 0x605
         private const val MAX_INLINE_BYTES = 6L * 1024 * 1024
         private const val MAX_STAGED_BYTES = 40L * 1024 * 1024
         private const val MAX_OPEN_FILE_BYTES = 100L * 1024 * 1024

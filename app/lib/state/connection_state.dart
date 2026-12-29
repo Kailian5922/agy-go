@@ -4,6 +4,7 @@ import 'package:acp_client/acp_client.dart';
 import 'package:agy_remote/agy_remote.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import 'hosts_state.dart';
 import 'runtime_state.dart';
 import 'settings_state.dart';
@@ -159,7 +160,7 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
       _localAutoReconnectAttempts = 0;
       final conn = HostConnection(
         host: const HostRef.local(),
-        label: '本机引擎',
+        label: tr('本机引擎', 'Local Engine'),
         client: client,
         initResult: init,
         defaultCwd: workspacePath ?? '/data/local/tmp',
@@ -194,7 +195,9 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
           if (identical(state.value, conn)) {
             unawaited(conn.close());
             state = AsyncError(
-              const AcpTransportException('与本机引擎的连接已断开'),
+              AcpTransportException(
+                tr('与本机引擎的连接已断开', 'Disconnected from Local Engine'),
+              ),
               StackTrace.current,
             );
           }
@@ -260,7 +263,9 @@ class ActiveConnectionController extends AsyncNotifier<HostConnection?> {
           if (identical(state.value, conn)) {
             unawaited(conn.close());
             state = AsyncError(
-              AcpTransportException('与 ${config.name} 的 SSH 连接已断开'),
+              AcpTransportException(
+                tr('与 ${config.name} 的 SSH 连接已断开', 'SSH connection to ${config.name} closed'),
+              ),
               StackTrace.current,
             );
           }

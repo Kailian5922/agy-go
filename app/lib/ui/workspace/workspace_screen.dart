@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/hosts_state.dart';
 import '../../state/runtime_state.dart';
 import '../../state/workspace_state.dart';
@@ -59,18 +60,18 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       if (safIdx >= 0) {
         final rIdx = raw.indexWhere((c) => c.path == ws.rootPath);
         if (rIdx > safIdx) {
-          return [(label: '工作区', path: ws.rootPath), ...raw.sublist(rIdx + 1)];
+          return [(label: context.tr('工作区', 'Workspace'), path: ws.rootPath), ...raw.sublist(rIdx + 1)];
         }
         return [(label: 'SAF', path: '/mnt/saf'), ...raw.sublist(safIdx + 1)];
       }
       final sIdx = raw.indexWhere((c) => c.path == storageRoot);
       if (sIdx >= 0) {
-        return [(label: '手机存储', path: storageRoot), ...raw.sublist(sIdx + 1)];
+        return [(label: context.tr('手机存储', 'Storage'), path: storageRoot), ...raw.sublist(sIdx + 1)];
       }
     }
     final rIdx = raw.indexWhere((c) => c.path == ws.rootPath);
     if (rIdx > 0) {
-      return [(label: '工作区', path: ws.rootPath), ...raw.sublist(rIdx + 1)];
+      return [(label: context.tr('工作区', 'Workspace'), path: ws.rootPath), ...raw.sublist(rIdx + 1)];
     }
     return raw;
   }
@@ -107,7 +108,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('无法打开文件：$e')),
+        SnackBar(content: Text(context.tr('无法打开文件：$e', 'Cannot open file: $e'))),
       );
     }
   }
@@ -125,20 +126,20 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               children: [
                 ListPageRow(
                   icon: AppIcons.copy,
-                  title: '复制路径',
+                  title: sheet.tr('复制路径', 'Copy path'),
                   chevron: false,
                   onTap: () => Navigator.pop(sheet, 'copy'),
                 ),
                 if (!entry.isDirectory)
                   ListPageRow(
                     icon: AppIcons.edit,
-                    title: '查看 / 编辑',
+                    title: sheet.tr('查看 / 编辑', 'View / Edit'),
                     chevron: false,
                     onTap: () => Navigator.pop(sheet, 'edit'),
                   ),
                 ListPageRow(
                   icon: AppIcons.delete,
-                  title: '删除',
+                  title: sheet.tr('删除', 'Delete'),
                   danger: true,
                   chevron: false,
                   onTap: () => Navigator.pop(sheet, 'delete'),
@@ -155,7 +156,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: entry.path));
         if (mounted) {
-          ScaffoldMessenger.maybeOf(context)?.showBriefNotice('已复制路径');
+          ScaffoldMessenger.maybeOf(context)?.showBriefNotice(context.tr('已复制路径', 'Path copied'));
         }
       case 'edit':
         await _openFile(entry);
@@ -163,14 +164,16 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         final ok = await showAppDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(
-            title: Text('删除「${entry.name}」？'),
+            title: Text(d.tr('删除「${entry.name}」？', 'Delete "${entry.name}"?')),
             content: Text(
-              entry.isDirectory ? '将递归删除该文件夹内所有内容，无法撤销。' : '删除后无法撤销。',
+              entry.isDirectory
+                  ? d.tr('将递归删除该文件夹内所有内容，无法撤销。', 'All contents in this folder will be deleted permanently.')
+                  : d.tr('删除后无法撤销。', 'This cannot be undone.'),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(d, false),
-                child: const Text('取消'),
+                child: Text(d.tr('取消', 'Cancel')),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(
@@ -178,7 +181,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   foregroundColor: DshColors.of(d).onDanger,
                 ),
                 onPressed: () => Navigator.pop(d, true),
-                child: const Text('删除'),
+                child: Text(d.tr('删除', 'Delete')),
               ),
             ],
           ),
@@ -197,18 +200,18 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SheetHeader('新建'),
+            SheetHeader(sheet.tr('新建', 'New')),
             SheetGroup(
               children: [
                 ListPageRow(
                   icon: AppIcons.newFolder,
-                  title: '新建文件夹',
+                  title: sheet.tr('新建文件夹', 'New folder'),
                   chevron: false,
                   onTap: () => Navigator.pop(sheet, 'dir'),
                 ),
                 ListPageRow(
                   icon: AppIcons.file,
-                  title: '新建文件',
+                  title: sheet.tr('新建文件', 'New file'),
                   chevron: false,
                   onTap: () => Navigator.pop(sheet, 'file'),
                 ),
@@ -222,12 +225,14 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     if (!mounted || choice == null) return;
     final name = await showTextPromptDialog(
       context,
-      title: choice == 'dir' ? '新建文件夹' : '新建文件',
+      title: choice == 'dir'
+          ? context.tr('新建文件夹', 'New folder')
+          : context.tr('新建文件', 'New file'),
       hint: choice == 'dir' ? 'folder_name' : 'notes.md',
-      confirmLabel: '创建',
+      confirmLabel: context.tr('创建', 'Create'),
       validate: (v) {
-        if (v.isEmpty) return '请输入名称';
-        if (v.contains('/')) return '名称不能包含 /';
+        if (v.isEmpty) return context.tr('请输入名称', 'Enter a name');
+        if (v.contains('/')) return context.tr('名称不能包含 /', 'Name cannot contain /');
         return null;
       },
     );
@@ -271,7 +276,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         onRefresh: ctrl.refresh,
         edgeOffset: MediaQuery.paddingOf(context).top + 56,
         child: AppPage(
-          title: '文件',
+          title: context.tr('文件', 'Files'),
           subtitle: Text(
             displayWorkspacePath(
               ws.currentPath,
@@ -288,7 +293,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           actions: [
             GlassIconButton(
               icon: AppIcons.workspace,
-              tooltip: '切换工作区',
+              tooltip: context.tr('切换工作区', 'Switch workspace'),
               onPressed: () => showWorkspaceSheet(
                 context,
                 ref,
@@ -301,7 +306,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             ),
             GlassIconButton(
               icon: AppIcons.add,
-              tooltip: '新建文件或文件夹',
+              tooltip: context.tr('新建文件或文件夹', 'New file or folder'),
               onPressed: _showCreateSheet,
             ),
           ],
@@ -312,7 +317,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: SearchCapsule(
                     controller: _searchCtrl,
-                    hint: '搜索当前目录…',
+                    hint: context.tr('搜索当前目录…', 'Search current folder…'),
                     onChanged: (v) => setState(() => _query = v),
                     onClear: () {
                       _searchCtrl.clear();
@@ -334,16 +339,20 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                 else if (ws.error != null)
                   EmptyView(
                     icon: AppIcons.error,
-                    title: '无法读取目录',
+                    title: context.tr('无法读取目录', 'Cannot read directory'),
                     message: ws.error,
-                    actionLabel: '重试',
+                    actionLabel: context.tr('重试', 'Retry'),
                     onAction: ctrl.refresh,
                   )
                 else if (visible.isEmpty)
                   EmptyView(
                     icon: AppIcons.folderOpen,
-                    title: q.isNotEmpty ? '没有匹配的文件' : '目录为空',
-                    message: q.isNotEmpty ? '尝试更换搜索关键词。' : '点击右上角 + 可新建文件或文件夹。',
+                    title: q.isNotEmpty
+                        ? context.tr('没有匹配的文件', 'No matching files')
+                        : context.tr('目录为空', 'Empty directory'),
+                    message: q.isNotEmpty
+                        ? context.tr('尝试更换搜索关键词。', 'Try a different search keyword.')
+                        : context.tr('点击右上角 + 可新建文件或文件夹。', 'Tap + to create a file or folder.'),
                   )
                 else
                   ListPageCard(
@@ -381,8 +390,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                             setState(() => _showHidden = !_showHidden),
                         child: Text(
                           _showHidden
-                              ? '隐藏点文件'
-                              : '显示 $hiddenCount 个隐藏项',
+                              ? context.tr('隐藏点文件', 'Hide dotfiles')
+                              : context.tr('显示 $hiddenCount 个隐藏项', 'Show $hiddenCount hidden'),
                         ),
                       ),
                     ),
@@ -431,12 +440,14 @@ class _FileEditorPageState extends State<_FileEditorPage> {
         _saving = false;
         _dirty = false;
       });
-      ScaffoldMessenger.maybeOf(context)?.showBriefNotice('已保存 ${widget.entry.name}');
+      ScaffoldMessenger.maybeOf(context)?.showBriefNotice(
+        context.tr('已保存 ${widget.entry.name}', 'Saved ${widget.entry.name}'),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('保存失败：$e')),
+        SnackBar(content: Text(context.tr('保存失败：$e', 'Save failed: $e'))),
       );
     }
   }
@@ -450,17 +461,17 @@ class _FileEditorPageState extends State<_FileEditorPage> {
       actions: [
         GlassIconButton(
           icon: AppIcons.copy,
-          tooltip: '复制全部内容',
+          tooltip: context.tr('复制全部内容', 'Copy all'),
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: _ctrl.text));
             if (context.mounted) {
-              ScaffoldMessenger.maybeOf(context)?.showBriefNotice('已复制');
+              ScaffoldMessenger.maybeOf(context)?.showBriefNotice(context.tr('已复制', 'Copied'));
             }
           },
         ),
         GlassIconButton(
           icon: AppIcons.save,
-          tooltip: '保存',
+          tooltip: context.tr('保存', 'Save'),
           onPressed: (_saving || !_dirty) ? null : _save,
         ),
       ],

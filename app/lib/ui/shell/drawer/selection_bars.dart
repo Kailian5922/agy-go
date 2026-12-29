@@ -5,6 +5,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../common/pressable.dart';
@@ -43,7 +44,9 @@ class DrawerSelectionHeader extends ConsumerWidget {
               child: AnimatedSwitcher(
                 duration: AppMotion.of(context, AppMotion.quick),
                 child: Text(
-                  count == 0 ? '选择对话' : '已选 $count 个',
+                  count == 0
+                      ? context.tr('选择对话', 'Select Chats')
+                      : context.tr('已选 $count 个', '$count selected'),
                   key: ValueKey(count),
                   style: AppType.tabular(theme.textTheme.titleSmall!),
                 ),
@@ -52,7 +55,9 @@ class DrawerSelectionHeader extends ConsumerWidget {
             Row(
               children: [
                 _TextKey(
-                  label: all ? '取消全选' : '全选',
+                  label: all
+                      ? context.tr('取消全选', 'Deselect All')
+                      : context.tr('全选', 'Select All'),
                   onTap: selectable.isEmpty
                       ? null
                       : () => notifier.setAll(all ? const [] : selectable),
@@ -117,9 +122,10 @@ class DoneButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final doneLabel = context.tr('完成', 'Done');
     return Semantics(
       button: true,
-      label: '完成',
+      label: doneLabel,
       onTap: onTap,
       excludeSemantics: true,
       child: Pressable(
@@ -136,7 +142,7 @@ class DoneButton extends StatelessWidget {
                 child: Center(
                   widthFactor: 1,
                   child: Text(
-                    '完成',
+                    doneLabel,
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: scheme.onPrimary,
                     ),
@@ -183,7 +189,7 @@ class SelectionActionBar extends ConsumerWidget {
           Expanded(
             child: _ActionKey(
               icon: AppIcons.moveToFolder,
-              label: '移到文件夹',
+              label: context.tr('移到文件夹', 'Move'),
               onTap: none ? null : onMove,
             ),
           ),
@@ -191,7 +197,9 @@ class SelectionActionBar extends ConsumerWidget {
           Expanded(
             child: _ActionKey(
               icon: allPinned ? AppIcons.pinActive : AppIcons.pin,
-              label: allPinned ? '取消置顶' : '置顶',
+              label: allPinned
+                  ? context.tr('取消置顶', 'Unpin')
+                  : context.tr('置顶', 'Pin'),
               onTap: none ? null : onPin,
             ),
           ),
@@ -199,17 +207,17 @@ class SelectionActionBar extends ConsumerWidget {
           Expanded(
             child: _ActionKey(
               icon: AppIcons.archive,
-              label: '归档',
+              label: context.tr('归档', 'Archive'),
               onTap: none ? null : onArchive,
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Tooltip(
-              message: '删除后不可撤销',
+              message: context.tr('删除后不可撤销', 'This cannot be undone'),
               child: _ActionKey(
                 icon: AppIcons.delete,
-                label: '删除',
+                label: context.tr('删除', 'Delete'),
                 onTap: none ? null : onDelete,
                 destructive: true,
               ),

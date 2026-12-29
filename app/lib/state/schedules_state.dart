@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import 'runtime_state.dart';
 import 'settings_state.dart';
 
@@ -16,10 +17,10 @@ enum ScheduleFrequency {
   String get wireValue => name;
 
   String get label => switch (this) {
-    ScheduleFrequency.once => '单次',
-    ScheduleFrequency.daily => '每天',
-    ScheduleFrequency.weekly => '每周',
-    ScheduleFrequency.intervalHours => '每隔 N 小时',
+    ScheduleFrequency.once => tr('单次', 'Once'),
+    ScheduleFrequency.daily => tr('每天', 'Daily'),
+    ScheduleFrequency.weekly => tr('每周', 'Weekly'),
+    ScheduleFrequency.intervalHours => tr('每隔 N 小时', 'Every N Hours'),
   };
 
   static ScheduleFrequency parse(String? raw) => switch (raw) {
@@ -108,18 +109,20 @@ class ScheduledTask {
   final List<ScheduledRunRecord> runs;
 
   static const _weekdayNames = ['', '一', '二', '三', '四', '五', '六', '日'];
+  static const _weekdayNamesEn = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   String get scheduleSummary {
     String two(int n) => n.toString().padLeft(2, '0');
     final hhmm = '${two(hour)}:${two(minute)}';
+    final wd = weekday.clamp(1, 7);
+    final hrs = intervalHours.clamp(1, 168);
     return switch (frequency) {
-      ScheduleFrequency.daily => '每天 $hhmm',
-      ScheduleFrequency.weekly =>
-        '每周${_weekdayNames[weekday.clamp(1, 7)]} $hhmm',
-      ScheduleFrequency.intervalHours => '每 ${intervalHours.clamp(1, 168)} 小时',
+      ScheduleFrequency.daily => tr('每天 $hhmm', 'Daily $hhmm'),
+      ScheduleFrequency.weekly => tr('每周${_weekdayNames[wd]} $hhmm', 'Every ${_weekdayNamesEn[wd]} $hhmm'),
+      ScheduleFrequency.intervalHours => tr('每 $hrs 小时', 'Every ${hrs}h'),
       ScheduleFrequency.once => onceAt != null
-          ? '单次 ${two(onceAt!.month)}-${two(onceAt!.day)} ${two(onceAt!.hour)}:${two(onceAt!.minute)}'
-          : '单次 $hhmm',
+          ? tr('单次 ${two(onceAt!.month)}-${two(onceAt!.day)} ${two(onceAt!.hour)}:${two(onceAt!.minute)}', 'Once ${two(onceAt!.month)}-${two(onceAt!.day)} ${two(onceAt!.hour)}:${two(onceAt!.minute)}')
+          : tr('单次 $hhmm', 'Once $hhmm'),
     };
   }
 
@@ -230,7 +233,7 @@ class ScheduledTask {
 
   factory ScheduledTask.fromJson(Map<String, Object?> map) => ScheduledTask(
     id: map['id'] as String? ?? 'sched_${DateTime.now().microsecondsSinceEpoch}',
-    name: map['name'] as String? ?? '未命名定时任务',
+    name: map['name'] as String? ?? tr('未命名定时任务', 'Untitled Schedule'),
     prompt: map['prompt'] as String? ?? '',
     workspacePath: map['workspacePath'] as String? ?? '',
     frequency: ScheduleFrequency.parse(map['frequency'] as String?),
@@ -435,7 +438,9 @@ class SchedulesController extends Notifier<SchedulesState> {
     final now = DateTime.now();
     final nextRun = raw.enabled ? raw.computeNextRun(now) : null;
     final task = raw.copyWith(
-      name: raw.name.trim().isEmpty ? '未命名定时任务' : raw.name.trim(),
+      name: raw.name.trim().isEmpty
+          ? tr('未命名定时任务', 'Untitled Schedule')
+          : raw.name.trim(),
       prompt: raw.prompt.trim(),
       nextRunAt: nextRun,
       clearNextRunAt: nextRun == null,
@@ -526,7 +531,9 @@ class SchedulesController extends Notifier<SchedulesState> {
         durationMs: durationMs,
         ok: ok,
         output: output,
-        error: ok ? null : (err?.isNotEmpty == true ? err : '执行失败'),
+        error: ok
+            ? null
+            : (err?.isNotEmpty == true ? err : tr('执行失败', 'Execution failed')),
       );
       if (!ref.mounted) return record;
       final now = DateTime.now();

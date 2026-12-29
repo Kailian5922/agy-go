@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/hub_state.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -47,7 +48,7 @@ class HubWebViewPage extends ConsumerStatefulWidget {
   const HubWebViewPage({
     super.key,
     required this.initialUrl,
-    this.title = '官方本地网页版',
+    this.title,
     this.route,
     this.workspaceUri,
     this.bannerHint,
@@ -55,7 +56,7 @@ class HubWebViewPage extends ConsumerStatefulWidget {
   });
 
   final String initialUrl;
-  final String title;
+  final String? title;
   final String? route;
   final String? workspaceUri;
   final String? bannerHint;
@@ -199,7 +200,10 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
               setState(() {
                 _loadError = error.description.isNotEmpty
                     ? error.description
-                    : '页面加载失败（code ${error.errorCode}）';
+                    : context.tr(
+                        '页面加载失败（code ${error.errorCode}）',
+                        'Page failed to load (code ${error.errorCode})',
+                      );
               });
             }
           },
@@ -289,7 +293,13 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
       external: false,
     );
     if (!opened && mounted) {
-      showBriefNotice(context, '未能拉起系统浏览器完成外部授权');
+      showBriefNotice(
+        context,
+        context.tr(
+          '未能拉起系统浏览器完成外部授权',
+          'Could not open browser for external sign-in',
+        ),
+      );
     }
   }
 
@@ -348,7 +358,13 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                 forceTokenRestart: shouldRestartToken,
                 onRestarting: () {
                   if (mounted) {
-                    showBriefNotice(context, '正在重新生成应用内网页登录令牌…');
+                    showBriefNotice(
+                      context,
+                      context.tr(
+                        '正在重新生成应用内网页登录令牌…',
+                        'Refreshing in-app web login token…',
+                      ),
+                    );
                   }
                   _recordDiagnostic(
                     '[hub] restarting local Hub to re-authenticate embedded WebView',
@@ -416,7 +432,13 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
             workingDir: _workspacePathFromUri(widget.workspaceUri),
             onRestarting: () {
               if (mounted) {
-                showBriefNotice(context, '正在重启本地 Hub 生成 Chrome 登录令牌…');
+                showBriefNotice(
+                  context,
+                  context.tr(
+                    '正在重启本地 Hub 生成 Chrome 登录令牌…',
+                    'Restarting local Hub for Chrome login token…',
+                  ),
+                );
               }
               _recordDiagnostic(
                 '[hub] no fresh #t token for Chrome; restarting local Hub',
@@ -429,7 +451,14 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
           '[hub] Chrome launch aborted: ${entry.error ?? "unknown"}',
           isError: true,
         );
-        showBriefNotice(context, entry.error ?? '重启本地 Hub 失败，未能打开 Chrome');
+        showBriefNotice(
+          context,
+          entry.error ??
+              context.tr(
+                '重启本地 Hub 失败，未能打开 Chrome',
+                'Failed to restart local Hub for Chrome',
+              ),
+        );
         return;
       }
 
@@ -445,12 +474,21 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
           '[hub] failed to launch Chrome Custom Tabs',
           isError: true,
         );
-        showBriefNotice(context, '未能打开浏览器，请检查系统是否已安装 Chrome');
+        showBriefNotice(
+          context,
+          context.tr(
+            '未能打开浏览器，请检查系统是否已安装 Chrome',
+            'Could not open browser. Check if Chrome is installed.',
+          ),
+        );
       }
     } catch (e) {
       _recordDiagnostic('[hub] Chrome launch exception: $e', isError: true);
       if (mounted) {
-        showBriefNotice(context, '打开 Chrome 失败：$e');
+        showBriefNotice(
+          context,
+          context.tr('打开 Chrome 失败：$e', 'Failed to open Chrome: $e'),
+        );
       }
     } finally {
       if (mounted) setState(() => _restartingForBrowser = false);
@@ -459,13 +497,19 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
 
   Future<void> _restartLocalHubAndReload() async {
     if (!widget.isLocal) return;
-    showBriefNotice(context, '正在重启本地官方网页版…');
+    showBriefNotice(
+      context,
+      context.tr('正在重启本地官方网页版…', 'Restarting local Web UI…'),
+    );
     final res = await ref
         .read(hubProvider.notifier)
         .restart(workingDir: _workspacePathFromUri(widget.workspaceUri));
     if (!mounted) return;
     if (!res.ok) {
-      showBriefNotice(context, res.error ?? '重启本地 Hub 失败');
+      showBriefNotice(
+        context,
+        res.error ?? context.tr('重启本地 Hub 失败', 'Failed to restart local Hub'),
+      );
       return;
     }
     await _reloadFresh(remint: true, clearCache: true);
@@ -484,10 +528,16 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
       if (_loadError != null) 'WebView Error: $_loadError',
       '',
       '--- WebView Console / HTTP / Resource (${webLines.length}) ---',
-      if (webLines.isEmpty) '(无异常记录)' else ...webLines,
+      if (webLines.isEmpty)
+        context.tr('(无异常记录)', '(no errors recorded)')
+      else
+        ...webLines,
       '',
       '--- agy --hub Process Logs (${hubLines.length}) ---',
-      if (hubLines.isEmpty) '(暂无进程日志)' else ...hubLines.map(redactHubSecrets),
+      if (hubLines.isEmpty)
+        context.tr('(暂无进程日志)', '(no process logs)')
+      else
+        ...hubLines.map(redactHubSecrets),
     ].join('\n');
 
     await showAppSheet<void>(
@@ -508,26 +558,29 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SheetHeader(
-                  '网页版诊断日志',
+                  sheetCtx.tr('网页版诊断日志', 'Web UI Diagnostics'),
                   actions: [
                     SheetIconButton(
                       key: const ValueKey('hub-diagnostics-copy-btn'),
                       icon: AppIcons.copy,
-                      tooltip: '复制全部诊断日志',
+                      tooltip: sheetCtx.tr('复制全部诊断日志', 'Copy all logs'),
                       onPressed: () {
                         unawaited(
                           Clipboard.setData(
                             ClipboardData(text: combinedForCopy),
                           ),
                         );
-                        showBriefNotice(sheetCtx, '已复制脱敏后的诊断日志');
+                        showBriefNotice(
+                          sheetCtx,
+                          sheetCtx.tr('已复制脱敏后的诊断日志', 'Copied redacted logs'),
+                        );
                       },
                     ),
                     if (widget.isLocal)
                       SheetIconButton(
                         key: const ValueKey('hub-diagnostics-restart-btn'),
                         icon: AppIcons.restart,
-                        tooltip: '重启本地 Hub',
+                        tooltip: sheetCtx.tr('重启本地 Hub', 'Restart local Hub'),
                         onPressed: () {
                           Navigator.of(sheetCtx).pop();
                           unawaited(_restartLocalHubAndReload());
@@ -557,7 +610,10 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                             ),
                           ),
                         Text(
-                          'WebView 网络与控制台（${webLines.length}）',
+                          sheetCtx.tr(
+                            'WebView 网络与控制台（${webLines.length}）',
+                            'WebView Network & Console (${webLines.length})',
+                          ),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: dsh.textTertiary,
                             fontWeight: FontWeight.w700,
@@ -575,7 +631,10 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                           ),
                           child: SelectableText(
                             webLines.isEmpty
-                                ? '暂无 WebView HTTP/控制台报错。若页面仍卡在加载，请先点击刷新或重启本地 Hub。'
+                                ? sheetCtx.tr(
+                                    '暂无 WebView HTTP/控制台报错。若页面仍卡在加载，请先点击刷新或重启本地 Hub。',
+                                    'No WebView HTTP/console errors. Try refreshing or restarting the local Hub.',
+                                  )
                                 : webLines.join('\n'),
                             style: AppType.monoLabel(
                               color: scheme.onSurface,
@@ -584,7 +643,10 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                         ),
                         const SizedBox(height: 14),
                         Text(
-                          'agy --hub 进程输出（${hubLines.length}）',
+                          sheetCtx.tr(
+                            'agy --hub 进程输出（${hubLines.length}）',
+                            'agy --hub Process Output (${hubLines.length})',
+                          ),
                           style: theme.textTheme.labelMedium?.copyWith(
                             color: dsh.textTertiary,
                             fontWeight: FontWeight.w700,
@@ -602,7 +664,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                           ),
                           child: SelectableText(
                             hubLines.isEmpty
-                                ? '暂无进程日志输出。'
+                                ? sheetCtx.tr('暂无进程日志输出。', 'No process logs yet.')
                                 : hubLines.map(redactHubSecrets).join('\n'),
                             style: AppType.monoLabel(
                               color: scheme.onSurface,
@@ -638,7 +700,13 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
       await ref.read(hubProvider.notifier).stop();
       _triggerSyncOnce();
       if (!mounted) return;
-      showBriefNotice(context, '已停止本地网页版并释放内存');
+      showBriefNotice(
+        context,
+        context.tr(
+          '已停止本地网页版并释放内存',
+          'Stopped local Web UI and freed memory',
+        ),
+      );
       Navigator.of(context).maybePop();
     } finally {
       if (mounted) setState(() => _stoppingHub = false);
@@ -665,12 +733,23 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
     final customBuilder = ref.watch(hubWebViewBodyBuilderProvider);
     final portLabel = hub.localPort != null
         ? (widget.isLocal
-              ? '本机 · localhost:${hub.localPort}'
-              : 'SSH 转发 · localhost:${hub.localPort}')
-        : (widget.isLocal ? '本机 Hub' : 'SSH 转发');
+              ? context.tr(
+                  '本机 · localhost:${hub.localPort}',
+                  'Local · localhost:${hub.localPort}',
+                )
+              : context.tr(
+                  'SSH 转发 · localhost:${hub.localPort}',
+                  'SSH · localhost:${hub.localPort}',
+                ))
+        : (widget.isLocal
+              ? context.tr('本机 Hub', 'Local Hub')
+              : context.tr('SSH 转发', 'SSH Forward'));
     final hintText = widget.bannerHint ??
         (!widget.isLocal
-            ? 'SSH 端口转发已开启：长对话建议在 Wi-Fi 下使用，移动网络日常对话推荐回到原生界面省流量'
+            ? context.tr(
+                'SSH 端口转发已开启：长对话建议在 Wi-Fi 下使用，移动网络日常对话推荐回到原生界面省流量',
+                'SSH forwarding active: use Wi-Fi for long chats, or return to native UI on cellular.',
+              )
             : null);
     final hasDiagnosticsAlert =
         _diagnosticErrorCount > 0 ||
@@ -700,7 +779,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                     IconButton(
                       key: const ValueKey('hub-webview-back-btn'),
                       icon: const Icon(AppIcons.back, size: 20),
-                      tooltip: '返回原生聊天',
+                      tooltip: context.tr('返回原生聊天', 'Back to native chat'),
                       onPressed: () {
                         _triggerSyncOnce();
                         Navigator.of(context).maybePop();
@@ -712,7 +791,8 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            widget.title,
+                            widget.title ??
+                                context.tr('官方本地网页版', 'Official Local Web UI'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.titleSmall?.copyWith(
@@ -733,14 +813,14 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                     IconButton(
                       key: const ValueKey('hub-webview-refresh-btn'),
                       icon: const Icon(AppIcons.refresh, size: 19),
-                      tooltip: '清缓存并刷新页面',
+                      tooltip: context.tr('清缓存并刷新页面', 'Clear cache & reload'),
                       onPressed: () => unawaited(
                         _reloadFresh(remint: true, clearCache: true),
                       ),
                     ),
                     IconButton(
                       key: const ValueKey('hub-webview-logs-btn'),
-                      tooltip: '查看网页与 Hub 诊断日志',
+                      tooltip: context.tr('查看网页与 Hub 诊断日志', 'View diagnostics'),
                       onPressed: () => unawaited(_showDiagnosticsSheet()),
                       icon: Stack(
                         clipBehavior: Clip.none,
@@ -773,7 +853,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                               ),
                             )
                           : const Icon(AppIcons.openExternal, size: 19),
-                      tooltip: '在 Chrome 应用内标签页打开',
+                      tooltip: context.tr('在 Chrome 应用内标签页打开', 'Open in Chrome'),
                       onPressed: _restartingForBrowser
                           ? null
                           : () => unawaited(_openInCustomTabs()),
@@ -789,7 +869,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                               ),
                             )
                           : Icon(AppIcons.stop, size: 19, color: scheme.error),
-                      tooltip: '停止本地 Hub 释放内存',
+                      tooltip: context.tr('停止本地 Hub 释放内存', 'Stop Hub to free RAM'),
                       onPressed: _stoppingHub
                           ? null
                           : () => unawaited(_stopHubAndClose()),
@@ -825,7 +905,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                       IconButton(
                         icon: const Icon(AppIcons.close, size: 16),
                         visualDensity: VisualDensity.compact,
-                        tooltip: '收起提示',
+                        tooltip: context.tr('收起提示', 'Dismiss'),
                         onPressed: () =>
                             setState(() => _bannerDismissed = true),
                       ),
@@ -865,7 +945,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              '本地官方网页版加载异常',
+                              context.tr('本地官方网页版加载异常', 'Local Web UI Failed to Load'),
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -893,14 +973,14 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                                     ),
                                   ),
                                   icon: const Icon(AppIcons.refresh, size: 16),
-                                  label: const Text('刷新令牌重试'),
+                                  label: Text(context.tr('刷新令牌重试', 'Refresh & Retry')),
                                 ),
                                 if (widget.isLocal)
                                   OutlinedButton.icon(
                                     onPressed: () =>
                                         unawaited(_restartLocalHubAndReload()),
                                     icon: const Icon(AppIcons.restart, size: 16),
-                                    label: const Text('重启本地 Hub'),
+                                    label: Text(context.tr('重启本地 Hub', 'Restart Hub')),
                                   ),
                                 OutlinedButton.icon(
                                   onPressed: () =>
@@ -909,7 +989,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                                     AppIcons.openExternal,
                                     size: 16,
                                   ),
-                                  label: const Text('改用浏览器打开'),
+                                  label: Text(context.tr('改用浏览器打开', 'Open in Browser')),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: () =>
@@ -918,7 +998,7 @@ class _HubWebViewPageState extends ConsumerState<HubWebViewPage> {
                                     AppIcons.diagnostics,
                                     size: 16,
                                   ),
-                                  label: const Text('查看诊断日志'),
+                                  label: Text(context.tr('查看诊断日志', 'Diagnostics')),
                                 ),
                               ],
                             ),

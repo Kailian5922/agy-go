@@ -524,6 +524,7 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     final s = _strength.clamp(0.0, 2.0);
     // Quantize geometry uniforms to 0.25px to skip redundant ImageFilter rebuilds.
     double q(double v) => (v * 4.0).roundToDouble() * 0.25;
+    final isScrolling = _scrollPosition?.isScrollingNotifier.value ?? false;
     final uniforms = _LiquidGlassUniforms(
       centerX: q(rect.center.dx * dpr),
       centerY: q(rect.center.dy * dpr),
@@ -536,8 +537,10 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
       refractionHeight: q(_optics.refractionHeight * dpr),
       refractionAmount: q(_optics.refractionAmount * dpr * s),
       depthEffect: _optics.depthEffect,
-      chromatic: _dispersionEnabled ? _optics.chromaticAberration * s : 0.0,
-      blurPx: q(_optics.blurRadius * dpr),
+      chromatic: (_dispersionEnabled && !isScrolling)
+          ? _optics.chromaticAberration * s
+          : 0.0,
+      blurPx: q((isScrolling ? _optics.blurRadius * 0.55 : _optics.blurRadius) * dpr),
       saturation: _saturation,
       vibrancyBrightness: _optics.vibrancyBrightness,
       caustic: _optics.causticStrength * s,

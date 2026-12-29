@@ -4,6 +4,8 @@
 
 import 'package:acp_client/acp_client.dart';
 
+import '../../l10n/app_strings.dart';
+
 /// Well-known POSIX / Android root directories that appear after a `../../../../`
 /// traversal prefix when `agy acp` computes paths relative to its own launch cwd
 /// inside Android's deep app sandbox (`/data/user/0/<pkg>/files/runtime/home/workspace`).
@@ -293,9 +295,9 @@ String? _formatUpdateStepsLabel(AcpToolCall tc) {
   final done = steps.where((s) => s.isCompleted).length;
   final active = steps.where((s) => s.isInProgress).firstOrNull;
   if (active != null && active.content.isNotEmpty) {
-    return '计划 ($done/${steps.length}) · ${active.content}';
+    return tr('计划 ($done/${steps.length}) · ${active.content}', 'Plan ($done/${steps.length}) · ${active.content}');
   }
-  return '更新任务计划 ($done/${steps.length})';
+  return tr('更新任务计划 ($done/${steps.length})', 'Update plan ($done/${steps.length})');
 }
 
 /// Scrubs any embedded `../../../../../../storage/...` tokens inside arbitrary
@@ -559,7 +561,7 @@ String? formatToolInputDetails(
       if (val.isEmpty) continue;
       final preview = val.take(4).map((e) => '$e').join(', ');
       formatted = val.length > 4
-          ? '[$preview, … 共 ${val.length} 项]'
+          ? tr('[$preview, … 共 ${val.length} 项]', '[$preview, … ${val.length} total]')
           : '[$preview]';
     } else {
       continue;

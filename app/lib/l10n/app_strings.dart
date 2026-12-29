@@ -1,3 +1,5 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,12 +12,50 @@ class AppStrings {
 
   final bool isEn;
 
-  static AppStrings fromLocaleCode(String code) =>
-      AppStrings(isEn: code.trim().toLowerCase() == 'en');
+  /// Active locale snapshot kept in sync with `settingsProvider.localeCode` so
+  /// non-widget state/model/formatter code can localize via top-level [tr].
+  static AppStrings _current = const AppStrings(isEn: false);
+  static AppStrings get current => _current;
+
+  /// Test hook: overrides the platform locale used for `'system'` resolution.
+  static Locale? debugPlatformLocale;
+
+  /// Resolves whether English is active for [code] (`'en'`, `'zh'`, or `'system'`).
+  static bool resolveIsEn(String code, {Locale? platformLocale}) {
+    final normalized = code.trim().toLowerCase();
+    if (normalized == 'en') return true;
+    if (normalized == 'zh') return false;
+    final loc =
+        platformLocale ??
+        debugPlatformLocale ??
+        PlatformDispatcher.instance.locale;
+    return loc.languageCode.toLowerCase() != 'zh';
+  }
+
+  static Locale resolveLocale(String code, {Locale? platformLocale}) =>
+      resolveIsEn(code, platformLocale: platformLocale)
+          ? const Locale('en')
+          : const Locale('zh', 'CN');
+
+  static AppStrings fromLocaleCode(String code, {Locale? platformLocale}) =>
+      AppStrings(isEn: resolveIsEn(code, platformLocale: platformLocale));
+
+  /// Updates the global [current] snapshot.
+  static AppStrings syncLocaleCode(String code, {Locale? platformLocale}) {
+    _current = fromLocaleCode(code, platformLocale: platformLocale);
+    return _current;
+  }
+
+  /// Directly sets [current] (for unit tests).
+  static void setCurrentForTest(AppStrings strings) {
+    _current = strings;
+  }
 
   static AppStrings of(BuildContext context) {
-    final locale = Localizations.maybeLocaleOf(context);
-    return AppStrings(isEn: locale?.languageCode == 'en');
+    final scoped = context
+        .dependOnInheritedWidgetOfExactType<AppStringsScope>();
+    if (scoped != null) return scoped.strings;
+    return _current;
   }
 
   /// Shorthand inline bilingual selector.
@@ -79,7 +119,38 @@ class AppStrings {
   String get workspaceManagement => tr('工作区管理', 'Workspace Management');
 }
 
+/// InheritedWidget installed by [AgyGoApp] so every widget calling
+/// `context.tr(...)` or `AppStrings.of(context)` rebuilds live when the user
+/// switches language in Settings.
+class AppStringsScope extends InheritedWidget {
+  const AppStringsScope({
+    super.key,
+    required this.strings,
+    required super.child,
+  });
+
+  final AppStrings strings;
+
+  @override
+  bool updateShouldNotify(AppStringsScope oldWidget) =>
+      strings.isEn != oldWidget.strings.isEn;
+}
+
+/// Top-level bilingual helper for state/model/formatter/non-widget code.
+String tr(String zh, String en) => AppStrings.current.isEn ? en : zh;
+
+/// Whether English is currently active globally.
+bool get isEnLocale => AppStrings.current.isEn;
+
+/// Reactive widget helper that registers an [AppStringsScope] dependency on
+/// [context] so widgets rebuild immediately on language switch.
+extension AppStringsContext on BuildContext {
+  AppStrings get l10n => AppStrings.of(this);
+  bool get isEn => AppStrings.of(this).isEn;
+  String tr(String zh, String en) => AppStrings.of(this).tr(zh, en);
+}
+
 final appStringsProvider = Provider<AppStrings>((ref) {
   final code = ref.watch(settingsProvider.select((s) => s.localeCode));
-  return AppStrings.fromLocaleCode(code);
+  return AppStrings.syncLocaleCode(code);
 });

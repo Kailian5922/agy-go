@@ -3,19 +3,49 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import 'chat_state.dart';
 import 'runtime_state.dart';
 
 enum PhoneBackendMode {
-  auto('auto', '自动优先', '优先使用 Shizuku 特权引擎（支持后台虚拟屏与辅助输入法），未授权时回退无障碍'),
-  shizuku('shizuku', '仅 Shizuku', '系统级输入注入、稳定截屏、辅助中文输入法与后台虚拟屏（免开系统无障碍）'),
-  accessibility('accessibility', '仅无障碍', '免 Shizuku 模式，仅通过系统无障碍服务操控主屏幕');
+  auto(
+    'auto',
+    '自动优先',
+    'Auto (Shizuku First)',
+    '优先使用 Shizuku 特权引擎（支持后台虚拟屏与辅助输入法），未授权时回退无障碍',
+    'Prefers Shizuku (supports background virtual display & IME), falling back to Accessibility',
+  ),
+  shizuku(
+    'shizuku',
+    '仅 Shizuku',
+    'Shizuku Only',
+    '系统级输入注入、稳定截屏、辅助中文输入法与后台虚拟屏（免开系统无障碍）',
+    'System-level input, reliable screenshots, helper IME & virtual display (no Accessibility required)',
+  ),
+  accessibility(
+    'accessibility',
+    '仅无障碍',
+    'Accessibility Only',
+    '免 Shizuku 模式，仅通过系统无障碍服务操控主屏幕',
+    'No Shizuku required; controls the main screen via Android Accessibility service',
+  );
 
-  const PhoneBackendMode(this.wire, this.label, this.description);
+  const PhoneBackendMode(
+    this.wire,
+    this._labelZh,
+    this._labelEn,
+    this._descriptionZh,
+    this._descriptionEn,
+  );
 
   final String wire;
-  final String label;
-  final String description;
+  final String _labelZh;
+  final String _labelEn;
+  final String _descriptionZh;
+  final String _descriptionEn;
+
+  String get label => tr(_labelZh, _labelEn);
+  String get description => tr(_descriptionZh, _descriptionEn);
 
   static PhoneBackendMode parse(Object? raw) => PhoneBackendMode.values.firstWhere(
     (m) => m.wire == raw,
@@ -24,15 +54,44 @@ enum PhoneBackendMode {
 }
 
 enum PhoneSafetyMode {
-  confirmAll('confirm_all', '逐项确认（最安全）', '每次点按、滑动、输入和打开应用前均弹窗确认'),
-  confirmSensitive('confirm_sensitive', '确认修改操作', '读屏自动放行，所有点按/输入/打开应用均需确认'),
-  autoNonFinancial('auto_non_financial', '自动放行非敏感操作', '普通操作自动执行；银行/支付/密码及敏感词操作强制确认');
+  confirmAll(
+    'confirm_all',
+    '逐项确认（最安全）',
+    'Confirm Every Step (Safest)',
+    '每次点按、滑动、输入和打开应用前均弹窗确认',
+    'Prompts before every tap, swipe, text input, and app launch',
+  ),
+  confirmSensitive(
+    'confirm_sensitive',
+    '确认修改操作',
+    'Confirm Actions',
+    '读屏自动放行，所有点按/输入/打开应用均需确认',
+    'Auto-allows screen reading; prompts for taps, inputs, and app launches',
+  ),
+  autoNonFinancial(
+    'auto_non_financial',
+    '自动放行非敏感操作',
+    'Auto-Allow Non-Sensitive',
+    '普通操作自动执行；银行/支付/密码及敏感词操作强制确认',
+    'Runs normal actions automatically; requires confirmation for banking, payment, passwords & sensitive terms',
+  );
 
-  const PhoneSafetyMode(this.wire, this.label, this.description);
+  const PhoneSafetyMode(
+    this.wire,
+    this._labelZh,
+    this._labelEn,
+    this._descriptionZh,
+    this._descriptionEn,
+  );
 
   final String wire;
-  final String label;
-  final String description;
+  final String _labelZh;
+  final String _labelEn;
+  final String _descriptionZh;
+  final String _descriptionEn;
+
+  String get label => tr(_labelZh, _labelEn);
+  String get description => tr(_descriptionZh, _descriptionEn);
 
   static PhoneSafetyMode parse(Object? raw) => PhoneSafetyMode.values.firstWhere(
     (m) => m.wire == raw,
@@ -41,15 +100,44 @@ enum PhoneSafetyMode {
 }
 
 enum PhoneAppRule {
-  alwaysAsk('always_ask', '始终确认', '涉及该应用的操作强制弹出确认'),
-  alwaysDeny('always_deny', '禁止操控', '彻底拒绝 AI 操控或读取该应用'),
-  allowNonSensitive('allow_non_sensitive', '放行非敏感操作', '该应用常规操作免确认；支付/密码等敏感词仍强制确认');
+  alwaysAsk(
+    'always_ask',
+    '始终确认',
+    'Always Confirm',
+    '涉及该应用的操作强制弹出确认',
+    'Always prompt before interacting with this app',
+  ),
+  alwaysDeny(
+    'always_deny',
+    '禁止操控',
+    'Deny Control',
+    '彻底拒绝 AI 操控或读取该应用',
+    'Block the AI from controlling or reading this app',
+  ),
+  allowNonSensitive(
+    'allow_non_sensitive',
+    '放行非敏感操作',
+    'Allow Non-Sensitive',
+    '该应用常规操作免确认；支付/密码等敏感词仍强制确认',
+    'Allow routine actions in this app; still confirm payment/password & sensitive actions',
+  );
 
-  const PhoneAppRule(this.wire, this.label, this.description);
+  const PhoneAppRule(
+    this.wire,
+    this._labelZh,
+    this._labelEn,
+    this._descriptionZh,
+    this._descriptionEn,
+  );
 
   final String wire;
-  final String label;
-  final String description;
+  final String _labelZh;
+  final String _labelEn;
+  final String _descriptionZh;
+  final String _descriptionEn;
+
+  String get label => tr(_labelZh, _labelEn);
+  String get description => tr(_descriptionZh, _descriptionEn);
 
   static PhoneAppRule? parseOrNull(Object? raw) {
     for (final r in PhoneAppRule.values) {
@@ -74,7 +162,7 @@ class PhoneVirtualDisplay {
   factory PhoneVirtualDisplay.fromMap(Map<Object?, Object?> raw) =>
       PhoneVirtualDisplay(
         displayId: (raw['displayId'] as num?)?.toInt() ?? -1,
-        name: raw['name'] as String? ?? '虚拟屏',
+        name: raw['name'] as String? ?? tr('虚拟屏', 'Virtual Display'),
         width: (raw['width'] as num?)?.toInt() ?? 1080,
         height: (raw['height'] as num?)?.toInt() ?? 2400,
         densityDpi: (raw['densityDpi'] as num?)?.toInt() ?? 420,
@@ -284,16 +372,23 @@ class PhoneControlState {
   };
 
   String get activeBackendLabel => switch (activeBackend) {
-    'shizuku' => 'Shizuku 特权引擎',
-    'accessibility' => '无障碍服务',
+    'shizuku' => tr('Shizuku 特权引擎', 'Shizuku Engine'),
+    'accessibility' => tr('无障碍服务', 'Accessibility Service'),
     _ => switch (backendMode) {
-      PhoneBackendMode.shizuku => shizukuReady ? 'Shizuku 特权引擎' : '未就绪',
+      PhoneBackendMode.shizuku =>
+        shizukuReady
+            ? tr('Shizuku 特权引擎', 'Shizuku Engine')
+            : tr('未就绪', 'Not Ready'),
       PhoneBackendMode.accessibility =>
-        accessibilityConnected ? '无障碍服务' : '未就绪',
+        accessibilityConnected
+            ? tr('无障碍服务', 'Accessibility Service')
+            : tr('未就绪', 'Not Ready'),
       PhoneBackendMode.auto =>
         shizukuReady
-            ? 'Shizuku 特权引擎'
-            : (accessibilityConnected ? '无障碍服务' : '未就绪'),
+            ? tr('Shizuku 特权引擎', 'Shizuku Engine')
+            : (accessibilityConnected
+                  ? tr('无障碍服务', 'Accessibility Service')
+                  : tr('未就绪', 'Not Ready')),
     },
   };
 
@@ -530,7 +625,7 @@ class PhoneControlController extends Notifier<PhoneControlState> {
       return null;
     } on MissingPluginException {
       if (ref.mounted) state = state.copyWith(isCreatingDisplay: false);
-      lastDisplayError = '当前平台不支持 Android 虚拟屏';
+      lastDisplayError = tr('当前平台不支持 Android 虚拟屏', 'Android virtual displays are not supported on this platform');
       return null;
     } catch (e) {
       if (ref.mounted) state = state.copyWith(isCreatingDisplay: false);

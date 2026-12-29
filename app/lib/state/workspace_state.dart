@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import 'connection_state.dart';
 import 'runtime_state.dart';
 import 'workspaces_state.dart';
@@ -178,7 +179,7 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   Future<String> createSubdirectoryAt(String parentPath, String name) async {
     final clean = name.trim();
     if (!_isValidSegmentName(clean)) {
-      throw ArgumentError('无效文件夹名称');
+      throw ArgumentError(tr('无效文件夹名称', 'Invalid folder name'));
     }
     final target = _join(parentPath, clean);
     if (state.isRemote) {
@@ -234,7 +235,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       final stat = await sftp.stat(path);
       final size = stat.size ?? 0;
       if (size > _maxInlineReadBytes) {
-        throw StateError('文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），在线编辑器最大支持 2 MB');
+        final mb = (size / (1024 * 1024)).toStringAsFixed(1);
+        throw StateError(
+          tr('文件过大（$mb MB），在线编辑器最大支持 2 MB', 'File is too large ($mb MB); the inline editor supports up to 2 MB'),
+        );
       }
       final file = await sftp.open(path);
       try {
@@ -254,7 +258,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     final file = File(path);
     final size = await file.length();
     if (size > _maxInlineReadBytes) {
-      throw StateError('文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），在线编辑器最大支持 2 MB');
+      final mb = (size / (1024 * 1024)).toStringAsFixed(1);
+      throw StateError(
+        tr('文件过大（$mb MB），在线编辑器最大支持 2 MB', 'File is too large ($mb MB); the inline editor supports up to 2 MB'),
+      );
     }
     final bytes = await file.readAsBytes();
     return utf8.decode(bytes, allowMalformed: true);
@@ -271,8 +278,9 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       final stat = await sftp.stat(path);
       final size = stat.size ?? 0;
       if (size > maxBytes) {
+        final mb = (size / (1024 * 1024)).toStringAsFixed(1);
         throw StateError(
-          '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），超出预览限制',
+          tr('文件过大（$mb MB），超出预览限制', 'File is too large ($mb MB) and exceeds the preview limit'),
         );
       }
       final file = await sftp.open(path);
@@ -291,8 +299,9 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     final file = File(path);
     final size = await file.length();
     if (size > maxBytes) {
+      final mb = (size / (1024 * 1024)).toStringAsFixed(1);
       throw StateError(
-        '文件过大（${(size / (1024 * 1024)).toStringAsFixed(1)} MB），超出预览限制',
+        tr('文件过大（$mb MB），超出预览限制', 'File is too large ($mb MB) and exceeds the preview limit'),
       );
     }
     return file.readAsBytes();
@@ -372,7 +381,9 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     int depth = 0,
   }) async {
     if (depth > 32) {
-      throw StateError('目录层级过深，已中止递归删除');
+      throw StateError(
+        tr('目录层级过深，已中止递归删除', 'Directory nesting too deep; recursive delete aborted'),
+      );
     }
     final items = await sftp.listdir(dirPath);
     for (final item in items) {
@@ -415,7 +426,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       if (createIfMissing) {
         await dir.create(recursive: true);
       } else {
-        throw FileSystemException('目录不存在或无访问权限', path);
+        throw FileSystemException(
+          tr('目录不存在或无访问权限', 'Directory does not exist or permission denied'),
+          path,
+        );
       }
     }
     final result = <WorkspaceEntry>[];

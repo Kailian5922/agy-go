@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
+
 class VoiceState {
   const VoiceState({
     this.isListening = false,
@@ -71,10 +73,12 @@ class VoiceController extends Notifier<VoiceState> {
     } on PlatformException catch (e) {
       state = state.copyWith(
         isListening: false,
-        error: e.message ?? '无法启动语音识别',
+        error: e.message ?? tr('无法启动语音识别', 'Unable to start speech recognition'),
       );
     } on MissingPluginException {
-      state = state.copyWith(error: '语音识别仅在 Android 真机可用');
+      state = state.copyWith(
+        error: tr('语音识别仅在 Android 真机可用', 'Speech recognition is only available on Android devices'),
+      );
     }
   }
 
@@ -131,7 +135,7 @@ class VoiceController extends Notifier<VoiceState> {
       case 'error':
         state = state.copyWith(
           isListening: false,
-          error: raw['message'] as String? ?? '语音识别失败',
+          error: raw['message'] as String? ?? tr('语音识别失败', 'Speech recognition failed'),
         );
       case 'ttsStart':
         state = state.copyWith(isSpeaking: true);

@@ -1,6 +1,7 @@
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 // Native Antigravity CLI (`agy`) customizations: Custom Agents, Lifecycle Hooks (`hooks.json`), and Plugins (`plugin.json` / `config.json`).
 
+import '../../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,22 +46,22 @@ Future<bool> switchMainAgentFlow(
 
   final isBusy = ref.read(chatProvider).isBusy;
   if (isBusy) {
-    final targetLabel = target.isEmpty ? '默认主 Agent（官方）' : '「$target」';
+    final targetLabel = target.isEmpty ? tr('默认主 Agent（官方）', 'Default Main Agent') : '"$target"';
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('切换主 Agent 并重启引擎？'),
+        title: Text(context.tr('切换主 Agent 并重启引擎？', 'Switch Main Agent & Restart?')),
         content: Text(
-          '当前对话正在生成回复。切换主 Agent 为 $targetLabel 需要重启 agy acp 会话引擎并中断本轮生成，是否继续？',
+          context.tr('当前对话正在生成回复。切换主 Agent 为 $targetLabel 需要重启 agy acp 会话引擎并中断本轮生成，是否继续？', 'A turn is running. Switching to $targetLabel restarts agy acp and interrupts it. Continue?'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('确认切换'),
+            child: Text(context.tr('确认切换', 'Switch')),
           ),
         ],
       ),
@@ -77,10 +78,10 @@ Future<bool> switchMainAgentFlow(
     showBriefNotice(
       context,
       target.isEmpty
-          ? (restarted ? '已切回默认主 Agent，正在重启本机引擎生效' : '已切回默认主 Agent')
+          ? (restarted ? context.tr('已切回默认主 Agent，正在重启本机引擎生效', 'Reset to default agent — restarting engine') : context.tr('已切回默认主 Agent', 'Reset to default agent'))
           : (restarted
-                ? '已切换主 Agent 为「$target」，正在重启本机引擎生效'
-                : '已设「$target」为主 Agent，启动引擎后生效'),
+                ? context.tr('已切换主 Agent 为「$target」，正在重启本机引擎生效', 'Switched to "$target" — restarting engine')
+                : context.tr('已设「$target」为主 Agent，启动引擎后生效', 'Set "$target" as main agent (active on start)')),
     );
     return true;
   }
@@ -90,8 +91,8 @@ Future<bool> switchMainAgentFlow(
   showBriefNotice(
     context,
     target.isEmpty
-        ? '已切回默认主 Agent，正在重连 SSH 会话生效'
-        : '已切换主 Agent 为「$target」，正在重连 SSH 会话生效',
+        ? context.tr('已切回默认主 Agent，正在重连 SSH 会话生效', 'Reset to default agent — reconnecting SSH')
+        : context.tr('已切换主 Agent 为「$target」，正在重连 SSH 会话生效', 'Switched to "$target" — reconnecting SSH'),
   );
   return true;
 }
@@ -107,13 +108,13 @@ Future<bool> showCustomMainAgentInputDialog(
   final submitted = await showAppDialog<String>(
     context: context,
     builder: (d) => AlertDialog(
-      title: const Text('指定主 Agent 名称'),
+      title: Text(context.tr('指定主 Agent 名称', 'Set Main Agent Name')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '输入 agy agents 中可见的 Agent 名称（留空则切回官方默认）。启动会话时将透传 --agent <name>。',
+            context.tr('输入 agy agents 中可见的 Agent 名称（留空则切回官方默认）。启动会话时将透传 --agent <name>。', 'Enter an agent name from agy agents (blank for default). Passed via --agent <name>.'),
             style: Theme.of(d).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
@@ -123,9 +124,9 @@ Future<bool> showCustomMainAgentInputDialog(
             autofocus: true,
             autocorrect: false,
             enableSuggestions: false,
-            decoration: const InputDecoration(
-              labelText: 'Agent 名称',
-              hintText: '例如 architect 或 plugin-agent',
+            decoration: InputDecoration(
+              labelText: context.tr('Agent 名称', 'Agent Name'),
+              hintText: context.tr('例如 architect 或 plugin-agent', 'e.g. architect or plugin-agent'),
             ),
             onSubmitted: (v) => Navigator.of(d).pop(v),
           ),
@@ -134,12 +135,12 @@ Future<bool> showCustomMainAgentInputDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(d).pop(),
-          child: const Text('取消'),
+          child: Text(context.tr('取消', 'Cancel')),
         ),
         FilledButton(
           key: const ValueKey('custom-main-agent-confirm'),
           onPressed: () => Navigator.of(d).pop(ctrl.text),
-          child: const Text('应用'),
+          child: Text(context.tr('应用', 'Apply')),
         ),
       ],
     ),
@@ -148,7 +149,7 @@ Future<bool> showCustomMainAgentInputDialog(
   if (submitted == null || !context.mounted) return false;
   final trimmed = submitted.trim();
   if (trimmed.isNotEmpty && normalizeMainAgentName(trimmed).isEmpty) {
-    showBriefNotice(context, 'Agent 名称仅支持字母、数字及 . _ : @ / -，且不能以 - 开头');
+    showBriefNotice(context, context.tr('Agent 名称仅支持字母、数字及 . _ : @ / -，且不能以 - 开头', 'Invalid agent name (letters, numbers, . _ : @ / - only; cannot start with -)'));
     return false;
   }
   return switchMainAgentFlow(context, ref, trimmed);
@@ -157,32 +158,38 @@ Future<bool> showCustomMainAgentInputDialog(
 class CustomAgentsPage extends ConsumerWidget {
   const CustomAgentsPage({super.key});
 
-  static const _presets = <({
+  static List<({
     String name,
     String label,
     String desc,
     String body,
-  })>[
+  })> get _presets => [
     (
       name: 'code-reviewer',
-      label: '代码审查',
-      desc: '审查代码改动中的逻辑缺陷、并发安全与边界条件',
-      body:
-          '# Code Reviewer\n\n专注于严格审查变更：\n- 优先排查逻辑 bug、空指针、并发竞争与权限绕过；\n- 仅输出高置信度问题与具体修复建议，避免空泛点评。',
+      label: tr('代码审查', 'Code Review'),
+      desc: tr('审查代码改动中的逻辑缺陷、并发安全与边界条件', 'Review diffs for logic bugs, concurrency issues & edge cases'),
+      body: tr(
+        '# Code Reviewer\n\n专注于严格审查变更：\n- 优先排查逻辑 bug、空指针、并发竞争与权限绕过；\n- 仅输出高置信度问题与具体修复建议，避免空泛点评。',
+        '# Code Reviewer\n\nFocus on strict diff review:\n- Prioritize logic bugs, null safety, race conditions & auth bypasses;\n- Only report high-confidence issues with concrete fixes.',
+      ),
     ),
     (
       name: 'architect',
-      label: '架构设计',
-      desc: '先调研代码库并给出清晰模块拆分、数据流与风险权衡方案',
-      body:
-          '# Architecture Advisor\n\n在动手写代码前：\n- 梳理现有模块边界与关键调用链；\n- 给出 1~2 套权衡清晰的落地设计，标注兼容性与回归风险。',
+      label: tr('架构设计', 'Architecture'),
+      desc: tr('先调研代码库并给出清晰模块拆分、数据流与风险权衡方案', 'Analyze the codebase and propose clear module boundaries & tradeoffs'),
+      body: tr(
+        '# Architecture Advisor\n\n在动手写代码前：\n- 梳理现有模块边界与关键调用链；\n- 给出 1~2 套权衡清晰的落地设计，标注兼容性与回归风险。',
+        '# Architecture Advisor\n\nBefore writing code:\n- Map existing module boundaries and key call chains;\n- Propose 1–2 concrete designs with tradeoffs and regression risks.',
+      ),
     ),
     (
       name: 'doc-writer',
-      label: '文档助手',
-      desc: '整理 README、接口文档与变更说明，确保与真实代码一致',
-      body:
-          '# Documentation Specialist\n\n编写精炼、与源码一致的技术文档：\n- 所有文件路径、命令与配置字段均以实际代码为准；\n- 避免冗余套话，突出快速上手与常见问题。',
+      label: tr('文档助手', 'Docs Writer'),
+      desc: tr('整理 README、接口文档与变更说明，确保与真实代码一致', 'Maintain README, API docs & changelogs grounded in actual code'),
+      body: tr(
+        '# Documentation Specialist\n\n编写精炼、与源码一致的技术文档：\n- 所有文件路径、命令与配置字段均以实际代码为准；\n- 避免冗余套话，突出快速上手与常见问题。',
+        '# Documentation Specialist\n\nWrite concise technical docs matching the real source:\n- Verify every path, command & config key against code;\n- Avoid fluff; highlight quickstart and common pitfalls.',
+      ),
     ),
   ];
 
@@ -200,7 +207,7 @@ class CustomAgentsPage extends ConsumerWidget {
       ),
     );
     if (saved == true && context.mounted) {
-      showBriefNotice(context, '已保存 Custom Agent，新会话自动生效');
+      showBriefNotice(context, context.tr('已保存 Custom Agent，新会话自动生效', 'Saved Custom Agent (active in new chats)'));
     }
   }
 
@@ -223,7 +230,7 @@ class CustomAgentsPage extends ConsumerWidget {
             children: [
               SheetHeader(agent.name),
               Text(
-                '${agent.scopeLabel}${agent.mainAgent ? ' · 支持作为主 Agent' : ' · 仅作子智能体'}',
+                '${agent.scopeLabel}${agent.mainAgent ? context.tr(' · 支持作为主 Agent', ' · Main Agent') : context.tr(' · 仅作子智能体', ' · Subagent only')}',
                 style: Theme.of(sheetCtx).textTheme.labelMedium?.copyWith(
                   color: Theme.of(sheetCtx).colorScheme.primary,
                 ),
@@ -252,7 +259,7 @@ class CustomAgentsPage extends ConsumerWidget {
                     isSelected ? AppIcons.restart : AppIcons.selected,
                     size: 16,
                   ),
-                  label: Text(isSelected ? '切回默认主 Agent' : '设为当前主 Agent'),
+                  label: Text(isSelected ? context.tr('切回默认主 Agent', 'Reset to Default') : context.tr('设为当前主 Agent', 'Set as Main Agent')),
                 ),
             ],
           ),
@@ -267,22 +274,22 @@ class CustomAgentsPage extends ConsumerWidget {
     AgyCustomAgentItem item,
   ) async {
     if (item.isPlugin) {
-      showBriefNotice(context, '该 Agent 来自已启用插件，请在插件管理页停用或卸载对应插件');
+      showBriefNotice(context, context.tr('该 Agent 来自已启用插件，请在插件管理页停用或卸载对应插件', 'This agent comes from a plugin — disable or uninstall it in Plugins'));
       return;
     }
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text('删除 Custom Agent「${item.name}」？'),
-        content: Text('将删除文件：\n${item.filePath}'),
+        title: Text(context.tr('删除 Custom Agent「${item.name}」？', 'Delete agent "${item.name}"?')),
+        content: Text(context.tr('将删除文件：\n${item.filePath}', 'Deletes:\n${item.filePath}')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('删除'),
+            child: Text(context.tr('删除', 'Delete')),
           ),
         ],
       ),
@@ -295,7 +302,7 @@ class CustomAgentsPage extends ConsumerWidget {
       if (wasActive && context.mounted) {
         await switchMainAgentFlow(context, ref, '');
       }
-      if (context.mounted) showBriefNotice(context, '已删除 ${item.name}');
+      if (context.mounted) showBriefNotice(context, context.tr('已删除 ${item.name}', 'Deleted ${item.name}'));
     }
   }
 
@@ -309,37 +316,37 @@ class CustomAgentsPage extends ConsumerWidget {
     final dsh = DshColors.of(context);
 
     return AppPage.list(
-      title: '自定义 Agents',
-      subtitle: const Text(
-        '管理全局、工作区与已启用插件中的智能体，并选择主会话 Agent（--agent）',
+      title: tr('自定义 Agents', 'Custom Agents'),
+      subtitle: Text(
+        context.tr('管理全局、工作区与已启用插件中的智能体，并选择主会话 Agent（--agent）', 'Manage global, workspace & plugin agents, and pick the main --agent'),
       ),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '重新扫描',
+          tooltip: context.tr('重新扫描', 'Rescan'),
           onPressed: () =>
               unawaited(ref.read(agyConfigProvider.notifier).refresh()),
         ),
         GlassIconButton(
           icon: AppIcons.add,
-          tooltip: '新建 Agent',
+          tooltip: context.tr('新建 Agent', 'New Agent'),
           onPressed: () => unawaited(_showEditSheet(context, ref)),
         ),
       ],
       children: [
         ListPageCard(
           key: const ValueKey('agents-active-main-card'),
-          title: '当前主会话 Agent',
+          title: context.tr('当前主会话 Agent', 'Active Main Agent'),
           children: [
             ListPageRow(
               icon: AppIcons.subagents,
               iconColor: activeMainAgent.isNotEmpty ? scheme.primary : null,
               title: activeMainAgent.isEmpty
-                  ? '默认主 Agent（官方）'
+                  ? context.tr('默认主 Agent（官方）', 'Default Main Agent')
                   : activeMainAgent,
               subtitle: activeMainAgent.isEmpty
-                  ? '当前未指定自定义主 Agent；选中下方支持 Main 的智能体后，将自动通过 agy acp --agent <name> 启动。'
-                  : '已启用 agy acp --agent $activeMainAgent（新会话生效，切换时自动重启引擎）',
+                  ? context.tr('当前未指定自定义主 Agent；选中下方支持 Main 的智能体后，将自动通过 agy acp --agent <name> 启动。', 'Using default agent. Pick any Main-capable agent below to launch with --agent <name>.')
+                  : context.tr('已启用 agy acp --agent $activeMainAgent（新会话生效，切换时自动重启引擎）', 'Using agy acp --agent $activeMainAgent (restarts engine on change)'),
               subtitleMaxLines: 3,
               chevron: false,
               trailing: Wrap(
@@ -354,7 +361,7 @@ class CustomAgentsPage extends ConsumerWidget {
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                       ),
-                      child: const Text('切回默认'),
+                      child: Text(context.tr('切回默认', 'Reset')),
                     ),
                   TextButton(
                     key: const ValueKey('agent-custom-name-btn'),
@@ -364,7 +371,7 @@ class CustomAgentsPage extends ConsumerWidget {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    child: const Text('指定名称'),
+                    child: Text(tr('指定名称', 'Named')),
                   ),
                 ],
               ),
@@ -375,15 +382,15 @@ class CustomAgentsPage extends ConsumerWidget {
         if (config.customAgents.isEmpty)
           EmptyView(
             icon: AppIcons.subagents,
-            title: '还没有自定义 Agent',
+            title: context.tr('还没有自定义 Agent', 'No Custom Agents Yet'),
             message:
-                'Custom Agents 可将代码审查、架构规划或排障等角色拆分为独立 Markdown 配置（含 mainAgent / subagent 开关），启用 mainAgent 后即可设为主会话角色。',
-            actionLabel: '新建第一个 Agent',
+                context.tr('Custom Agents 可将代码审查、架构规划或排障等角色拆分为独立 Markdown 配置（含 mainAgent / subagent 开关），启用 mainAgent 后即可设为主会话角色。', 'Split roles like code review, architecture, or debugging into Markdown configs. Enable mainAgent to use one as your main chat agent.'),
+            actionLabel: context.tr('新建第一个 Agent', 'Create Agent'),
             onAction: () => unawaited(_showEditSheet(context, ref)),
           )
         else
           ListPageCard(
-            title: '已发现的 Agents (${config.customAgents.length})',
+            title: context.tr('已发现的 Agents (${config.customAgents.length})', 'Agents (${config.customAgents.length})'),
             children: [
               for (final agent in config.customAgents)
                 Builder(
@@ -424,7 +431,7 @@ class CustomAgentsPage extends ConsumerWidget {
                                       size: 14,
                                       color: dsh.success,
                                     ),
-                                    label: const Text('当前主用'),
+                                    label: Text(context.tr('当前主用', 'Active')),
                                   )
                                 : OutlinedButton(
                                     key: ValueKey(
@@ -443,10 +450,10 @@ class CustomAgentsPage extends ConsumerWidget {
                                         horizontal: 10,
                                       ),
                                     ),
-                                    child: const Text('设为主用'),
+                                    child: Text(context.tr('设为主用', 'Use as Main')),
                                   ))
                           : Text(
-                              '仅子智能体',
+                              context.tr('仅子智能体', 'Subagent only'),
                               style: Theme.of(context).textTheme.labelSmall
                                   ?.copyWith(color: dsh.textTertiary),
                             ),
@@ -492,34 +499,36 @@ class _HooksPageState extends ConsumerState<HooksPage> {
   final _rawCtrl = TextEditingController();
   bool _rawSynced = false;
 
-  static const _templates = <({
+  static List<({
     String name,
     String label,
     String event,
     String matcher,
     String command,
-  })>[
+  })> get _templates => [
     (
       name: 'command-audit',
-      label: '命令审计 (PreToolUse)',
+      label: tr('命令审计 (PreToolUse)', 'Command Audit (PreToolUse)'),
       event: 'PreToolUse',
       matcher: 'run_command',
       command: 'echo \'{"decision":"allow"}\'',
     ),
     (
       name: 'post-run-check',
-      label: '后置检查 (PostToolUse)',
+      label: tr('后置检查 (PostToolUse)', 'Post Check (PostToolUse)'),
       event: 'PostToolUse',
       matcher: 'run_command',
       command: 'echo \'{}\'',
     ),
     (
       name: 'session-banner',
-      label: '开场提示 (SessionStart)',
+      label: tr('开场提示 (SessionStart)', 'Session Banner (SessionStart)'),
       event: 'SessionStart',
       matcher: '',
-      command:
-          'echo \'{"injectSteps":[{"systemMessage":{"systemMessage":"当前在 AGY Go 移动端会话中，回答请精炼清晰。"}}]}\'',
+      command: tr(
+        'echo \'{"injectSteps":[{"systemMessage":{"systemMessage":"当前在 AGY Go 移动端会话中，回答请精炼清晰。"}}]}\'',
+        'echo \'{"injectSteps":[{"systemMessage":{"systemMessage":"Running in AGY Go mobile chat — keep replies concise."}}]}\'',
+      ),
     ),
   ];
 
@@ -546,7 +555,7 @@ class _HooksPageState extends ConsumerState<HooksPage> {
     );
     if (saved == true && mounted) {
       _syncRawEditor(ref.read(agyConfigProvider));
-      showBriefNotice(context, '已保存 Hook 到 hooks.json');
+      showBriefNotice(context, context.tr('已保存 Hook 到 hooks.json', 'Saved hook to hooks.json'));
     }
   }
 
@@ -554,16 +563,16 @@ class _HooksPageState extends ConsumerState<HooksPage> {
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text('删除 Hook「${entry.name}」？'),
-        content: Text('将从 ${entry.filePath} 中移除此钩子配置。'),
+        title: Text(context.tr('删除 Hook「${entry.name}」？', 'Delete hook "${entry.name}"?')),
+        content: Text(context.tr('将从 ${entry.filePath} 中移除此钩子配置。', 'Removes this hook from ${entry.filePath}.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('删除'),
+            child: Text(context.tr('删除', 'Delete')),
           ),
         ],
       ),
@@ -572,7 +581,7 @@ class _HooksPageState extends ConsumerState<HooksPage> {
       await ref.read(agyConfigProvider.notifier).deleteHookEntry(entry);
       if (mounted) {
         _syncRawEditor(ref.read(agyConfigProvider));
-        showBriefNotice(context, '已删除 ${entry.name}');
+        showBriefNotice(context, context.tr('已删除 ${entry.name}', 'Deleted ${entry.name}'));
       }
     }
   }
@@ -589,23 +598,23 @@ class _HooksPageState extends ConsumerState<HooksPage> {
     }
 
     return AppPage.list(
-      title: '生命周期 Hooks',
-      subtitle: const Text('配置 ~/.gemini/config/hooks.json 与工作区 .agents/hooks.json'),
+      title: tr('生命周期 Hooks', 'Lifecycle hooks'),
+      subtitle: Text(context.tr('配置 ~/.gemini/config/hooks.json 与工作区 .agents/hooks.json', 'Configure global & workspace hooks.json')),
       actions: [
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '重新读取',
+          tooltip: context.tr('重新读取', 'Reload'),
           onPressed: () async {
             await ref.read(agyConfigProvider.notifier).refresh();
             if (!context.mounted) return;
             _syncRawEditor(ref.read(agyConfigProvider));
-            showBriefNotice(context, '已重新加载 hooks.json');
+            showBriefNotice(context, context.tr('已重新加载 hooks.json', 'Reloaded hooks.json'));
           },
         ),
         if (_tab == 0)
           GlassIconButton(
             icon: AppIcons.add,
-            tooltip: '新建 Hook',
+            tooltip: context.tr('新建 Hook', 'New Hook'),
             onPressed: () => unawaited(_showEditHookSheet()),
           ),
       ],
@@ -620,7 +629,7 @@ class _HooksPageState extends ConsumerState<HooksPage> {
             },
             segments: [
               PillSegment(0, 'Hooks (${config.hooks.length})'),
-              const PillSegment(1, '原始 hooks.json'),
+              PillSegment(1, context.tr('原始 hooks.json', 'Raw hooks.json')),
             ],
           ),
         ),
@@ -630,11 +639,11 @@ class _HooksPageState extends ConsumerState<HooksPage> {
             child: Text(
               switch (runtimeMode) {
                 LocalRuntimeMode.appine =>
-                  '当前为 Appine Debian 13 模式：Hook 命令可使用 bash / python3 / node 等完整 Debian 工具链。',
+                  context.tr('当前为 Appine Debian 13 模式：Hook 命令可使用 bash / python3 / node 等完整 Debian 工具链。', 'Appine Debian 13 mode: hooks can use bash, python3, node, and the full Debian toolchain.'),
                 LocalRuntimeMode.proot =>
-                  '当前为 PRoot Ubuntu 模式：Hook 命令可使用 bash / python3 / node 等完整 Linux 工具链。',
+                  context.tr('当前为 PRoot Ubuntu 模式：Hook 命令可使用 bash / python3 / node 等完整 Linux 工具链。', 'PRoot Ubuntu mode: hooks can use bash, python3, node, and the full Linux toolchain.'),
                 LocalRuntimeMode.nativeBionic =>
-                  '当前为原生模式：Hook 命令通过 /system/bin/sh 执行，如需 python3/node 脚本可在设置中切换为 Appine Debian 13 或 PRoot Ubuntu。',
+                  context.tr('当前为原生模式：Hook 命令通过 /system/bin/sh 执行，如需 python3/node 脚本可在设置中切换为 Appine Debian 13 或 PRoot Ubuntu。', 'Native mode: hooks run via /system/bin/sh. Switch to Appine Debian 13 or PRoot Ubuntu for python3/node.'),
               },
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: dsh.textTertiary,
@@ -645,22 +654,22 @@ class _HooksPageState extends ConsumerState<HooksPage> {
           if (config.hooks.isEmpty)
             EmptyView(
               icon: AppIcons.workflow,
-              title: '尚未配置生命周期 Hook',
+              title: context.tr('尚未配置生命周期 Hook', 'No Lifecycle Hooks Yet'),
               message:
-                  '支持官方 PreToolUse / PostToolUse / SessionStart / PreInvocation / PostInvocation / Stop 事件，用于在工具调用前后执行拦截、审计或自动格式化脚本。',
-              actionLabel: '新建第一个 Hook',
+                  context.tr('支持官方 PreToolUse / PostToolUse / SessionStart / PreInvocation / PostInvocation / Stop 事件，用于在工具调用前后执行拦截、审计或自动格式化脚本。', 'Supports PreToolUse, PostToolUse, SessionStart, PreInvocation, PostInvocation & Stop events for checks, audits, or formatting.'),
+              actionLabel: context.tr('新建第一个 Hook', 'Create Hook'),
               onAction: () => unawaited(_showEditHookSheet()),
             )
           else
             ListPageCard(
-              title: '已注册 Hooks (${config.hooks.length})',
+              title: context.tr('已注册 Hooks (${config.hooks.length})', 'Hooks (${config.hooks.length})'),
               children: [
                 for (final entry in config.hooks)
                   ListPageRow(
                     icon: AppIcons.workflow,
                     title: entry.name,
                     titleNote:
-                        '${entry.scope == 'workspace' ? '工作区' : '全局'} · ${entry.eventLabel}',
+                        '${entry.scope == 'workspace' ? context.tr('工作区', 'Workspace') : context.tr('全局', 'Global')} · ${entry.eventLabel}',
                     subtitle: entry.summary,
                     subtitleMaxLines: 2,
                     trailing: LiquidToggle(
@@ -685,9 +694,9 @@ class _HooksPageState extends ConsumerState<HooksPage> {
                 setState(() => _rawGlobal = v);
                 _syncRawEditor(ref.read(agyConfigProvider));
               },
-              segments: const [
-                PillSegment(true, '全局 hooks.json'),
-                PillSegment(false, '工作区 hooks.json'),
+              segments: [
+                PillSegment(true, context.tr('全局 hooks.json', 'Global hooks.json')),
+                PillSegment(false, context.tr('工作区 hooks.json', 'Workspace hooks.json')),
               ],
             ),
           ),
@@ -722,10 +731,10 @@ class _HooksPageState extends ConsumerState<HooksPage> {
                           raw: _rawCtrl.text,
                         );
                     if (!context.mounted) return;
-                    showBriefNotice(context, err ?? '已保存 hooks.json');
+                    showBriefNotice(context, err ?? context.tr('已保存 hooks.json', 'Saved hooks.json'));
                   },
                   icon: const Icon(AppIcons.done, size: 17),
-                  label: const Text('校验并保存 hooks.json'),
+                  label: Text(context.tr('校验并保存 hooks.json', 'Validate & Save hooks.json')),
                 ),
               ],
             ),
@@ -775,7 +784,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       builder: (_) => const _CreatePluginSheet(),
     );
     if (created == true && mounted) {
-      showBriefNotice(context, '已创建插件目录，新会话自动加载');
+      showBriefNotice(context, context.tr('已创建插件目录，新会话自动加载', 'Plugin created (loads in new chats)'));
     }
   }
 
@@ -788,20 +797,20 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text('卸载插件「$displayName」？'),
+        title: Text(context.tr('卸载插件「$displayName」？', 'Uninstall "$displayName"?')),
         content: Text(
           dirPath.isNotEmpty
-              ? '将调用 agy plugin uninstall 并移除插件目录：\n$dirPath'
-              : '将调用 agy plugin uninstall 卸载该插件。',
+              ? context.tr('将调用 agy plugin uninstall 并移除插件目录：\n$dirPath', 'Runs agy plugin uninstall and removes:\n$dirPath')
+              : context.tr('将调用 agy plugin uninstall 卸载该插件。', 'Runs agy plugin uninstall to remove this plugin.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('卸载'),
+            child: Text(context.tr('卸载', 'Uninstall')),
           ),
         ],
       ),
@@ -829,9 +838,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         dirPath: local.dirPath,
         enabled: local.enabled,
         scopeLabel: switch (local.scope) {
-          'workspace' => '工作区',
-          'external' => '外部路径',
-          _ => '全局',
+          'workspace' => tr('工作区', 'Workspace'),
+          'external' => context.tr('外部路径', 'External'),
+          _ => tr('全局', 'Global'),
         },
         componentBadges: local.componentBadges,
         localPlugin: local,
@@ -892,22 +901,22 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final installed = _buildMergedInstalled(config, market);
 
     return AppPage.list(
-      title: 'Plugins 插件管理',
-      subtitle: const Text(
-        'Google Antigravity 官方插件商店、GitHub 直装、凭据配置与启停管理',
+      title: tr('Plugins 插件管理', 'Plugins'),
+      subtitle: Text(
+        context.tr('Google Antigravity 官方插件商店、GitHub 直装、凭据配置与启停管理', 'Official marketplace, GitHub installs, credentials & toggles'),
       ),
       actions: [
         GlassIconButton(
           key: const ValueKey('plugins-open-hub-btn'),
           icon: AppIcons.webConsole,
-          tooltip: '在官方本地网页版管理插件与 OAuth',
+          tooltip: context.tr('在官方本地网页版管理插件与 OAuth', 'Manage plugins & OAuth in local web Hub'),
           onPressed: () async {
             final opened = await openLocalHubWebUiFlow(
               context,
               ref,
-              title: '官方本地网页版 · 插件管理',
+              title: context.tr('官方本地网页版 · 插件管理', 'Local Web Hub · Plugins'),
               bannerHint:
-                  '可在此直接使用 Antigravity 官方页面完成插件 OAuth 连接、账号切换或重连，关闭返回后将自动同步到本地清单',
+                  context.tr('可在此直接使用 Antigravity 官方页面完成插件 OAuth 连接、账号切换或重连，关闭返回后将自动同步到本地清单', 'Complete plugin OAuth, account switching, or reconnection in the official web Hub. Syncs automatically on return.'),
             );
             if (opened && context.mounted) {
               _syncRaw(ref.read(agyConfigProvider));
@@ -916,19 +925,19 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         ),
         GlassIconButton(
           icon: AppIcons.refresh,
-          tooltip: '刷新商店与已安装插件',
+          tooltip: context.tr('刷新商店与已安装插件', 'Refresh marketplace & installed plugins'),
           onPressed: () async {
             await ref
                 .read(pluginMarketplaceProvider.notifier)
                 .refreshAll(forceCatalog: true);
             if (!context.mounted) return;
             _syncRaw(ref.read(agyConfigProvider));
-            showBriefNotice(context, '已刷新官方商店目录与本地插件');
+            showBriefNotice(context, context.tr('已刷新官方商店目录与本地插件', 'Refreshed catalog & local plugins'));
           },
         ),
         GlassIconButton(
           icon: AppIcons.add,
-          tooltip: '新建本地插件模板',
+          tooltip: context.tr('新建本地插件模板', 'New Local Plugin Template'),
           onPressed: () => unawaited(_showCreatePluginSheet()),
         ),
       ],
@@ -950,9 +959,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
               }
             },
             segments: [
-              const PillSegment(0, '插件商店'),
-              PillSegment(1, '已安装 (${installed.length})'),
-              const PillSegment(2, '自定义'),
+              PillSegment(0, context.tr('插件商店', 'Marketplace')),
+              PillSegment(1, context.tr('已安装 (${installed.length})', 'Installed (${installed.length})')),
+              PillSegment(2, tr('自定义', 'Custom')),
             ],
           ),
         ),
@@ -965,16 +974,16 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 key: const ValueKey('installed-plugins-runtime-deps-tile'),
                 icon: AppIcons.tool,
                 tint: 2,
-                title: '插件基础运行库',
+                title: context.tr('插件基础运行库', 'Plugin Runtime Dependencies'),
                 subtitle: toolchain.isLinuxContainer
-                    ? 'curl · git · jq · python3 · node（解锁脚本与本地 stdio MCP）'
-                    : '当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装',
+                    ? context.tr('curl · git · jq · python3 · node（解锁脚本与本地 stdio MCP）', 'curl · git · jq · python3 · node (scripts & stdio MCP)')
+                    : context.tr('当前为原生 Bionic，切换至 Appine Debian 13 后可一键安装', 'Native Bionic — switch to Appine Debian 13 to install'),
                 value: Text(
                   toolchain.probing && !toolchain.probed
-                      ? '检测中'
+                      ? context.tr('检测中', 'Checking')
                       : (toolchain.hasFullBundle
-                            ? '已齐备'
-                            : '${toolchain.installedCoreCount}/5 已装'),
+                            ? context.tr('已齐备', 'Ready')
+                            : context.tr('${toolchain.installedCoreCount}/5 已装', '${toolchain.installedCoreCount}/5 installed')),
                 ),
                 onTap: () =>
                     unawaited(showPluginRuntimeDepsSheet(context, ref)),
@@ -985,15 +994,15 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           if (installed.isEmpty)
             EmptyView(
               icon: AppIcons.artifacts,
-              title: '尚未安装任何插件',
+              title: context.tr('尚未安装任何插件', 'No Plugins Installed'),
               message:
-                  '可前往「插件商店」一键挑选 Google 官方或合作伙伴插件，或通过「自定义」粘贴 GitHub 链接安装，也可创建本地插件模板。',
-              actionLabel: '逛一逛官方插件商店',
+                  context.tr('可前往「插件商店」一键挑选 Google 官方或合作伙伴插件，或通过「自定义」粘贴 GitHub 链接安装，也可创建本地插件模板。', 'Browse the Marketplace, paste a GitHub URL in Custom, or create a local plugin template.'),
+              actionLabel: context.tr('逛一逛官方插件商店', 'Browse Marketplace'),
               onAction: () => setState(() => _tab = 0),
             )
           else
             ListPageCard(
-              title: '已安装插件 (${installed.length})',
+              title: context.tr('已安装插件 (${installed.length})', 'Installed Plugins (${installed.length})'),
               children: [
                 for (final item in installed) ...[
                   () {
@@ -1038,7 +1047,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                             IconButton(
                               key: ValueKey('installed-plugin-cred-${item.id}'),
                               icon: const Icon(AppIcons.apiKey, size: 17),
-                              tooltip: '配置凭据 / OAuth',
+                              tooltip: context.tr('配置凭据 / OAuth', 'Credentials / OAuth'),
                               onPressed: () => unawaited(
                                 showPluginCredentialsSheet(
                                   context,
@@ -1139,7 +1148,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             child: OutlinedButton.icon(
               onPressed: () => unawaited(_showCreatePluginSheet()),
               icon: const Icon(AppIcons.add, size: 17),
-              label: const Text('新建本地 Plugin 开发模板'),
+              label: Text(context.tr('新建本地 Plugin 开发模板', 'New Local Plugin Template')),
             ),
           ),
           const SizedBox(height: 14),
@@ -1151,9 +1160,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 setState(() => _rawGlobal = v);
                 _syncRaw(ref.read(agyConfigProvider));
               },
-              segments: const [
-                PillSegment(true, '全局 plugins.json'),
-                PillSegment(false, '工作区 plugins.json'),
+              segments: [
+                PillSegment(true, context.tr('全局 plugins.json', 'Global plugins.json')),
+                PillSegment(false, context.tr('工作区 plugins.json', 'Workspace plugins.json')),
               ],
             ),
           ),
@@ -1189,10 +1198,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                           raw: _rawCtrl.text,
                         );
                     if (!context.mounted) return;
-                    showBriefNotice(context, err ?? '已保存 plugins.json');
+                    showBriefNotice(context, err ?? context.tr('已保存 plugins.json', 'Saved plugins.json'));
                   },
                   icon: const Icon(AppIcons.done, size: 17),
-                  label: const Text('校验并保存 plugins.json'),
+                  label: Text(context.tr('校验并保存 plugins.json', 'Validate & Save plugins.json')),
                 ),
               ],
             ),
@@ -1252,7 +1261,10 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
   );
   late final TextEditingController _bodyCtrl = TextEditingController(
     text: widget.initial?.body ??
-        '# Custom Agent\n\n你是一名专职子智能体，请按以下约束完成任务：\n- \n- ',
+        tr(
+          '# Custom Agent\n\n你是一名专职子智能体，请按以下约束完成任务：\n- \n- ',
+          '# Custom Agent\n\nYou are a focused subagent. Follow these guidelines:\n- \n- ',
+        ),
   );
   late bool _global =
       widget.initial == null ? true : widget.initial!.scope == 'global';
@@ -1281,7 +1293,7 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SheetHeader(
-                initial == null ? '新建 Custom Agent' : '编辑 ${initial.name}',
+                initial == null ? context.tr('新建 Custom Agent', 'New Custom Agent') : context.tr('编辑 ${initial.name}', 'Edit ${initial.name}'),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1292,9 +1304,9 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
                       SegmentedPill<bool>(
                         selected: _global,
                         onChanged: (v) => setState(() => _global = v),
-                        segments: const [
-                          PillSegment(true, '全局 (~/.gemini/config/agents)'),
-                          PillSegment(false, '工作区 (.agents/agents)'),
+                        segments: [
+                          PillSegment(true, context.tr('全局 (~/.gemini/config/agents)', 'Global (~/.gemini/config/agents)')),
+                          PillSegment(false, context.tr('工作区 (.agents/agents)', 'Workspace (.agents/agents)')),
                         ],
                       ),
                       const SizedBox(height: 10),
@@ -1304,7 +1316,7 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
                         children: [
                           for (final preset in widget.presets)
                             ChoiceChip(
-                              label: Text('模板：${preset.label}'),
+                              label: Text(context.tr('模板：${preset.label}', 'Template: ${preset.label}')),
                               selected: _nameCtrl.text == preset.name,
                               onSelected: (_) {
                                 setState(() {
@@ -1322,31 +1334,31 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
                       controller: _nameCtrl,
                       enabled: initial == null,
                       style: AppType.mono(size: 13.5),
-                      decoration: const InputDecoration(
-                        labelText: 'Agent 名称（英文/短横线）',
-                        hintText: '例如 code-reviewer 或 db-debugger',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Agent 名称（英文/短横线）', 'Agent Name (slug)'),
+                        hintText: context.tr('例如 code-reviewer 或 db-debugger', 'e.g. code-reviewer or db-debugger'),
                       ),
                     ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: _descCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '职责描述（路由与委派依据）',
-                        hintText: '一句话说明何时应当调用该 Agent',
+                      decoration: InputDecoration(
+                        labelText: context.tr('职责描述（路由与委派依据）', 'Description (used for routing)'),
+                        hintText: context.tr('一句话说明何时应当调用该 Agent', 'One line on when to invoke this agent'),
                       ),
                     ),
                     const SizedBox(height: 6),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('可作为主智能体启动 (mainAgent)'),
-                      subtitle: const Text('允许直接作为主会话角色或 agy --agent 启动'),
+                      title: Text(context.tr('可作为主智能体启动 (mainAgent)', 'Usable as Main Agent (mainAgent)')),
+                      subtitle: Text(context.tr('允许直接作为主会话角色或 agy --agent 启动', 'Can start directly as main chat or agy --agent')),
                       value: _mainAgent,
                       onChanged: (v) => setState(() => _mainAgent = v),
                     ),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('可被委派为子智能体 (subagent)'),
-                      subtitle: const Text('允许主 Agent 动态派发子任务给它'),
+                      title: Text(context.tr('可被委派为子智能体 (subagent)', 'Usable as Subagent (subagent)')),
+                      subtitle: Text(context.tr('允许主 Agent 动态派发子任务给它', 'Main agent can delegate subtasks to it')),
                       value: _subagent,
                       onChanged: (v) => setState(() => _subagent = v),
                     ),
@@ -1356,15 +1368,15 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
                       minLines: 5,
                       maxLines: 12,
                       style: AppType.mono(size: 12.5),
-                      decoration: const InputDecoration(
-                        labelText: '系统指令正文 (Markdown)',
+                      decoration: InputDecoration(
+                        labelText: context.tr('系统指令正文 (Markdown)', 'System Instructions (Markdown)'),
                       ),
                     ),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: () async {
                         if (_nameCtrl.text.trim().isEmpty) {
-                          showBriefNotice(context, '请输入 Agent 名称');
+                          showBriefNotice(context, context.tr('请输入 Agent 名称', 'Enter an agent name'));
                           return;
                         }
                         await ref
@@ -1391,7 +1403,7 @@ class _CustomAgentEditSheetState extends ConsumerState<_CustomAgentEditSheet> {
                         }
                         if (context.mounted) Navigator.of(context).pop(true);
                       },
-                      child: Text(initial == null ? '创建 agent.md' : '保存修改'),
+                      child: Text(initial == null ? context.tr('创建 agent.md', 'Create agent.md') : context.tr('保存修改', 'Save Changes')),
                     ),
                   ],
                 ),
@@ -1475,7 +1487,7 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SheetHeader(
-                initial == null ? '新建 Lifecycle Hook' : '编辑 ${initial.name}',
+                initial == null ? context.tr('新建 Lifecycle Hook', 'New Lifecycle Hook') : context.tr('编辑 ${initial.name}', 'Edit ${initial.name}'),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1486,9 +1498,9 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                       SegmentedPill<bool>(
                         selected: _global,
                         onChanged: (v) => setState(() => _global = v),
-                        segments: const [
-                          PillSegment(true, '全局 (~/.gemini/config)'),
-                          PillSegment(false, '工作区 (.agents)'),
+                        segments: [
+                          PillSegment(true, context.tr('全局 (~/.gemini/config)', 'Global (~/.gemini/config)')),
+                          PillSegment(false, context.tr('工作区 (.agents)', 'Workspace (.agents)')),
                         ],
                       ),
                       const SizedBox(height: 10),
@@ -1517,14 +1529,14 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                       controller: _nameCtrl,
                       enabled: initial == null,
                       style: AppType.mono(size: 13.5),
-                      decoration: const InputDecoration(
-                        labelText: 'Hook 名称（hooks.json 键名）',
-                        hintText: '例如 lint-checker 或 safety-gate',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Hook 名称（hooks.json 键名）', 'Hook Name (key in hooks.json)'),
+                        hintText: context.tr('例如 lint-checker 或 safety-gate', 'e.g. lint-checker or safety-gate'),
                       ),
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '触发生命周期事件',
+                      context.tr('触发生命周期事件', 'Trigger Event'),
                       style: Theme.of(context).textTheme.labelLarge,
                     ),
                     const SizedBox(height: 6),
@@ -1545,9 +1557,9 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                       TextField(
                         controller: _matcherCtrl,
                         style: AppType.mono(size: 13.5),
-                        decoration: const InputDecoration(
-                          labelText: '工具正则匹配器 (matcher)',
-                          hintText: '例如 * 或 run_command|write_file',
+                        decoration: InputDecoration(
+                          labelText: context.tr('工具正则匹配器 (matcher)', 'Tool Matcher (regex)'),
+                          hintText: context.tr('例如 * 或 run_command|write_file', 'e.g. * or run_command|write_file'),
                         ),
                       ),
                     ],
@@ -1557,9 +1569,9 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                       minLines: 2,
                       maxLines: 5,
                       style: AppType.mono(size: 12.5),
-                      decoration: const InputDecoration(
-                        labelText: 'Shell 命令 (type: command)',
-                        hintText: '通过 stdin 接收事件 JSON，stdout 输出结果 JSON',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Shell 命令 (type: command)', 'Shell Command (type: command)'),
+                        hintText: context.tr('通过 stdin 接收事件 JSON，stdout 输出结果 JSON', 'Reads event JSON from stdin, writes result JSON to stdout'),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -1567,14 +1579,14 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                       controller: _timeoutCtrl,
                       keyboardType: TextInputType.number,
                       style: AppType.mono(size: 13.5),
-                      decoration: const InputDecoration(
-                        labelText: '超时秒数 (默认 30)',
+                      decoration: InputDecoration(
+                        labelText: context.tr('超时秒数 (默认 30)', 'Timeout seconds (default 30)'),
                       ),
                     ),
                     const SizedBox(height: 6),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('启用此 Hook'),
+                      title: Text(context.tr('启用此 Hook', 'Enable Hook')),
                       value: _enabled,
                       onChanged: (v) => setState(() => _enabled = v),
                     ),
@@ -1582,11 +1594,11 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                     FilledButton(
                       onPressed: () async {
                         if (_nameCtrl.text.trim().isEmpty) {
-                          showBriefNotice(context, '请输入 Hook 名称');
+                          showBriefNotice(context, context.tr('请输入 Hook 名称', 'Enter a hook name'));
                           return;
                         }
                         if (_cmdCtrl.text.trim().isEmpty) {
-                          showBriefNotice(context, '请输入执行命令');
+                          showBriefNotice(context, context.tr('请输入执行命令', 'Enter a command'));
                           return;
                         }
                         final timeout =
@@ -1604,7 +1616,7 @@ class _EditHookSheetState extends ConsumerState<_EditHookSheet> {
                             );
                         if (context.mounted) Navigator.of(context).pop(true);
                       },
-                      child: const Text('写入 hooks.json'),
+                      child: Text(context.tr('写入 hooks.json', 'Save to hooks.json')),
                     ),
                   ],
                 ),
@@ -1655,7 +1667,7 @@ class _CreatePluginSheetState extends ConsumerState<_CreatePluginSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SheetHeader('创建本地 Plugin 模板'),
+              SheetHeader(context.tr('创建本地 Plugin 模板', 'Create Local Plugin Template')),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
@@ -1664,63 +1676,63 @@ class _CreatePluginSheetState extends ConsumerState<_CreatePluginSheet> {
                     SegmentedPill<bool>(
                       selected: _global,
                       onChanged: (v) => setState(() => _global = v),
-                      segments: const [
-                        PillSegment(true, '全局 (~/.gemini/config/plugins)'),
-                        PillSegment(false, '工作区 (.agents/plugins)'),
+                      segments: [
+                        PillSegment(true, context.tr('全局 (~/.gemini/config/plugins)', 'Global (~/.gemini/config/plugins)')),
+                        PillSegment(false, context.tr('工作区 (.agents/plugins)', 'Workspace (.agents/plugins)')),
                       ],
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _nameCtrl,
                       style: AppType.mono(size: 13.5),
-                      decoration: const InputDecoration(
-                        labelText: '插件名称（目录名）',
-                        hintText: '例如 team-dev-kit',
+                      decoration: InputDecoration(
+                        labelText: context.tr('插件名称（目录名）', 'Plugin Name (folder)'),
+                        hintText: context.tr('例如 team-dev-kit', 'e.g. team-dev-kit'),
                       ),
                     ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: _descCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '插件简介（可选）',
-                        hintText: '打包团队通用规则、技能与钩子',
+                      decoration: InputDecoration(
+                        labelText: context.tr('插件简介（可选）', 'Description (optional)'),
+                        hintText: context.tr('打包团队通用规则、技能与钩子', 'Bundle team rules, skills & hooks'),
                       ),
                     ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: _authorCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '作者（可选）',
+                      decoration: InputDecoration(
+                        labelText: context.tr('作者（可选）', 'Author (optional)'),
                       ),
                     ),
                     const SizedBox(height: 8),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('包含 Rules (rules/AGENTS.md)'),
+                      title: Text(context.tr('包含 Rules (rules/AGENTS.md)', 'Include Rules (rules/AGENTS.md)')),
                       value: _includeRules,
                       onChanged: (v) => setState(() => _includeRules = v),
                     ),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('包含示例 Skill (skills/*/SKILL.md)'),
+                      title: Text(context.tr('包含示例 Skill (skills/*/SKILL.md)', 'Include Sample Skill (skills/*/SKILL.md)')),
                       value: _includeSkill,
                       onChanged: (v) => setState(() => _includeSkill = v),
                     ),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('包含 Custom Agent (agents/*/agent.md)'),
+                      title: Text(context.tr('包含 Custom Agent (agents/*/agent.md)', 'Include Custom Agent (agents/*/agent.md)')),
                       value: _includeAgent,
                       onChanged: (v) => setState(() => _includeAgent = v),
                     ),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('包含 Hooks (hooks.json)'),
+                      title: Text(context.tr('包含 Hooks (hooks.json)', 'Include Hooks (hooks.json)')),
                       value: _includeHooks,
                       onChanged: (v) => setState(() => _includeHooks = v),
                     ),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('包含 MCP 配置 (mcp_config.json)'),
+                      title: Text(context.tr('包含 MCP 配置 (mcp_config.json)', 'Include MCP Config (mcp_config.json)')),
                       value: _includeMcp,
                       onChanged: (v) => setState(() => _includeMcp = v),
                     ),
@@ -1728,7 +1740,7 @@ class _CreatePluginSheetState extends ConsumerState<_CreatePluginSheet> {
                     FilledButton(
                       onPressed: () async {
                         if (_nameCtrl.text.trim().isEmpty) {
-                          showBriefNotice(context, '请输入插件名称');
+                          showBriefNotice(context, context.tr('请输入插件名称', 'Enter a plugin name'));
                           return;
                         }
                         await ref
@@ -1746,7 +1758,7 @@ class _CreatePluginSheetState extends ConsumerState<_CreatePluginSheet> {
                             );
                         if (context.mounted) Navigator.of(context).pop(true);
                       },
-                      child: const Text('生成插件目录与 plugin.json'),
+                      child: Text(context.tr('生成插件目录与 plugin.json', 'Create Plugin & plugin.json')),
                     ),
                   ],
                 ),

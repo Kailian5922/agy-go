@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_strings.dart';
 import '../ui/common/app_haptics.dart';
 
 class PickedMediaItem {
@@ -251,7 +252,10 @@ class SystemToolsController extends Notifier<SystemToolsState> {
   }) async {
     if (state.applyingShizukuKeepAlive) {
       return state.shizukuKeepAliveResult ??
-          const ShizukuKeepAliveResult(ok: false, error: '正在执行 Shizuku 保活…');
+          ShizukuKeepAliveResult(
+            ok: false,
+            error: tr('正在执行 Shizuku 保活…', 'Running Shizuku keep-alive…'),
+          );
     }
     state = state.copyWith(applyingShizukuKeepAlive: true);
     try {
@@ -261,7 +265,10 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       );
       final parsed = raw != null
           ? ShizukuKeepAliveResult.fromMap(raw)
-          : const ShizukuKeepAliveResult(ok: false, error: '未收到 Shizuku 返回结果');
+          : ShizukuKeepAliveResult(
+              ok: false,
+              error: tr('未收到 Shizuku 返回结果', 'No response received from Shizuku'),
+            );
       if (ref.mounted) {
         state = state.copyWith(
           applyingShizukuKeepAlive: false,
@@ -271,9 +278,9 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       await refreshDeviceInfo();
       return parsed;
     } on MissingPluginException {
-      const res = ShizukuKeepAliveResult(
+      final res = ShizukuKeepAliveResult(
         ok: false,
-        error: '仅支持在 Android 设备上执行 Shizuku 保活',
+        error: tr('仅支持在 Android 设备上执行 Shizuku 保活', 'Shizuku keep-alive is only supported on Android devices'),
       );
       if (ref.mounted) {
         state = state.copyWith(
@@ -298,13 +305,13 @@ class SystemToolsController extends Notifier<SystemToolsState> {
     required Uint8List bytes,
     required String filename,
     required String mimeType,
-    String title = '分享',
+    String? title,
   }) async {
     await _channel.invokeMethod<String>('shareBytes', {
       'bytes': bytes,
       'filename': filename,
       'mimeType': mimeType,
-      'title': title,
+      'title': title ?? tr('分享', 'Share'),
     });
   }
 
@@ -318,12 +325,12 @@ class SystemToolsController extends Notifier<SystemToolsState> {
   Future<String?> shareLocalFile(
     String path, {
     String? mimeType,
-    String title = '分享文件',
+    String? title,
   }) async {
     return _channel.invokeMethod<String>('shareLocalFile', {
       'path': path,
       if (mimeType != null && mimeType.isNotEmpty) 'mimeType': mimeType,
-      'title': title,
+      'title': title ?? tr('分享文件', 'Share File'),
     });
   }
 
@@ -342,9 +349,14 @@ class SystemToolsController extends Notifier<SystemToolsState> {
 
   Future<PickedMediaItem?> pickImage() => _invokePicker('pickImage');
 
+  Future<List<PickedMediaItem>> pickImages({int maxItems = 20}) =>
+      _invokeMultiPicker('pickImages', {'maxItems': maxItems});
+
   Future<PickedMediaItem?> capturePhoto() => _invokePicker('capturePhoto');
 
   Future<PickedMediaItem?> pickFile() => _invokePicker('pickFile');
+
+  Future<List<PickedMediaItem>> pickFiles() => _invokeMultiPicker('pickFiles');
 
   Future<PickedMediaItem?> _invokePicker(String method) async {
     try {
@@ -355,6 +367,24 @@ class SystemToolsController extends Notifier<SystemToolsState> {
       return null;
     } on PlatformException {
       return null;
+    }
+  }
+
+  Future<List<PickedMediaItem>> _invokeMultiPicker(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    try {
+      final raw = await _channel.invokeMethod<List<Object?>>(method, arguments);
+      if (raw == null) return const [];
+      return [
+        for (final entry in raw)
+          if (entry is Map<Object?, Object?>) PickedMediaItem.fromMap(entry),
+      ];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
     }
   }
 
@@ -393,14 +423,16 @@ class SystemToolsController extends Notifier<SystemToolsState> {
           checkingUpdate: false,
           latestRelease: AppReleaseInfo(
             tagName: 'v${state.device.versionName}',
-            releaseNotes: '当前仓库尚未发布 GitHub Release，你正在使用最新开发版。',
+            releaseNotes: tr('当前仓库尚未发布 GitHub Release，你正在使用最新开发版。', 'No GitHub Release has been published yet. You are on the latest dev build.'),
             isNewer: false,
           ),
         );
         return;
       }
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw HttpException('GitHub API 返回 HTTP ${resp.statusCode}');
+        throw HttpException(
+          tr('GitHub API 返回 HTTP ${resp.statusCode}', 'GitHub API returned HTTP ${resp.statusCode}'),
+        );
       }
       final json = jsonDecode(body) as Map<String, dynamic>;
       final tag = (json['tag_name'] as String? ?? '').trim();

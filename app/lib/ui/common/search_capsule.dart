@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../theme/theme.dart';
 import 'pressable.dart';
 
@@ -91,7 +92,7 @@ class SearchCapsule extends StatelessWidget {
                     size: 18,
                     color: colors.textTertiary,
                   ),
-                  tooltip: '清除',
+                  tooltip: context.tr('清除', 'Clear'),
                   onPressed: onClear,
                 ),
               );

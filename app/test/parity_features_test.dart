@@ -256,7 +256,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        const ProviderScope(
+        ProviderScope(
           child: AgyGoApp(
             home: DiffViewerPage(
               entries: [
@@ -274,7 +274,7 @@ void main() {
       expect(find.text('lib/main.dart'), findsOneWidget);
 
       await tester.pumpWidget(
-        const ProviderScope(
+        ProviderScope(
           child: AgyGoApp(home: SelectTextPage(text: 'Hello Antigravity')),
         ),
       );

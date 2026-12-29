@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.Log
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -641,7 +642,7 @@ class AndroidSafFsBackend(
 
     fun listGuestPath(guestPath: String): List<Map<String, Any?>> {
         val (mountId, segs) = SafMountStore.splitSafGuestPath(guestPath)
-            ?: throw IllegalArgumentException("无效 SAF 路径: $guestPath")
+            ?: throw IllegalArgumentException(AppLocale.tr("无效 SAF 路径: $guestPath", "Invalid SAF path: $guestPath", context))
         val rel = if (mountId.isEmpty()) "" else (listOf(mountId) + segs).joinToString("/")
         val base = guestPath.trimEnd('/')
         return readdir(rel).map { child ->
@@ -658,13 +659,24 @@ class AndroidSafFsBackend(
 
     fun readAllGuestBytes(guestPath: String, maxBytes: Int): ByteArray {
         val (mountId, segs) = SafMountStore.splitSafGuestPath(guestPath)
-            ?: throw IllegalArgumentException("无效 SAF 路径: $guestPath")
-        if (mountId.isEmpty() || segs.isEmpty()) throw IllegalArgumentException("不能读取目录: $guestPath")
+            ?: throw IllegalArgumentException(AppLocale.tr("无效 SAF 路径: $guestPath", "Invalid SAF path: $guestPath", context))
+        if (mountId.isEmpty() || segs.isEmpty()) {
+            throw IllegalArgumentException(AppLocale.tr("不能读取目录: $guestPath", "Cannot read directory: $guestPath", context))
+        }
         val rel = (listOf(mountId) + segs).joinToString("/")
         val st = stat(rel)
-        if ((st.mode and S_IFMT) == S_IFDIR) throw IllegalArgumentException("不能读取目录: $guestPath")
+        if ((st.mode and S_IFMT) == S_IFDIR) {
+            throw IllegalArgumentException(AppLocale.tr("不能读取目录: $guestPath", "Cannot read directory: $guestPath", context))
+        }
         if (st.size > maxBytes.toLong()) {
-            throw IllegalStateException("文件过大（${"%.1f".format(st.size / (1024.0 * 1024.0))} MB），超出读取限制")
+            val mbStr = "%.1f".format(st.size / (1024.0 * 1024.0))
+            throw IllegalStateException(
+                AppLocale.tr(
+                    "文件过大（$mbStr MB），超出读取限制",
+                    "File is too large ($mbStr MB), exceeding read limit",
+                    context,
+                ),
+            )
         }
         val out = ByteArrayOutputStream(st.size.toInt().coerceIn(0, maxBytes))
         var offset = 0L
@@ -682,8 +694,10 @@ class AndroidSafFsBackend(
 
     fun writeAllGuestBytes(guestPath: String, bytes: ByteArray) {
         val (mountId, segs) = SafMountStore.splitSafGuestPath(guestPath)
-            ?: throw IllegalArgumentException("无效 SAF 路径: $guestPath")
-        if (mountId.isEmpty() || segs.isEmpty()) throw IllegalArgumentException("无效 SAF 文件路径: $guestPath")
+            ?: throw IllegalArgumentException(AppLocale.tr("无效 SAF 路径: $guestPath", "Invalid SAF path: $guestPath", context))
+        if (mountId.isEmpty() || segs.isEmpty()) {
+            throw IllegalArgumentException(AppLocale.tr("无效 SAF 文件路径: $guestPath", "Invalid SAF file path: $guestPath", context))
+        }
         val rel = (listOf(mountId) + segs).joinToString("/")
         val session = beginUpload(rel)
         try {
@@ -697,8 +711,12 @@ class AndroidSafFsBackend(
 
     fun mkdirGuestPath(parentGuestPath: String, name: String): String {
         val (mountId, segs) = SafMountStore.splitSafGuestPath(parentGuestPath)
-            ?: throw IllegalArgumentException("无效 SAF 路径: $parentGuestPath")
-        if (mountId.isEmpty()) throw IllegalArgumentException("不能在 /mnt/saf 根目录新建文件夹")
+            ?: throw IllegalArgumentException(AppLocale.tr("无效 SAF 路径: $parentGuestPath", "Invalid SAF path: $parentGuestPath", context))
+        if (mountId.isEmpty()) {
+            throw IllegalArgumentException(
+                AppLocale.tr("不能在 /mnt/saf 根目录新建文件夹", "Cannot create a folder at the /mnt/saf root directory", context),
+            )
+        }
         val parentRel = (listOf(mountId) + segs).joinToString("/")
         mkdir(parentRel, name)
         return "${parentGuestPath.trimEnd('/')}/$name"
@@ -706,9 +724,15 @@ class AndroidSafFsBackend(
 
     fun deleteGuestPath(guestPath: String) {
         val (mountId, segs) = SafMountStore.splitSafGuestPath(guestPath)
-            ?: throw IllegalArgumentException("无效 SAF 路径: $guestPath")
+            ?: throw IllegalArgumentException(AppLocale.tr("无效 SAF 路径: $guestPath", "Invalid SAF path: $guestPath", context))
         if (mountId.isEmpty() || segs.isEmpty()) {
-            throw IllegalArgumentException("不能直接删除 SAF 挂载根目录，请在位置列表中移除挂载")
+            throw IllegalArgumentException(
+                AppLocale.tr(
+                    "不能直接删除 SAF 挂载根目录，请在位置列表中移除挂载",
+                    "Cannot delete a SAF mount root directly; remove the mount from the locations list instead",
+                    context,
+                ),
+            )
         }
         val resolved = resolveDoc(mountId, segs)
         if (resolved.mount.readOnly) throw SafFsBackend.SafErrnoException(ERRNO_EROFS)
@@ -717,7 +741,7 @@ class AndroidSafFsBackend(
         val ok = DocumentsContract.deleteDocument(context.contentResolver, docUri)
         invalidateDir(mountId, resolved.parentDocId)
         if (resolved.entry.isDir) invalidateDir(mountId, resolved.entry.docId)
-        if (!ok) throw IOException("删除 SAF 文件失败: $guestPath")
+        if (!ok) throw IOException(AppLocale.tr("删除 SAF 文件失败: $guestPath", "Failed to delete SAF file: $guestPath", context))
     }
 
     // ── Internal SAF resolution helpers ──────────────────────────────────────────────

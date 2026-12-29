@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // Adapted from DSH Go (AGPL-3.0) — see THIRD_PARTY_NOTICES.md.
 
+import '../l10n/app_strings.dart';
 import 'dart:async';
 
 import 'package:acp_client/acp_client.dart';
@@ -316,10 +317,10 @@ LiveActivityPayload? deriveLiveActivity({
               : approval.tool);
     return LiveActivityPayload(
       kind: LiveActivityKind.waiting,
-      title: '手机操控等待确认',
+      title: tr('手机操控等待确认', 'Phone Control awaiting confirmation'),
       text: detail,
-      chip: '待确认',
-      publicText: 'AGY Go 正在等待确认手机操作',
+      chip: tr('待确认', 'Pending'),
+      publicText: tr('AGY Go 正在等待确认手机操作', 'AGY Go is waiting for you to confirm a phone action'),
       accentColor: accentColor,
       sinceMs: chat.turnStartedAt?.millisecondsSinceEpoch,
       sessionId: chat.sessionId,
@@ -336,9 +337,9 @@ LiveActivityPayload? deriveLiveActivity({
     return LiveActivityPayload(
       kind: LiveActivityKind.waiting,
       title: cleanTitle,
-      text: summary.isNotEmpty ? '等待确认 · $summary' : '等待审批确认',
-      chip: '待确认',
-      publicText: 'AGY Go 在等你确认操作',
+      text: summary.isNotEmpty ? tr('等待确认 · $summary', 'Awaiting confirmation · $summary') : tr('等待审批确认', 'Awaiting approval'),
+      chip: tr('待确认', 'Pending'),
+      publicText: tr('AGY Go 在等你确认操作', 'AGY Go is waiting for you to confirm an action'),
       accentColor: accentColor,
       sinceMs: chat.turnStartedAt?.millisecondsSinceEpoch,
       sessionId: chat.sessionId,
@@ -356,10 +357,10 @@ LiveActivityPayload? deriveLiveActivity({
       kind: LiveActivityKind.waiting,
       title: bgTitle,
       text: (detail != null && detail.isNotEmpty)
-          ? '等待确认 · $detail'
-          : '后台对话等待审批确认',
-      chip: '待确认',
-      publicText: 'AGY Go 在等你确认操作',
+          ? tr('等待确认 · $detail', 'Awaiting confirmation · $detail')
+          : tr('后台对话等待审批确认', 'Background chat awaiting approval'),
+      chip: tr('待确认', 'Pending'),
+      publicText: tr('AGY Go 在等你确认操作', 'AGY Go is waiting for you to confirm an action'),
       accentColor: accentColor,
       sinceMs: bgApproval.turnStartedAt?.millisecondsSinceEpoch,
       sessionId: bgApproval.sessionId,
@@ -384,11 +385,11 @@ LiveActivityPayload? deriveLiveActivity({
     String line;
     String chip;
     if (chat.isStopping) {
-      line = '正在中止当前轮次…';
-      chip = '停止中';
+      line = tr('正在中止当前轮次…', 'Stopping the current turn…');
+      chip = tr('停止中', 'Stopping');
     } else if (chat.activeRetry != null) {
       line = chat.activeRetry!.summary;
-      chip = '重试中';
+      chip = tr('重试中', 'Retrying');
     } else if (activeTool != null &&
         chat.livePhase != TurnLivePhase.thinking &&
         chat.livePhase != TurnLivePhase.responding) {
@@ -399,17 +400,19 @@ LiveActivityPayload? deriveLiveActivity({
       line = activeTools.length > 1
           ? '$base (+${activeTools.length - 1})'
           : base;
-      chip = '执行中';
+      chip = tr('执行中', 'Running');
     } else if (nativeStatus != null && nativeStatus.isNotEmpty) {
       line = nativeStatus;
-      chip = '运行中';
+      chip = tr('运行中', 'Running');
     } else if (chat.livePhase == TurnLivePhase.thinking) {
       final heading = latestAssistantThoughtHeadline(assistant);
-      line = heading != null ? '思考 · $heading' : '正在思考…';
-      chip = '思考中';
+      line = heading != null
+          ? tr('思考 · $heading', 'Thinking · $heading')
+          : tr('正在思考…', 'Thinking…');
+      chip = tr('思考中', 'Thinking');
     } else if (chat.livePhase == TurnLivePhase.responding) {
-      line = '正在生成回复…';
-      chip = '回复中';
+      line = tr('正在生成回复…', 'Generating reply…');
+      chip = tr('回复中', 'Replying');
     } else if (activeTool != null) {
       final base = formatNativeToolLiveStatus(
         activeTool,
@@ -418,13 +421,13 @@ LiveActivityPayload? deriveLiveActivity({
       line = activeTools.length > 1
           ? '$base (+${activeTools.length - 1})'
           : base;
-      chip = '执行中';
+      chip = tr('执行中', 'Running');
     } else if (activePlan != null && activePlan.content.trim().isNotEmpty) {
       line = activePlan.content.trim();
-      chip = '运行中';
+      chip = tr('运行中', 'Running');
     } else {
-      line = '等待模型响应…';
-      chip = '等待中';
+      line = tr('等待模型响应…', 'Waiting for the model…');
+      chip = tr('等待中', 'Waiting');
     }
 
     return LiveActivityPayload(
@@ -432,7 +435,7 @@ LiveActivityPayload? deriveLiveActivity({
       title: cleanTitle,
       text: line,
       chip: chip,
-      publicText: 'AGY Go 正在运行',
+      publicText: tr('AGY Go 正在运行', 'AGY Go is running'),
       accentColor: accentColor,
       sinceMs: chat.turnStartedAt?.millisecondsSinceEpoch,
       sessionId: chat.sessionId,
@@ -447,11 +450,11 @@ LiveActivityPayload? deriveLiveActivity({
     if (count == 1) {
       final bgTitle = resolveBgTitle(firstId, firstSummary?.title);
       String line;
-      var chip = '后台运行';
+      var chip = tr('后台运行', 'Background');
       if (firstSummary?.activeRetrySummary != null &&
           firstSummary!.activeRetrySummary!.trim().isNotEmpty) {
         line = firstSummary.activeRetrySummary!.trim();
-        chip = '重试中';
+        chip = tr('重试中', 'Retrying');
       } else if (firstSummary?.activeToolLabel != null &&
           firstSummary!.activeToolLabel!.trim().isNotEmpty &&
           firstSummary.livePhase != TurnLivePhase.thinking &&
@@ -464,18 +467,18 @@ LiveActivityPayload? deriveLiveActivity({
           firstSummary!.liveStatusLabel!.trim().isNotEmpty) {
         line = firstSummary.liveStatusLabel!.trim();
       } else if (firstSummary?.livePhase == TurnLivePhase.thinking) {
-        line = '后台正在思考…';
+        line = tr('后台正在思考…', 'Thinking in the background…');
       } else if (firstSummary?.livePhase == TurnLivePhase.responding) {
-        line = '后台正在生成回复…';
+        line = tr('后台正在生成回复…', 'Generating a reply in the background…');
       } else {
-        line = '后台有 1 个对话正在运行…';
+        line = tr('后台有 1 个对话正在运行…', '1 chat running in the background…');
       }
       return LiveActivityPayload(
         kind: LiveActivityKind.running,
         title: bgTitle,
         text: line,
         chip: chip,
-        publicText: 'AGY Go 后台对话运行中',
+        publicText: tr('AGY Go 后台对话运行中', 'AGY Go background chat running'),
         accentColor: accentColor,
         sinceMs: firstSummary?.turnStartedAt?.millisecondsSinceEpoch,
         sessionId: firstId,
@@ -493,9 +496,9 @@ LiveActivityPayload? deriveLiveActivity({
     return LiveActivityPayload(
       kind: LiveActivityKind.running,
       title: 'AGY Go',
-      text: '后台有 $count 个对话正在运行…',
-      chip: '后台运行',
-      publicText: 'AGY Go 后台对话运行中',
+      text: tr('后台有 $count 个对话正在运行…', '$count chats running in the background…'),
+      chip: tr('后台运行', 'Background'),
+      publicText: tr('AGY Go 后台对话运行中', 'AGY Go background chat running'),
       accentColor: accentColor,
       sinceMs: earliestStart?.millisecondsSinceEpoch,
       sessionId: firstId,
@@ -513,9 +516,9 @@ LiveActivityPayload? deriveLiveActivity({
       return LiveActivityPayload(
         kind: LiveActivityKind.done,
         title: resolvedTitle,
-        text: '本轮回复已完成',
-        chip: '完成',
-        publicText: 'AGY Go 做完了',
+        text: tr('本轮回复已完成', 'This turn\'s reply is done'),
+        chip: tr('完成', 'Done'),
+        publicText: tr('AGY Go 做完了', 'AGY Go is done'),
         accentColor: accentColor,
         sessionId: resolvedSessionId,
       );
@@ -526,13 +529,13 @@ LiveActivityPayload? deriveLiveActivity({
           ? endingError.trim()
           : (chat.error?.trim().isNotEmpty == true
                 ? chat.error!.trim()
-                : '执行出错，点击查看');
+                : tr('执行出错，点击查看', 'Error, tap to view'));
       return LiveActivityPayload(
         kind: LiveActivityKind.failed,
         title: resolvedTitle,
         text: resolvedError,
-        chip: '出错',
-        publicText: 'AGY Go 出错了',
+        chip: tr('出错', 'Error'),
+        publicText: tr('AGY Go 出错了', 'AGY Go hit an error'),
         accentColor: accentColor,
         sessionId: resolvedSessionId,
       );

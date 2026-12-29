@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/chat_state.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../../state/hosts_state.dart';
@@ -31,7 +32,10 @@ void _toast(
       persist: false,
       action: onUndo == null
           ? null
-          : SnackBarAction(label: undoLabel ?? '撤销', onPressed: onUndo),
+          : SnackBarAction(
+              label: undoLabel ?? tr('撤销', 'Undo'),
+              onPressed: onUndo,
+            ),
     ),
   );
 }
@@ -78,24 +82,35 @@ Future<int> cleanEmptySessionsFlow(BuildContext context, WidgetRef ref) async {
       .discoverEmptyConversationIds(busyIds: busyIds);
   if (!context.mounted) return 0;
   if (candidateIds.isEmpty) {
-    _toast(messenger, '没有发现未发消息的空对话');
+    _toast(
+      messenger,
+      context.tr('没有发现未发消息的空对话', 'No empty chats found'),
+    );
     return 0;
   }
   final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (d) => AlertDialog(
-      title: Text('清理 ${candidateIds.length} 个空对话？'),
+      title: Text(
+        d.tr(
+          '清理 ${candidateIds.length} 个空对话？',
+          'Clean ${candidateIds.length} empty chats?',
+        ),
+      ),
       content: Text(
-        '已扫描应用列表与本机 agy / 官方网页版磁盘记录，共发现 ${candidateIds.length} 个未发消息的空会话（Untitled Conversation）。有实际对话内容、置顶或正在运行的会话会被自动跳过保护。',
+        d.tr(
+          '已扫描应用列表与本机 agy / 官方网页版磁盘记录，共发现 ${candidateIds.length} 个未发消息的空会话（Untitled Conversation）。有实际对话内容、置顶或正在运行的会话会被自动跳过保护。',
+          'Scanned app list and local agy / Web UI records and found ${candidateIds.length} empty Untitled Conversations. Non-empty, pinned, or running chats are protected.',
+        ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(d, false),
-          child: const Text('取消'),
+          child: Text(d.tr('取消', 'Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(d, true),
-          child: const Text('立即清理'),
+          child: Text(d.tr('立即清理', 'Clean Now')),
         ),
       ],
     ),
@@ -108,14 +123,34 @@ Future<int> cleanEmptySessionsFlow(BuildContext context, WidgetRef ref) async {
   if (!context.mounted) return res.cleanedCount;
   if (res.cleanedCount > 0) {
     final skipNote = res.skippedNonEmpty > 0
-        ? '（已自动跳过 ${res.skippedNonEmpty} 个含历史记录的对话）'
+        ? context.tr(
+            '（已自动跳过 ${res.skippedNonEmpty} 个含历史记录的对话）',
+            ' (skipped ${res.skippedNonEmpty} with history)',
+          )
         : '';
-    final rcNote = res.restartedRemoteControl ? '，已自动刷新网页版隧道' : '';
-    _toast(messenger, '已清理 ${res.cleanedCount} 个空对话$skipNote$rcNote');
+    final rcNote = res.restartedRemoteControl
+        ? context.tr('，已自动刷新网页版隧道', ', refreshed web tunnel')
+        : '';
+    _toast(
+      messenger,
+      context.tr(
+        '已清理 ${res.cleanedCount} 个空对话$skipNote$rcNote',
+        'Cleaned ${res.cleanedCount} empty chats$skipNote$rcNote',
+      ),
+    );
   } else if (res.skippedNonEmpty > 0) {
-    _toast(messenger, '检测到这些会话包含实际历史记录，已全部保留');
+    _toast(
+      messenger,
+      context.tr(
+        '检测到这些会话包含实际历史记录，已全部保留',
+        'These chats contain message history and were all kept',
+      ),
+    );
   } else {
-    _toast(messenger, '没有可清理的空对话');
+    _toast(
+      messenger,
+      context.tr('没有可清理的空对话', 'No empty chats to clean'),
+    );
   }
   return res.cleanedCount;
 }
@@ -217,8 +252,8 @@ Future<void> folderActionsFlow(
           return;
         }
         final notice = messenger.showUndoNotice(
-          '已删除文件夹「${folder.name}」',
-          undoLabel: '撤销',
+          tr('已删除文件夹「${folder.name}」', 'Deleted folder "${folder.name}"'),
+          undoLabel: tr('撤销', 'Undo'),
           window: const Duration(seconds: 4),
           onUndo: () {
             if (!owned()) return;
@@ -274,7 +309,7 @@ Future<void> moveToFolderFlow(
       final name = ref.read(drawerViewProvider).byId(id)?.name ?? '';
       _toast(
         messenger,
-        '已移至「$name」',
+        tr('已移至「$name」', 'Moved to "$name"'),
         onUndo: () => viewNotifier.restoreAssignments(before),
       );
       return;
@@ -286,7 +321,9 @@ Future<void> moveToFolderFlow(
       : ref.read(drawerViewProvider).byId(target)?.name;
   _toast(
     messenger,
-    name == null ? '已移出文件夹' : '已移至「$name」',
+    name == null
+        ? tr('已移出文件夹', 'Removed from folder')
+        : tr('已移至「$name」', 'Moved to "$name"'),
     onUndo: () => viewNotifier.restoreAssignments(previous),
   );
 }
@@ -303,7 +340,9 @@ Future<void> pinSelectionFlow(BuildContext context, WidgetRef ref) async {
   await sessionsNotifier.batchSetPinned(ids.toSet(), !unpin);
   ref.read(drawerSelectionProvider.notifier).end();
   messenger?.showBriefNotice(
-    unpin ? '已取消置顶 ${ids.length} 个对话' : '已置顶 ${ids.length} 个对话',
+    unpin
+        ? tr('已取消置顶 ${ids.length} 个对话', 'Unpinned ${ids.length} chats')
+        : tr('已置顶 ${ids.length} 个对话', 'Pinned ${ids.length} chats'),
   );
 }
 
@@ -320,11 +359,11 @@ Future<void> archiveSessionsFlow(
   final idSet = ids.toSet();
   await sessionsNotifier.batchArchive(idSet, true);
   final label = ids.length == 1 && singleTitle != null
-      ? '已归档「$singleTitle」'
-      : '已归档 ${ids.length} 个对话';
+      ? tr('已归档「$singleTitle」', 'Archived "$singleTitle"')
+      : tr('已归档 ${ids.length} 个对话', 'Archived ${ids.length} chats');
   messenger?.showUndoNotice(
     label,
-    undoLabel: '撤销',
+    undoLabel: tr('撤销', 'Undo'),
     window: const Duration(seconds: 4),
     onUndo: () => unawaited(sessionsNotifier.batchArchive(idSet, false)),
   );
@@ -347,17 +386,22 @@ Future<bool> deleteSessionsFlow(
 }) async {
   if (ids.isEmpty) return false;
   final title = ids.length == 1 && singleTitle != null
-      ? '删除「$singleTitle」？'
-      : '删除 ${ids.length} 个对话？';
+      ? context.tr('删除「$singleTitle」？', 'Delete "$singleTitle"?')
+      : context.tr('删除 ${ids.length} 个对话？', 'Delete ${ids.length} chats?');
   final ok = await showAppDialog<bool>(
     context: context,
     builder: (d) => AlertDialog(
       title: Text(title),
-      content: const Text('删除后无法撤销，所选对话将从列表移除。'),
+      content: Text(
+        d.tr(
+          '删除后无法撤销，所选对话将从列表移除。',
+          'This cannot be undone. Selected chats will be removed from the list.',
+        ),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(d, false),
-          child: const Text('取消'),
+          child: Text(d.tr('取消', 'Cancel')),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -365,7 +409,7 @@ Future<bool> deleteSessionsFlow(
             foregroundColor: DshColors.of(d).onDanger,
           ),
           onPressed: () => Navigator.pop(d, true),
-          child: const Text('删除'),
+          child: Text(d.tr('删除', 'Delete')),
         ),
       ],
     ),
@@ -377,7 +421,9 @@ Future<bool> deleteSessionsFlow(
   if (context.mounted) {
     showBriefNotice(
       context,
-      ids.length == 1 ? '已删除对话' : '已删除 ${ids.length} 个对话',
+      ids.length == 1
+          ? context.tr('已删除对话', 'Chat deleted')
+          : context.tr('已删除 ${ids.length} 个对话', 'Deleted ${ids.length} chats'),
     );
   }
   return true;

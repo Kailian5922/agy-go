@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../theme/app_icons.dart';
 import 'app_sheet.dart' show groupTitleStyle;
 import 'sheet_dismissal.dart';
@@ -60,7 +61,7 @@ class SheetTitleBar extends StatelessWidget {
               key(
                 SheetIconButton(
                   icon: AppIcons.back,
-                  tooltip: '返回',
+                  tooltip: context.tr('返回', 'Back'),
                   onPressed: sheet!.pop,
                 ),
               ),
@@ -83,7 +84,7 @@ class SheetTitleBar extends StatelessWidget {
               key(
                 SheetIconButton(
                   icon: AppIcons.close,
-                  tooltip: '关闭',
+                  tooltip: context.tr('关闭', 'Close'),
                   onPressed: onClose ?? () => Navigator.of(context).maybePop(),
                 ),
               ),

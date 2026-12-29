@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/app_strings.dart';
 import '../runtime/runtime_models.dart';
 import 'mcp_oauth_client.dart';
 
@@ -437,7 +438,7 @@ Future<void> saveCliPluginAccessToken({
     '',
   ).trim();
   if (cleanHome.isEmpty || cleanDirName.isEmpty || token.isEmpty) {
-    throw const McpOAuthException('无效的访问令牌或本地路径');
+    throw McpOAuthException(tr('无效的访问令牌或本地路径', 'Invalid access token or local path'));
   }
   final tokenFile = File(
     '$cleanHome/.gemini/antigravity-cli/plugin_data/$cleanDirName/token.json',
@@ -562,10 +563,15 @@ Future<void> ensureCliPluginBinary({
   final downloadUrl = launcher.downloadUrlForArch(osArch);
   final uri = Uri.tryParse(downloadUrl);
   if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
-    throw McpOAuthException('无效的 ${launcher.toolName} 组件下载地址：$downloadUrl');
+    throw McpOAuthException(
+      tr('无效的 ${launcher.toolName} 组件下载地址：$downloadUrl', 'Invalid download URL for ${launcher.toolName} component: $downloadUrl'),
+    );
   }
 
-  onProgress?.call(null, '正在下载 ${launcher.toolName} 组件（首次授权约 40 MB）…');
+  onProgress?.call(
+    null,
+    tr('正在下载 ${launcher.toolName} 组件（首次授权约 40 MB）…', 'Downloading ${launcher.toolName} component (~40 MB on first sign-in)…'),
+  );
   await targetFile.parent.create(recursive: true);
 
   // Clean up older versions matching `<tool>-*` in both data roots.
@@ -594,7 +600,7 @@ Future<void> ensureCliPluginBinary({
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       await resp.drain<void>();
       throw McpOAuthException(
-        '下载 ${launcher.toolName} 组件失败（HTTP ${resp.statusCode}）',
+        tr('下载 ${launcher.toolName} 组件失败（HTTP ${resp.statusCode}）', 'Failed to download ${launcher.toolName} component (HTTP ${resp.statusCode})'),
       );
     }
 
@@ -615,7 +621,7 @@ Future<void> ensureCliPluginBinary({
         final pct = fraction != null ? ' ${(fraction * 100).round()}%' : '';
         onProgress?.call(
           fraction,
-          '正在下载 ${launcher.toolName} 组件（$mb MB$pct）…',
+          tr('正在下载 ${launcher.toolName} 组件（$mb MB$pct）…', 'Downloading ${launcher.toolName} component ($mb MB$pct)…'),
         );
       }
     }
@@ -638,7 +644,9 @@ Future<void> ensureCliPluginBinary({
       if (await tmpFile.exists()) await tmpFile.delete();
     } catch (_) {}
     if (e is McpOAuthException) rethrow;
-    throw McpOAuthException('下载 ${launcher.toolName} 组件失败：$e');
+    throw McpOAuthException(
+      tr('下载 ${launcher.toolName} 组件失败：$e', 'Failed to download ${launcher.toolName} component: $e'),
+    );
   } finally {
     client.close(force: true);
   }
@@ -681,7 +689,9 @@ class PluginCliOAuthSession {
   }) async {
     final home = _trimTrailingSlash(homePathOverride ?? runtime.homePath ?? '');
     if (home.isEmpty) {
-      throw const McpOAuthException('本地运行环境尚未就绪，请先前往「引擎」页面安装本地环境。');
+      throw McpOAuthException(
+        tr('本地运行环境尚未就绪，请先前往「引擎」页面安装本地环境。', 'Local runtime is not ready. Please install it on the Engine page first.'),
+      );
     }
 
     await ensureCliPluginBinary(
@@ -692,7 +702,10 @@ class PluginCliOAuthSession {
       httpClientFactory: httpClientFactory,
     );
 
-    onProgress?.call(null, '正在启动 ${launcher.toolName} OAuth 授权服务…');
+    onProgress?.call(
+      null,
+      tr('正在启动 ${launcher.toolName} OAuth 授权服务…', 'Starting ${launcher.toolName} OAuth service…'),
+    );
     final launchSpec = await _buildCliProcessSpec(
       launcher: launcher,
       runtime: runtime,
@@ -742,8 +755,8 @@ class PluginCliOAuthSession {
         urlCompleter.completeError(
           McpOAuthException(
             summary.isNotEmpty
-                ? '${launcher.toolName} 授权进程意外退出（退出码 $code）：$summary'
-                : '${launcher.toolName} 授权进程意外退出（退出码 $code）',
+                ? tr('${launcher.toolName} 授权进程意外退出（退出码 $code）：$summary', '${launcher.toolName} auth process exited unexpectedly (code $code): $summary')
+                : tr('${launcher.toolName} 授权进程意外退出（退出码 $code）', '${launcher.toolName} auth process exited unexpectedly (code $code)'),
           ),
         );
       }
@@ -757,8 +770,8 @@ class PluginCliOAuthSession {
           final summary = _summarizeCliOutput(outputLines);
           throw McpOAuthException(
             summary.isNotEmpty
-                ? '等待 ${launcher.toolName} 生成授权链接超时：$summary'
-                : '等待 ${launcher.toolName} 生成授权链接超时，请尝试在终端运行登录命令。',
+                ? tr('等待 ${launcher.toolName} 生成授权链接超时：$summary', 'Timed out waiting for ${launcher.toolName} auth URL: $summary')
+                : tr('等待 ${launcher.toolName} 生成授权链接超时，请尝试在终端运行登录命令。', 'Timed out waiting for ${launcher.toolName} auth URL. Try running the login command in Terminal.'),
           );
         },
       );
@@ -785,14 +798,18 @@ class PluginCliOAuthSession {
   void submitManualCallback(String rawInput) {
     final trimmed = rawInput.replaceAll(RegExp(r'[\r\n]+'), '').trim();
     if (trimmed.isEmpty) {
-      throw const McpOAuthException('请粘贴完整的回调链接或授权码。');
+      throw McpOAuthException(
+        tr('请粘贴完整的回调链接或授权码。', 'Please paste the full callback URL or authorization code.'),
+      );
     }
     if (_closed) return;
     try {
       _process.stdin.writeln(trimmed);
       unawaited(_process.stdin.flush().catchError((_) {}));
     } catch (e) {
-      throw McpOAuthException('提交回调链接失败：$e');
+      throw McpOAuthException(
+        tr('提交回调链接失败：$e', 'Failed to submit callback URL: $e'),
+      );
     }
   }
 
@@ -805,15 +822,17 @@ class PluginCliOAuthSession {
       final code = await _exitFuture.timeout(
         timeout,
         onTimeout: () {
-          throw const McpOAuthException('等待浏览器完成 Google 授权超时，请重新点击登录。');
+          throw McpOAuthException(
+            tr('等待浏览器完成 Google 授权超时，请重新点击登录。', 'Timed out waiting for Google sign-in in browser. Please try signing in again.'),
+          );
         },
       );
       if (code != 0) {
         final summary = _summarizeCliOutput(_outputLines);
         throw McpOAuthException(
           summary.isNotEmpty
-              ? '${launcher.toolName} 授权失败（退出码 $code）：$summary'
-              : '${launcher.toolName} 授权失败（退出码 $code）',
+              ? tr('${launcher.toolName} 授权失败（退出码 $code）：$summary', '${launcher.toolName} authorization failed (code $code): $summary')
+              : tr('${launcher.toolName} 授权失败（退出码 $code）', '${launcher.toolName} authorization failed (code $code)'),
         );
       }
       await mirrorCliPluginTokenFile(

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_haptics.dart';
@@ -26,7 +27,10 @@ Future<void> openVirtualDisplayPreview(
   int? preferredDisplayId,
 }) async {
   if (displays.isEmpty) {
-    showBriefNotice(context, '当前没有运行中的虚拟屏幕');
+    showBriefNotice(
+      context,
+      context.tr('当前没有运行中的虚拟屏幕', 'No active virtual displays'),
+    );
     return;
   }
   PhoneVirtualDisplay? target;
@@ -49,17 +53,23 @@ Future<void> openVirtualDisplayPreview(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SheetHeader('选择要查看的虚拟屏幕'),
+          SheetHeader(sheetCtx.tr('选择要查看的虚拟屏幕', 'Select Virtual Display')),
           SheetGroup(
             children: [
               for (final d in displays)
                 ListPageRow(
                   icon: AppIcons.thisPhone,
-                  title: '虚拟屏 #${d.displayId} · ${d.name}',
+                  title: sheetCtx.tr(
+                    '虚拟屏 #${d.displayId} · ${d.name}',
+                    'Display #${d.displayId} · ${d.name}',
+                  ),
                   subtitle: d.foregroundPackage != null &&
                           d.foregroundPackage!.isNotEmpty
                       ? '${d.width}×${d.height} · ${d.foregroundPackage}'
-                      : '${d.width}×${d.height} · 点击查看并触控接管',
+                      : sheetCtx.tr(
+                          '${d.width}×${d.height} · 点击查看并触控接管',
+                          '${d.width}×${d.height} · Tap to view & control',
+                        ),
                   onTap: () => Navigator.of(sheetCtx).pop(d),
                 ),
             ],
@@ -207,10 +217,19 @@ class _VirtualDisplayPreviewPageState
       setState(() => _activeAppLabel = res.label ?? chosen.label);
       showBriefNotice(
         context,
-        '已在虚拟屏 #${widget.display.displayId} 启动 ${res.label ?? chosen.label}',
+        context.tr(
+          '已在虚拟屏 #${widget.display.displayId} 启动 ${res.label ?? chosen.label}',
+          'Launched ${res.label ?? chosen.label} on display #${widget.display.displayId}',
+        ),
       );
     } else {
-      showBriefNotice(context, '启动 ${chosen.label} 失败，请确认 Shizuku 正常');
+      showBriefNotice(
+        context,
+        context.tr(
+          '启动 ${chosen.label} 失败，请确认 Shizuku 正常',
+          'Failed to launch ${chosen.label}; check Shizuku',
+        ),
+      );
     }
   }
 
@@ -231,7 +250,12 @@ class _VirtualDisplayPreviewPageState
     if (mounted) {
       showBriefNotice(
         context,
-        ok ? '文本已提交到虚拟屏输入框' : '未能提交文本（请先点击虚拟屏中的输入框聚焦）',
+        ok
+            ? context.tr('文本已提交到虚拟屏输入框', 'Text sent to virtual display')
+            : context.tr(
+                '未能提交文本（请先点击虚拟屏中的输入框聚焦）',
+                'Could not send text (focus an input field first)',
+              ),
       );
     }
   }
@@ -245,7 +269,12 @@ class _VirtualDisplayPreviewPageState
     if (!mounted) return;
     showBriefNotice(
       context,
-      ok ? '已销毁虚拟屏 #${widget.display.displayId}' : '销毁虚拟屏失败',
+      ok
+          ? context.tr(
+              '已销毁虚拟屏 #${widget.display.displayId}',
+              'Closed display #${widget.display.displayId}',
+            )
+          : context.tr('销毁虚拟屏失败', 'Failed to close display'),
     );
     Navigator.of(context).maybePop();
   }
@@ -262,7 +291,10 @@ class _VirtualDisplayPreviewPageState
         color: theme.colorScheme.surfaceContainerHigh,
         child: Center(
           child: Text(
-            '虚拟屏 #${d.displayId} (${d.width}×${d.height})\n仅 Android 真机渲染画面',
+            context.tr(
+              '虚拟屏 #${d.displayId} (${d.width}×${d.height})\n仅 Android 真机渲染画面',
+              'Display #${d.displayId} (${d.width}×${d.height})\nLive rendering is Android-only',
+            ),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: dsh.textTertiary,
@@ -376,12 +408,15 @@ class _VirtualDisplayPreviewPageState
     final ratio = (d.width > 0 && d.height > 0) ? d.width / d.height : 9 / 19.5;
     final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final subtitleText = displayClosed
-        ? '虚拟屏已释放'
+        ? context.tr('虚拟屏已释放', 'Display closed')
         : _activeAppLabel != null
         ? '${d.width}×${d.height} · $_activeAppLabel'
         : (d.foregroundPackage != null && d.foregroundPackage!.isNotEmpty)
         ? '${d.width}×${d.height} · ${d.foregroundPackage}'
-        : '${d.width}×${d.height} · 可直接触控接管';
+        : context.tr(
+            '${d.width}×${d.height} · 可直接触控接管',
+            '${d.width}×${d.height} · Touch to control',
+          );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
@@ -445,7 +480,7 @@ class _VirtualDisplayPreviewPageState
                     children: [
                       GlassIconButton(
                         icon: AppIcons.back,
-                        tooltip: '返回对话',
+                        tooltip: context.tr('返回对话', 'Back to chat'),
                         onPressed: () => Navigator.of(context).maybePop(),
                       ),
                       const SizedBox(width: 8),
@@ -464,7 +499,10 @@ class _VirtualDisplayPreviewPageState
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '虚拟屏 #${d.displayId} · ${d.name}',
+                                  context.tr(
+                                    '虚拟屏 #${d.displayId} · ${d.name}',
+                                    'Display #${d.displayId} · ${d.name}',
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.titleSmall,
@@ -487,7 +525,7 @@ class _VirtualDisplayPreviewPageState
                       const SizedBox(width: 8),
                       GlassIconButton(
                         icon: AppIcons.mediaUpscale,
-                        tooltip: '全屏沉浸接管',
+                        tooltip: context.tr('全屏沉浸接管', 'Full-screen mode'),
                         onPressed: () {
                           AppHaptics.tap();
                           setState(() => _immersive = true);
@@ -496,7 +534,7 @@ class _VirtualDisplayPreviewPageState
                       const SizedBox(width: 6),
                       GlassIconButton(
                         icon: AppIcons.delete,
-                        tooltip: '销毁虚拟屏',
+                        tooltip: context.tr('销毁虚拟屏', 'Close display'),
                         onPressed: _releasing ? null : _releaseAndClose,
                       ),
                     ],
@@ -520,7 +558,7 @@ class _VirtualDisplayPreviewPageState
                         children: [
                           _DockAction(
                             icon: AppIcons.back,
-                            label: '返回',
+                            label: context.tr('返回', 'Back'),
                             onTap: () => unawaited(
                               ref
                                   .read(phoneControlProvider.notifier)
@@ -529,7 +567,7 @@ class _VirtualDisplayPreviewPageState
                           ),
                           _DockAction(
                             icon: AppIcons.phoneControl,
-                            label: '主页',
+                            label: context.tr('主页', 'Home'),
                             onTap: () => unawaited(
                               ref
                                   .read(phoneControlProvider.notifier)
@@ -538,12 +576,12 @@ class _VirtualDisplayPreviewPageState
                           ),
                           _DockAction(
                             icon: AppIcons.allFeatures,
-                            label: '启动应用',
+                            label: context.tr('启动应用', 'Apps'),
                             onTap: _pickAndLaunchApp,
                           ),
                           _DockAction(
                             icon: AppIcons.edit,
-                            label: '输入文字',
+                            label: context.tr('输入文字', 'Input'),
                             onTap: _promptInputText,
                           ),
                         ],
@@ -568,7 +606,7 @@ class _VirtualDisplayPreviewPageState
                       children: [
                         _MiniImmersionButton(
                           icon: AppIcons.back,
-                          tooltip: '虚拟屏返回键',
+                          tooltip: context.tr('虚拟屏返回键', 'Display back'),
                           onTap: () => unawaited(
                             ref
                                 .read(phoneControlProvider.notifier)
@@ -577,12 +615,12 @@ class _VirtualDisplayPreviewPageState
                         ),
                         _MiniImmersionButton(
                           icon: AppIcons.edit,
-                          tooltip: '输入文字',
+                          tooltip: context.tr('输入文字', 'Input text'),
                           onTap: _promptInputText,
                         ),
                         _MiniImmersionButton(
                           icon: AppIcons.close,
-                          tooltip: '退出全屏',
+                          tooltip: context.tr('退出全屏', 'Exit full screen'),
                           onTap: () {
                             AppHaptics.tap();
                             setState(() => _immersive = false);
@@ -707,12 +745,12 @@ class _VirtualDisplayAppPickerState extends State<_VirtualDisplayAppPicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SheetHeader('选择要在此虚拟屏启动的应用'),
+        SheetHeader(context.tr('选择要在此虚拟屏启动的应用', 'Launch App on Display')),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: SearchCapsule(
             controller: _searchCtrl,
-            hint: '搜索应用名或包名（如 微信、设置）…',
+            hint: context.tr('搜索应用名或包名（如 微信、设置）…', 'Search app name or package…'),
             onChanged: (v) => setState(() => _query = v),
             onClear: () {
               _searchCtrl.clear();
@@ -724,7 +762,7 @@ class _VirtualDisplayAppPickerState extends State<_VirtualDisplayAppPicker> {
           child: filtered.isEmpty
               ? Center(
                   child: Text(
-                    '未找到匹配的可启动应用',
+                    context.tr('未找到匹配的可启动应用', 'No matching launchable apps'),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: dsh.textTertiary,
                     ),
@@ -785,7 +823,12 @@ class _VirtualDisplayInputDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('向虚拟屏 #${widget.displayId} 输入文本'),
+      title: Text(
+        context.tr(
+          '向虚拟屏 #${widget.displayId} 输入文本',
+          'Send Text to Display #${widget.displayId}',
+        ),
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -795,15 +838,18 @@ class _VirtualDisplayInputDialogState
             autofocus: true,
             maxLines: 3,
             minLines: 1,
-            decoration: const InputDecoration(
-              hintText: '输入中英文内容（自动切换辅助输入法提交）',
+            decoration: InputDecoration(
+              hintText: context.tr(
+                '输入中英文内容（自动切换辅助输入法提交）',
+                'Enter text (sent via helper IME)',
+              ),
             ),
           ),
           const SizedBox(height: 8),
           CheckboxListTile(
             value: _clear,
             onChanged: (v) => setState(() => _clear = v ?? false),
-            title: const Text('输入前清空原内容'),
+            title: Text(context.tr('输入前清空原内容', 'Clear existing text first')),
             contentPadding: EdgeInsets.zero,
             dense: true,
           ),
@@ -812,13 +858,13 @@ class _VirtualDisplayInputDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(context.tr('取消', 'Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(
             context,
           ).pop((text: _controller.text, clear: _clear)),
-          child: const Text('发送'),
+          child: Text(context.tr('发送', 'Send')),
         ),
       ],
     );

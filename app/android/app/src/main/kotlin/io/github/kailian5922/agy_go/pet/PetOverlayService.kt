@@ -32,6 +32,7 @@ import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import io.github.kailian5922.agy_go.MainActivity
+import io.github.kailian5922.agy_go.i18n.AppLocale
 import io.github.kailian5922.agy_go.phone.AgyAccessibilityService
 import io.github.kailian5922.agy_go.phone.PhoneController
 import io.github.kailian5922.agy_go.system.HapticMotorPolicy
@@ -75,7 +76,7 @@ class PetOverlayService : Service() {
     private var askFresh: Boolean = false
     private var askSessionId: String? = null
     private var askCurrentLine: String? = null
-    private var askFreshLine: String = "新对话"
+    private var askFreshLine: String = ""
     private var askRequestSeq: Long = 0L
     private var askDismissedAtMs: Long = 0L
 
@@ -314,6 +315,8 @@ class PetOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLocale.syncFromPrefs(this)
+        askFreshLine = AppLocale.tr("新对话", "New chat", this)
         activeInstance = this
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         dockedRight = prefs.getBoolean(K_DOCK_RIGHT, PetOverlayMoodMachine.DEFAULT_DOCK_RIGHT)
@@ -715,7 +718,7 @@ class PetOverlayService : Service() {
         askFresh = fresh
         askSessionId = null
         askCurrentLine = null
-        askFreshLine = "新对话 · AGY Go"
+        askFreshLine = AppLocale.tr("新对话 · AGY Go", "New chat · AGY Go", this)
 
         val (screenW, screenH) = screenSize(ctx)
         val gap = ctx.dpPx(8f)
@@ -741,7 +744,7 @@ class PetOverlayService : Service() {
                 }
                 override fun onStopTurn() {
                     callDart("askStop", null) { _ ->
-                        askView?.setStatus("已发送停止请求")
+                        askView?.setStatus(AppLocale.tr("已发送停止请求", "Stop request sent", this@PetOverlayService))
                         askView?.setInteractionState(problem = false, isSending = false, canStop = false)
                     }
                 }
@@ -763,7 +766,7 @@ class PetOverlayService : Service() {
         view.input.setText(askDraft)
         view.input.setSelection(view.input.length())
         view.setTarget(
-            line = if (fresh) askFreshLine else "读取对话中…",
+            line = if (fresh) askFreshLine else AppLocale.tr("读取对话中…", "Loading conversation…", this),
             canSwitch = false,
             isFresh = fresh,
         )
@@ -822,8 +825,18 @@ class PetOverlayService : Service() {
             if (reqId != askRequestSeq || askView !== view) return@callDart
             val map = raw as? Map<*, *>
             if (map == null) {
-                view.setTarget("新对话 · 将在 AGY Go 中发送", canSwitch = false, isFresh = true)
-                view.setStatus("应用后台未连接，发送时将自动拉起 AGY Go")
+                view.setTarget(
+                    AppLocale.tr("新对话 · 将在 AGY Go 中发送", "New chat · Will send in AGY Go", this),
+                    canSwitch = false,
+                    isFresh = true,
+                )
+                view.setStatus(
+                    AppLocale.tr(
+                        "应用后台未连接，发送时将自动拉起 AGY Go",
+                        "App not connected in background; sending will open AGY Go",
+                        this,
+                    ),
+                )
                 view.setInteractionState(problem = false, isSending = false, canStop = false)
                 return@callDart
             }
@@ -831,7 +844,7 @@ class PetOverlayService : Service() {
             val freshMap = map["fresh"] as? Map<*, *>
             askSessionId = currentMap?.get("sessionId") as? String
             askCurrentLine = currentMap?.get("line") as? String
-            askFreshLine = (freshMap?.get("line") as? String) ?: "新对话 · AGY Go"
+            askFreshLine = (freshMap?.get("line") as? String) ?: AppLocale.tr("新对话 · AGY Go", "New chat · AGY Go", this)
             val problem = map["problem"] as? String
             val isBusy = map["isBusy"] == true
             val statusText = map["statusText"] as? String
@@ -885,7 +898,7 @@ class PetOverlayService : Service() {
         val reqId = askRequestSeq
         val useFresh = askFresh || askSessionId.isNullOrBlank()
         view.setInteractionState(problem = false, isSending = true, canStop = false)
-        view.setStatus("正在发送…", isError = false)
+        view.setStatus(AppLocale.tr("正在发送…", "Sending…", this), isError = false)
         val args = mapOf(
             "text" to text,
             "fresh" to useFresh,
@@ -904,7 +917,11 @@ class PetOverlayService : Service() {
                     }
                     showStatusBubble(
                         key = "sent_${System.currentTimeMillis()}",
-                        title = if (useFresh) "已发往新对话" else "已发送到当前对话",
+                        title = if (useFresh) {
+                            AppLocale.tr("已发往新对话", "Sent to new chat", this)
+                        } else {
+                            AppLocale.tr("已发送到当前对话", "Sent to current chat", this)
+                        },
                         body = text.take(80),
                         autoDismissMs = 3_000L,
                     )
@@ -912,7 +929,10 @@ class PetOverlayService : Service() {
                 map != null -> {
                     if (current) {
                         view.setInteractionState(problem = false, isSending = false, canStop = false)
-                        view.setStatus((map["problem"] as? String) ?: "发送失败，请重试", isError = true)
+                        view.setStatus(
+                            (map["problem"] as? String) ?: AppLocale.tr("发送失败，请重试", "Failed to send, please retry", this),
+                            isError = true,
+                        )
                     }
                 }
                 else -> {
@@ -958,15 +978,19 @@ class PetOverlayService : Service() {
         dismissMenu()
 
         val items = mutableListOf<Pair<String, () -> Unit>>(
-            "问一句（悬浮输入）" to { openAskBar(fresh = false) },
-            "新对话（悬浮输入）" to { openAskBar(fresh = true) },
-            "打开 AGY Go" to { bringAppToFront(prefill = null) },
+            AppLocale.tr("问一句（悬浮输入）", "Quick ask (floating)", this) to { openAskBar(fresh = false) },
+            AppLocale.tr("新对话（悬浮输入）", "New chat (floating)", this) to { openAskBar(fresh = true) },
+            AppLocale.tr("打开 AGY Go", "Open AGY Go", this) to { bringAppToFront(prefill = null) },
         )
         if (PhoneController.get(this).enabled) {
-            items.add("紧急停止手机操控" to { PhoneController.get(applicationContext).emergencyStopAsync {} })
+            items.add(
+                AppLocale.tr("紧急停止手机操控", "Emergency stop phone control", this) to {
+                    PhoneController.get(applicationContext).emergencyStopAsync {}
+                },
+            )
         }
         items.add(
-            "隐藏悬浮球" to {
+            AppLocale.tr("隐藏悬浮球", "Hide floating orb", this) to {
                 enabled = false
                 removeAllWindows()
                 callDart("overlayHiddenByUser", null) { _ -> }
@@ -1037,9 +1061,9 @@ class PetOverlayService : Service() {
             moodMachine.recordUserInteraction()
             syncIdleDimAlpha(petView)
             val isError = moodMachine.baseMood == OverlayMood.ERROR ||
-                notice.title.contains("出错") ||
-                notice.title.contains("失败") ||
-                notice.title.contains("异常")
+                notice.title.contains(AppLocale.tr("出错", "error", this), ignoreCase = true) ||
+                notice.title.contains(AppLocale.tr("失败", "fail", this), ignoreCase = true) ||
+                notice.title.contains(AppLocale.tr("异常", "exception", this), ignoreCase = true)
             showStatusBubble(
                 key = "reply:${notice.id}",
                 title = notice.title,
@@ -1058,7 +1082,11 @@ class PetOverlayService : Service() {
 
         val view = FloatingBubbleView(
             context = ctx,
-            title = if (approval.highRisk) "高风险操作确认 · ${approval.tool}" else "手机操控确认 · ${approval.tool}",
+            title = if (approval.highRisk) {
+                AppLocale.tr("高风险操作确认 · ${approval.tool}", "High-risk action approval · ${approval.tool}", this)
+            } else {
+                AppLocale.tr("手机操控确认 · ${approval.tool}", "Phone control approval · ${approval.tool}", this)
+            },
             body = approval.summary,
             isApproval = true,
             isHighRisk = approval.highRisk,

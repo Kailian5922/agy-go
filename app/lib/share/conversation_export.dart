@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:acp_client/acp_client.dart';
 
+import '../l10n/app_strings.dart';
+
 /// Utilities for secret redaction, Markdown export, and structured JSON replay bundles.
 class ConversationExport {
   const ConversationExport._();
@@ -55,23 +57,31 @@ class ConversationExport {
     String? hostLabel,
   }) {
     final buf = StringBuffer();
-    buf.writeln('# ${redactSecrets(title ?? transcript.title ?? 'AGY Go 对话记录')}');
+    buf.writeln(
+      '# ${redactSecrets(title ?? transcript.title ?? tr('AGY Go 对话记录', 'AGY Go Transcript'))}',
+    );
     if (hostLabel != null) {
-      buf.writeln('\n> 主机：${redactSecrets(hostLabel)}');
+      buf.writeln(
+        tr(
+          '\n> 主机：${redactSecrets(hostLabel)}',
+          '\n> Host: ${redactSecrets(hostLabel)}',
+        ),
+      );
     }
     buf.writeln();
 
     for (final item in transcript.items) {
       switch (item) {
         case UserTranscriptItem(:final text, :final attachments):
-          buf.writeln('## 用户');
+          buf.writeln(tr('## 用户', '## User'));
           buf.writeln();
           if (attachments.isNotEmpty) {
             final labels = attachments.map(
               (a) => switch (a) {
-                AcpImageBlock(:final mimeType) => '[图片: $mimeType]',
+                AcpImageBlock(:final mimeType) =>
+                  tr('[图片: $mimeType]', '[Image: $mimeType]'),
                 AcpResourceLinkBlock(:final title, :final name) =>
-                  '[附件: ${title ?? name}]',
+                  tr('[附件: ${title ?? name}]', '[Attachment: ${title ?? name}]'),
                 AcpTextBlock(:final text) => text,
               },
             );
@@ -85,12 +95,22 @@ class ConversationExport {
           buf.writeln('## Antigravity');
           buf.writeln();
           if (thought.isNotEmpty) {
-            buf.writeln('<details><summary>思考过程</summary>\n');
+            buf.writeln(
+              tr(
+                '<details><summary>思考过程</summary>\n',
+                '<details><summary>Thinking</summary>\n',
+              ),
+            );
             buf.writeln(redactSecrets(thought));
             buf.writeln('\n</details>\n');
           }
           if (toolCalls.isNotEmpty) {
-            buf.writeln('**工具调用（${toolCalls.length}）**');
+            buf.writeln(
+              tr(
+                '**工具调用（${toolCalls.length}）**',
+                '**Tool Calls (${toolCalls.length})**',
+              ),
+            );
             for (final tc in toolCalls) {
               buf.writeln('- `${tc.kind.name}` ${redactSecrets(tc.title)} (${tc.status.name})');
             }
@@ -134,9 +154,13 @@ class ConversationExport {
                     attachments
                         .map(
                           (a) => switch (a) {
-                            AcpImageBlock(:final mimeType) => '[图片: $mimeType]',
+                            AcpImageBlock(:final mimeType) =>
+                              tr('[图片: $mimeType]', '[Image: $mimeType]'),
                             AcpResourceLinkBlock(:final title, :final name) =>
-                              '[附件: ${title ?? name}]',
+                              tr(
+                                '[附件: ${title ?? name}]',
+                                '[Attachment: ${title ?? name}]',
+                              ),
                             AcpTextBlock(:final text) => text,
                           },
                         )

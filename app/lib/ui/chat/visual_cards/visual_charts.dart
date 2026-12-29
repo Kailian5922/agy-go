@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/system_state.dart';
 import '../../common/brief_notice.dart';
 import '../../theme/theme.dart';
@@ -98,7 +99,8 @@ class _VisualChartCardState extends ConsumerState<VisualChartCard> {
 
   String get _chartType =>
       (widget.spec['chartType'] as String? ?? 'line').trim().toLowerCase();
-  String get _title => (widget.spec['title'] as String? ?? '数据图表').trim();
+  String get _title =>
+      (widget.spec['title'] as String? ?? tr('数据图表', 'Chart')).trim();
   String get _subtitle => (widget.spec['subtitle'] as String? ?? '').trim();
 
   List<String> get _labels {
@@ -123,7 +125,9 @@ class _VisualChartCardState extends ConsumerState<VisualChartCard> {
           }
           out.add(
             ChartSeriesData(
-              name: (item['name'] as String? ?? '系列 ${i + 1}').trim(),
+              name: (item['name'] as String? ??
+                      tr('系列 ${i + 1}', 'Series ${i + 1}'))
+                  .trim(),
               values: data,
               color: _parseSeriesColor(item['color'], i),
             ),
@@ -179,7 +183,9 @@ class _VisualChartCardState extends ConsumerState<VisualChartCard> {
         final end = (t['end'] as num?)?.toDouble() ?? (start + 1);
         out.add(
           GanttTaskData(
-            label: (t['label'] as String? ?? '任务 ${i + 1}').trim(),
+            label: (t['label'] as String? ??
+                    tr('任务 ${i + 1}', 'Task ${i + 1}'))
+                .trim(),
             start: start,
             end: math.max(end, start + 0.1),
             progress: ((t['progress'] as num?)?.toDouble() ?? 1.0).clamp(0, 1),
@@ -220,10 +226,12 @@ class _VisualChartCardState extends ConsumerState<VisualChartCard> {
             bytes: bytes,
             filename: 'agy_chart_${slug.isEmpty ? "export" : slug}.png',
             mimeType: 'image/png',
-            title: '分享图表：$_title',
+            title: tr('分享图表：$_title', 'Share chart: $_title'),
           );
     } catch (e) {
-      if (mounted) showBriefNotice(context, '导出图表失败：$e');
+      if (mounted) {
+        showBriefNotice(context, tr('导出图表失败：$e', 'Export failed: $e'));
+      }
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -355,7 +363,7 @@ class _VisualChartCardState extends ConsumerState<VisualChartCard> {
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  tooltip: '存图 / 分享',
+                  tooltip: context.tr('存图 / 分享', 'Save / Share'),
                   icon: Icon(
                     AppIcons.share,
                     size: 16,
@@ -366,7 +374,7 @@ class _VisualChartCardState extends ConsumerState<VisualChartCard> {
                 if (!widget.fullscreen)
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    tooltip: '全屏放大',
+                    tooltip: context.tr('全屏放大', 'Fullscreen'),
                     icon: Icon(
                       AppIcons.preview,
                       size: 16,

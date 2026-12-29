@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_strings.dart';
 import '../ui/common/app_haptics.dart';
 import '../ui/theme/wallpaper_palette.dart';
+
+const _localeSystemChannel = MethodChannel('agy/system');
 
 /// Accent palette identifiers matching DSH Go's six OKLCH presets.
 enum AppAccentId {
@@ -59,15 +63,15 @@ enum GlassMaterialStyle {
   String get wireValue => name;
 
   String get label => switch (this) {
-    GlassMaterialStyle.liquid => '液态玻璃',
-    GlassMaterialStyle.frosted => '柔雾磨砂',
-    GlassMaterialStyle.solid => '纯色省电',
+    GlassMaterialStyle.liquid => tr('液态玻璃', 'Liquid Glass'),
+    GlassMaterialStyle.frosted => tr('柔雾磨砂', 'Frosted Mist'),
+    GlassMaterialStyle.solid => tr('纯色省电', 'Solid Power-Saver'),
   };
 
   String get description => switch (this) {
-    GlassMaterialStyle.liquid => '边缘透镜折射、棱镜色散与双轴菲涅尔镜面高光（Impeller GPU 加速）',
-    GlassMaterialStyle.frosted => '经典雾面高斯模糊与柔和顶光描边',
-    GlassMaterialStyle.solid => '关闭实时透明模糊，使用高对比度实色面，最低功耗',
+    GlassMaterialStyle.liquid => tr('边缘透镜折射、棱镜色散与双轴菲涅尔镜面高光（Impeller GPU 加速）', 'Edge lens refraction, chromatic dispersion & biaxial Fresnel rim speculars (Impeller GPU)'),
+    GlassMaterialStyle.frosted => tr('经典雾面高斯模糊与柔和顶光描边', 'Classic Gaussian frosted blur with a soft top specular edge'),
+    GlassMaterialStyle.solid => tr('关闭实时透明模糊，使用高对比度实色面，最低功耗', 'Disables real-time blur for high-contrast solid surfaces and lowest power use'),
   };
 
   static GlassMaterialStyle parse(String? raw, {bool fallbackBlur = true}) =>
@@ -104,23 +108,20 @@ enum LocalRuntimeMode {
 
   String get label => switch (this) {
     LocalRuntimeMode.appine => 'Appine Debian',
-    LocalRuntimeMode.nativeBionic => '原生运行',
+    LocalRuntimeMode.nativeBionic => tr('原生运行', 'Native Bionic'),
     LocalRuntimeMode.proot => 'PRoot Ubuntu',
   };
 
   String get shortLabel => switch (this) {
     LocalRuntimeMode.appine => 'Appine',
-    LocalRuntimeMode.nativeBionic => '原生 Bionic',
+    LocalRuntimeMode.nativeBionic => tr('原生 Bionic', 'Native'),
     LocalRuntimeMode.proot => 'PRoot Ubuntu',
   };
 
   String get description => switch (this) {
-    LocalRuntimeMode.appine =>
-      'Debian 13 (trixie) + 应用内用户态内核，免 Root 无 ptrace 开销，自带 GNU bash/apt 与宿主机直通挂载',
-    LocalRuntimeMode.nativeBionic =>
-      'Android 原生 Bionic 直跑官方 agy，体积最轻、路径直通',
-    LocalRuntimeMode.proot =>
-      'Ubuntu 24.04 PRoot 容器（经典兜底方案），完整 GNU bash 与 apt，可随时一键切回',
+    LocalRuntimeMode.appine => tr('Debian 13 (trixie) + 应用内用户态内核，免 Root 无 ptrace 开销，自带 GNU bash/apt 与宿主机直通挂载', 'Debian 13 (trixie) + in-app user-mode kernel; rootless, zero ptrace overhead, GNU bash/apt & direct host mounts'),
+    LocalRuntimeMode.nativeBionic => tr('Android 原生 Bionic 直跑官方 agy，体积最轻、路径直通', 'Runs official agy natively on Android Bionic — smallest footprint & direct paths'),
+    LocalRuntimeMode.proot => tr('Ubuntu 24.04 PRoot 容器（经典兜底方案），完整 GNU bash 与 apt，可随时一键切回', 'Ubuntu 24.04 PRoot container (classic fallback) with full GNU bash & apt'),
   };
 
   bool get isLinuxContainer =>
@@ -158,17 +159,17 @@ enum AgyAgentMode {
   };
 
   String get label => switch (this) {
-    AgyAgentMode.standard => '标准审查',
-    AgyAgentMode.acceptEdits => '自动改写',
-    AgyAgentMode.auto => '智能自动',
-    AgyAgentMode.plan => '计划模式',
+    AgyAgentMode.standard => tr('标准审查', 'Standard Review'),
+    AgyAgentMode.acceptEdits => tr('自动改写', 'Accept Edits'),
+    AgyAgentMode.auto => tr('智能自动', 'Auto'),
+    AgyAgentMode.plan => tr('计划模式', 'Plan Mode'),
   };
 
   String get description => switch (this) {
-    AgyAgentMode.standard => '修改文件展示 Diff 确认，执行终端命令前询问',
-    AgyAgentMode.acceptEdits => '自动批准工作区内文件修改，终端命令仍需确认',
-    AgyAgentMode.auto => '自动批准安全修改与可逆命令，高风险动作仍需确认',
-    AgyAgentMode.plan => '只读调研并先输出实施方案，经你同意后再动代码',
+    AgyAgentMode.standard => tr('修改文件展示 Diff 确认，执行终端命令前询问', 'Shows a diff before edits and asks before running shell commands'),
+    AgyAgentMode.acceptEdits => tr('自动批准工作区内文件修改，终端命令仍需确认', 'Auto-approves workspace file edits; shell commands still ask'),
+    AgyAgentMode.auto => tr('自动批准安全修改与可逆命令，高风险动作仍需确认', 'Auto-approves safe edits & reversible commands; high-risk actions still ask'),
+    AgyAgentMode.plan => tr('只读调研并先输出实施方案，经你同意后再动代码', 'Researches read-only and proposes a plan before touching code'),
   };
 
   static AgyAgentMode parse(String? raw) => switch (raw?.trim().toLowerCase()) {
@@ -195,17 +196,17 @@ enum AgyToolPermission {
   };
 
   String get label => switch (this) {
-    AgyToolPermission.strict => '严格确认',
-    AgyToolPermission.requestReview => '询问确认',
-    AgyToolPermission.proceedInSandbox => '沙箱放行',
-    AgyToolPermission.alwaysProceed => '完全放行',
+    AgyToolPermission.strict => tr('严格确认', 'Strict'),
+    AgyToolPermission.requestReview => tr('询问确认', 'Request Review'),
+    AgyToolPermission.proceedInSandbox => tr('沙箱放行', 'Proceed in Sandbox'),
+    AgyToolPermission.alwaysProceed => tr('完全放行', 'Always Proceed'),
   };
 
   String get description => switch (this) {
-    AgyToolPermission.strict => '包括读取文件在内的每次工具调用与命令均逐次确认',
-    AgyToolPermission.requestReview => '修改文件、运行命令、联网和 MCP 前询问确认（官方默认）',
-    AgyToolPermission.proceedInSandbox => '隔离沙箱内命令自动运行，沙箱外操作继续确认',
-    AgyToolPermission.alwaysProceed => '跳过全部工具与命令确认（高风险，等同 --dangerously-skip-permissions）',
+    AgyToolPermission.strict => tr('包括读取文件在内的每次工具调用与命令均逐次确认', 'Prompts on every tool call and command, including file reads'),
+    AgyToolPermission.requestReview => tr('修改文件、运行命令、联网和 MCP 前询问确认（官方默认）', 'Asks before editing files, running commands, network access & MCP (default)'),
+    AgyToolPermission.proceedInSandbox => tr('隔离沙箱内命令自动运行，沙箱外操作继续确认', 'Runs sandboxed commands automatically; asks for actions outside the sandbox'),
+    AgyToolPermission.alwaysProceed => tr('跳过全部工具与命令确认（高风险，等同 --dangerously-skip-permissions）', 'Skips all tool and command confirmations (high risk, like --dangerously-skip-permissions)'),
   };
 
   bool get isHighRisk => this == AgyToolPermission.alwaysProceed;
@@ -227,8 +228,9 @@ enum AgyArtifactReviewPolicy {
   String get wireValue =>
       this == AgyArtifactReviewPolicy.alwaysProceed ? 'always-proceed' : 'asks-for-review';
 
-  String get label =>
-      this == AgyArtifactReviewPolicy.alwaysProceed ? '自动继续' : '等待审核';
+  String get label => this == AgyArtifactReviewPolicy.alwaysProceed
+      ? tr('自动继续', 'Always Proceed')
+      : tr('等待审核', 'Ask for Review');
 
   static AgyArtifactReviewPolicy parse(String? raw) =>
       raw == 'always-proceed'
@@ -243,8 +245,9 @@ enum AgyQueuedMessageBehavior {
   String get wireValue =>
       this == AgyQueuedMessageBehavior.steer ? 'send-immediately' : 'queue';
 
-  String get label =>
-      this == AgyQueuedMessageBehavior.steer ? '立即插话引导' : '排队等待本轮结束';
+  String get label => this == AgyQueuedMessageBehavior.steer
+      ? tr('立即插话引导', 'Steer Immediately')
+      : tr('排队等待本轮结束', 'Queue After Turn');
 
   static AgyQueuedMessageBehavior parse(String? raw) =>
       raw == 'send-immediately' || raw == 'steer'
@@ -371,6 +374,7 @@ class AppSettings {
     this.glassStyle = GlassMaterialStyle.liquid,
     this.glassTransparency = 1.0,
     this.liquidDispersion = false,
+    this.reducedGlass = false,
     this.liquidIntensity = 0.7,
     this.fluidMotion = true,
     this.hapticPreference = HapticPreference.auto,
@@ -415,6 +419,7 @@ class AppSettings {
   final GlassMaterialStyle glassStyle;
   final double glassTransparency; // 0.0 (milky frosted) .. 1.0 (crystal clear)
   final bool liquidDispersion;
+  final bool reducedGlass;
   final double liquidIntensity;
   final bool fluidMotion;
   final HapticPreference hapticPreference;
@@ -475,6 +480,7 @@ class AppSettings {
     bool? glassBlur,
     double? glassTransparency,
     bool? liquidDispersion,
+    bool? reducedGlass,
     double? liquidIntensity,
     bool? fluidMotion,
     HapticPreference? hapticPreference,
@@ -527,6 +533,7 @@ class AppSettings {
                   : GlassMaterialStyle.solid)),
     glassTransparency: glassTransparency ?? this.glassTransparency,
     liquidDispersion: liquidDispersion ?? this.liquidDispersion,
+    reducedGlass: reducedGlass ?? this.reducedGlass,
     liquidIntensity: liquidIntensity ?? this.liquidIntensity,
     fluidMotion: fluidMotion ?? this.fluidMotion,
     hapticPreference: hapticPreference ?? this.hapticPreference,
@@ -584,6 +591,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kGlassStyle = 'agy.glassStyle';
   static const _kGlassTransparency = 'agy.glassTransparency';
   static const _kLiquidDispersion = 'agy.liquidDispersion';
+  static const _kReducedGlass = 'agy.reducedGlass';
   static const _kLiquidIntensity = 'agy.liquidIntensity';
   static const _kFluidMotion = 'agy.fluidMotion';
   static const _kHapticPreference = 'agy.hapticPreference';
@@ -672,6 +680,15 @@ class SettingsController extends Notifier<AppSettings> {
       AppHaptics.configure(preference: hapticPreference);
 
       if (!ref.mounted) return;
+      final loadedLocaleCode = prefs.getString(_kLocaleCode) ?? 'system';
+      AppStrings.syncLocaleCode(loadedLocaleCode);
+      try {
+        unawaited(
+          _localeSystemChannel
+              .invokeMethod<bool>('setLocaleCode', {'code': loadedLocaleCode})
+              .catchError((_) => false),
+        );
+      } catch (_) {}
       state = AppSettings(
         loaded: true,
         themeMode: themeMode,
@@ -686,6 +703,7 @@ class SettingsController extends Notifier<AppSettings> {
           1.0,
         ),
         liquidDispersion: prefs.getBool(_kLiquidDispersion) ?? false,
+        reducedGlass: prefs.getBool(_kReducedGlass) ?? false,
         liquidIntensity: (prefs.getDouble(_kLiquidIntensity) ?? 0.7).clamp(
           0.4,
           1.6,
@@ -695,7 +713,7 @@ class SettingsController extends Notifier<AppSettings> {
         hideStatusBar: prefs.getBool(_kHideStatusBar) ?? true,
         chatTextScale: (prefs.getDouble(_kChatTextScale) ?? 1.0).clamp(0.85, 1.3),
         foldCompletedTurns: prefs.getBool(_kFoldTurns) ?? false,
-        localeCode: prefs.getString(_kLocaleCode) ?? 'system',
+        localeCode: loadedLocaleCode,
         authMode: LocalAuthMode.parse(prefs.getString(_kAuthMode)),
         apiKey: apiKey,
         customBaseUrl: prefs.getString(_kBaseUrl) ?? '',
@@ -740,9 +758,15 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setLocaleCode(String code) async {
+    AppStrings.syncLocaleCode(code);
     state = state.copyWith(localeCode: code);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kLocaleCode, code);
+    unawaited(
+      _localeSystemChannel
+          .invokeMethod<bool>('setLocaleCode', {'code': code})
+          .catchError((_) => false),
+    );
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -860,6 +884,12 @@ class SettingsController extends Notifier<AppSettings> {
     state = state.copyWith(liquidDispersion: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kLiquidDispersion, enabled);
+  }
+
+  Future<void> setReducedGlass(bool enabled) async {
+    state = state.copyWith(reducedGlass: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kReducedGlass, enabled);
   }
 
   Future<void> setLiquidIntensity(

@@ -4,6 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../l10n/app_strings.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../common/status_dot.dart';
 import '../../theme/theme.dart';
@@ -90,10 +91,10 @@ class SessionTile extends StatelessWidget {
     final label = [
       title,
       ?pending?.label,
-      if (pending == null && running) '运行中',
-      if (pending == null && !running && unread) '未读',
-      if (pinned) '已置顶',
-    ].join('，');
+      if (pending == null && running) context.tr('运行中', 'Running'),
+      if (pending == null && !running && unread) context.tr('未读', 'Unread'),
+      if (pinned) context.tr('已置顶', 'Pinned'),
+    ].join(context.tr('，', ', '));
     return Semantics(
       selected: highlighted,
       checked: selecting ? selected : null,
